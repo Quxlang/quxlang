@@ -4917,6 +4917,11 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     to_ptr_target.interface_value = from_ptr_target.interface_value;
     to_ptr_target.type_index_value = from_ptr_target.type_index_value;
 
+    for (auto& [name, source_member] : from_ptr_target.struct_members)
+    {
+        copy_local_value(to_ptr_target.struct_members.at(name), source_member);
+    }
+
     return;
 }
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::load_const_int const& lci)

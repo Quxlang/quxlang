@@ -5,7 +5,7 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Obtains the Winsock handle and rejects a closed descriptor before issuing an operation. $>
+  DOC <$ Obtains the Winsock handle or reports a closed socket before completion-port association. $>
   ::windows_open_socket INCLUDE_IF(OS_WINDOWS) FUNCTION(@socket CONST& socket_operation_handle): native_socket_ref
   {
     VAR handle native_socket_ref := native_socket_value(@source socket);
@@ -53,13 +53,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       // ConnectEx requires a bound socket. Match the destination family when binding a wildcard address.
       VAR local endpoint;
       VAR bound BOOL;
@@ -106,13 +106,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       VAR local endpoint := socket_local_endpoint(@handle handle);
       .accepted := tcp_connection(@address local.address);
       VAR entry ADDRESS := socket_extension#(@accepting TRUE)(@handle handle);
@@ -153,13 +153,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       IF (.buffer.size == 0) { RETURN TRUE; }
       VAR native_buffer syscall::windows::socket_buffer := windows_transfer_buffer(@buffer .buffer);
       VAR flags U32;
@@ -191,13 +191,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       IF (.buffer.size == 0) { RETURN TRUE; }
       VAR native_buffer syscall::windows::socket_buffer := windows_transfer_buffer(@buffer .buffer);
       VAR status I32 := syscall::windows::socket_send(@socket handle, @buffers native_buffer<-, @count 1,
@@ -231,13 +231,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       IF (.buffer.size > 2147483647) { THROW error::message_too_large; }
       VAR native_buffer syscall::windows::socket_buffer := windows_transfer_buffer(@buffer .buffer);
       VAR status I32 := syscall::windows::socket_send_to(@socket handle, @buffers native_buffer<-, @count 1,
@@ -278,13 +278,13 @@ PRIVATE(MODULE)
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
+      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       submission.associate(@descriptor .handle);
-      RETURN .issue(@overlapped submission.overlapped());
+      RETURN .issue(@handle handle, @overlapped submission.overlapped());
     }
 
-    .issue FUNCTION(@overlapped MUT->syscall::windows::overlapped) MUT: BOOL
+    .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
-      VAR handle native_socket_ref := windows_open_socket(@socket .handle);
       VAR native_buffer syscall::windows::socket_buffer;
       native_buffer.data := .data;
       native_buffer.length := .size;

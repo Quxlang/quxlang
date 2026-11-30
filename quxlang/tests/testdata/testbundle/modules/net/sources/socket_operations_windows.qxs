@@ -20,10 +20,11 @@ PRIVATE(MODULE)
 
     .start FUNCTION() MUT: BOOL
     {
+      VAR socket native_socket_ref := windows_open_socket(@socket .operation.handle);
       VAR bound := .completion.runtime().associate(@descriptor .operation.handle);
       VAR operation := .operation<-;
-      VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
-      { RETURN operation->.issue(@overlapped overlapped) == FALSE; };
+      VAR issue := -< [=operation, =socket] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+      { RETURN operation->.issue(@handle socket, @overlapped overlapped) == FALSE; };
       .completion.begin();
       TRY { IF (bound.issue(@request .request, @start issue)) { RETURN FALSE; } }
       CATCH DEFAULT { .completion.abandon(); RETHROW; }
