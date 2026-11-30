@@ -13,7 +13,7 @@ IMPORT std;
   DOC <$ A queued producer completes a future on a worker, and retrieval consumes its result. $>
   ::posted_result UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR producer std::promise#I32;
     VAR result := producer.get_future();
     runtime.post(@operation completion(@producer MOVE(producer)));
@@ -53,27 +53,39 @@ IMPORT std;
 ::thread_pool_coroutine_tests NAMESPACE
 {
   ::add COROUTINE(@value I32): I32 { RETURN value + 1; }
-  ::recursive COROUTINE(@depth I32): I32
+  ::recursive COROUTINE(@depth I32, @yield_leaf BOOL, @throw_leaf BOOL): I32
   {
-    IF (depth == 0) { RETURN 1; }
-    RETURN recursive(@depth depth - 1) + 1;
+    IF (depth == 0)
+    {
+      IF (yield_leaf) { AWAIT(std::cort_yield()); }
+      IF (throw_leaf) { THROW (17 AS I32); }
+      RETURN 1;
+    }
+    RETURN recursive(@depth depth - 1, @yield_leaf yield_leaf, @throw_leaf throw_leaf) + 1;
   }
 
-  DOC <$ Recursive calls suspend on one worker and return without embedding recursive concrete frames. $>
+  DOC <$ Recursive calls suspend and return without embedding recursive concrete frames. $>
   ::recursive_result UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
-    VAR result := ON(runtime) RUN recursive(@depth 16);
+    VAR runtime std::thread_pool_cort_runtime;
+    VAR result := ON(runtime) RUN recursive(@depth 4096, @yield_leaf FALSE, @throw_leaf FALSE);
     TEST_ASSERT(SAME_TYPES(DECLTYPE(result), std::future#I32));
-    TEST_ASSERT(result.get() == 17);
+    TEST_ASSERT(result.get() == 4097);
+    VAR suspended := ON(runtime) RUN recursive(@depth 4096, @yield_leaf TRUE, @throw_leaf FALSE);
+    TEST_ASSERT(suspended.get() == 4097);
+    VAR throwing := ON(runtime) RUN recursive(@depth 4096, @yield_leaf TRUE, @throw_leaf TRUE);
+    VAR caught BOOL;
+    TRY { throwing.get(); }
+    CATCH value CONST& I32 { caught := value == 17; }
+    TEST_ASSERT(caught);
   }
 
   ::await_external COROUTINE(@result std::future#I32): I32 { RETURN AWAIT(result) + 1; }
 
-  DOC <$ A suspended invocation receives an asynchronous notification from a producer queued on the same worker. $>
+  DOC <$ A suspended invocation receives an asynchronous notification from a queued producer. $>
   ::external_completion UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR producer std::promise#I32;
     VAR result := ON(runtime) RUN await_external(@result producer.get_future());
     runtime.post(@operation completion(@producer MOVE(producer)));
@@ -96,7 +108,7 @@ IMPORT std;
   DOC <$ GO returns futures for coroutine and function bindings without waiting for the queued work. $>
   ::go_results UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN parallel();
     TEST_ASSERT(result.get() == 42);
   }
@@ -129,7 +141,7 @@ IMPORT std;
   DOC <$ Functions and coroutines deliver exceptions through future consumption. $>
   ::exception_results UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 2);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN errors();
     TEST_ASSERT(result.get() == 42);
   }
@@ -161,9 +173,8 @@ IMPORT std;
       VAR group std::task_group;
       failed := GO fail_after_cleanup(@completed cleaned) USING(group);
       GO set_value(@value updated) USING(group);
-      TEST_ASSERT(cleaned == FALSE && updated == 0);
     }
-    TEST_ASSERT(cleaned && updated == 42);
+    TEST_ASSERT(failed.is_ready() && cleaned && updated == 42);
     VAR caught BOOL;
     TRY { AWAIT(failed); } CATCH value CONST& I32 { caught := value == 23; }
     TEST_ASSERT(caught);
@@ -172,7 +183,7 @@ IMPORT std;
   DOC <$ Scope exit joins a function and a coroutine through asynchronous child cleanup while preserving the result future. $>
   ::task_group_scope_exit UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN grouped_work();
     result.get();
   }
@@ -194,7 +205,7 @@ IMPORT std;
   DOC <$ Exception unwinding joins the group before entering the enclosing handler. $>
   ::task_group_exception_unwind UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN grouped_unwind();
     result.get();
   }
@@ -214,7 +225,7 @@ IMPORT std;
   DOC <$ GO captures value parameters before enqueueing and preserves explicit reference parameters. $>
   ::argument_ownership UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR reference I32;
     VAR result := ON(runtime) RUN capture_values(@reference reference);
     TEST_ASSERT(result.get() == 42);
@@ -233,7 +244,7 @@ IMPORT std;
   {
     VAR value I32;
     {
-      VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+      VAR runtime std::thread_pool_cort_runtime;
       ON(runtime) RUN yielding(@value value);
     }
     TEST_ASSERT(value == 2);
@@ -255,7 +266,7 @@ IMPORT std;
   DOC <$ Result publication follows local destruction after the final return. $>
   ::completion_after_cleanup UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 2);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR value I32;
     VAR result := ON(runtime) RUN cleanup_result(@value value);
     TEST_ASSERT(result.get() == 7);
@@ -285,7 +296,7 @@ IMPORT std;
   DOC <$ Suspending constructors and destructors complete through ordinary scheduled child invocations. $>
   ::asynchronous_cleanup UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR value I32;
     VAR result := ON(runtime) RUN async_cleanup_result(@value value);
     result.get();
@@ -309,7 +320,7 @@ IMPORT std;
   DOC <$ GO preserves a member function's borrowed receiver and default arguments. $>
   ::member_function UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR object receiver;
     object.value := 40;
     VAR result := ON(runtime) RUN member_call(@object object);
@@ -324,13 +335,15 @@ IMPORT std;
   DOC <$ The pool controller chooses the coroutine overload from a mixed callable binding. $>
   ::mixed_binding UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN mixed_call();
     TEST_ASSERT(result.get() == 42);
   }
 
   ::explicit_controller FUNCTION(@CONTROLLER I32): I32 { RETURN CONTROLLER; }
   ::packed_callability FUNCTION(@value I32, @KWARGS ...): I32 { RETURN value; }
+  ::forward_keywords COROUTINE(@KWARGS:options ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(packed_callability, ...PACK_TYPES(options))): I32
+  { RETURN packed_callability(...FORWARD PACK(options)); }
   ::positional_callability FUNCTION(%value I32): I32 { RETURN value; }
   ::disabled_callability FUNCTION(@value I32) ENABLE_IF(FALSE): I32 { RETURN value; }
   ::disjoint FUNCTION(@value I32, @amount I32 DEFAULT(2)): I32 { RETURN value + amount; }
@@ -358,9 +371,11 @@ IMPORT std;
   DOC <$ GO selects a synchronous overload when the supplied arguments cannot call a coroutine overload. $>
   ::disjoint_binding UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN disjoint_call();
     TEST_ASSERT(result.get() == 42);
+    VAR forwarded := ON(runtime) RUN forward_keywords(@value 73);
+    TEST_ASSERT(forwarded.get() == 73);
   }
 
   DOC <$ A named argument pack cannot capture an execution controller argument. $>
@@ -386,6 +401,7 @@ IMPORT std;
     TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(mixed, @CONTROLLER AUTO));
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(packed_callability, @CONTROLLER AUTO, @value I32) == FALSE);
     TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(packed_callability, @CONTROLLER AUTO, @value I32) == FALSE);
+    TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(forward_keywords, @CONTROLLER std::thread_pool_cort_controller#VOID, @value I32));
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(typed_dispatch, @CONTROLLER AUTO, @value I32) == FALSE);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(typed_dispatch, @value I32));
   }
@@ -412,7 +428,7 @@ IMPORT std;
   DOC <$ Concurrent producer completion and await registration preserve every notification. $>
   ::notification_race UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 2);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR index I32;
     LOOP WHILE(index < 32) DO
     {
@@ -503,7 +519,7 @@ IMPORT std;
   DOC <$ Function capture and future consumption transfer move-only arguments and results. $>
   ::move_only_result UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN owned_call();
     VAR value := result.get();
     TEST_ASSERT(value.value == 42);
@@ -531,7 +547,7 @@ IMPORT std;
   DOC <$ GO selects coroutine overloads from an instantiated function template. $>
   ::template_binding UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN generic_call();
     TEST_ASSERT(result.get() == 42);
   }
@@ -556,7 +572,7 @@ IMPORT std;
   DOC <$ GO captures a procedure pointer call with the same result ownership as a named function. $>
   ::procedure_pointer UNIT_TEST
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR result := ON(runtime) RUN indirect_call();
     TEST_ASSERT(result.get() == 42);
   }

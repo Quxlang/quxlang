@@ -44,7 +44,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result < 0) { .failure := (0 - completion.result) AS ASSUME U32; }
     .completion.finish();
@@ -124,7 +124,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result == -4) // EINTR
     {
@@ -215,7 +215,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result == -4) // EINTR
     {
@@ -307,7 +307,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result == -4) // EINTR
     {
@@ -404,7 +404,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result == -4) // EINTR
     {
@@ -501,7 +501,7 @@ DOC <$
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result == -4) // EINTR
     {
@@ -513,10 +513,15 @@ DOC <$
     .completion.finish();
   }
 
-  DOC <$ Submits the request once. TRUE reports that the result is available without waiting. $>
+  DOC <$ Receives a queued datagram immediately. A would-block or interrupted receive submits the same message to the worker ring. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
+    .message.name_length := SIZEOF(internet_address_storage) AS CHECKED U32;
+    VAR transferred := syscall::linux::receive_message(@socket .socket, @message .message<-, @flags 64); // MSG_DONTWAIT
+    IF (transferred >= 0) { .vector.length := transferred AS ASSUME SZ; RETURN TRUE; }
+    IF (transferred != -11 && transferred != -4) // EAGAIN and EINTR permit another attempt.
+    { .failure := (0 - transferred) AS ASSUME U32; RETURN TRUE; }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error

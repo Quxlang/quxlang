@@ -97,18 +97,38 @@ PRIVATE(MODULE) ::allocator_core_path INCLUDE_IF(OS_LINUX)
   RETURN position;
 }
 
+PRIVATE(MODULE) ::read_online_cpu_list INCLUDE_IF(OS_LINUX) FUNCTION(@buffer MUT=>>BYTE, @capacity SZ): SZ
+{
+  VAR online_path [64]BYTE;
+  VAR online_name STRING_CONSTANT := "/sys/devices/system/cpu/online";
+  VAR length SZ := (online_name.END() - online_name.BEGIN()) AS ASSUME SZ;
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO { online_path[index] := online_name.BEGIN()[index]; }
+  RETURN allocator_read_system_file(@path online_path[&0], @buffer buffer, @capacity capacity);
+}
+
+DOC <$ Returns the number of online logical processors. A failed topology query returns one. $>
+::native_thread_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
+{
+  VAR online [4096]BYTE;
+  VAR size := read_online_cpu_list(@buffer online[&0], @capacity 4096);
+  VAR count SZ;
+  VAR cursor SZ;
+  VAR first SZ;
+  VAR last SZ;
+  LOOP WHILE (allocator_cpu_list_next(@text online[&0], @size size, @cursor cursor, @first first, @last last)) DO
+  { count += last - first + 1; }
+  IF (count == 0) { RETURN 1; }
+  RETURN count;
+}
+
 DOC <$
   The detector counts each online Linux core once, including partially online SMT sibling
   groups. A CPU without readable sibling topology counts as one core.
   $>
 PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
 {
-  VAR online_path [64]BYTE;
-  VAR online_name STRING_CONSTANT := "/sys/devices/system/cpu/online";
-  VAR length SZ := (online_name.END() - online_name.BEGIN()) AS ASSUME SZ;
-  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO { online_path[index] := online_name.BEGIN()[index]; }
   VAR online [4096]BYTE;
-  VAR online_size SZ := allocator_read_system_file(@path online_path[& 0], @buffer online[& 0], @capacity 4096);
+  VAR online_size := read_online_cpu_list(@buffer online[&0], @capacity 4096);
   IF (online_size == 0) { RETURN 1; }
   VAR cursor SZ := 0;
   VAR first SZ;
@@ -143,11 +163,10 @@ PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_LINUX) FUNCTION(): S
   RETURN cores;
 }
 
-DOC <$ The detector queries physical cores from the running operating system and returns one when detection fails. $>
-PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+DOC <$ Queries the named macOS processor count and returns one when detection fails. $>
+PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_MACOS) FUNCTION(@text STRING_CONSTANT): SZ
 {
   VAR name [32]BYTE;
-  VAR text STRING_CONSTANT := "hw.physicalcpu";
   VAR length SZ := (text.END() - text.BEGIN()) AS ASSUME SZ;
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO { name[index] := text.BEGIN()[index]; }
   VAR value [4]BYTE ALIGN(4);
@@ -161,6 +180,23 @@ PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): S
   }
   RETURN 1;
 }
+
+PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+{ RETURN macos_processor_count(@text "hw.physicalcpu"); }
+
+DOC <$ Returns the logical processor count reported by the operating system, or one when the query fails. $>
+::native_thread_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+{ RETURN macos_processor_count(@text "hw.logicalcpu"); }
+
+DOC <$ Returns the number of active logical processors across Windows processor groups. $>
+::native_thread_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
+{
+  VAR count := syscall::windows::get_active_processor_count(@group 65535);
+  IF (count == 0) { RETURN 1; }
+  RETURN count AS SZ;
+}
+
+::native_thread_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
 
 PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
 {

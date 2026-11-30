@@ -201,6 +201,7 @@ set(QUXLANG_SOURCES include/quxlang/fwd.hpp include/quxlang/data/fwd.hpp include
         include/quxlang/parsers/context.hpp
         include/quxlang/co_vmir_generator2_deps.hpp
         include/quxlang/data/basic_types.hpp
+        include/quxlang/data/suspend_never.hpp
         include/quxlang/data/struct_inheritance.hpp
         include/quxlang/llvm-backend.hpp
         sources/llvm-backend.cpp

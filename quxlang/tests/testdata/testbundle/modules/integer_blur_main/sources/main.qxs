@@ -255,44 +255,20 @@ DOC <$ Writes one benchmark diagnostic and returns the failure exit code. $>
 DOC <$ Reads exactly count bytes and rejects an error or early end of file. $>
 ::read_complete FUNCTION(@file MUT& io::file, @buffer MUT=>>BYTE, @count SZ): BOOL
 {
-  VAR offset SZ := 0;
-  LOOP WHILE (offset != count) DO
-  {
-    VAR remaining SZ := count - offset;
-    VAR read_buffer io::buffer_ref := io::buffer_ref(
-      @data buffer + offset,
-      @size remaining
-    );
-    VAR result io::transfer_result;
-    file.read(@buffer read_buffer, @result result);
-    IF (result.succeeded == FALSE || result.size == 0)
-    {
-      RETURN FALSE;
-    }
-    offset += result.size;
-  }
+  VAR bytes io::buffer_ref :(@data buffer, @size count);
+  TRY { file.read_bytes(@buffer_ref bytes, @exact_bytes count); }
+  CATCH failure CONST& io::transfer_failure { RETURN FALSE; }
+  CATCH short_transfer CONST& io::unexpected_end_of_data { RETURN FALSE; }
   RETURN TRUE;
 }
 
 DOC <$ Writes exactly count bytes and rejects an error or stalled write. $>
 ::write_complete FUNCTION(@file MUT& io::file, @buffer MUT=>>BYTE, @count SZ): BOOL
 {
-  VAR offset SZ := 0;
-  LOOP WHILE (offset != count) DO
-  {
-    VAR remaining SZ := count - offset;
-    VAR write_buffer io::buffer_ref := io::buffer_ref(
-      @data buffer + offset,
-      @size remaining
-    );
-    VAR result io::transfer_result;
-    file.write(@buffer write_buffer, @result result);
-    IF (result.succeeded == FALSE || result.size == 0)
-    {
-      RETURN FALSE;
-    }
-    offset += result.size;
-  }
+  VAR bytes io::buffer_ref :(@data buffer, @size count);
+  TRY { file.write_bytes(@buffer_ref bytes, @exact_bytes count); }
+  CATCH failure CONST& io::transfer_failure { RETURN FALSE; }
+  CATCH short_transfer CONST& io::incomplete_write { RETURN FALSE; }
   RETURN TRUE;
 }
 

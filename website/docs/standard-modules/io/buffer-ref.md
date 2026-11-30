@@ -10,6 +10,8 @@ such a range. Every read and write operation of the `io` module and of the
 [`io::async_context`](async-context.md), [`io::async_runtime`](async-runtime.md),
 and [`io::async_runtime2`](async-runtime2.md) report a `transfer_result`.
 
+`io::buffer` owns a dynamic array of bytes. `io::borrow_buffer(@buffer bytes)` returns a mutable view of its storage. Resizing, moving, or destroying the owner can invalidate that view. The byte-transfer members take both owners and views by value. [Byte transfers](async-runtime2.md#byte-transfers)
+
 ## Declaration
 
 ```quxlang
@@ -70,28 +72,24 @@ a pointer to mutable storage.
 ```quxlang
 .size VAR SZ;
 .succeeded VAR BOOL;
+.error VAR U32;
 ```
 
 | Member | Description |
 | --- | --- |
-| `size` | Number of bytes transferred. The value is zero when `succeeded` is `FALSE`, except as stated under [Target restrictions](#target-restrictions). |
-| `succeeded` | `TRUE` when the native transfer completed without an error. |
+| `size` | Number of bytes transferred by a successful operation. |
+| `succeeded` | `TRUE` when the native transfer succeeded. |
+| `error` | Native diagnostic code for an unsuccessful transfer when available. A successful transfer stores zero. |
 
 A default-initialized `transfer_result` has `size` equal to zero and `succeeded`
-equal to `FALSE`. This value is the unsuccessful result that a closed
-[`io::file`](file.md) reports.
+equal to `FALSE`.
+
+`require_success()` returns on success. For a native cancellation it throws `io::operation_cancelled`. Other unsuccessful results throw `io::transfer_failure`, whose `code` member preserves the native diagnostic. Synchronous file transfers apply this check before assigning the output argument. Runtime2 file transfers apply it on result retrieval.
 
 A successful transfer can move fewer bytes than the buffer holds. A successful
 read of zero bytes into a nonempty buffer denotes end of file. A caller that
 requires the complete range repeats the operation with a `buffer_ref` that
 covers the bytes not yet transferred.
-
-## Target restrictions
-
-On Windows, the synchronous `read` and `write` functions of
-[`io::file_ref`](file-ref.md) store the byte count that the native call reports
-in `size` without resetting the count on failure. On Linux and macOS, the same
-functions set `size` to zero whenever `succeeded` is `FALSE`.
 
 ## Example
 

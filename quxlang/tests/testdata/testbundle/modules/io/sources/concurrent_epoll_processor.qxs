@@ -1,0 +1,46 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$
+  Owns a Linux epoll instance that accepts registration and event processing from
+  any number of threads at the same time. A descriptor carries any number of
+  outstanding registrations, which share one one-shot kernel registration armed
+  with the union of their interests. Notification order among registrations of
+  the same descriptor is unspecified.
+
+  The kernel transfers each event to one of the threads that process events, and
+  that thread notifies the selected operations. The one-shot kernel registration
+  stays disarmed until that thread has notified the operations and armed the
+  descriptor again. The registrations of one descriptor are therefore never
+  notified by two threads at the same time, and registrations of different
+  descriptors are notified concurrently.
+
+  A mutex protects the descriptor table, the registration lists and the arming of
+  kernel registrations. No notification runs under the mutex. A registration ends
+  with the notification that returns finished or with a terminal rearm failure,
+  and cannot be removed earlier. Destruction requires exclusive access and no
+  outstanding registrations. epoll_processor serves one thread without a lock.
+  $>
+::concurrent_epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .processor VAR epoll_processor;
+    .mutex VAR std::ordering_mutex;
+  }
+
+  DOC <$ Registers a borrowed operation. Notification can begin on another thread before add returns. $>
+  .add FUNCTION(@ARG:operation epoll_operation_ref) MUT
+  { .processor.register_operation(@operation operation, @access .mutex); }
+
+  DOC <$ Returns the current number of outstanding registrations. $>
+  .pending_count FUNCTION() CONST: SZ { RETURN .processor.pending_count(); }
+
+  DOC <$ Returns one thread from a current or subsequent wait. $>
+  .wake FUNCTION() CONST { .processor.wake(); }
+
+  DOC <$ Transfers at most maximum kernel events and returns the number of notifications delivered by this caller. The timeout applies to the first wait. $>
+  .process_events FUNCTION(@maximum SZ, @timeout_milliseconds I32 DEFAULT(0)) MUT: SZ
+  { RETURN .processor.process_batch(@access .mutex, @maximum maximum, @timeout_milliseconds timeout_milliseconds); }
+}

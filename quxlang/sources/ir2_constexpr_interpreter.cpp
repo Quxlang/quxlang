@@ -3083,6 +3083,16 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         throw compiler_bug("storage rebind target slot already allocated");
     }
+    if (instruction.consumed_owner)
+    {
+        std::shared_ptr< local >& owner = frame.local_values.at(*instruction.consumed_owner);
+        if (!owner || owner->struct_members.size() != 1 || owner->struct_members.begin()->second != object)
+            throw compiler_bug("Consumed owner must contain exactly the rebound field");
+        owner->struct_members.clear();
+        object->member_of.reset();
+        end_lifetime(owner);
+        owner.reset();
+    }
     frame.local_values[instruction.target_value] = object;
     frame.storage_origins[instruction.target_value] = instruction.on_storage;
     object->storage_destroy_delegate = instruction.destroy_delegate;

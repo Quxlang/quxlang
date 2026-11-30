@@ -1,6 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT syscall;
+IMPORT std;
 
 DOC <$ Carries the Darwin errno reported by a queue operation. $>
 ::kqueue_error INCLUDE_IF(OS_MACOS) STRUCT
@@ -90,12 +91,12 @@ DOC <$
     }
 
     DOC <$ Registers a one-shot readiness event for the filter. The target's address distinguishes registrations of one descriptor and filter. $>
-    .watch FUNCTION(@descriptor io_descriptor_ref, @filter I16, @target MUT& kqueue_target) CONST
+    .watch FUNCTION(@descriptor io_descriptor_ref, @filter I16, @flags U16, @target MUT& kqueue_target) CONST
     {
       VAR event syscall::macos::kernel_event;
       event.identifier := (descriptor.native_handle() AS PARTIAL U32) AS U64;
       event.filter := filter;
-      event.flags := 273; // EV_ADD | EV_ONESHOT | EV_UDATA_SPECIFIC
+      event.flags := flags;
       event.user_data := IBC_GETADDR(@PTR target<-);
       VAR code I32 := .change(@event event);
       IF (code != 0) { THROW kqueue_error(@code code); }
@@ -145,11 +146,14 @@ DOC <$
 
   DOC <$ Delivers one event to the target when the descriptor becomes readable. The descriptor and the target outlive the delivery. Several targets may wait on one descriptor. $>
   .watch_readable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
-  { .watch(@descriptor descriptor, @filter -1, @target target); } // EVFILT_READ
+  {
+    .watch(@descriptor descriptor, @filter -1, @flags 273, @target target);
+    STATIC_IF(std::coroutine_diagnostics) { std::coroutine_counters::read_registrations.ADD#ATOMIC_RELAXED(1); }
+  } // EVFILT_READ
 
   DOC <$ Delivers one event to the target when the descriptor becomes writable. The descriptor and the target outlive the delivery. Several targets may wait on one descriptor. $>
   .watch_writable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
-  { .watch(@descriptor descriptor, @filter -2, @target target); } // EVFILT_WRITE
+  { .watch(@descriptor descriptor, @filter -2, @flags 273, @target target); } // EVFILT_WRITE
 
   DOC <$
     Issues one positioned read and returns zero, or returns the errno with which
@@ -165,6 +169,17 @@ DOC <$
     IF (syscall::macos::aio_read(@control request.control<-) == 0) { RETURN 0; }
     RETURN syscall::macos::errno_location()->;
   }
+
+  DOC <$ Installs an edge-triggered read watch identified by the stable target address. $>
+  .register_readable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
+  {
+    .watch(@descriptor descriptor, @filter -1, @flags 289, @target target);
+    STATIC_IF(std::coroutine_diagnostics) { std::coroutine_counters::read_registrations.ADD#ATOMIC_RELAXED(1); }
+  } // EV_ADD | EV_CLEAR | EV_UDATA_SPECIFIC
+
+  DOC <$ Deletes the matching read watch. Events dequeued before deletion can refer to the target until their dispatch batch finishes. $>
+  .unregister_readable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
+  { .watch(@descriptor descriptor, @filter -1, @flags 258, @target target); } // EV_DELETE | EV_UDATA_SPECIFIC
 
   DOC <$ Issues one positioned write under the contract of read. $>
   .write FUNCTION(@request MUT& kqueue_transfer_request, @descriptor io_descriptor_ref,
@@ -224,12 +239,15 @@ DOC <$
         IF (code == 4) { BREAK; } // EINTR
         THROW kqueue_error(@code code);
       }
+      VAR first_exception EXCEPTION_PTR;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count AS ASSUME SZ) DO
       {
         VAR event CONST& syscall::macos::kernel_event := batch[index];
         VAR target MUT->kqueue_target := IBC_PUN#(MUT->kqueue_target)(@ADDR event.user_data);
-        target->.deliver(@context target->.context, @event event<-);
+        TRY { target->.deliver(@context target->.context, @event event<-); }
+        CATCH DEFAULT { IF (first_exception!?) { first_exception := CURRENT_EXCEPTION(); } }
       };
+      IF (first_exception??) { THROW_EXCEPTION_PTR(first_exception); }
       delivered := delivered + (count AS ASSUME SZ);
       IF ((count AS ASSUME SZ) < capacity) { BREAK; }
       timeout_milliseconds := 0;

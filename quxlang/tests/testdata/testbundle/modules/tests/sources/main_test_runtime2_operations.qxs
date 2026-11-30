@@ -27,6 +27,63 @@ IMPORT syscall;
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
 
+  DOC <$ An owned read returns the transferred bytes. A borrowed destination identifies the same storage after exact and partial reads. $>
+  ::byte_transfer_contract UNIT_TEST
+  {
+    VAR file := temporary_file();
+    VAR runtime io::async_runtime2;
+    VAR payload io::buffer;
+    payload.push_back(21 AS BYTE);
+    payload.push_back(34 AS BYTE);
+    VAR data io::buffer_ref := io::borrow_buffer(@buffer payload);
+    VAR write := runtime.write(@descriptor file.reference().descriptor, @buffer data, @offset 0);
+    TEST_ASSERT(write.get().size == 2);
+    payload[0] := 99;
+    VAR copy io::buffer := file.read_bytes(@buffer payload, @max_bytes 8);
+    TEST_ASSERT(copy.size() == 2 && copy[0] == 21 && copy[1] == 34);
+    TEST_ASSERT(payload.size() == 2 && payload[0] == 99);
+    VAR empty := file.read_bytes(@max_bytes 3);
+    TEST_ASSERT(empty.size() == 0);
+    VAR caught BOOL;
+    TRY { file.read_bytes(@buffer_ref data, @exact_bytes 1); }
+    CATCH failure CONST& io::unexpected_end_of_data { caught := TRUE; }
+    TEST_ASSERT(caught && data.size == 2 && payload[0] == 99);
+
+    VAR reference := file.reference();
+    VAR read := ON(runtime) RUN reference.read_bytes(@buffer_ref data, @exact_bytes 1);
+    caught := FALSE;
+    TRY { read.get(); }
+    CATCH failure CONST& io::unexpected_end_of_data { caught := TRUE; }
+    TEST_ASSERT(caught && data.size == 2 && payload[0] == 99);
+    TEST_ASSERT(file.write_bytes(@buffer_ref data, @exact_bytes 0) == 0);
+    TEST_ASSERT(file.write_bytes(@buffer MOVE(payload), @exact_bytes 2) == 2);
+    VAR appended := ON(runtime) RUN file.write_bytes(@buffer MOVE(copy), @exact_bytes 2);
+    TEST_ASSERT(appended.get() == 2);
+  }
+
+  DOC <$ Starts a positioned write whose future can outlive the coroutine that submitted it. $>
+  ::start_write COROUTINE(@runtime MUT& io::async_runtime2, @file io::file_ref, @bytes io::buffer_ref): std::future#io::transfer_result
+  {
+    RETURN runtime.write(@descriptor file.descriptor, @buffer bytes, @offset 0);
+  }
+
+  DOC <$ Draining the runtime completes both the submitting coroutine and its independent file transfer. $>
+  ::drain_includes_submitted_io UNIT_TEST
+  {
+    VAR file := temporary_file();
+    VAR runtime io::async_runtime2;
+    VAR data [1]BYTE;
+    data[0] := 73;
+    VAR bytes io::buffer_ref :(@data data[&0], @size 1);
+    VAR submitted := ON(runtime) RUN start_write(@runtime runtime, @file file.reference(), @bytes bytes);
+    runtime.drain();
+    TEST_ASSERT(submitted.is_ready());
+    VAR written := submitted.get();
+    TEST_ASSERT(written.is_ready() && written.get().size == 1);
+    data[0] := 0;
+    TEST_ASSERT(file.read_bytes(@buffer_ref bytes, @exact_bytes 1) == 1 && data[0] == 73);
+  }
+
   DOC <$ Awaits positioned transfers through the file members in a coroutine: a write past a hole, a read that spans the hole, and a read at end of file. $>
   ::frame_transfers COROUTINE(@file io::file_ref): BOOL
   {
@@ -48,12 +105,12 @@ IMPORT syscall;
     RETURN TRUE;
   }
 
-  DOC <$ Frame-local operations and futures transfer the same bytes. A rejected descriptor or offset completes with its error code and no transfer. $>
+  DOC <$ Frame-local operations and futures transfer the same bytes. A rejected descriptor or offset throws a transfer exception containing the native status. $>
   ::positioned_round_trip UNIT_TEST
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@entries 8, @workers 1, @file_workers 1);
+    VAR runtime io::async_runtime2 :(@entries 8);
     VAR done := ON(runtime) RUN frame_transfers(@file file.reference());
     TEST_ASSERT(done.get());
 
@@ -70,14 +127,77 @@ IMPORT syscall;
     VAR prefix io::transfer_result := prefix_future.get();
     TEST_ASSERT(prefix.succeeded && prefix.size == 2 && data[0] == 7 && data[1] == 52);
 
+    VAR reference := file.reference();
+    VAR member_result io::transfer_result;
+    VAR member_write := ON(runtime) RUN file.write(@buffer buffer, @offset 5, @result member_result);
+    member_write.get();
+    TEST_ASSERT(member_result.succeeded && member_result.size == 2);
+    data[0] := 0; data[1] := 0;
+    VAR member_read := ON(runtime) RUN reference.read(@buffer buffer, @offset 5, @result member_result);
+    member_read.get();
+    TEST_ASSERT(member_result.succeeded && member_result.size == 2 && data[0] == 7 && data[1] == 52);
+
     VAR closed io::io_descriptor_ref;
     VAR invalid_future := runtime.read(@descriptor closed, @buffer buffer, @offset 0);
-    VAR invalid io::transfer_result := invalid_future.get();
-    TEST_ASSERT(invalid.succeeded == FALSE && invalid.size == 0 && invalid.error == 9);
+    VAR invalid_caught BOOL;
+    TRY { invalid_future.get(); }
+    CATCH failure CONST& io::transfer_failure { invalid_caught := failure.code == 9; }
+    TEST_ASSERT(invalid_caught);
     VAR beyond_future := runtime.write(@descriptor descriptor, @buffer buffer, @offset (0 AS U64) #!!);
-    VAR beyond io::transfer_result := beyond_future.get();
-    TEST_ASSERT(beyond.succeeded == FALSE && beyond.size == 0 && beyond.error == 22);
+    VAR beyond_caught BOOL;
+    TRY { beyond_future.get(); }
+    CATCH failure CONST& io::transfer_failure { beyond_caught := failure.code == 22; }
+    TEST_ASSERT(beyond_caught);
     runtime.drain();
+  }
+
+  ::reap_read INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"aio_return"]
+    CALLABLE CALLCONV CCALL(@control MUT->syscall::macos::async_control_block; RETURN I64);
+
+  DOC <$ Positioned I/O completes through the runtime while a separate AIO caller holds the process's available request slots. $>
+  ::external_aio_saturation INCLUDE_IF(OS_MACOS) UNIT_TEST
+  {
+    IF (io::kqueue_native_aio_available() == FALSE) { RETURN; }
+    VAR file := temporary_file();
+    VAR descriptor := file.reference().descriptor;
+    VAR runtime io::async_runtime2;
+    VAR limit U32;
+    VAR length SZ := SIZEOF(U32);
+    VAR name STRING_CONSTANT := "kern.aioprocmax\0";
+    TEST_ASSERT(syscall::macos::sysctlbyname(@name name.BEGIN(),
+      @old_value IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR limit<-)), @old_size length<-,
+      @new_value NULL, @new_size 0) == 0);
+    VAR held std::dynarr#syscall::macos::async_control_block;
+    held.resize((limit AS SZ) + 1);
+    VAR scratch [1]BYTE;
+    VAR accepted SZ;
+    DEFER
+    {
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(accepted) DO
+      {
+        LOOP WHILE(reap_read(@control held[index]<-) < 0 && syscall::macos::errno_location()-> == 36) DO
+        { RUNTIME_MODULE::yield_thread_execution(); };
+      };
+    }
+    LOOP WHILE(accepted < held.size()) DO
+    {
+      VAR control MUT& syscall::macos::async_control_block := held[accepted];
+      control.descriptor := descriptor.native_handle();
+      control.buffer := scratch[&0];
+      control.byte_count := 1;
+      control.offset := 1;
+      IF (syscall::macos::aio_read(@control control<-) != 0)
+      { TEST_ASSERT(syscall::macos::errno_location()-> == 35); BREAK; }
+      accepted++;
+    };
+    TEST_ASSERT(accepted < held.size());
+    VAR byte [1]BYTE; byte[0] := 83;
+    VAR buffer io::buffer_ref :(@data byte[&0], @size 1);
+    VAR written := runtime.write(@descriptor descriptor, @buffer buffer, @offset 0);
+    TEST_ASSERT(written.get().size == 1);
+    byte[0] := 0;
+    VAR read := runtime.read(@descriptor descriptor, @buffer buffer, @offset 0);
+    TEST_ASSERT(read.get().size == 1 && byte[0] == 83);
   }
 
   DOC <$ More positioned reads than Darwin queues for one process complete with their own bytes. $>
@@ -85,7 +205,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 2);
+    VAR runtime io::async_runtime2;
     VAR source [96]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(source.SIZE()) DO { source[index] := ((index + 1) AS ASSUME U8) AS BYTE; };
     VAR output io::buffer_ref :(@data source[&0], @size source.SIZE());
@@ -114,7 +234,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@entries 8, @workers 1, @file_workers 1);
+    VAR runtime io::async_runtime2 :(@entries 8);
     VAR data [2]BYTE;
     data[0] := 3; data[1] := 11;
     VAR buffer io::buffer_ref :(@data data[&0], @size data.SIZE());
@@ -124,6 +244,14 @@ IMPORT syscall;
     VAR empty_future := runtime.read(@descriptor descriptor, @buffer buffer);
     VAR empty io::transfer_result := empty_future.get();
     TEST_ASSERT(empty.succeeded && empty.size == 0);
+    VAR reference := file.reference();
+    VAR member_result io::transfer_result;
+    VAR member_write := ON(runtime) RUN reference.write(@buffer buffer, @result member_result);
+    member_write.get();
+    TEST_ASSERT(member_result.succeeded && member_result.size == 2);
+    VAR member_read := ON(runtime) RUN file.read(@buffer buffer, @result member_result);
+    member_read.get();
+    TEST_ASSERT(member_result.succeeded && member_result.size == 0);
   }
 
   DOC <$ Exercises the controller-selected file members on owners and borrowed references. The positioned read begins before the written bytes and stops at the end of the file. $>
@@ -154,8 +282,10 @@ IMPORT syscall;
     TEST_ASSERT(result.succeeded && result.size == 0);
 
     VAR closed io::file_ref;
-    closed.read(@buffer input, @offset 0, @result result);
-    TEST_ASSERT(result.succeeded == FALSE && result.size == 0 && result.error == 9);
+    VAR caught BOOL;
+    TRY { closed.read(@buffer input, @offset 0, @result result); }
+    CATCH failure CONST& io::transfer_failure { caught := failure.code == 9; }
+    TEST_ASSERT(caught);
   }
 
   DOC <$ ON(runtime) selects positioned and cursor operations through the file members while preserving ownership of both files. $>
@@ -163,7 +293,7 @@ IMPORT syscall;
   {
     VAR positioned io::file := temporary_file();
     VAR stream io::file := temporary_file();
-    VAR runtime io::async_runtime2 :(@entries 8, @workers 1, @file_workers 1);
+    VAR runtime io::async_runtime2 :(@entries 8);
     VAR done := ON(runtime) RUN implicit_file_transfers(@positioned positioned, @stream stream);
     done.get();
     TEST_ASSERT(positioned.is_open() && stream.is_open());
@@ -207,14 +337,14 @@ IMPORT syscall;
   DOC <$ On a runtime that uses epoll, a registration that cannot be continued receives its failure, and the consumer goes on to deliver a later notification. $>
   ::consumer_survives_rearm_failure UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@workers 1);
+    VAR runtime io::async_runtime2;
     IF (runtime.uses_io_uring()) { RETURN; }
     // EFD_NONBLOCK | EFD_CLOEXEC. A nonzero counter is readable at once.
     VAR closing closing_waiter;
     closing.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags 526336));
     TEST_ASSERT(closing.watched.is_valid());
     VAR failed := closing.failed.get_future();
-    runtime.epoll().add(closing);
+    runtime.watch_epoll(closing);
     failed.get();
 
     VAR later notified_waiter;
@@ -222,7 +352,7 @@ IMPORT syscall;
     TEST_ASSERT(later.watched.is_valid());
     DEFER { syscall::linux::close(@fd later.watched.native_handle()); }
     VAR notified := later.notified.get_future();
-    runtime.epoll().add(later);
+    runtime.watch_epoll(later);
     notified.get();
   }
 }

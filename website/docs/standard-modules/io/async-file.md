@@ -211,10 +211,7 @@ fails; the close is not retried.
 The structure is declared when `OS_LINUX || OS_WINDOWS || OS_MACOS` holds. The
 mechanism that performs a positioned transfer on each target is specified in
 [Platform implementations](async-context.md#platform-implementations). On
-Windows, the constructor associates the open file with the context's port, or
-reuses the association held by the supplied descriptor. Its transfers use that
-binding. Successful closure invalidates Windows file references that share
-the open-handle record. [Windows descriptor ownership](io-descriptor-ref.md)
+Windows, the handle must be unassociated or already associated with the context's port and completion key. After closure the caller discards all borrowed references. [Windows descriptor ownership](io-descriptor-ref.md)
 
 ## Example
 

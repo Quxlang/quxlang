@@ -25,7 +25,7 @@ readiness and signal registrations. A close failure panics. The caller owns
 each file descriptor that it registers or uses for a transfer.
 
 `io::async_runtime2` uses one kqueue on macOS for socket readiness, native
-file completions and the wake of its consumer thread.
+file completions and waking the worker elected to poll the queue.
 
 ## Targets
 
@@ -85,6 +85,16 @@ reuse it. Calls made before the event is dequeued coalesce into one delivery. A
 call made after delivery produces another event. The target outlives the last
 delivery.
 
+## Persistent read readiness
+
+`register_readable(@descriptor, @target)` installs an edge-triggered read
+watch. The descriptor and the stable address of the target identify the
+registration. Each event allows another attempt to read. The watch covers
+successive reads until `unregister_readable(@descriptor, @target)` deletes it.
+An event already dequeued can reach the target after deletion. The target must
+outlive dispatch of every such event. The scoped TCP reader manages this
+lifetime for a connection. [Socket references](../net/socket-references.md)
+
 ## Positioned file transfers
 
 ```quxlang
@@ -131,6 +141,10 @@ and [Darwin 24 AIO](https://github.com/apple-oss-distributions/xnu/blob/xnu-1121
 `process_events` dequeues at most `maximum` events and delivers each one to its
 target on the calling thread. The result counts the delivered events. A zero
 maximum returns immediately and leaves pending events available to later calls.
+
+If a receiver throws, the processor delivers every remaining event from that
+native dequeue before rethrowing the first receiver exception. Events that
+Darwin has yet to dequeue are available to a subsequent call.
 
 The timeout applies to the first dequeue. A zero timeout polls, a positive
 value bounds the wait in milliseconds, and a negative value waits indefinitely.

@@ -26,7 +26,7 @@ DOC <$ Borrows an operation at a stable address through its terminal notificatio
   DOC <$ Initializes one entry; the processor supplies user_data. $>
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT;
   DOC <$ Receives notifications without blocking or recursive completion processing. $>
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT;
+  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT;
 }
 
 DOC <$ Identifies a live submission in its originating processor. The identity expires when its terminal callback begins; cancellation and terminal dispatch require external coordination. $>
@@ -59,6 +59,11 @@ PRIVATE(MODULE)
   }
 }
 
+DOC <$ Owns a standalone io_uring and counts registrations through their final notification. $>
+::io_uring_processor INCLUDE_IF(OS_LINUX) ALIAS linux_uring_processor#(@count_registrations TRUE);
+
+PRIVATE(MODULE)
+{
 DOC <$
   Owns a Linux io_uring independently of schedulers and asynchronous I/O contexts.
   Submission methods require one serialized producer. Completion processing requires
@@ -68,28 +73,36 @@ DOC <$
   callbacks finish accessing that storage before publishing
   a continuation that can destroy it. Destruction requires all registrations to finish.
   $>
-::io_uring_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+::linux_uring_processor INCLUDE_IF(OS_LINUX) TEMPLATE(@count_registrations VALUE BOOL) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {
     .ring VAR linux_uring_ring;
     .outstanding VAR ATOMIC#SZ;
 
-    DOC <$ Registers a prepared entry without entering the kernel or dispatching callbacks. Failure retains no operation reference. $>
-    .enqueue_entry FUNCTION(@entry CONST& io_uring_submission_entry, @operation io_uring_operation_ref,
+    DOC <$ Clears the producer's mapped slot and lets the operation initialize it before the tail is published. Preparation failure leaves the slot available for reuse. $>
+    .prepare FUNCTION(@operation io_uring_operation_ref, @tail U32) MUT
+    {
+      VAR entry IBC MUT& io_uring_submission_entry := .ring.submission_entry(@tail tail);
+      entry := io_uring_submission_entry();
+      operation.prepare(@entry entry AS MUT& io_uring_submission_entry);
+      IF ((entry.flags #&& 64) != 0) { THROW io_uring_error::invalid_submission; }
+    }
+
+    DOC <$ Attaches completion ownership to a prepared slot. The producer publishes or withdraws the slot before relinquishing the queue. $>
+    .register_entry FUNCTION(@tail U32, @operation io_uring_operation_ref,
       @cancellation_target MUT->uring_registration DEFAULT(NULL)) MUT: io_uring_submission_id
     {
-      VAR tail U32 := .ring.submission_slot(@flags entry.flags);
-      VAR registration MUT->uring_registration := NEW uring_registration :(@operation operation);
+      VAR registration := NEW uring_registration :(@operation operation);
       registration->.cancellation_target := cancellation_target;
-      // Pending cancellations retain the target identity after its terminal notification.
       IF (cancellation_target??) { cancellation_target->.references.ADD#ATOMIC_ACQREL(1); }
       VAR identity io_uring_submission_id;
       identity.address := IBC_GETADDR(@PTR registration);
-      .outstanding.ADD#ATOMIC_ACQREL(1);
-      .ring.publish(@entry entry, @identity identity.address, @tail tail);
+      .ring.submission_entry(@tail tail).user_data := uring_submission_key(@identity identity.address);
+      STATIC_IF(count_registrations) { .outstanding.ADD#ATOMIC_ACQREL(1); }
       RETURN identity;
     }
+
   }
 
   DOC <$ Creates a ring with named queue capacities. Single-issuer mode binds submission to the creating thread. Setup requires a shared submission/completion mapping and kernel completion-overflow retention. $>
@@ -97,17 +110,19 @@ DOC <$
     :> .ring:(@submission_entries submission_entries, @completion_entries completion_entries, @single_issuer single_issuer) {}
 
   DOC <$ Releases a quiescent ring. Destroying a processor with queued or outstanding operations violates its lifetime contract. $>
-  .DESTRUCTOR FUNCTION()
+  .DESTRUCTOR INCLUDE_IF(count_registrations) FUNCTION()
   {
     IF (.outstanding.LOAD#ATOMIC_ACQUIRE() != 0) { PANIC "io_uring processor destroyed with outstanding operations."; }
   }
 
-  DOC <$ Prepares and queues one operation. Preparation may execute before queue exhaustion is reported. The processor reserves user_data and excludes skipped CQEs and externally injected messages. $>
+  DOC <$ Prepares and queues one operation. Queue exhaustion is reported before preparation. The processor reserves user_data and excludes skipped CQEs and externally injected messages. $>
   .enqueue FUNCTION(@operation io_uring_operation_ref) MUT: io_uring_submission_id
   {
-    VAR entry io_uring_submission_entry;
-    operation.prepare(@entry entry);
-    RETURN .enqueue_entry(@entry entry, @operation operation);
+    VAR tail := .ring.submission_slot();
+    .prepare(@operation operation, @tail tail);
+    VAR identity := .register_entry(@tail tail, @operation operation);
+    .ring.publish(@tail tail);
+    RETURN identity;
   }
 
   DOC <$
@@ -119,16 +134,14 @@ DOC <$
     $>
   .submit FUNCTION(@operation io_uring_operation_ref) MUT: io_uring_submission_id
   {
-    VAR entry io_uring_submission_entry;
-    operation.prepare(@entry entry);
-    VAR registration MUT->uring_registration := NEW uring_registration :(@operation operation);
-    VAR identity io_uring_submission_id;
-    identity.address := IBC_GETADDR(@PTR registration);
-    .outstanding.ADD#ATOMIC_ACQREL(1);
-    TRY { .ring.submit(@entry entry, @identity identity.address); }
+    VAR tail := .ring.submission_slot();
+    .prepare(@operation operation, @tail tail);
+    VAR identity := .register_entry(@tail tail, @operation operation);
+    TRY { .ring.submit_prepared(@tail tail); }
     CATCH DEFAULT
     {
-      .outstanding.SUBTRACT#ATOMIC_ACQREL(1);
+      STATIC_IF(count_registrations) { .outstanding.SUBTRACT#ATOMIC_ACQREL(1); }
+      VAR registration := IBC_PUN#(MUT->uring_registration)(@ADDR identity.address);
       DELETE registration;
       RETHROW;
     }
@@ -142,18 +155,17 @@ DOC <$
   .has_completions FUNCTION() CONST: BOOL { RETURN .ring.has_completions(); }
 
   DOC <$ Returns the number of queued or submitted registrations that have not finished terminal notification. $>
-  .pending_count FUNCTION() CONST: SZ { RETURN .outstanding.LOAD#ATOMIC_ACQUIRE(); }
+  .pending_count INCLUDE_IF(count_registrations) FUNCTION() CONST: SZ { RETURN .outstanding.LOAD#ATOMIC_ACQUIRE(); }
 
   DOC <$
-    Dispatches at most maximum completion records on the calling thread. Terminal
-    registrations are released even when a callback throws; unprocessed records remain
-    queued. Intermediate callback failure retains the registration. Foreign CQEs are
+    Dispatches at most maximum completion records on the calling thread. Each terminal
+    notification releases its registration. Intermediate notifications retain the registration. Foreign CQEs are
     prohibited. The caller serializes this method with other completion consumers.
     $>
   .process_completions FUNCTION(@maximum SZ) MUT: SZ
   {
     VAR outstanding MUT->ATOMIC#SZ := .outstanding<-;
-    AUTO notify := -< [=outstanding] (@identity ADDRESS, @completion io_uring_completion_result): BOOL
+    AUTO notify := -< [=outstanding] (@identity ADDRESS, @completion io_uring_completion_result)
     {
       VAR registration MUT->uring_registration := IBC_PUN#(MUT->uring_registration)(@ADDR identity);
       DEFER
@@ -163,11 +175,10 @@ DOC <$
           VAR target MUT->uring_registration := registration->.cancellation_target;
           IF (target??) { release_uring_registration(@registration target); }
           release_uring_registration(@registration registration);
-          outstanding->.SUBTRACT#ATOMIC_ACQREL(1);
+          STATIC_IF(count_registrations) { outstanding->.SUBTRACT#ATOMIC_ACQREL(1); }
         }
       }
       registration->.operation.on_notify(@completion completion);
-      RETURN TRUE;
     };
     VAR processed SZ;
     LOOP WHILE(processed < maximum) DO
@@ -191,11 +202,16 @@ DOC <$
   DOC <$ Queues cancellation of a live identity from this processor. The notification receives the cancellation request's independent result; its prepare method is not invoked. The original operation survives until its own final notification. $>
   .enqueue_cancel FUNCTION(@submission io_uring_submission_id, @notification io_uring_operation_ref) MUT: io_uring_submission_id
   {
-    VAR entry io_uring_submission_entry;
+    VAR tail := .ring.submission_slot();
+    VAR entry IBC MUT& io_uring_submission_entry := .ring.submission_entry(@tail tail);
+    entry := io_uring_submission_entry();
     entry.opcode := 14;
     entry.descriptor := -1;
-    entry.address.value := submission.address;
-    RETURN .enqueue_entry(@entry entry, @operation notification,
+    entry.address := uring_submission_key(@identity submission.address);
+    VAR identity := .register_entry(@tail tail, @operation notification,
       @cancellation_target IBC_PUN#(MUT->uring_registration)(@ADDR submission.address));
+    .ring.publish(@tail tail);
+    RETURN identity;
   }
+}
 }

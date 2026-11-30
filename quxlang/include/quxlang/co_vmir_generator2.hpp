@@ -13,6 +13,7 @@
 #include <quxlang/queries/type_is_async_only.hpp>
 #include <quxlang/queries/coroutine_frame.hpp>
 #include <quxlang/queries/functanoid_is_noexcept.hpp>
+#include <quxlang/data/suspend_never.hpp>
 #include <quxlang/queries/type_operation_is_noexcept.hpp>
 #include "quxlang/ast2/ast2_entity.hpp"
 #include "quxlang/bytemath.hpp"
@@ -203,6 +204,8 @@ namespace quxlang
             call_execution_mode mode = call_execution_mode::ordinary;
             std::optional< value_index > controller;
             std::optional< value_index > using_operand;
+            bool initializes_return = false;
+            std::optional< value_index > result_destination;
         };
 
         /** Lexical exception ownership active while a coroutine handler executes. */
@@ -3926,10 +3929,39 @@ namespace quxlang
             co_return index;
         }
 
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_gen_call_ctor(block_index& bidx, type_symbol new_type, codegen_invocation_args args) -> co_type< value_index >
+        /** Selects stable caller storage for a rooted value produced by a direct initializer call. */
+        auto co_call_result_slot(block_index& block, type_symbol const& type, call_execution const& execution) -> co_type< value_index >
+        {
+            if ((execution.initializes_return || execution.result_destination) &&
+                (co_await rpnx::querygraph::request< class_type_query >(type)) == class_kind::struct_)
+            {
+                struct_tags_result_type const& tags = co_await rpnx::querygraph::request< struct_tags_query >(type);
+                if (tags.contains(keywords::rooted))
+                {
+                    std::optional< value_index > destination = execution.result_destination;
+                    if (execution.initializes_return)
+                    {
+                        destination = local_value_direct_lookup(block, "RETURN");
+                        if (!destination && state.declared_return_type && is_template(*state.declared_return_type))
+                        {
+                            type_symbol deduced = co_await co_deduce_return_type_from_expression(*state.declared_return_type, type);
+                            if (deduced == type)
+                            {
+                                co_await co_publish_deduced_return_type(type);
+                                destination = create_return_parameter(type);
+                            }
+                        }
+                    }
+                    if (destination && current_type(block, *destination) == create_nslot(type)) co_return *destination;
+                }
+            }
+            co_return create_local_value(type);
+        }
+
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_gen_call_ctor(block_index& bidx, type_symbol new_type, codegen_invocation_args args, call_execution execution = {}) -> co_type< value_index >
         {
             type_symbol ctor = co_await co_select_constructor_entry(new_type, false);
-            auto new_object = create_local_value(new_type);
+            value_index new_object = co_await co_call_result_slot(bidx, new_type, execution);
             args.named["THIS"] = new_object;
             auto retval = co_await co_gen_call_functum(bidx, ctor, args);
 
@@ -4797,9 +4829,9 @@ namespace quxlang
             co_return co_await co_construct_composite(block, std::move(result_type), std::move(parts));
         }
 
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_call call) -> co_type< value_index >
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_call call, call_execution execution = {}) -> co_type< value_index >
         {
-            call_execution execution{.mode = call.execution_mode};
+            execution.mode = call.execution_mode;
             if (call.execution_mode == call_execution_mode::run)
             {
                 if (!call.controller.has_value()) throw compiler_bug("RUN expression has no controller operand");
@@ -4879,6 +4911,31 @@ namespace quxlang
                 }
             }
 
+            if (attached_symbol == type_symbol(builtin_symbol{"SUSPEND_NEVER"}))
+            {
+                if (call.execution_mode != call_execution_mode::ordinary || !args.positional.empty() ||
+                    args.named.size() != 1 || !args.named.contains("ARG"))
+                    throw semantic_compilation_error("SUSPEND_NEVER requires one value");
+                value_index value = args.named.at("ARG");
+                type_symbol payload = remove_ref(current_type(bidx, value));
+                std::optional< value_index > destination = execution.initializes_return ? local_value_direct_lookup(bidx, "RETURN") : execution.result_destination;
+                if (destination)
+                {
+                    type_symbol slot = current_type(bidx, *destination);
+                    if (nvalue_slot const* storage = slot.template cast_ptr< nvalue_slot >(); storage && suspend_never_result_type(storage->target))
+                    {
+                        if (payload.template type_is< void_type >()) args.named.clear();
+                        co_return co_await co_gen_call_ctor(bidx, storage->target, std::move(args), execution);
+                    }
+                }
+                initialization_reference application{.initializee = attached_symbol, .context = body_context(),
+                    .parameters = instatype{.named = {{"T", make_type_instantiation(payload)}}}};
+                std::optional< instanciation_reference > marker = co_await rpnx::querygraph::request< instanciation_query >(std::move(application));
+                if (!marker) throw semantic_compilation_error("Cannot form SUSPEND_NEVER for " + to_string(payload));
+                if (payload.template type_is< void_type >()) args.named.clear();
+                co_return co_await co_gen_call_ctor(bidx, *marker, std::move(args), execution);
+            }
+
             if (attached_symbol_kind == symbol_kind::class_)
             {
                 if (call.execution_mode != call_execution_mode::ordinary)
@@ -4889,7 +4946,7 @@ namespace quxlang
                 }
                 auto object_type = as< attached_type_reference >(callee_type).attached_symbol;
 
-                auto val = co_await co_gen_call_ctor(bidx, object_type, args);
+                auto val = co_await co_gen_call_ctor(bidx, object_type, args, execution);
 
                 co_return val;
             }
@@ -5355,7 +5412,7 @@ namespace quxlang
             }
             else
             {
-                auto return_slot = create_local_value(return_type);
+                value_index return_slot = co_await co_call_result_slot(bidx, return_type, execution);
                 // co_yield rpnx::querygraph::debug_message("Created return slot {}", return_slot);
 
                 // calltype.named_parameters["RETURN"] = return_slot_type;
@@ -10390,18 +10447,33 @@ namespace quxlang
             co_return delegate_value;
         }
 
+        /** Initializes a destination, supplying its address to a call that produces a rooted object. */
+        auto co_initialize_destination(block_index& block, value_index destination, type_symbol const& type,
+            std::vector< expression_arg > const& initializers) -> co_type< void >
+        {
+            codegen_invocation_args arguments{.named = {{"THIS", destination}}};
+            if (initializers.size() == 1 && initializers.front().name == "OTHER" &&
+                initializers.front().value.template type_is< expression_call >())
+            {
+                value_index value = co_await co_generate(block, initializers.front().value.template get_as< expression_call >(),
+                    call_execution{.result_destination = destination});
+                if (value == destination) co_return;
+                arguments.named["OTHER"] = value;
+            }
+            else
+            {
+                co_await co_append_arguments(block, arguments, initializers);
+            }
+            type_symbol constructor = co_await co_select_constructor_entry(type, false);
+            co_await co_gen_call_functum(block, constructor, std::move(arguments));
+        }
+
         /** Constructs one object directly in a typed-storage reference. */
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_construction_in_storage(block_index& bidx, value_index storage_ref, type_symbol target_type, std::vector< expression_arg > const& arguments) -> co_type< value_index >
         {
             auto storage_ref_type = co_await co_expect_storage_reference(bidx, storage_ref, storage_reference_access::initialize, target_type);
-            type_symbol constructor = co_await co_select_constructor_entry(target_type, false);
-            codegen_invocation_args ctor_args;
-            auto storage_delegate = co_await co_begin_storage_delegate(bidx, storage_ref, target_type, false);
-            ctor_args.named["THIS"] = storage_delegate;
-
-            co_await co_append_arguments(bidx, ctor_args, arguments);
-
-            co_await this->co_gen_call_functum(bidx, constructor, ctor_args);
+            value_index storage_delegate = co_await co_begin_storage_delegate(bidx, storage_ref, target_type, false);
+            co_await co_initialize_destination(bidx, storage_delegate, target_type, arguments);
 
             auto typed_ref = this->create_local_value(ptrref_type{.target = target_type, .ptr_class = pointer_class::ref, .qual = storage_ref_type.qual});
             this->emit(bidx, vmir2::storage_pun{.from_storage = get_local_index(storage_ref), .as_type = target_type, .to_reference = get_local_index(typed_ref)});
@@ -10437,6 +10509,11 @@ namespace quxlang
 
             type_symbol target_class = co_await this->co_resolve_type_symbol(bidx, input.to_type);
             type_symbol source_class = current_type(bidx, arg_val);
+            if (!input.mode.has_value() || input.mode == conversion_mode::explicit_)
+            {
+                std::optional< type_symbol > payload = suspend_never_result_type(remove_ref(source_class));
+                if (payload == target_class) co_return co_await co_extract_immediate_result(bidx, arg_val, target_class);
+            }
             if (is_ref(source_class) && is_ptr(remove_ref(source_class)) && is_ptr(target_class))
             {
                 source_class = remove_ref(source_class);
@@ -11520,6 +11597,36 @@ namespace quxlang
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_unary_prefix input) -> co_type< value_index >
         {
+            if (input.operator_str == "IS_SUSPEND_NEVER")
+            {
+                type_symbol operand = co_await co_resolve_type_symbol(bidx, input.rhs.template get_as< expression_symbol_reference >().symbol);
+                co_return create_bool_value(bidx, suspend_never_result_type(operand).has_value());
+            }
+            if (input.operator_str == "UNWRAP")
+            {
+                std::optional< value_index > local;
+                std::string name;
+                if (expression_symbol_reference const* symbol = input.rhs.template cast_ptr< expression_symbol_reference >())
+                {
+                    if (freebound_identifier const* identifier = symbol->symbol.template cast_ptr< freebound_identifier >())
+                    {
+                        name = identifier->name;
+                        local = local_value_direct_lookup(bidx, name);
+                    }
+                }
+                value_index owner = local ? *local : co_await co_generate_expr(bidx, input.rhs);
+                std::optional< type_symbol > payload = suspend_never_result_type(current_type(bidx, owner));
+                if (!payload) throw semantic_compilation_error("UNWRAP requires an owned SUSPEND_NEVER value");
+                require_transferable_local(bidx, get_local_index(owner));
+                value_index result = co_await co_extract_immediate_result(bidx, owner, *payload);
+                if (local)
+                {
+                    block(bidx).lookup_values.erase(name);
+                    block(bidx).lookup_tombstones.insert(name);
+                    block(bidx).ownership_transfers[name] = owner;
+                }
+                co_return result;
+            }
             auto val = co_await co_generate_expr(bidx, input.rhs);
             auto oper = this->get_class_member(bidx, val, "OPERATOR" + input.operator_str + "PREFIX");
             co_return co_await co_gen_call_functum(bidx, oper, codegen_invocation_args{.named = {{"THIS", val}}});
@@ -13526,6 +13633,24 @@ namespace quxlang
         {
             bool emits_field = st.equals_initializer.has_value() && st.equals_initializer->template type_is< expression_pack_operation >() &&
                 st.equals_initializer->template get_as< expression_pack_operation >().operation == pack_operation::emit;
+            // An extraction binds the transferred local just as EMIT binds an owned pack field.
+            if (!st.is_pack && !st.static_kind && !st.alignment && st.initializers.empty() && st.equals_initializer)
+            {
+                expression_unary_prefix const* extraction = st.equals_initializer->template cast_ptr< expression_unary_prefix >();
+                if (extraction && extraction->operator_str == "UNWRAP")
+                {
+                    value_index value = co_await co_generate_expr(current_block, *st.equals_initializer);
+                    if (value == value_index(0)) throw semantic_compilation_error("A VOID result cannot initialize a variable");
+                    if (!st.type.template type_is< auto_temploidic >())
+                    {
+                        type_symbol declared = co_await co_resolve_type_symbol(current_block, st.type);
+                        if (declared != current_type(current_block, value))
+                            value = co_await co_gen_call_ctor(current_block, declared, codegen_invocation_args{.named = {{"OTHER", value}}});
+                    }
+                    block(current_block).lookup_values[st.name] = value;
+                    co_return;
+                }
+            }
             if (st.is_pack || emits_field)
             {
                 if (!st.equals_initializer.has_value() || st.equals_initializer->template type_is< expression_symbol_reference >())
@@ -18078,10 +18203,46 @@ namespace quxlang
             co_return result;
         }
 
+        /** Projects the single immediate result using the source's copy, move, or borrow semantics. */
+        auto co_extract_immediate_result(block_index& block, value_index marker, type_symbol const& payload) -> co_type< value_index >
+        {
+            bool owns_marker = !is_ref(current_type(block, marker));
+            if (payload.template type_is< void_type >())
+            {
+                if (owns_marker) emit(block, vmir2::end_lifetime{.of = get_local_index(marker)});
+                co_return value_index(0);
+            }
+            value_index field = co_await co_generate_dot_access(block, marker, "__VALUE");
+            if (is_ref(payload))
+            {
+                type_symbol pointer_type = remove_ref(current_type(block, field));
+                value_index pointer = load_reference_value(block, field, pointer_type);
+                if (owns_marker) emit(block, vmir2::end_lifetime{.of = get_local_index(marker)});
+                co_return cast_ptrref(block, pointer, payload);
+            }
+            if (owns_marker)
+            {
+                value_index result = create_local_value(payload);
+                emit(block, vmir2::storage_rebind{.on_storage = get_local_index(field), .target_value = get_local_index(result),
+                    .owns_lifetime = true, .consumed_owner = get_local_index(marker)});
+                std::optional< type_symbol > destructor = co_await co_select_default_destructor_entry(payload, false);
+                if (destructor) add_nontrivial_default_dtor(payload, *destructor);
+                co_return result;
+            }
+            co_return co_await co_gen_argument_adaptation(block, field, payload, allowed_adaptations::destination_rebinding);
+        }
+
         /** Adapts an awaitable and invokes its statically selected awaiter protocol. */
         auto co_coroutine_await(block_index& block, value_index awaitable) -> co_type< value_index >
         {
             if (!state.coroutine.has_value()) throw semantic_compilation_error("AWAIT requires a COROUTINE execution context");
+            type_symbol operation_type = remove_ref(current_type(block, awaitable));
+            if (std::optional< type_symbol > payload = suspend_never_result_type(operation_type))
+            {
+                value_index result = co_await co_extract_immediate_result(block, awaitable, *payload);
+                co_await co_coroutine_check_cancel(block);
+                co_return result;
+            }
             value_index awaiter = co_await co_coroutine_hook(block, "CO_AWAIT", codegen_invocation_args{.named = {{"ARG", awaitable}}});
             auto invoke = [&](block_index& target, std::string const& name, codegen_invocation_args arguments) -> co_type< value_index >
             {
@@ -18343,6 +18504,12 @@ namespace quxlang
             }
 
             auto return_arg = return_arg_opt.value();
+            if (return_arg == return_value)
+            {
+                generate_return(current_block);
+                co_return;
+            }
+
 
             auto return_type = current_type(current_block, return_arg);
             if (!typeis< nvalue_slot >(return_type))
@@ -18368,6 +18535,17 @@ namespace quxlang
             co_return;
         }
 
+        /** Passes the enclosing return destination to the outermost call of a return expression. */
+        auto co_return_operand(block_index& block, expression const& operand) -> co_type< value_index >
+        {
+            if (expression_call const* call = operand.template cast_ptr< expression_call >())
+            {
+                auto location = scoped_source_location(get_location(operand));
+                co_return co_await co_generate(block, *call, call_execution{.initializes_return = true});
+            }
+            co_return co_await co_generate_expr(block, operand);
+        }
+
         [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_statement_ovl(block_index& current_block, function_return_statement const& st) -> co_type< void >
         {
             if (this->state.completion != function_completion::return_)
@@ -18389,7 +18567,7 @@ namespace quxlang
 
                 if (st.expr.has_value())
                 {
-                    auto expr_index = co_await co_generate_expr(current_block, st.expr.value());
+                    auto expr_index = co_await co_return_operand(current_block, st.expr.value());
 
                     co_await co_return_value(current_block, expr_index);
                     co_return;
@@ -18399,7 +18577,12 @@ namespace quxlang
             }
             else if (st.expr.has_value() && this->state.declared_return_type.has_value() && is_template(*this->state.declared_return_type))
             {
-                value_index expr_index = co_await co_generate_expr(current_block, st.expr.value());
+                value_index expr_index = co_await co_return_operand(current_block, st.expr.value());
+                if (local_value_direct_lookup(current_block, "RETURN") == expr_index)
+                {
+                    generate_return(current_block);
+                    co_return;
+                }
                 type_symbol expr_type = this->current_type(current_block, expr_index);
                 if (state.genvalues.at(expr_index).template type_is< codegen_field_pack >())
                     throw semantic_compilation_error("A pack cannot be returned as an ordinary value");
@@ -18876,7 +19059,7 @@ namespace quxlang
                     }
                     auto const& param_type = parameter_instantiation_type(param);
                     value_index arg_idx = create_named_parameter_lookup(create_named_parameter_lookup, api_name, param_type);
-                    if (this->state.named_rest_name.has_value() && api_name != "THIS")
+                    if (this->state.named_rest_name.has_value() && api_name != "THIS" && api_name != "CONTROLLER")
                     {
                         this->state.named_rest_values.named.emplace(api_name, arg_idx);
                     }
@@ -20378,23 +20561,24 @@ namespace quxlang
                 block_index argument_block = generate_subblock(current_block, "delegate_arguments");
                 generate_jump(current_block, argument_block);
                 current_block = argument_block;
-                codegen_invocation_args arguments;
-                arguments.named["THIS"] = fields_args.named.at(fld.name);
+                value_index destination = fields_args.named.at(fld.name);
                 if (declaration != nullptr && typeis< attached_type_reference >(fld.type))
                 {
                     if (declaration->args.size() != 1 || declaration->args.front().name.has_value())
                     {
                         throw semantic_compilation_error("Attached binding field delegates require exactly one positional initializer");
                     }
-                    value_index const value = co_await co_generate_expr(current_block, declaration->args.front().value);
-                    arguments.named["OTHER"] = this->attached_binding_carrier_value(current_block, value, fld.type);
+                    value_index value = co_await co_generate_expr(current_block, declaration->args.front().value);
+                    codegen_invocation_args arguments{.named = {
+                        {"THIS", destination}, {"OTHER", attached_binding_carrier_value(current_block, value, fld.type)}}};
+                    type_symbol constructor = co_await co_select_constructor_entry(*field_storage_type, false);
+                    co_await co_gen_call_functum(current_block, constructor, std::move(arguments));
                 }
-                else if (declaration != nullptr)
+                else
                 {
-                    co_await co_append_arguments(current_block, arguments, declaration->args);
+                    std::vector< expression_arg > const default_arguments;
+                    co_await co_initialize_destination(current_block, destination, *field_storage_type, declaration ? declaration->args : default_arguments);
                 }
-                type_symbol field_constructor = co_await co_select_constructor_entry(*field_storage_type, false);
-                co_await this->co_gen_call_functum(current_block, std::move(field_constructor), arguments);
                 std::optional< type_symbol > const destructor = co_await co_select_default_destructor_entry(*field_storage_type, false);
                 if (destructor.has_value())
                 {

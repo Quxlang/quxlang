@@ -999,7 +999,7 @@ namespace quxlang::detail
                             {
                                 if (param.name == name)
                                 {
-                                    std::set< std::string > fixed_names{"THIS", "RETURN"};
+                                    std::set< std::string > fixed_names{"THIS", "RETURN", "CONTROLLER"};
                                     for (ast2_function_parameter const& fixed : declaration->header.call_parameters)
                                     {
                                         if (fixed.api_name.has_value())

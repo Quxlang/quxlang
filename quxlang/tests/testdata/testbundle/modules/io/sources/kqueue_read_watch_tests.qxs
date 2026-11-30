@@ -1,0 +1,53 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT syscall;
+
+PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_MACOS) NAMESPACE
+{
+  ::open_pipe EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pipe"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32; RETURN I32);
+  ::replace_descriptor EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"dup2"]
+    CALLABLE CALLCONV CCALL(@source I32, @destination I32; RETURN I32);
+
+  ::record FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+  {
+    VAR count := context AS REINTERPRET MUT->SZ;
+    count-> += 1;
+  }
+
+  DOC <$ A saved event for a retired watch cannot reach either reader after the descriptor is reused. The replacement receives its own kernel event. $>
+  ::retired_descriptor_reuse UNIT_TEST
+  {
+    VAR original [2]I32;
+    TEST_ASSERT(open_pipe(@descriptors original[&0]) == 0);
+    DEFER { syscall::macos::close(@fd original[0]); syscall::macos::close(@fd original[1]); }
+    VAR replacement [2]I32;
+    TEST_ASSERT(open_pipe(@descriptors replacement[&0]) == 0);
+    DEFER { syscall::macos::close(@fd replacement[0]); syscall::macos::close(@fd replacement[1]); }
+    VAR backend runtime_backend :(@entries 8);
+    DEFER { backend.quiesce(); }
+    VAR descriptor io_descriptor_ref :(@native_handle original[0]);
+    VAR previous_count SZ;
+    VAR current_count SZ;
+    VAR previous kqueue_target;
+    previous.context := previous_count<- AS REINTERPRET MUT->VOID;
+    previous.deliver := record<-;
+    VAR current kqueue_target;
+    current.context := current_count<- AS REINTERPRET MUT->VOID;
+    current.deliver := record<-;
+    VAR old := backend.persistent_readable(@descriptor descriptor, @receiver previous);
+    VAR saved syscall::macos::kernel_event;
+    saved.user_data := IBC_GETADDR(@PTR old->.target<-);
+    backend.retire_readable(@watch old);
+    TEST_ASSERT(replace_descriptor(@source replacement[0], @destination original[0]) == original[0]);
+    VAR fresh := backend.persistent_readable(@descriptor descriptor, @receiver current);
+    DEFER { backend.retire_readable(@watch fresh); }
+    VAR stale := IBC_PUN#(MUT->kqueue_target)(@ADDR saved.user_data);
+    stale->.deliver(@context stale->.context, @event saved<-);
+    TEST_ASSERT(previous_count == 0 && current_count == 0);
+    VAR byte [1]BYTE;
+    TEST_ASSERT(syscall::macos::write(@fd replacement[1], @buffer byte[&0], @count 1) == 1);
+    backend.collect(@timeout_milliseconds 1000);
+    TEST_ASSERT(previous_count == 0 && current_count == 1);
+  }
+}

@@ -67,7 +67,7 @@ IMPORT std;
     RETURN listener.accept();
   }
 
-  DOC <$ The tcp_round_trip test exchanges data with one coroutine scheduler worker and verifies EOF, ownership transfer, and explicit futures. $>
+  DOC <$ Exchanges stream data through coroutine calls, explicit futures, and directly launched socket members. $>
   ::tcp_round_trip_on_runtime FUNCTION(@runtime MUT& AUTO)
   {
     VAR endpoint net::endpoint := loopback();
@@ -117,18 +117,89 @@ IMPORT std;
     VAR future_write := next_server.async_write(@runtime runtime, @buffer output);
     TEST_ASSERT(next_client.read(@buffer input) == 4);
     TEST_ASSERT(future_write.get() == 4);
+    VAR listener_ref := listener.reference();
+    VAR member_accept := ON(runtime) RUN listener_ref.accept();
+    VAR member_client net::tcp_connection :(@address endpoint.address);
+    VAR reference_client := member_client.reference();
+    VAR member_connect := ON(runtime) RUN reference_client.connect(@endpoint endpoint);
+    member_connect.get();
+    VAR member_server := member_accept.get();
+    received[0] := 0;
+    VAR member_read := ON(runtime) RUN reference_client.read(@buffer input);
+    VAR reference_server := member_server.reference();
+    VAR member_write := ON(runtime) RUN reference_server.write(@buffer output);
+    TEST_ASSERT(member_write.get() == 4);
+    TEST_ASSERT(member_read.get() == 4 && received == bytes);
+    VAR payload io::buffer;
+    payload.push_back(83 AS BYTE);
+    payload.push_back(97 AS BYTE);
+    VAR owned_write := ON(runtime) RUN member_server.write_bytes(@buffer payload, @exact_bytes 2);
+    payload[0] := 0;
+    TEST_ASSERT(owned_write.get() == 2);
+    VAR owned_read := ON(runtime) RUN reference_client.read_bytes(@buffer payload, @exact_bytes 2);
+    VAR copy io::buffer := owned_read.get();
+    TEST_ASSERT(copy.size() == 2 && copy[0] == 83 && copy[1] == 97 && payload[0] == 0);
+
+    VAR prefix := reference_server.write_bytes(@buffer_ref output, @exact_bytes 2);
+    TEST_ASSERT(prefix == 2);
+    member_server.shutdown(@direction net::shutdown_direction::send);
+    received[0] := 0; received[1] := 0; received[2] := 255;
+    VAR short_read := ON(runtime) RUN member_client.read_bytes(@buffer_ref input, @exact_bytes 3);
+    VAR caught BOOL;
+    TRY { short_read.get(); } CATCH ended CONST& io::unexpected_end_of_data { caught := TRUE; }
+    TEST_ASSERT(caught && input.size == 4 && received[0] == bytes[0] && received[1] == bytes[1] && received[2] == 255);
+    VAR at_end := ON(runtime) RUN reference_client.read_bytes(@max_bytes 3);
+    TEST_ASSERT(at_end.get().size() == 0);
     runtime.drain();
   }
 
   ::tcp_round_trip UNIT_TEST
   {
-    VAR runtime io::async_runtime :(@workers 1, @file_workers 2);
+    VAR runtime io::async_runtime;
     tcp_round_trip_on_runtime(@runtime runtime);
+  }
+
+  ::read_scoped INCLUDE_IF(OS_MACOS) COROUTINE(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref): SZ
+  { RETURN AWAIT(reader.read_bytes(@buffer_ref buffer)); }
+
+  DOC <$ A completed read loop can move to another runtime. The destination receives buffered bytes, bytes sent in the handoff interval, and then EOF. $>
+  ::persistent_reader_handoff INCLUDE_IF(OS_MACOS) UNIT_TEST
+  {
+    VAR source io::async_runtime2;
+    VAR destination io::async_runtime2;
+    VAR address := loopback();
+    VAR listener net::tcp_listener :(@address address.address);
+    listener.bind(@endpoint address);
+    listener.listen();
+    VAR client net::tcp_connection :(@address address.address);
+    client.connect(@endpoint listener.local_endpoint());
+    VAR server := listener.accept();
+    VAR bytes [3]BYTE;
+    bytes[0] := 17; bytes[1] := 29; bytes[2] := 43;
+    VAR received [3]BYTE;
+    {
+      VAR reader net::kqueue_tcp_reader :(@runtime source, @socket server.reference());
+      VAR first := ON(source) RUN read_scoped(@reader reader, @buffer io::buffer_ref(@data received[&0], @size 1));
+      TEST_ASSERT(client.write(@buffer io::buffer_ref(@data bytes[&0], @size 2)) == 2);
+      TEST_ASSERT(first.get() == 1 && received[0] == 17);
+    }
+    TEST_ASSERT(client.write(@buffer io::buffer_ref(@data bytes[&2], @size 1)) == 1);
+    client.shutdown(@direction net::shutdown_direction::send);
+    {
+      VAR reader net::kqueue_tcp_reader :(@runtime destination, @socket server.reference());
+      LOOP VALUE(index) FROM(1 AS SZ) UNTIL(3 AS SZ) DO
+      {
+        VAR next := ON(destination) RUN read_scoped(@reader reader, @buffer io::buffer_ref(@data received[&index], @size 1));
+        TEST_ASSERT(next.get() == 1);
+      };
+      VAR end := ON(destination) RUN read_scoped(@reader reader, @buffer io::buffer_ref(@data received[&0], @size 1));
+      TEST_ASSERT(end.get() == 0 && received == bytes);
+    }
   }
 
   ::tcp_round_trip_runtime2 UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 2);
+    VAR runtime io::async_runtime2;
     tcp_round_trip_on_runtime(@runtime runtime);
   }
 
@@ -184,18 +255,25 @@ IMPORT std;
     TEST_ASSERT(sender.send(@buffer empty, @destination endpoint) == 0);
     result := empty_message.get();
     TEST_ASSERT(result.size == 0 && result.truncated == FALSE);
+    VAR receiver_ref := receiver.reference();
+    VAR sender_ref := sender.reference();
+    VAR member_receive := ON(runtime) RUN receiver_ref.receive(@buffer input);
+    VAR member_send := ON(runtime) RUN sender_ref.send(@buffer output, @destination endpoint);
+    TEST_ASSERT(member_send.get() == output.size);
+    result := member_receive.get();
+    TEST_ASSERT(result.size == input.size && result.truncated && result.source.port == sender.local_endpoint().port);
     runtime.drain();
   }
 
   ::udp_round_trip UNIT_TEST
   {
-    VAR runtime io::async_runtime :(@workers 1, @file_workers 2);
+    VAR runtime io::async_runtime;
     udp_round_trip_on_runtime(@runtime runtime);
   }
 
   ::udp_round_trip_runtime2 UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 2);
+    VAR runtime io::async_runtime2;
     udp_round_trip_on_runtime(@runtime runtime);
   }
 
@@ -220,7 +298,7 @@ IMPORT std;
     VAR result net::datagram_result := receiver.receive(@buffer buffer);
     TEST_ASSERT(result.size == 1 && bytes[0] == 97 && result.truncated == FALSE);
 
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR runtime io::async_runtime2;
     VAR received [1]BYTE;
     VAR input io::buffer_ref :(@data received[&0], @size 1);
     VAR reading := receiver.async_receive(@runtime runtime, @buffer input);
@@ -287,13 +365,13 @@ IMPORT std;
 
   ::invalid_socket UNIT_TEST
   {
-    VAR runtime io::async_runtime :(@workers 1);
+    VAR runtime io::async_runtime;
     invalid_socket_on_runtime(@runtime runtime);
   }
 
   ::invalid_socket_runtime2 UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@workers 1);
+    VAR runtime io::async_runtime2;
     invalid_socket_on_runtime(@runtime runtime);
   }
   DOC <$ Pending socket receives do not consume file workers or prevent later sends from completing. $>
@@ -330,13 +408,14 @@ IMPORT std;
 
   ::pending_receives_progress UNIT_TEST
   {
-    VAR runtime io::async_runtime :(@workers 1, @completion_workers 2, @file_workers 1);
+    VAR runtime io::async_runtime;
     pending_receives_progress_on_runtime(@runtime runtime);
   }
 
+  DOC <$ Eight receives can remain pending while later sends complete, including on an io_uring with one submission slot. $>
   ::pending_receives_progress_runtime2 UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR runtime io::async_runtime2 :(@entries 1);
     pending_receives_progress_on_runtime(@runtime runtime);
   }
 }

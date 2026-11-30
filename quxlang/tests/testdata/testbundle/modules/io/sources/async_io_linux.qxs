@@ -35,6 +35,8 @@ PRIVATE(MODULE)
     .completion_entries VAR IBC MUT=>>syscall::linux::io_uring_completion_entry;
     .submission_mutex VAR std::ordering_mutex;
     .completion_mutex VAR std::ordering_mutex;
+    DOC <$ Acknowledges consumption of a stop packet before the joining thread submits another. $>
+    .stop_consumed VAR std::semaphore;
 
     DOC <$ Creates empty state that owns no io_uring descriptor or mappings. $>
     .CONSTRUCTOR FUNCTION()
@@ -500,6 +502,7 @@ PRIVATE(MODULE)
     VAR null_address ADDRESS;
     IF (completion.user_data.value == null_address)
     {
+      state.stop_consumed.release();
       RETURN FALSE;
     }
     VAR request_address ADDRESS := completion.user_data.value;
@@ -515,7 +518,7 @@ PRIVATE(MODULE)
     }
     IF (completion.result < 0)
     {
-      complete_async_request(@request request, @succeeded FALSE, @size 0);
+      complete_async_request(@request request, @succeeded FALSE, @size 0, @error (0 - completion.result) AS ASSUME U32);
     }
     ELSE
     {
@@ -550,6 +553,7 @@ PRIVATE(MODULE)
         THROW async_error::worker_stop_failed;
       }
       posted++;
+      state.stop_consumed.acquire();
     };
   }
 

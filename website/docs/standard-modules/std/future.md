@@ -53,6 +53,8 @@ future is *valid* while it owns consumer access to a result state. `get` and
 `AWAIT` consume the result once and leave the future invalid. Destruction
 releases consumer ownership without waiting for the producer.
 
+A coroutine running on a scheduler worker uses `AWAIT(future)` for a pending result. Suspension releases the worker to run other work. Synchronous callers can use `future.get()`, which occupies the calling thread until publication. If all workers block in `get()` and publication requires one of those workers, the pool cannot make progress.
+
 **Member types**
 
 | Member | Definition |

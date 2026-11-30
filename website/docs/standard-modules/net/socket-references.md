@@ -4,8 +4,7 @@ Module `net` · source file `socket_refs.qxs`
 
 `net::tcp_connection_ref`, `net::tcp_listener_ref`, and `net::udp_session_ref`
 are non-owning references to one native socket. On Linux and macOS, a reference contains the native descriptor.
-On Windows, copies share the open socket's descriptor record and completion-port
-association. A reference borrows the socket. The
+On Windows, each reference contains the native handle. A reference borrows the socket. The
 corresponding [socket owner types](socket-owners.md) add exclusive ownership
 and close the socket automatically. This page specifies the members that the
 three reference types share; the operations of each transport are specified in
@@ -68,13 +67,7 @@ that another interface produced.
 - A reference does not extend the lifetime of its socket. The socket is closed
   exactly once, by its owner or by one call of [`close`](#close), after every
   pending operation on the socket has completed.
-- On Windows, successful closure through any reference or the owner invalidates
-  every copy and releases the port identity held by the socket. On Linux and
-  macOS, old references retain the closed descriptor number. The operating
-  system can reuse that number for an unrelated resource.
-- On Windows, an outstanding socket operation retains one copy of the
-  descriptor. The operation keeps the record alive through deferred start
-  and completion. The caller keeps the socket open through completion.
+- Borrowed copies retain their native values after closure. The caller keeps the socket open through completion and discards every borrowed copy after closing it.
 - The caller serializes the operations of each direction. One receiving
   operation (`read`, `receive`, `accept`) and one sending operation (`write`,
   `send`, `connect`) can be in progress on one socket at the same time; two
@@ -89,7 +82,7 @@ that another interface produced.
 ```
 
 Creates an invalid reference. Linux and macOS store descriptor `-1`.
-On Windows the reference has no open-handle record.
+Windows stores the invalid native socket value.
 
 ### `is_valid`
 
@@ -97,10 +90,7 @@ On Windows the reference has no open-handle record.
 .is_valid FUNCTION() CONST: BOOL
 ```
 
-On Windows, the function returns `FALSE` for an empty reference or a record
-closed through the socket owner or a reference. On Linux and macOS, it checks
-the stored descriptor against `-1`. A POSIX reference can therefore continue
-to report `TRUE` after closure.
+The function checks the stored native value. A reference can report `TRUE` after another reference closes the socket.
 
 ### `local_endpoint`
 
@@ -156,17 +146,13 @@ without a native call for an invalid reference. `FALSE` when the native close
 fails.
 
 The caller finishes all operations and has exclusive access to the socket
-during closure. On Windows, a successful close clears the handle and the
-completion-port association in the shared record and releases its Winsock
-initialization reference. All copies then report `is_valid() == FALSE`.
-A failed native close preserves the record. On Linux and macOS, the caller
-discards every copy after a successful close.
+during closure. The caller discards every borrowed copy after a successful close.
 
 ## Target restrictions
 
 The reference types are declared on Linux, macOS, and Windows. The socket
 ABI uses `I32` descriptors on Linux and macOS and `UINTPTR` handles on Windows.
-[Windows open-handle records](../io/io-descriptor-ref.md)
+[Windows descriptor lifetime](../io/io-descriptor-ref.md)
 
 ## Example
 
@@ -179,6 +165,12 @@ Output on macOS ARM64:
 ```text
 --8<-- "example-programs/reference-programs/socket_reference/expected-output.txt"
 ```
+
+## Scoped TCP reads on macOS
+
+`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime2` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. Each `AWAIT(reader.read_bytes(@buffer_ref bytes))` reads one prefix and returns its byte count. For a nonempty destination, zero indicates end of stream. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
+
+A completed buffer can pass to another runtime under its usual ownership rules. To transfer a long-lived read loop, finish the pending read, destroy the source reader, then construct a reader for the same open connection on the destination runtime. Its first read observes data already buffered on the socket.
 
 ## See also
 

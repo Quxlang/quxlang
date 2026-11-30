@@ -73,6 +73,7 @@ namespace quxlang
         inline std::set< std::string > get_subentity_keywords()
         {
             return {
+                "UNWRAP",
                 "DYNAMIC_TYPE",
                 "IS_OUT_OF_MEMORY",
                 "CONSTRUCTOR",

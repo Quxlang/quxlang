@@ -28,10 +28,20 @@ IMPORT std;
   }
 
   DOC <$ Measures a nested coroutine call whose callee completes without suspending. $>
-  ::pool_nested_call BENCHMARK(@workers SZ) CASE("workers1", @workers 1) CASE("workers4", @workers 4) BODY
+  ::pool_nested_call BENCHMARK() BODY
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers workers);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR count U64 := 256;
+    STATIC_IF(std::coroutine_diagnostics)
+    {
+      VAR before_direct := std::coroutine_counters::child_handoffs.LOAD#ATOMIC_RELAXED();
+      VAR before_queued := std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED();
+      VAR sample := ON(runtime) RUN nested_calls(@count count);
+      TEST_ASSERT(sample.get() == count);
+      std::printfln#("child_handoffs={} queued_children={}")(% [
+        std::coroutine_counters::child_handoffs.LOAD#ATOMIC_RELAXED() - before_direct,
+        std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED() - before_queued]);
+    }
     BENCHMARK_LOOP
     {
       VAR total U64;
@@ -44,10 +54,10 @@ IMPORT std;
     }
   }
 
-  DOC <$ Measures one suspension of an invocation followed by its resumption through the ready queue. $>
-  ::pool_yield BENCHMARK(@workers SZ) CASE("workers1", @workers 1) CASE("workers4", @workers 4) BODY
+  DOC <$ Measures one suspension of an invocation followed by its resumption on a pool worker. $>
+  ::pool_yield BENCHMARK() BODY
   {
-    VAR runtime std::thread_pool_cort_runtime:(@workers workers);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR count U64 := 256;
     BENCHMARK_LOOP
     {
@@ -58,6 +68,46 @@ IMPORT std;
         total := result.get();
       }
       TEST_ASSERT(total == count);
+    }
+  }
+
+  DOC <$ Awaits alternate signals and publishes the incremented value to the other coroutine. $>
+  ::exchange_signals COROUTINE(@first SZ, @inputs MUT& std::dynarr#(std::future#U64),
+    @outputs MUT& std::dynarr#(std::promise#U64))
+  {
+    VAR index := first;
+    LOOP WHILE(index + 1 < outputs.size()) DO
+    {
+      VAR value := AWAIT(inputs[index]);
+      outputs[index + 1].set_value(@value value + 1);
+      index += 2;
+    };
+  }
+
+  DOC <$ Measures one handoff in a chain of future publications between two pool coroutines. The caller allocates the signal states before timing. $>
+  ::pool_future_ping_pong BENCHMARK() BODY
+  {
+    VAR runtime std::thread_pool_cort_runtime;
+    VAR count SZ := 256;
+    BENCHMARK_LOOP
+    {
+      VAR outputs std::dynarr#(std::promise#U64);
+      VAR inputs std::dynarr#(std::future#U64);
+      outputs.resize(count + 1);
+      inputs.reserve(count + 1);
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(outputs.size()) DO
+      { inputs.push_back(outputs[index].get_future()); };
+      VAR ping := ON(runtime) RUN exchange_signals(@first 0, @inputs inputs, @outputs outputs);
+      VAR pong := ON(runtime) RUN exchange_signals(@first 1, @inputs inputs, @outputs outputs);
+      VAR transferred U64;
+      MEASURE COUNT(count)
+      {
+        outputs[0].set_value(@value 0 AS U64);
+        transferred := inputs[count].get();
+      }
+      ping.get();
+      pong.get();
+      TEST_ASSERT(transferred == count AS U64);
     }
   }
 }

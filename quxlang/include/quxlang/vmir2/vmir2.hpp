@@ -2018,8 +2018,10 @@ namespace quxlang
             /// Allows an owning construction operation to advance the physical destination lifetime.
             bool construction_pending = false;
             std::vector< storage_delegate_rebind > nested_delegates;
+            /// Transfers the lifetime of a sole field out of this consumed owner.
+            std::optional< local_index > consumed_owner;
 
-            QUXLANG_WITH_SOURCE_LOCATION_METADATA(storage_rebind, on_storage, target_value, stage, destroy_delegate, owns_lifetime, struct_delegates, struct_delegate_stages, array_delegates, nontrivial_dtor, lifecycle_phase, destruction_started, construction_pending, nested_delegates);
+            QUXLANG_WITH_SOURCE_LOCATION_METADATA(storage_rebind, on_storage, target_value, stage, destroy_delegate, owns_lifetime, struct_delegates, struct_delegate_stages, array_delegates, nontrivial_dtor, lifecycle_phase, destruction_started, construction_pending, nested_delegates, consumed_owner);
         };
 
         struct slot_state

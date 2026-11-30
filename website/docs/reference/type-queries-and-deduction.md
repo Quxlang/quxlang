@@ -213,6 +213,7 @@ specifies their selectors and failure conditions.
   between array elements. It is unavailable on layoutless targets.
 - `BITS(T)` gives an integer type's bit width.
 - `IS_SIGNED(T)` and `IS_INTEGRAL(T)` report integer properties.
+- `IS_SUSPEND_NEVER(T)` returns `TRUE` when `T` is a specialization of `SUSPEND_NEVER`. For example, `IS_SUSPEND_NEVER(DECLTYPE(value))` tests the declared type of `value`.
 - `TYPE_IS_LAYOUTLESS(T)` reports whether the current target omits a static byte
   layout for `T`.
 - `BIT n` produces the compile-time numeric literal `2` raised to bit index

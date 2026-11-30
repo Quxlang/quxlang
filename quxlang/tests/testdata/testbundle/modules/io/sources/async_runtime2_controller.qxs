@@ -9,18 +9,16 @@ PRIVATE(MODULE)
     FUNCTION(@runtime MUT& async_runtime2, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)): AUTO
   {
     VAR controller async_controller2#(descriptor_type::RETURN_TYPE) :(@runtime runtime);
-    VAR result := runtime.scheduler.get().launch_with_controller#descriptor_type(@controller MOVE(controller),
+    RETURN runtime.scheduler.launch_with_controller#descriptor_type(@controller MOVE(controller),
       @ARGUMENTS FORWARD PACK(arguments), @group group);
-    runtime.pool_submission.STORE#ATOMIC_RELEASE(TRUE);
-    RETURN MOVE(result);
   }
 
-  DOC <$ Couples the selected coroutine's result type to its I/O controller and starts the frame on the calling worker. The caller is a coroutine that the runtime's worker pool is driving. $>
+  DOC <$ Couples the selected coroutine's result type to its I/O controller and schedules the child frame. The caller is a coroutine that the runtime's worker pool is driving. $>
   ::call_io_coroutine2 INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:descriptor_type TYPE AUTO)
     FUNCTION(@runtime MUT& async_runtime2, @ARGUMENTS:arguments ...): AUTO
   {
     VAR controller async_controller2#(descriptor_type::RETURN_TYPE) :(@runtime runtime);
-    RETURN runtime.scheduler.get().call_with_controller#descriptor_type(@controller MOVE(controller),
+    RETURN runtime.scheduler.call_with_controller#descriptor_type(@controller MOVE(controller),
       @ARGUMENTS FORWARD PACK(arguments));
   }
 }
@@ -36,10 +34,6 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
   DOC <$ Borrows the owning runtime for a native request embedded in the coroutine frame. $>
   .io_runtime FUNCTION() CONST: MUT& async_runtime2 { RETURN .runtime->; }
 
-  DOC <$ Submits a native operation to the runtime that owns this invocation. $>
-  .submit FUNCTION(@operation AUTO& AUTO): AUTO
-  { RETURN .runtime->.submit(@operation FORWARD(operation)); }
-
   DOC <$ Schedules a coroutine with the I/O controller. Synchronous GO calls use the pool's ordinary function adapter. $>
   .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)): AUTO
   {
@@ -54,12 +48,19 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
   .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& std::task_group): AUTO
   { RETURN .CO_GO(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group<-); }
 
-  DOC <$ Starts a child on the calling worker with the I/O controller and returns its task. A child that completes without suspending leaves the task ready. A synchronous callable binding executes on the calling worker. $>
+  DOC <$ Supplies the current runtime to an implicit I/O operation. Other calls use the controller's coroutine or synchronous call protocol. $>
   .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
   {
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
-      STATIC_IF(IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
+      STATIC_IF(STATIC_CHOOSE(TYPE_HAS_MEMBER(PACK_FIELD_TYPE(arguments, "RECEIVER"), "io_operation") && PACK_CONTAINS(arguments, "io_runtime") == FALSE,
+        IS_FUNCTUM_CALLABLE_WITH(child, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"), @io_runtime MUT& async_runtime2,
+          ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")), FALSE))
+      {
+        VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+        RETURN receiver.io_operation(@callee child, @runtime .runtime->, ...FORWARD PACK(arguments));
+      }
+      STATIC_ELSE STATIC_IF(IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")))
       {
         VAR descriptor := child#(@CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
@@ -69,8 +70,7 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
       }
       STATIC_ELSE
       {
-        VAR result := .scheduling.call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
-        RETURN std::task#(DECLTYPE(result)::value_type)(@result MOVE(result));
+        RETURN .scheduling.call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
       }
     }
     STATIC_ELSE
@@ -83,17 +83,16 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
       }
       STATIC_ELSE
       {
-        VAR result := .scheduling.call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
-        RETURN std::task#(DECLTYPE(result)::value_type)(@result MOVE(result));
+        RETURN .scheduling.call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
       }
     }
   }
 
-  DOC <$ Starts a coroutine destructor on the calling worker. $>
+  DOC <$ Schedules a coroutine destructor. $>
   .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
   { RETURN call_io_coroutine2#child(@runtime .runtime->, @ARGUMENTS FORWARD PACK(arguments)); }
 
-  DOC <$ Starts a coroutine constructor on the calling worker against its caller-owned destination. $>
+  DOC <$ Schedules a coroutine constructor against its caller-owned destination. $>
   .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO): AUTO
   {
     PACK invocation FUSE(...{ .RECEIVER = destination; }, arguments);

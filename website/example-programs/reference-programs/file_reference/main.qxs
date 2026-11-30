@@ -22,8 +22,10 @@ IMPORT std;
     @valid output.is_valid(), @succeeded result.succeeded, @size result.size);
 
   VAR empty io::file_ref;
-  empty.write(@buffer buffer, @result result);
-  std::printf#("valid: {valid}, succeeded: {succeeded}, size: {size}\n")(
-    @valid empty.is_valid(), @succeeded result.succeeded, @size result.size);
+  TRY { empty.write(@buffer buffer, @result result); }
+  CATCH failure CONST& io::transfer_failure
+  {
+    std::printf#("valid: {valid}, write failed with code {code}\n")(@valid empty.is_valid(), @code failure.code);
+  }
   RETURN 0;
 }

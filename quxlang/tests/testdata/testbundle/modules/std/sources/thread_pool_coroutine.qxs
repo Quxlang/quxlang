@@ -2,44 +2,131 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Stores an invocation's queue links and its concrete execution operation. The pool mutex protects queued, running, and notified. $>
+  DOC <$ Marks an invocation that waits for a notification. $>
+  ::cort_work_suspended STATIC U32 := 0;
+  DOC <$ Marks an invocation that a queue holds, or that a worker has taken and not yet started. $>
+  ::cort_work_queued STATIC U32 := 1;
+  DOC <$ Marks an invocation whose activation is in progress. $>
+  ::cort_work_running STATIC U32 := 2;
+  DOC <$ Marks an invocation that received a notification during its activation. $>
+  ::cort_work_notified STATIC U32 := 3;
+
+  DOC <$ Stores an invocation's queue link, its concrete execution operation, and its scheduling state. $>
   ::cort_work STRUCT ROOTED
   {
-    .runtime VAR MUT->thread_pool_cort_runtime;
+    .scheduler VAR MUT->cort_scheduler;
     .owner VAR MUT->VOID;
-    .drive VAR CONST->PROCEDURE(@owner MUT->VOID: BOOL);
+    .home VAR MUT->cort_worker;
+    .drive VAR CONST->PROCEDURE(@owner MUT->VOID, @worker MUT->cort_worker: BOOL);
     .next VAR MUT->cort_work;
+    .previous VAR MUT->cort_work;
     .continuation VAR async_continuation;
-    .queued VAR BOOL;
-    .running VAR BOOL;
-    .notified VAR BOOL;
+    DOC <$ Holds one of the cort_work states. A notification and the end of an activation change the state with atomic exchanges, so neither requires a lock. $>
+    .state VAR ATOMIC#U32;
   }
 
-  DOC <$ Runs one worker against its owning pool. $>
-  ::cort_pool_worker STRUCT
+  DOC <$ Holds ready invocations in arrival order. The owner takes the newest entry. Other workers take the oldest entry. $>
+  ::cort_queue STRUCT ROOTED
   {
-    .runtime VAR MUT->thread_pool_cort_runtime;
-    DOC <$ Binds the pool that outlives this worker. $>
-    .CONSTRUCTOR FUNCTION(@runtime MUT& thread_pool_cort_runtime) { .runtime := runtime<-; }
-    DOC <$ Drives ready work until the pool stops. $>
-    .OPERATOR() FUNCTION() MUT { .runtime->.work(); }
+    .mutex VAR unfair_mutex;
+    DOC <$ A worker may check the head before locking. The mutex protects access to the entries. $>
+    .first VAR ATOMIC#(MUT->cort_work);
+    .last VAR MUT->cort_work;
+
+    DOC <$ Appends one entry and publishes the first entry of a previously empty queue. $>
+    .push FUNCTION(@entry MUT->cort_work, @nonempty MUT& ATOMIC#SZ) MUT
+    {
+      entry->.next := NULL;
+      .mutex.lock();
+      entry->.previous := .last;
+      IF (.last??) { .last->.next := entry; }
+      ELSE
+      {
+        .first.STORE#ATOMIC_RELAXED(entry);
+        nonempty.ADD#ATOMIC_SEQCST(1);
+      }
+      .last := entry;
+      .mutex.unlock();
+    }
+
+    DOC <$ Removes the oldest entry, or returns null when the queue is empty. $>
+    .pop FUNCTION(@nonempty MUT& ATOMIC#SZ) MUT: MUT->cort_work
+    {
+      VAR entry MUT->cort_work;
+      IF (.first.LOAD#ATOMIC_RELAXED()!?) { RETURN entry; }
+      .mutex.lock();
+      entry := .first.LOAD#ATOMIC_RELAXED();
+      IF (entry??)
+      {
+        VAR next := entry->.next;
+        .first.STORE#ATOMIC_RELAXED(next);
+        IF (next??) { next->.previous := NULL; }
+        ELSE { .last := NULL; nonempty.SUBTRACT#ATOMIC_SEQCST(1); }
+      }
+      .mutex.unlock();
+      RETURN entry;
+    }
+
+    DOC <$ Removes the newest entry for the queue owner. $>
+    .pop_newest FUNCTION(@nonempty MUT& ATOMIC#SZ) MUT: MUT->cort_work
+    {
+      VAR entry MUT->cort_work;
+      IF (.first.LOAD#ATOMIC_RELAXED()!?) { RETURN entry; }
+      .mutex.lock();
+      entry := .last;
+      IF (entry??)
+      {
+        .last := entry->.previous;
+        IF (.last??) { .last->.next := NULL; }
+        ELSE { .first.STORE#ATOMIC_RELAXED(NULL); nonempty.SUBTRACT#ATOMIC_SEQCST(1); }
+      }
+      .mutex.unlock();
+      RETURN entry;
+    }
   }
 
-  DOC <$ Owns one synchronous operation queued on the pool. $>
+  DOC <$ Holds one worker's ready queue, dispatch state, and parking state. $>
+  ::cort_worker STRUCT ROOTED
+  {
+    .scheduler VAR MUT->cort_scheduler;
+    .index VAR SZ;
+    DOC <$ Records that the worker drives an activation. An entry that the activation makes ready waits behind it, so the scheduler requests another worker. $>
+    .driving VAR BOOL;
+    DOC <$ Identifies the frame that this worker is resuming. The worker clears the pointer before publishing a result or releasing the invocation. $>
+    .resuming VAR MUT->cort_work;
+    DOC <$ Records a notification delivered to the resuming frame on this worker. Only the owning worker accesses this flag. $>
+    .notified_locally VAR BOOL;
+    DOC <$ Marks terminal result publication after the coroutine frame has returned to its driver. $>
+    .publishing VAR BOOL;
+    DOC <$ Holds a child or continuation that this worker will drive after the current activation returns. Only the owning worker accesses this slot. $>
+    .next_activation VAR MUT->cort_work;
+    .assigned VAR ATOMIC#(MUT->cort_work);
+    .generation VAR ATOMIC#U32;
+    DOC <$ The scheduler's parking mutex protects availability and poller election. $>
+    .available VAR BOOL;
+    DOC <$ Identifies this worker's slot in the scheduler's idle array while it is available. $>
+    .idle_index VAR SZ;
+    .queue VAR cort_queue ALIGN(64);
+  }
+
+  DOC <$ Refers to the worker that the current thread runs, or holds null on any other thread. $>
+  ::cort_current_worker VAR PER_THREAD MUT->cort_worker;
+
+  DOC <$ Owns one synchronous operation queued on a scheduler. $>
   ::cort_posted_operation TEMPLATE(@T:operation_type TYPE) STRUCT ROOTED
   {
     .entry VAR cort_work;
     .operation VAR operation_type;
     DOC <$ Takes ownership of a queued operation and connects its concrete execution functions. $>
-    .CONSTRUCTOR FUNCTION(@runtime MUT& thread_pool_cort_runtime, @operation AUTO& operation_type)
+    .CONSTRUCTOR FUNCTION(@scheduler MUT& cort_scheduler, @operation AUTO& operation_type)
       :> .operation:(@OTHER FORWARD(operation))
     {
-      .entry.runtime := runtime<-;
+      .entry.scheduler := scheduler<-;
       .entry.owner := THIS<- AS REINTERPRET MUT->VOID;
       .entry.drive := drive<-;
     }
     DOC <$ Executes the owned operation synchronously and releases its storage before reporting completion. $>
-    ::drive FUNCTION(@owner MUT->VOID): BOOL
+    ::drive FUNCTION(@owner MUT->VOID, @worker MUT->cort_worker): BOOL
     {
       VAR operation MUT->cort_posted_operation#operation_type := owner AS REINTERPRET MUT->cort_posted_operation#operation_type;
       operation->.operation();
@@ -49,140 +136,400 @@ PRIVATE(MODULE)
   }
 }
 
-DOC <$ Owns worker threads and an unbounded intrusive ready queue. Each invocation has at most one active driver. Destruction waits for outstanding work and joins every worker. $>
-::thread_pool_cort_runtime STRUCT ROOTED
+DOC <$ Describes the next action of a worker after checking its work sources. $>
+::cort_wait ENUM [retry, poll, stop];
+
+DOC <$ Refers to one ready invocation that a worker took from a scheduler. The worker passes it to run exactly once. $>
+::cort_activation STRUCT
+{
+  PRIVATE(MODULE) { .entry VAR MUT->cort_work; }
+  DOC <$ Reports whether the scheduler supplied an invocation. $>
+  .exists FUNCTION() CONST: BOOL { RETURN .entry??; }
+}
+
+DOC <$
+  Distributes coroutine invocations among a fixed number of workers. The
+  scheduler owns no thread. A driver supplies one thread per worker, and each
+  thread binds its worker with enter, then takes and runs invocations. A worker
+  takes its newest local entry first, then the oldest injected entry, then
+  the oldest available entry from another worker.
+
+  An idle worker publishes its availability before sleeping on its generation.
+  A completion reserves its available home worker or another idle worker. A
+  runtime with a shared processor elects one idle worker to dequeue events.
+  The driver's wake procedure interrupts that worker's kernel wait.
+
+  The scheduler provides no fairness among invocations. Each invocation has at
+  most one active driver. Destruction requires that no invocation is
+  outstanding and that every worker thread has called leave.
+  $>
+::cort_scheduler STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
-    .mutex VAR unfair_mutex;
-    .ready VAR condition_variable;
-    .idle VAR condition_variable;
-    .head VAR MUT->cort_work;
-    .tail VAR MUT->cort_work;
-    .active VAR SZ;
+    .workers VAR dynarr#(MUT->cort_worker);
+    DOC <$ Holds the invocations that threads other than the workers made ready. $>
+    .injected VAR cort_queue;
+    DOC <$ Counts nonempty stealable queues. Each queue publishes its empty-to-nonempty and nonempty-to-empty transitions while holding its own mutex. $>
+    .ready_queues VAR ATOMIC#SZ;
+    DOC <$ Counts the workers that are parked or that are completing prepare_park. $>
+    .idle VAR ATOMIC#SZ;
+    DOC <$ The first idle slots identify the available workers. The parking mutex protects their order. $>
+    .idle_workers VAR dynarr#(MUT->cort_worker);
+    .parking VAR unfair_mutex;
+    .poller VAR MUT->cort_worker;
     .stopping VAR BOOL;
-    .workers VAR dynarr#thread;
+    DOC <$ Counts accepted invocations and operations registered by the runtime. $>
+    .active VAR ATOMIC#SZ;
+    DOC <$ Is nonzero while a thread waits in drain. $>
+    .drain_wait VAR ATOMIC#U32;
+    .wake_context VAR MUT->VOID;
+    .wake VAR CONST->PROCEDURE NOEXCEPT(@context MUT->VOID);
 
-    DOC <$ Appends a work item while the pool mutex is held. $>
-    .enqueue FUNCTION(@entry MUT->cort_work) MUT
+    DOC <$ Finds an available worker other than the excluded worker. The caller holds the parking mutex. $>
+    .available_worker FUNCTION(@excluding MUT->cort_worker DEFAULT(NULL)) MUT: MUT->cort_worker
     {
-      entry->.next := NULL;
-      entry->.queued := TRUE;
-      IF (.tail??) { .tail->.next := entry; }
-      ELSE { .head := entry; }
-      .tail := entry;
-      .ready.notify_one();
+      VAR count := .idle.LOAD#ATOMIC_RELAXED();
+      IF (count == 0) { RETURN NULL; }
+      VAR worker := .idle_workers[count - 1];
+      IF (worker != excluding) { RETURN worker; }
+      IF (count == 1) { RETURN NULL; }
+      RETURN .idle_workers[0];
     }
 
-    DOC <$ Transfers ownership of one initialized invocation to the pool. $>
-    .submit FUNCTION(@entry MUT->cort_work) MUT
+    .withdraw FUNCTION(@worker MUT->cort_worker) MUT
     {
-      .mutex.lock();
-      .active++;
-      .enqueue(@entry entry);
-      .mutex.unlock();
+      IF (worker->.available)
+      {
+        VAR last := .idle.LOAD#ATOMIC_RELAXED() - 1;
+        VAR replacement := .idle_workers[last];
+        .idle_workers[worker->.idle_index] := replacement;
+        replacement->.idle_index := worker->.idle_index;
+        worker->.available := FALSE;
+        .idle.STORE#ATOMIC_SEQCST(last);
+      }
     }
 
-    DOC <$ Records a notification and queues an inactive invocation. Active drivers defer notification until their current activation returns. $>
+    .signal_worker FUNCTION(@worker MUT->cort_worker) MUT
+    {
+      .withdraw(@worker worker);
+      IF (worker == cort_current_worker) { RETURN; }
+      // Election already wakes a parked worker from its generation wait.
+      // Once elected, its next blocking wait is in the processor.
+      IF (.poller == worker) { .wake(@context .wake_context); RETURN; }
+      worker->.generation.ADD#ATOMIC_RELEASE(1);
+      RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR worker->.generation<-), @size SIZEOF(U32));
+    }
+
+    DOC <$ Transfers exclusive dequeue responsibility to an idle worker before the previous poller can execute user code. The caller holds the parking mutex. $>
+    .pass_poll FUNCTION() MUT
+    {
+      .poller := .available_worker();
+      IF (.poller??)
+      {
+        .poller->.generation.ADD#ATOMIC_RELEASE(1);
+        RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .poller->.generation<-), @size SIZEOF(U32));
+      }
+    }
+
+    DOC <$ Reserves an idle worker for one invocation. When every worker is busy the invocation can be stolen. $>
+    .schedule FUNCTION(@entry MUT->cort_work) MUT
+    {
+      VAR home := entry->.home;
+      IF (.idle.LOAD#ATOMIC_SEQCST() != 0)
+      {
+        .parking.lock();
+        VAR worker := home;
+        IF (worker!? || worker->.available == FALSE) { worker := .available_worker(); }
+        IF (worker??)
+        {
+          worker->.assigned.STORE#ATOMIC_RELEASE(entry);
+          .signal_worker(@worker worker);
+          .parking.unlock();
+          RETURN;
+        }
+        .parking.unlock();
+      }
+      IF (home??) { home->.queue.push(@entry entry, @nonempty .ready_queues); }
+      ELSE { .injected.push(@entry entry, @nonempty .ready_queues); }
+      .request_worker();
+    }
+
+    DOC <$ Records a notification. A suspended invocation becomes ready. An invocation whose activation is in progress becomes ready when that activation returns. $>
     .notify FUNCTION(@entry MUT->cort_work) MUT
     {
-      .mutex.lock();
-      IF (entry->.running) { entry->.notified := TRUE; }
-      ELSE IF (entry->.queued == FALSE) { .enqueue(@entry entry); }
-      .mutex.unlock();
-    }
-
-    DOC <$ Executes ready invocations and retires their ownership after completion. $>
-    .work FUNCTION() MUT
-    {
-      LOOP WHILE(TRUE) DO
+      VAR worker := cort_current_worker;
+      IF (worker?? && worker->.resuming == entry)
       {
-        .mutex.lock();
-        LOOP WHILE (.head!? && .stopping == FALSE) DO { .ready.wait(@locked_mutex .mutex); }
-        IF (.head!?) { .mutex.unlock(); RETURN; }
-        VAR entry MUT->cort_work := .head;
-        .head := entry->.next;
-        IF (.head!?) { .tail := NULL; }
-        entry->.queued := FALSE;
-        entry->.running := TRUE;
-        entry->.notified := FALSE;
-        .mutex.unlock();
-
-        .retire(@entry entry, @complete entry->.drive(@owner entry->.owner));
+        worker->.notified_locally := TRUE;
+        RETURN;
+      }
+      VAR state U32 := entry->.state.LOAD#ATOMIC_ACQUIRE();
+      LOOP DO
+      {
+        IF (state == cort_work_suspended)
+        {
+          IF (entry->.state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+            @EXPECTED state, @DESIRED cort_work_queued))
+          {
+            IF (worker?? && worker == entry->.home && worker->.publishing && worker->.next_activation!?)
+            {
+              worker->.next_activation := entry;
+              RETURN;
+            }
+            .schedule(@entry entry);
+            RETURN;
+          }
+        }
+        ELSE IF (state == cort_work_running)
+        {
+          IF (entry->.state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+            @EXPECTED state, @DESIRED cort_work_notified))
+          { RETURN; }
+        }
+        ELSE { RETURN; }
       };
     }
 
-    DOC <$ Records the end of one activation. A completed invocation leaves the pool, and its entry is no longer accessed. A suspended invocation that was notified during the activation is queued. $>
-    .retire FUNCTION(@entry MUT->cort_work, @complete BOOL) MUT
+    DOC <$ Accepts an invocation and counts it before publication. An awaited child can occupy the driving worker's next-activation slot. Other invocations enter the scheduler through ordinary worker selection. $>
+    .submit FUNCTION(@entry MUT->cort_work, @child BOOL DEFAULT(FALSE)) MUT
     {
-      .mutex.lock();
+      .begin_work();
+      entry->.state.STORE#ATOMIC_RELEASE(cort_work_queued);
+      VAR worker := cort_current_worker;
+      IF (worker?? && IBC_GETADDR(@PTR worker->.scheduler) == IBC_GETADDR(@PTR THIS<-))
+      {
+        IF (child && worker->.driving && worker->.next_activation!?)
+        {
+          STATIC_IF(coroutine_diagnostics) { coroutine_counters::child_handoffs.ADD#ATOMIC_RELAXED(1); }
+          worker->.next_activation := entry;
+          RETURN;
+        }
+        entry->.home := worker;
+      }
+      STATIC_IF(coroutine_diagnostics)
+      { IF (child) { coroutine_counters::queued_children.ADD#ATOMIC_RELAXED(1); } }
+      .schedule(@entry entry);
+    }
+
+    DOC <$ Records the end of one activation. A completed invocation leaves the scheduler, and its entry is no longer accessed. A suspended invocation that was notified during the activation becomes ready. $>
+    .retire FUNCTION(@entry MUT->cort_work, @complete BOOL, @worker MUT->cort_worker) MUT
+    {
       IF (complete)
       {
-        .active--;
-        IF (.active == 0) { .idle.notify_all(); }
+        .finish_work();
+        RETURN;
       }
-      ELSE
+      VAR state U32 := cort_work_running;
+      // After a successful exchange another worker may run and release the invocation.
+      IF (worker->.notified_locally == FALSE && entry->.state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+        @EXPECTED state, @DESIRED cort_work_suspended))
+      { RETURN; }
+      entry->.state.STORE#ATOMIC_RELEASE(cort_work_queued);
+      IF (worker->.next_activation!? && worker->.assigned.LOAD#ATOMIC_ACQUIRE()!? && .has_work() == FALSE)
       {
-        entry->.running := FALSE;
-        IF (entry->.notified) { .enqueue(@entry entry); }
+        worker->.next_activation := entry;
+        RETURN;
       }
-      .mutex.unlock();
+      .schedule(@entry entry);
     }
 
-    DOC <$ Transfers ownership of one initialized invocation to the pool and drives its first activation on the calling worker. The invocation enters the ready queue only in response to a later notification. $>
-    .start FUNCTION(@entry MUT->cort_work) MUT
-    {
-      .mutex.lock();
-      .active++;
-      .mutex.unlock();
-      // The entry is unpublished until its first activation registers a continuation.
-      entry->.running := TRUE;
-      .retire(@entry entry, @complete entry->.drive(@owner entry->.owner));
-    }
   }
 
-  DOC <$ Starts worker threads. workers must be positive. $>
-  .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(4))
+  DOC <$ Creates the worker queues. The worker count is positive. A driver with a shared processor supplies a nonthrowing wake procedure that interrupts the elected worker's wait. The scheduler calls it under its parking mutex. The context outlives the scheduler. $>
+  .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @wake_context MUT->VOID, @wake CONST->PROCEDURE NOEXCEPT(@context MUT->VOID))
   {
-    ASSERT(workers > 0, "A coroutine thread pool requires at least one worker.");
+    ASSERT(workers > 0, "A coroutine scheduler requires at least one worker.");
+    .wake_context := wake_context;
+    .wake := wake;
+    .idle_workers.resize(workers);
     .workers.reserve(workers);
     TRY
     {
-      VAR index SZ;
-      LOOP WHILE(index < workers) DO
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers) DO
       {
-        .workers.push_back(thread(@ARG cort_pool_worker(@runtime THIS)));
-        index++;
+        VAR worker MUT->cort_worker := NEW cort_worker;
+        worker->.scheduler := THIS<-;
+        worker->.index := index;
+        .workers.push_back(worker);
       };
     }
     CATCH DEFAULT
     {
-      .mutex.lock();
-      .stopping := TRUE;
-      .ready.notify_all();
-      .mutex.unlock();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO { DELETE .workers[index]; };
       RETHROW;
     }
   }
 
-  DOC <$ Waits for outstanding invocations, stops idle workers, and joins the threads. No external submission may overlap destruction. $>
+  DOC <$ Releases the queues. $>
   .DESTRUCTOR FUNCTION()
   {
-    .drain();
-    .mutex.lock();
-    .stopping := TRUE;
-    .ready.notify_all();
-    .mutex.unlock();
-    VAR index SZ;
-    LOOP WHILE(index < .workers.size()) DO { .workers[index].join(); index++; };
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO { DELETE .workers[index]; };
   }
 
-  DOC <$ Waits until all submitted invocations and their cleanup have completed. This operation runs outside pool workers. $>
+  DOC <$ Returns the number of workers. $>
+  .worker_count FUNCTION() CONST: SZ { RETURN .workers.size(); }
+
+  DOC <$ Binds the calling thread to one worker. Each worker has one thread, which calls enter before any other worker operation. $>
+  .enter FUNCTION(@worker SZ) MUT { cort_current_worker := .workers[worker]; }
+
+  DOC <$ Ends the binding of the calling thread. $>
+  .leave FUNCTION() MUT
+  {
+    VAR none MUT->cort_worker;
+    cort_current_worker := none;
+  }
+
+  DOC <$ Reports whether any queue holds an invocation. The result is a snapshot. $>
+  .has_work FUNCTION() CONST: BOOL { RETURN .ready_queues.LOAD#ATOMIC_SEQCST() != 0; }
+
+  DOC <$ Wakes an idle worker to check published work. A worker making the request can continue its own dispatch or polling pass while another worker starts collecting. $>
+  .request_worker FUNCTION() MUT
+  {
+    IF (.idle.LOAD#ATOMIC_SEQCST() == 0) { RETURN; }
+    .parking.lock();
+    VAR worker := .available_worker(@excluding cort_current_worker);
+    IF (worker??) { .signal_worker(@worker worker); }
+    .parking.unlock();
+  }
+
+  DOC <$ Takes one ready invocation for the calling worker, or returns an activation that does not exist. The scheduler requests another worker when further invocations remain. $>
+  .take FUNCTION() MUT: cort_activation
+  {
+    VAR worker MUT->cort_worker := cort_current_worker;
+    VAR activation cort_activation;
+    IF (worker->.next_activation??)
+    {
+      activation.entry := worker->.next_activation;
+      worker->.next_activation := NULL;
+      RETURN activation;
+    }
+    IF (worker->.assigned.LOAD#ATOMIC_ACQUIRE()??)
+    { activation.entry := worker->.assigned.EXCHANGE#ATOMIC_ACQREL(NULL); RETURN activation; }
+    IF (.has_work() == FALSE) { RETURN activation; }
+    activation.entry := worker->.queue.pop_newest(@nonempty .ready_queues);
+    IF (activation.entry!?) { activation.entry := .injected.pop(@nonempty .ready_queues); }
+    IF (activation.entry!?)
+    {
+      VAR count SZ := .workers.size();
+      LOOP VALUE(offset) FROM(1 AS SZ) UNTIL(count) DO
+      {
+        VAR victim SZ := worker->.index + offset;
+        IF (victim >= count) { victim := victim - count; }
+        activation.entry := .workers[victim]->.queue.pop(@nonempty .ready_queues);
+        IF (activation.entry??) { BREAK; }
+      };
+    }
+    IF (activation.entry?? && .idle.LOAD#ATOMIC_SEQCST() != 0 && .has_work()) { .request_worker(); }
+    RETURN activation;
+  }
+
+  DOC <$ Drives one activation of an invocation that take supplied to the calling worker. $>
+  .run FUNCTION(@ARG:activation cort_activation) MUT
+  {
+    VAR worker MUT->cort_worker := cort_current_worker;
+    VAR entry MUT->cort_work := activation.entry;
+    entry->.state.STORE#ATOMIC_RELEASE(cort_work_running);
+    entry->.home := worker;
+    STATIC_IF(coroutine_diagnostics)
+    {
+      IF (worker->.driving) { PANIC "Two coroutine frame drivers are active on the same worker."; }
+    }
+    STATIC_ELSE { INVARIANT(worker->.driving == FALSE, "An activation requires the outer worker dispatch loop."); }
+    worker->.driving := TRUE;
+    worker->.notified_locally := FALSE;
+    VAR complete BOOL := entry->.drive(@owner entry->.owner, @worker worker);
+    worker->.driving := FALSE;
+    .retire(@entry entry, @complete complete, @worker worker);
+  }
+
+  DOC <$ Publishes worker availability and rechecks scheduler and backend work before sleeping. A shared processor elects one available worker to poll. Other workers wait on their own generation. $>
+  .park FUNCTION(@pending AUTO& AUTO) MUT: cort_wait
+  {
+    VAR worker := cort_current_worker;
+    .parking.lock();
+    IF (.stopping) { .parking.unlock(); RETURN cort_wait::stop; }
+    worker->.idle_index := .idle.LOAD#ATOMIC_RELAXED();
+    .idle_workers[worker->.idle_index] := worker;
+    worker->.available := TRUE;
+    .idle.STORE#ATOMIC_SEQCST(worker->.idle_index + 1);
+    IF (worker->.assigned.LOAD#ATOMIC_ACQUIRE()?? || .has_work() || pending())
+    {
+      .withdraw(@worker worker);
+      .parking.unlock();
+      RETURN cort_wait::retry;
+    }
+    IF (.wake?? && .poller!?)
+    {
+      .poller := worker;
+      .parking.unlock();
+      RETURN cort_wait::poll;
+    }
+    VAR observed := worker->.generation.LOAD#ATOMIC_ACQUIRE();
+    .parking.unlock();
+    RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR worker->.generation<-), @expected observed);
+    .parking.lock();
+    IF (.poller == worker && worker->.available && .stopping == FALSE)
+    {
+      .parking.unlock();
+      RETURN cort_wait::poll;
+    }
+    .withdraw(@worker worker);
+    IF (.poller == worker) { .pass_poll(); }
+    VAR stopping BOOL := .stopping;
+    .parking.unlock();
+    IF (stopping) { RETURN cort_wait::stop; }
+    RETURN cort_wait::retry;
+  }
+
+  DOC <$ Keeps an available worker in the shared processor between batches. A reserved worker or a worker returning to the ready queues transfers the dequeue role before it runs an activation. $>
+  .continue_polling FUNCTION() MUT: BOOL
+  {
+    VAR worker := cort_current_worker;
+    .parking.lock();
+    DEFER { .parking.unlock(); }
+    IF (worker->.available && .stopping == FALSE && .has_work() == FALSE) { RETURN TRUE; }
+    .withdraw(@worker worker);
+    .pass_poll();
+    RETURN FALSE;
+  }
+
+  DOC <$ Releases every parked worker after drain and prevents further parking. $>
+  .stop FUNCTION() MUT
+  {
+    .parking.lock();
+    .stopping := TRUE;
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
+    {
+      VAR worker := .workers[index];
+      IF (worker->.available) { .signal_worker(@worker worker); }
+    };
+    .parking.unlock();
+  }
+
+  DOC <$ Registers work before publishing it to a worker or native processor. Each registration requires one finish_work call. $>
+  .begin_work FUNCTION() MUT { .active.ADD#ATOMIC_RELAXED(1); }
+
+  DOC <$ Releases a registration after completing its work and publishing any work it started. The last registration wakes threads waiting in drain. $>
+  .finish_work FUNCTION() MUT
+  {
+    // The total order pairs the zero transition with drain's registration and count recheck.
+    IF (.active.FETCH_SUBTRACT#ATOMIC_SEQCST(1) == 1 && .drain_wait.LOAD#ATOMIC_SEQCST() != 0)
+    {
+      .drain_wait.STORE#ATOMIC_RELEASE(0);
+      RUNTIME_MODULE::notify_all_at_address(@address IBC_GETADDR(@PTR .drain_wait<-), @size SIZEOF(U32));
+    }
+  }
+
+  DOC <$ Waits until all registered operations and invocations, including their cleanup, have completed. This operation runs outside the workers. $>
   .drain FUNCTION() MUT
   {
-    .mutex.lock();
-    LOOP WHILE(.active != 0) DO { .idle.wait(@locked_mutex .mutex); }
-    .mutex.unlock();
+    LOOP WHILE(.active.LOAD#ATOMIC_SEQCST() != 0) DO
+    {
+      .drain_wait.STORE#ATOMIC_SEQCST(1);
+      IF (.active.LOAD#ATOMIC_SEQCST() == 0) { BREAK; }
+      RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .drain_wait<-), @expected 1);
+    };
   }
 
   DOC <$ Schedules a coroutine with a controller selected from its declared return type and returns its future. A non-null group tracks the invocation through completion. $>
@@ -192,12 +539,12 @@ DOC <$ Owns worker threads and an unbounded intrusive ready queue. Each invocati
     {
       VAR descriptor := child#(@CONTROLLER AUTO, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER"));
-      RETURN cort_launch#descriptor(@runtime THIS, @ARGUMENTS FORWARD PACK(arguments), @group group);
+      RETURN cort_launch#descriptor(@scheduler THIS, @ARGUMENTS FORWARD PACK(arguments), @group group);
     }
     STATIC_ELSE
     {
       VAR descriptor := child#(@CONTROLLER AUTO, ...PACK_TYPES(arguments));
-      RETURN cort_launch#descriptor(@runtime THIS, @ARGUMENTS FORWARD PACK(arguments), @group group);
+      RETURN cort_launch#descriptor(@scheduler THIS, @ARGUMENTS FORWARD PACK(arguments), @group group);
     }
   }
 
@@ -205,72 +552,170 @@ DOC <$ Owns worker threads and an unbounded intrusive ready queue. Each invocati
   .launch_with_controller TEMPLATE(@T:descriptor_type TYPE AUTO)
     FUNCTION(@controller AUTO& AUTO(controller_type), @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: future#descriptor_type::RETURN_TYPE
   {
-    VAR invocation MUT->cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type);
-    DEFER { DELETE OPTIONAL invocation; }
-    invocation := NEW cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type):(
-      @runtime THIS, @controller FORWARD(controller), @ARGUMENTS FORWARD PACK(arguments));
-    VAR result := invocation->.producer.get_future();
-    invocation->.group := group;
-    IF (group??) { group->.state.register_task(); }
-    .submit(@entry invocation->.entry<-);
-    invocation := NULL;
-    RETURN MOVE(result);
+    RETURN THIS.schedule_invocation#descriptor_type(@controller FORWARD(controller), @ARGUMENTS FORWARD PACK(arguments),
+      @group group, @child FALSE);
   }
 
-  DOC <$ Selects a coroutine as CO_RUN does and starts it on the calling worker. The caller is a coroutine that this pool is driving. $>
+  DOC <$ Selects a coroutine as CO_RUN does and schedules its first activation. The caller is a coroutine that this scheduler is driving. $>
   .call_coroutine FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
   {
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
       VAR descriptor := child#(@CONTROLLER AUTO, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER"));
-      RETURN cort_call#descriptor(@runtime THIS, @ARGUMENTS FORWARD PACK(arguments));
+      RETURN cort_call#descriptor(@scheduler THIS, @ARGUMENTS FORWARD PACK(arguments));
     }
     STATIC_ELSE
     {
       VAR descriptor := child#(@CONTROLLER AUTO, ...PACK_TYPES(arguments));
-      RETURN cort_call#descriptor(@runtime THIS, @ARGUMENTS FORWARD PACK(arguments));
+      RETURN cort_call#descriptor(@scheduler THIS, @ARGUMENTS FORWARD PACK(arguments));
     }
   }
 
-  DOC <$ Starts a selected coroutine on the calling worker with a concrete controller derived from thread_pool_cort_controller for its result type. A coroutine that completes without suspending never enters the ready queue. The caller is a coroutine that this pool is driving. $>
+  DOC <$ Schedules a selected child coroutine with a concrete controller derived from thread_pool_cort_controller for its result type. The worker can hand the child directly to its dispatch loop. The caller is a coroutine that this scheduler is driving. $>
   .call_with_controller TEMPLATE(@T:descriptor_type TYPE AUTO)
     FUNCTION(@controller AUTO& AUTO(controller_type), @ARGUMENTS:arguments ...) MUT: future#descriptor_type::RETURN_TYPE
   {
-    VAR invocation MUT->cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type);
-    DEFER { DELETE OPTIONAL invocation; }
-    invocation := NEW cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type):(
-      @runtime THIS, @controller FORWARD(controller), @ARGUMENTS FORWARD PACK(arguments));
-    VAR result := invocation->.producer.get_future();
-    VAR entry MUT->cort_work := invocation->.entry<-;
-    // The first activation may complete and release the invocation.
-    invocation := NULL;
-    .start(@entry entry);
-    RETURN MOVE(result);
+    RETURN THIS.schedule_invocation#descriptor_type(@controller FORWARD(controller), @ARGUMENTS FORWARD PACK(arguments),
+      @group NULL, @child TRUE);
+  }
+
+  PRIVATE(MODULE)
+  {
+    DOC <$ Constructs the invocation at its final address and transfers ownership to the scheduler after obtaining its future. $>
+    .schedule_invocation TEMPLATE(@T:descriptor_type TYPE AUTO)
+      FUNCTION(@controller AUTO& AUTO(controller_type), @ARGUMENTS:arguments ..., @group MUT->task_group,
+        @child BOOL) MUT: future#descriptor_type::RETURN_TYPE
+    {
+      VAR invocation MUT->cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type);
+      DEFER { DELETE OPTIONAL invocation; }
+      invocation := NEW cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type):(
+        @scheduler THIS, @controller FORWARD(controller), @ARGUMENTS FORWARD PACK(arguments));
+      VAR result := invocation->.producer.get_future();
+      invocation->.group := group;
+      IF (group??) { group->.state.register_task(); }
+      VAR entry := invocation->.entry<-;
+      invocation := NULL;
+      .submit(@entry entry, @child child);
+      RETURN MOVE(result);
+    }
   }
 
   DOC <$ Queues an owned callable whose call operator completes synchronously without throwing. $>
   .post FUNCTION(@operation AUTO& AUTO(operation_type)) MUT
   {
-    VAR invocation MUT->cort_posted_operation#operation_type := NEW cort_posted_operation#operation_type:(@runtime THIS, @operation FORWARD(operation));
+    VAR invocation MUT->cort_posted_operation#operation_type := NEW cort_posted_operation#operation_type:(@scheduler THIS, @operation FORWARD(operation));
     .submit(@entry invocation->.entry<-);
   }
 }
 
-
 PRIVATE(MODULE)
 {
-  DOC <$ Completes a synchronous controller operation without suspending its frame. $>
-  ::cort_completion STRUCT
+  DOC <$ Runs one worker of a thread pool. $>
+  ::cort_pool_worker STRUCT
   {
-    DOC <$ Reports immediate completion. $>
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
-    DOC <$ Declines suspension. $>
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
-    DOC <$ Completes without a result. $>
-    .AWAIT_RESUME FUNCTION() {}
+    .runtime VAR MUT->thread_pool_cort_runtime;
+    .worker VAR SZ;
+    DOC <$ Binds the pool that outlives this worker. $>
+    .CONSTRUCTOR FUNCTION(@runtime MUT& thread_pool_cort_runtime, @worker SZ)
+    {
+      .runtime := runtime<-;
+      .worker := worker;
+    }
+    DOC <$ Drives ready work until the pool stops. $>
+    .OPERATOR() FUNCTION() MUT { .runtime->.work(@worker .worker); }
   }
+
+
 }
+
+DOC <$ Owns a scheduler and one thread for each of its workers. An idle worker takes ready invocations from the queues of busy workers. Destruction waits for outstanding work and joins every worker. $>
+::thread_pool_cort_runtime STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .scheduler VAR cort_scheduler;
+    .workers VAR dynarr#thread;
+    DOC <$ Runs ready invocations on one worker until the pool stops. $>
+    .work FUNCTION(@worker SZ) MUT
+    {
+      .scheduler.enter(@worker worker);
+      LOOP DO
+      {
+        VAR activation cort_activation := .scheduler.take();
+        IF (activation.exists())
+        {
+          .scheduler.run(activation);
+          CONTINUE;
+        }
+        VAR pending := -< [] (): BOOL = FALSE;
+        IF (.scheduler.park(@pending pending) == cort_wait::stop) { BREAK; }
+      };
+      .scheduler.leave();
+    }
+  }
+
+  DOC <$ Starts worker threads. workers must be positive. $>
+  .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+    :> .scheduler:(@workers workers, @wake_context NULL, @wake NULL)
+  {
+    .workers.reserve(workers);
+    TRY
+    {
+      VAR index SZ;
+      LOOP WHILE(index < workers) DO
+      {
+        .workers.push_back(thread(@ARG cort_pool_worker(@runtime THIS, @worker index)));
+        index++;
+      };
+    }
+    CATCH DEFAULT
+    {
+      .scheduler.stop();
+      RETHROW;
+    }
+  }
+
+  DOC <$ Waits for outstanding invocations, stops the workers, and joins the threads. No external submission may overlap destruction. $>
+  .DESTRUCTOR FUNCTION()
+  {
+    .drain();
+    .scheduler.stop();
+    VAR index SZ;
+    LOOP WHILE(index < .workers.size()) DO { .workers[index].join(); index++; };
+  }
+
+  DOC <$ Waits until all submitted invocations and their cleanup have completed. This operation runs outside pool workers. $>
+  .drain FUNCTION() MUT { .scheduler.drain(); }
+
+  DOC <$ Schedules a coroutine with a controller selected from its declared return type and returns its future. A non-null group tracks the invocation through completion. $>
+  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: AUTO
+  { RETURN .scheduler.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
+
+  DOC <$ Schedules a selected coroutine with a concrete controller derived from thread_pool_cort_controller for its result type. The invocation owns its controller, frame, and result producer together. $>
+  .launch_with_controller TEMPLATE(@T:descriptor_type TYPE AUTO)
+    FUNCTION(@controller AUTO& AUTO(controller_type), @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: future#descriptor_type::RETURN_TYPE
+  {
+    RETURN .scheduler.launch_with_controller#descriptor_type(@controller FORWARD(controller),
+      @ARGUMENTS FORWARD PACK(arguments), @group group);
+  }
+
+  DOC <$ Selects a coroutine as CO_RUN does and schedules its first activation. The caller is a coroutine that this pool is driving. $>
+  .call_coroutine FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+  { RETURN .scheduler.call_coroutine(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments)); }
+
+  DOC <$ Schedules a selected child coroutine with a concrete controller derived from thread_pool_cort_controller for its result type. The worker can hand the child directly to its dispatch loop. The caller is a coroutine that this pool is driving. $>
+  .call_with_controller TEMPLATE(@T:descriptor_type TYPE AUTO)
+    FUNCTION(@controller AUTO& AUTO(controller_type), @ARGUMENTS:arguments ...) MUT: future#descriptor_type::RETURN_TYPE
+  {
+    RETURN .scheduler.call_with_controller#descriptor_type(@controller FORWARD(controller),
+      @ARGUMENTS FORWARD PACK(arguments));
+  }
+
+  DOC <$ Queues an owned callable whose call operator completes synchronously without throwing. $>
+  .post FUNCTION(@operation AUTO& AUTO(operation_type)) MUT { .scheduler.post(@operation FORWARD(operation)); }
+}
+
 
 DOC <$ Connects a coroutine result to its pool and stable continuation. Recursive calls allocate independent invocations and suspend through their result states. $>
 ::thread_pool_cort_controller TEMPLATE(@T TYPE) STRUCT
@@ -285,18 +730,18 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
   DOC <$ Borrows a mutable awaiter for the duration of its suspension. $>
   .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaiter_type)): MUT& awaiter_type { RETURN ARG AS MUT& awaiter_type; }
   DOC <$ Stages the return value for publication after frame cleanup. $>
-  .CO_RETURN FUNCTION(@ARG AUTO& AUTO): cort_completion
+  .CO_RETURN FUNCTION(@ARG AUTO& AUTO): SUSPEND_NEVER#VOID
   {
     .producer->.stage_value(@value FORWARD(ARG));
-    RETURN cort_completion();
+    RETURN SUSPEND_NEVER#VOID();
   }
   DOC <$ Stages successful completion without a value. $>
-  .CO_RETURN FUNCTION(): cort_completion { RETURN cort_completion(); }
+  .CO_RETURN FUNCTION(): SUSPEND_NEVER#VOID { RETURN SUSPEND_NEVER#VOID(); }
   DOC <$ Stages a body or cleanup exception for publication after terminal completion. $>
-  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): cort_completion
+  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): SUSPEND_NEVER#VOID
   {
     .producer->.stage_exception(@error ARG);
-    RETURN cort_completion();
+    RETURN SUSPEND_NEVER#VOID();
   }
   DOC <$ Schedules a child and returns the future directly to a GO expression. A non-null group tracks the invocation through completion. $>
   .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)): AUTO
@@ -306,7 +751,7 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
       IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER AUTO, ...PACK_TYPES(arguments))))
     {
-      RETURN .entry->.runtime->.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group);
+      RETURN .entry->.scheduler->.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group);
     }
     STATIC_ELSE { RETURN .launch_function(@child child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
   }
@@ -317,12 +762,12 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
     {
       VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
       VAR bound := BIND_CALL child(@THIS FORWARD(receiver), ...FORWARD PACK(arguments));
-      RETURN cort_launch_function(@runtime .entry->.runtime->, @bound MOVE(bound), @group group);
+      RETURN cort_launch_function(@scheduler .entry->.scheduler->, @bound MOVE(bound), @group group);
     }
     STATIC_ELSE
     {
       VAR bound := BIND_CALL child(...FORWARD PACK(arguments));
-      RETURN cort_launch_function(@runtime .entry->.runtime->, @bound MOVE(bound), @group group);
+      RETURN cort_launch_function(@scheduler .entry->.scheduler->, @bound MOVE(bound), @group group);
     }
   }
   DOC <$ Schedules a child whose completion is joined by the supplied group. $>
@@ -330,18 +775,18 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
   {
     RETURN .CO_GO(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group<-);
   }
-  DOC <$ Starts a coroutine destructor on the calling worker. The caller suspends only if cleanup suspends. $>
+  DOC <$ Schedules a coroutine destructor. The caller awaits completion of cleanup. $>
   .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
   {
-    RETURN cort_call#child(@runtime .entry->.runtime->, @ARGUMENTS FORWARD PACK(arguments));
+    RETURN cort_call#child(@scheduler .entry->.scheduler->, @ARGUMENTS FORWARD PACK(arguments));
   }
-  DOC <$ Starts a coroutine constructor on the calling worker against its caller-owned destination. $>
+  DOC <$ Schedules a coroutine constructor against its caller-owned destination. $>
   .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO): AUTO
   {
     PACK invocation FUSE(...{ .RECEIVER = destination; }, arguments);
-    RETURN cort_call#child(@runtime .entry->.runtime->, @ARGUMENTS FORWARD PACK(invocation));
+    RETURN cort_call#child(@scheduler .entry->.scheduler->, @ARGUMENTS FORWARD PACK(invocation));
   }
-  DOC <$ Starts a child on the calling worker and returns its task, which the ordinary call protocol awaits. A child that completes without suspending leaves the task ready, so the caller continues without a scheduling boundary. $>
+  DOC <$ Schedules the child and returns its task to the awaiting parent. $>
   .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
   {
     STATIC_IF(STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
@@ -349,13 +794,12 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
       IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER AUTO, ...PACK_TYPES(arguments))))
     {
-      VAR result := .entry->.runtime->.call_coroutine(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
+      VAR result := .entry->.scheduler->.call_coroutine(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
       RETURN task#(DECLTYPE(result)::value_type)(@result MOVE(result));
     }
     STATIC_ELSE
     {
-      VAR result := .call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
-      RETURN task#(DECLTYPE(result)::value_type)(@result MOVE(result));
+      RETURN .call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
     }
   }
   DOC <$ Selects the synchronous overload of a callable binding and executes it on the calling worker through the coroutine completion protocol. $>
@@ -365,12 +809,12 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
     {
       VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
       VAR bound := BIND_CALL child(@THIS FORWARD(receiver), ...FORWARD PACK(arguments));
-      RETURN cort_call_function(@runtime .entry->.runtime->, @bound MOVE(bound));
+      RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
     }
     STATIC_ELSE
     {
       VAR bound := BIND_CALL child(...FORWARD PACK(arguments));
-      RETURN cort_call_function(@runtime .entry->.runtime->, @bound MOVE(bound));
+      RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
     }
   }
 }
@@ -389,10 +833,10 @@ PRIVATE(MODULE)
     .frame VAR descriptor::FRAME_TYPE;
 
     DOC <$ Captures arguments before publishing the invocation to workers. $>
-    .CONSTRUCTOR FUNCTION(@runtime MUT& thread_pool_cort_runtime, @controller AUTO& controller_type, @ARGUMENTS:arguments ...)
+    .CONSTRUCTOR FUNCTION(@scheduler MUT& cort_scheduler, @controller AUTO& controller_type, @ARGUMENTS:arguments ...)
       :> .controller:(@OTHER FORWARD(controller))
     {
-      .entry.runtime := runtime<-;
+      .entry.scheduler := scheduler<-;
       .entry.owner := THIS<- AS REINTERPRET MUT->VOID;
       .entry.drive := drive<-;
       .entry.continuation.context := .entry<- AS REINTERPRET MUT->VOID;
@@ -404,14 +848,18 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Drives one activation, publishes the result after terminal frame cleanup, and releases a completed invocation. $>
-    ::drive FUNCTION(@owner MUT->VOID): BOOL
+    ::drive FUNCTION(@owner MUT->VOID, @worker MUT->cort_worker): BOOL
     {
       VAR invocation := owner AS REINTERPRET MUT->cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type);
+      worker->.resuming := invocation->.entry<-;
       VAR complete BOOL := invocation->.frame.RESUME(@CONTROLLER invocation->.controller);
+      worker->.resuming := NULL;
       IF (complete)
       {
         VAR group MUT->task_group := invocation->.group;
+        worker->.publishing := TRUE;
         invocation->.producer.publish();
+        worker->.publishing := FALSE;
         DELETE invocation;
         IF (group??) { group->.state.complete_task(); }
       }
@@ -419,27 +867,27 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ Records an asynchronous notification against the invocation's pool. $>
+  DOC <$ Records an asynchronous notification against the invocation's scheduler. $>
   ::cort_notify FUNCTION(@context MUT->VOID)
   {
     VAR entry MUT->cort_work := context AS REINTERPRET MUT->cort_work;
-    entry->.runtime->.notify(@entry entry);
+    entry->.scheduler->.notify(@entry entry);
   }
 
-  DOC <$ Starts a coroutine on the calling worker with its result type's standard thread-pool controller. $>
+  DOC <$ Schedules a child with its result type's standard thread-pool controller. $>
   ::cort_call TEMPLATE(@T:descriptor_type TYPE AUTO)
-    FUNCTION(@runtime MUT& thread_pool_cort_runtime, @ARGUMENTS:arguments ...): future#descriptor_type::RETURN_TYPE
+    FUNCTION(@scheduler MUT& cort_scheduler, @ARGUMENTS:arguments ...): future#descriptor_type::RETURN_TYPE
   {
     VAR controller thread_pool_cort_controller#(descriptor_type::RETURN_TYPE);
-    RETURN runtime.call_with_controller#descriptor_type(@controller MOVE(controller), @ARGUMENTS FORWARD PACK(arguments));
+    RETURN scheduler.call_with_controller#descriptor_type(@controller MOVE(controller), @ARGUMENTS FORWARD PACK(arguments));
   }
 
   DOC <$ Schedules a coroutine with its result type's standard thread-pool controller. $>
   ::cort_launch TEMPLATE(@T:descriptor_type TYPE AUTO)
-    FUNCTION(@runtime MUT& thread_pool_cort_runtime, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)): future#descriptor_type::RETURN_TYPE
+    FUNCTION(@scheduler MUT& cort_scheduler, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)): future#descriptor_type::RETURN_TYPE
   {
     VAR controller thread_pool_cort_controller#(descriptor_type::RETURN_TYPE);
-    RETURN runtime.launch_with_controller#descriptor_type(@controller MOVE(controller), @ARGUMENTS FORWARD PACK(arguments), @group group);
+    RETURN scheduler.launch_with_controller#descriptor_type(@controller MOVE(controller), @ARGUMENTS FORWARD PACK(arguments), @group group);
   }
 }
 
@@ -452,25 +900,17 @@ PRIVATE(MODULE)
     RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound), "ARGUMENTS"))) TO COMPOSITE_FIELD_GET(bound, "CALLEE");
   }
 
-  DOC <$ Transfers adapted arguments into a coroutine frame and executes a synchronous function on the calling worker. $>
-  ::cort_call_function FUNCTION(@runtime MUT& thread_pool_cort_runtime, @bound TEMP& AUTO(bound_type)): AUTO
-  {
-    VAR wrapper := cort_function_call#bound_type;
-    VAR descriptor := wrapper#(@CONTROLLER AUTO, @bound bound_type);
-    RETURN cort_call#descriptor(@runtime runtime, @ARGUMENTS ...{ .bound = FORWARD(bound); });
-  }
-
   DOC <$ Transfers adapted arguments into a coroutine frame before scheduling a synchronous function. $>
-  ::cort_launch_function FUNCTION(@runtime MUT& thread_pool_cort_runtime, @bound TEMP& AUTO(bound_type), @group MUT->task_group): AUTO
+  ::cort_launch_function FUNCTION(@scheduler MUT& cort_scheduler, @bound TEMP& AUTO(bound_type), @group MUT->task_group): AUTO
   {
     VAR wrapper := cort_function_call#bound_type;
     VAR descriptor := wrapper#(@CONTROLLER AUTO, @bound bound_type);
-    RETURN cort_launch#descriptor(@runtime runtime, @ARGUMENTS ...{ .bound = FORWARD(bound); }, @group group);
+    RETURN cort_launch#descriptor(@scheduler scheduler, @ARGUMENTS ...{ .bound = FORWARD(bound); }, @group group);
   }
 }
 
 
-DOC <$ Suspends the current pool invocation and queues another activation, allowing other ready work to run. $>
+DOC <$ Suspends the current pool invocation and schedules another activation, allowing other ready work to run. $>
 ::cort_yield STRUCT
 {
   DOC <$ Requires a scheduling boundary. $>

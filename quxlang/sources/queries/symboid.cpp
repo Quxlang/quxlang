@@ -12,6 +12,109 @@
 #include <string>
 #include <variant>
 
+namespace quxlang
+{
+    namespace
+    {
+        /** Invokes the callable and forwards the argument pack captured by BIND_CALL. */
+        expression_call immediate_bound_call()
+        {
+            freebound_identifier bound{"__BOUND"};
+            expression arguments = expression_composite_operation{
+                .operation = composite_operation::get,
+                .operands = {expression_move{.symbol = bound}, expression_string_literal{.value = "ARGUMENTS"}},
+            };
+            expression pack = expression_pack_operation{.operation = pack_operation::from_composite, .operands = {std::move(arguments)}};
+            return expression_call{
+                .callee = expression_composite_operation{
+                    .operation = composite_operation::get,
+                    .operands = {expression_symbol_reference{.symbol = bound}, expression_string_literal{.value = "CALLEE"}},
+                },
+                .composite_arguments = expression_pack_operation{.operation = pack_operation::forward, .operands = {std::move(pack)}},
+                .consumes_pack = true,
+            };
+        }
+
+        /** Defines the storage and lifetime operations of the builtin immediate result for one canonical result type. */
+        ast2_struct_declaration suspend_never_declaration(type_symbol result)
+        {
+            ast2_struct_declaration marker;
+            marker.struct_keywords.insert(keywords::no_implicit_default_constructor);
+            ast2_function_declaration direct;
+            direct.definition.return_type = void_type{};
+            ast2_function_declaration bound;
+            bound.definition.return_type = void_type{};
+            bound.header.call_parameters.push_back({.name = "__BOUND", .api_name = "bound", .type = make_tref(auto_temploidic{})});
+            if (result.type_is< void_type >())
+            {
+                bound.definition.body.statements.push_back(function_expression_statement{.expr = immediate_bound_call()});
+            }
+            else
+            {
+                type_symbol field_type = result;
+                expression argument = expression_forward{.symbol = freebound_identifier{"ARG"}};
+                expression invocation = immediate_bound_call();
+                type_symbol parameter = ptrref_type{.target = result, .ptr_class = pointer_class::ref, .qual = qualifier::auto_, .is_ibc = std::nullopt};
+                if (is_ref(result))
+                {
+                    parameter = result;
+                    ptrref_type& pointer = field_type.get_as< ptrref_type >();
+                    pointer.ptr_class = pointer_class::instance;
+                    if (pointer.qual != qualifier::constant) pointer.qual = qualifier::mut;
+                    argument = expression_leftarrow{.lhs = expression_symbol_reference{.symbol = freebound_identifier{"ARG"}}};
+                    // Bind the returned reference with its declared qualifier before taking its address.
+                    bound.definition.body.statements.push_back(function_var_statement{
+                        .name = "__RESULT", .type = result, .equals_initializer = std::move(invocation),
+                    });
+                    bound.definition.body.statements.push_back(function_expression_statement{.expr = expression_binary{
+                        .operator_str = ":=", .lhs = expression_thisdot_reference{.field_name = "__VALUE"},
+                        .rhs = expression_leftarrow{.lhs = expression_symbol_reference{.symbol = freebound_identifier{"__RESULT"}}},
+                    }});
+                }
+                else
+                {
+                    bound.definition.delegates.push_back(ast2_function_delegate{
+                        .target = submember{.of = context_reference{}, .name = "__VALUE"},
+                        .args = {expression_arg{.name = "OTHER", .value = std::move(invocation)}},
+                    });
+                }
+                marker.declarations.push_back(member_subdeclaration{
+                    .decl = ast2_variable_declaration{.type = std::move(field_type)}, .name = "__VALUE",
+                });
+                direct.header.call_parameters.push_back({.name = "ARG", .api_name = "ARG", .type = std::move(parameter)});
+                direct.definition.delegates.push_back(ast2_function_delegate{
+                    .target = submember{.of = context_reference{}, .name = "__VALUE"},
+                    .args = {expression_arg{.name = "OTHER", .value = std::move(argument)}},
+                });
+                ast2_function_declaration converting = direct;
+                converting.header.call_parameters.front().api_name = "OTHER";
+                if (!is_ref(result)) direct.header.call_parameters.front().type.get_as< ptrref_type >().target = auto_temploidic{};
+                marker.declarations.push_back(member_subdeclaration{.decl = std::move(converting), .name = "CONSTRUCTOR"});
+            }
+            for (qualifier receiver : {qualifier::mut, qualifier::constant})
+            {
+                ast2_function_declaration borrow;
+                borrow.header.call_parameters.push_back({.api_name = "THIS", .type = ptrref_type{
+                    .target = thistype{}, .ptr_class = pointer_class::ref, .qual = receiver}});
+                borrow.definition.return_type = result;
+                if (!result.type_is< void_type >())
+                {
+                    expression field = expression_thisdot_reference{.field_name = "__VALUE"};
+                    if (is_ref(result))
+                        field = expression_typecast{.expr = expression_unary_postfix{.operator_str = "->", .lhs = std::move(field)}, .to_type = result};
+                    else
+                        borrow.definition.return_type = ptrref_type{.target = result, .ptr_class = pointer_class::ref, .qual = receiver};
+                    borrow.definition.body.statements.push_back(function_return_statement{.expr = std::move(field)});
+                }
+                marker.declarations.push_back(member_subdeclaration{.decl = std::move(borrow), .name = "UNWRAP"});
+            }
+            marker.declarations.push_back(member_subdeclaration{.decl = std::move(direct), .name = "CONSTRUCTOR"});
+            marker.declarations.push_back(member_subdeclaration{.decl = std::move(bound), .name = "CONSTRUCTOR"});
+            return marker;
+        }
+    }
+}
+
 rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_symbol input)
 {
     if (input.type_is< subsymbol >())
@@ -337,6 +440,18 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         {
             if (co_await rpnx::querygraph::request< template_builtin_query >(inst.temploid))
             {
+                if (inst.temploid.templexoid == type_symbol(builtin_symbol{"SUSPEND_NEVER"}))
+                {
+                    type_symbol payload = parameter_instantiation_type(inst.params.named.at("T"));
+                    ast2_struct_declaration marker = suspend_never_declaration(payload);
+                    if (!is_ref(payload) && !payload.type_is< void_type >() &&
+                        (co_await rpnx::querygraph::request< class_type_query >(payload)) == class_kind::struct_)
+                    {
+                        struct_tags_result_type const& tags = co_await rpnx::querygraph::request< struct_tags_query >(payload);
+                        if (tags.contains(keywords::rooted)) marker.struct_keywords.insert(keywords::rooted);
+                    }
+                    co_return marker;
+                }
                 if (inst.temploid.templexoid == type_symbol(builtin_symbol{"__DEFERRED"}))
                 {
                     if (!inst.params.positional.empty() || inst.params.named.size() != 1 || !inst.params.named.contains("T") || !inst.params.named.at("T").type_is< parameter_type_instantiation >())

@@ -4,13 +4,11 @@ Module `std` · source file `thread_pool_coroutine.qxs`
 
 The source file `thread_pool_coroutine.qxs` declares a worker pool that
 executes coroutines, synchronous functions launched with `GO`, and posted
-callables. `std::thread_pool_cort_runtime` owns the worker threads and an
-unbounded ready queue, and is the operand of `ON(runtime) RUN`. Each scheduled
+callables. `std::thread_pool_cort_runtime` owns the worker threads and their ready queues, and is the operand of `ON(runtime) RUN`. Each scheduled
 invocation is allocated separately and delivers its result through a
 [`std::future`](future.md). `std::thread_pool_cort_controller` is the
 default controller supplied by the pool, and
-`std::cort_yield` is an awaiter that returns the current invocation to the
-ready queue. The language rules for `RUN`, `GO`, coroutine calls, and callable
+`std::cort_yield` is an awaiter that suspends the current invocation and schedules its next activation. The language rules for `RUN`, `GO`, coroutine calls, and callable
 capture are specified in
 [Thread-pool coroutines](../../reference/thread-pool-coroutines.md); this page
 documents the library declarations.
@@ -19,7 +17,7 @@ documents the library declarations.
 | --- | --- |
 | [`std::thread_pool_cort_runtime`](#stdthread_pool_cort_runtime) | Worker pool and scheduler. |
 | [`std::thread_pool_cort_controller`](#stdthread_pool_cort_controller) | Controller of a coroutine that runs on the pool. |
-| [`std::cort_yield`](#stdcort_yield) | Awaiter that queues another activation of the current invocation. |
+| [`std::cort_yield`](#stdcort_yield) | Awaiter that schedules another activation of the current invocation. |
 
 ## `std::thread_pool_cort_runtime`
 
@@ -28,7 +26,12 @@ documents the library declarations.
 ```
 
 A runtime owns its worker threads, which are [`std::thread`](thread.md)
-objects, and an unbounded intrusive first-in, first-out queue of ready work.
+objects, a queue per worker and a shared queue for external submissions.
+A worker takes its newest queued invocation. A thief takes the oldest invocation
+from another worker. Each nested coroutine has a heap-owned frame. A worker
+can pass a child through its next-activation slot and returns to its dispatch
+loop before driving the child. Native stack depth is independent of coroutine
+call depth.
 `ROOTED` removes copy and move construction, so the runtime remains at its
 construction address; workers and scheduled invocations hold pointers to it.
 
@@ -51,7 +54,7 @@ cancels submitted work.
 ### `thread_pool_cort_runtime::CONSTRUCTOR`
 
 ```quxlang
-.CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(4))
+.CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
 ```
 
 Starts `workers` worker threads. Each worker removes ready work from the queue
@@ -59,7 +62,7 @@ and executes it until the pool stops.
 
 **Parameters**
 
-- `workers` — the number of worker threads. The default is four.
+- `workers` — the number of worker threads. The default is the number of online logical processors.
 
 **Checked failures**:
 `ASSERT(workers > 0, "A coroutine thread pool requires at least one worker.")`.
@@ -117,7 +120,7 @@ calling thread:
 2. Captures the arguments in the frame.
 3. Obtains the future of the promise.
 4. Registers the invocation with `group` when the pointer is non-null.
-5. Appends the invocation to the ready queue and wakes one worker.
+5. Assigns the invocation to an available worker or places it on a stealable queue.
 
 A worker later drives the frame. When the frame reports terminal completion,
 which follows the destruction of its locals and captured arguments, the worker
@@ -165,7 +168,7 @@ Module `io` uses this entry point to schedule a frame with an
 ```
 
 Allocates a work item that owns a copy of `operation`, or the moved operation
-when the argument is expiring, and appends the item to the ready queue. A
+when the argument is expiring, and schedules the item. A
 worker calls the call operator of the stored object once with no arguments and
 then destroys the object. The posted operation counts as outstanding work for
 [`drain`](#thread_pool_cort_runtimedrain).
@@ -213,9 +216,14 @@ controller as the `CONTROLLER` argument of `AWAIT_SUSPEND`.
 [`std::async_continuation`](future.md#stdasync_continuation) of the current
 invocation. The object is stored in the invocation and keeps its address until
 the invocation is deleted. Its notification procedure records the notification
-with the pool: an invocation that is not being driven is appended to the ready
-queue unless it is already queued, and an invocation that is being driven is
-queued again after the current drive returns.
+with the pool. A suspended invocation gets a reservation on its last worker
+when that worker is available. Another idle worker can take the reservation
+when the home worker is busy. Otherwise the invocation enters a stealable
+queue. The scheduler keeps an index of available workers so that selecting and
+reserving one takes constant time under the parking mutex. Workers check a
+count of nonempty queues before searching for a stealable invocation or going
+to sleep. A notification during
+an activation takes effect after the drive returns.
 
 ### `thread_pool_cort_controller::CO_AWAIT`
 
@@ -232,8 +240,8 @@ requirement.
 ### `thread_pool_cort_controller::CO_RETURN`
 
 ```quxlang
-.CO_RETURN FUNCTION(@ARG AUTO& AUTO): cort_completion    // (1)
-.CO_RETURN FUNCTION(): cort_completion                   // (2)
+.CO_RETURN FUNCTION(@ARG AUTO& AUTO): SUSPEND_NEVER#VOID    // (1)
+.CO_RETURN FUNCTION(): SUSPEND_NEVER#VOID                   // (2)
 ```
 
 1. Stages the forwarded return operand as the value of the result.
@@ -242,13 +250,12 @@ requirement.
 The staged result becomes visible to the consumer when the worker publishes
 it, after the frame has reported terminal completion.
 
-**Return value**: A `cort_completion`, a module-private awaiter that reports
-immediate readiness and never suspends.
+Both overloads return `SUSPEND_NEVER#VOID`. The compiler completes the hook without a suspension point.
 
 ### `thread_pool_cort_controller::CO_EXCEPTION`
 
 ```quxlang
-.CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): cort_completion
+.CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): SUSPEND_NEVER#VOID
 ```
 
 Stages the exception `ARG`, which originates from the coroutine body or from
@@ -303,13 +310,9 @@ overloads that accept its own controller type.
 .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
 ```
 
-Schedules the child through [`CO_GO`](#thread_pool_cort_controllerco_go) and
-wraps the resulting future.
+A nested coroutine call allocates a heap-owned child and returns its `std::task#U`, where `U` is the result type. The calling worker can reserve the child as its next activation. The parent registers its continuation and returns to the dispatch loop before the child starts. A worker that finishes the child can take the parent as its next activation when it is also the parent's home worker. Both descent and resumption use bounded native stack space.
 
-**Return value**: A [`std::task#U`](future.md#stdtask), where `U` is the
-`value_type` of the future. The coroutine call protocol awaits the task, so the
-calling invocation suspends while the child is pending and its worker executes
-other ready work. Each recursive call allocates an independent invocation.
+When the selected overload is synchronous, the controller invokes it on the current worker and returns its result through `SUSPEND_NEVER#U`.
 
 ### `thread_pool_cort_controller::CO_CALL_CTOR`
 
@@ -340,9 +343,7 @@ coroutine remains suspended until the cleanup completes.
 ```
 
 `cort_yield` is an awaiter with no state. The expression
-`AWAIT(std::cort_yield())` suspends the current pool invocation and queues
-another activation of it behind the work that is already ready, so that other
-ready work can run first.
+`AWAIT(std::cort_yield())` suspends the current invocation and makes it ready again. If the worker has no assigned or queued work to service, its dispatch loop can take the next activation directly. The scheduler provides no ordering guarantee among ready invocations.
 
 ```quxlang
 .AWAIT_READY FUNCTION() CONST: BOOL
@@ -354,11 +355,11 @@ ready work can run first.
 - `AWAIT_READY` returns `FALSE`, so the invocation always suspends.
 - `AWAIT_SUSPEND` calls the notification procedure of
   `CONTROLLER.continuation()` and returns `TRUE`. The notification arrives
-  while the driver of the invocation is active, so the pool queues the next
+  while the driver of the invocation is active, so the pool schedules the next
   activation after the current drive returns. `CONTROLLER` supplies a
   `continuation()` member function that returns `MUT->async_continuation`.
 - `AWAIT_RESUME` returns no value.
-- `TRY_CANCEL` returns `FALSE`: the queued notification is retained until the
+- `TRY_CANCEL` returns `FALSE`: the notification is retained until the
   next activation.
 
 ## Target restrictions
@@ -376,8 +377,7 @@ evaluation.
 
 The coroutine `sum` launches the synchronous function `increment` with `GO`,
 calls itself recursively, and awaits the launched result. The main thread
-blocks in `get` for the final value. The coroutine `count_twice` yields once
-to the ready queue; the main thread calls `drain` before it reads the counter
+blocks in `get` for the final value. The coroutine `count_twice` yields once. The main thread calls `drain` before it reads the counter
 that the coroutine modifies.
 
 ```quxlang

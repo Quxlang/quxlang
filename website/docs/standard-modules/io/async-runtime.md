@@ -66,7 +66,7 @@ worker.
 ### `CONSTRUCTOR`
 
 ```quxlang
-.CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(4), @completion_workers SZ DEFAULT(1), @file_workers SZ DEFAULT(2), @entries SZ DEFAULT(256))
+.CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @completion_workers SZ DEFAULT(1), @file_workers SZ DEFAULT(2), @entries SZ DEFAULT(256))
 ```
 
 Creates the native completion queue with capacity `entries`, starts
@@ -76,7 +76,7 @@ completion queue.
 
 **Parameters**:
 
-- `workers` is the number of scheduler workers.
+- `workers` is the number of scheduler workers and defaults to the number of online logical processors.
 - `completion_workers` is the number of threads that process native
   completions.
 - `file_workers` is the number of threads that execute cursor-based transfers.
@@ -84,8 +84,7 @@ completion queue.
   constructor of [`io::async_context`](async-context.md#constructor) specifies.
 
 **Checked failures**: `ASSERT` requires `workers`, `completion_workers`,
-`file_workers`, and `entries` to be positive, requires `completion_workers` to
-be at most `entries`, and requires `entries` to be at most 4,294,967,295. The
+`file_workers`, and `entries` to be positive, and requires `entries` to be at most 4,294,967,295. The
 checks are evaluated only when the `ASSERT_ENABLED` policy is enabled.
 
 **Exceptions**: a native completion queue that cannot be created throws
@@ -196,8 +195,7 @@ destination bytes. `offset` is the byte offset in the file.
 the result with `get`, which blocks the calling thread. A coroutine obtains the
 result with `AWAIT`. For overload (2), a submission that the native queue
 rejects produces a ready future whose result has `succeeded` equal to `FALSE`
-and `size` equal to zero. A failed transfer is reported through the result; the
-future carries no exception for it.
+and `size` equal to zero. Native cancellation throws `io::operation_cancelled` from `get()` or `AWAIT`. Other native failures are reported through the transfer result.
 
 **Preconditions**: the descriptor and the storage that `buffer` designates
 remain valid until the future is ready.

@@ -41,8 +41,8 @@ DOC <$
     entry.offset := .offset;
   }
 
-  DOC <$ Receives the completion of the request on the consumer thread. $>
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT
+  DOC <$ Records the result on the worker draining the ring and publishes completion. $>
+  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result >= 0)
     {
@@ -59,7 +59,7 @@ DOC <$
     IF (.descriptor.is_valid() == FALSE) { .outcome.error := 9; RETURN TRUE; } // EBADF
     IF (.offset > 9223372036854775807) { .outcome.error := 22; RETURN TRUE; } // EINVAL
     .completion.begin();
-    TRY { .completion.runtime().backend.submit(@operation THIS); }
+    TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io_uring_error
     {
       .completion.abandon();
@@ -75,7 +75,7 @@ DOC <$
   { RETURN .completion.suspend(@continuation continuation); }
 
   DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
   .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
@@ -83,7 +83,7 @@ DOC <$
   .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
   { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
   .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
@@ -126,8 +126,8 @@ DOC <$
     entry.offset := .offset;
   }
 
-  DOC <$ Receives the completion of the request on the consumer thread. $>
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT
+  DOC <$ Records the result on the worker draining the ring and publishes completion. $>
+  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
   {
     IF (completion.result >= 0)
     {
@@ -144,7 +144,7 @@ DOC <$
     IF (.descriptor.is_valid() == FALSE) { .outcome.error := 9; RETURN TRUE; } // EBADF
     IF (.offset > 9223372036854775807) { .outcome.error := 22; RETURN TRUE; } // EINVAL
     .completion.begin();
-    TRY { .completion.runtime().backend.submit(@operation THIS); }
+    TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io_uring_error
     {
       .completion.abandon();
@@ -160,7 +160,7 @@ DOC <$
   { RETURN .completion.suspend(@continuation continuation); }
 
   DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
   .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
@@ -168,7 +168,7 @@ DOC <$
   .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
   { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
   .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

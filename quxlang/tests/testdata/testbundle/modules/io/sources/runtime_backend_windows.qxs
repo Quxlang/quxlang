@@ -1,0 +1,43 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Runs the scheduler workers on a shared completion port. A posted wake uses the same request dispatch and accounting as native I/O. $>
+  ::runtime_backend INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .processor VAR overlapped_processor;
+    .wake_request VAR overlapped_request;
+    .wake_pending VAR ATOMIC#BOOL;
+
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ)
+      :> .processor:(@concurrency workers AS CHECKED U32), .wake_request:(@operation THIS) {}
+
+    .on_notify FUNCTION(@completion overlapped_completion_result) MUT NOEXCEPT
+    { .wake_pending.EXCHANGE#ATOMIC_ACQREL(FALSE); }
+
+    .wake FUNCTION() MUT
+    {
+      IF (.wake_pending.EXCHANGE#ATOMIC_ACQREL(TRUE) == FALSE)
+      {
+        TRY { .processor.post(@request .wake_request); }
+        CATCH DEFAULT { PANIC "Cannot wake a completion-port worker."; }
+      }
+    }
+
+    .attach FUNCTION(@scheduler MUT& std::cort_scheduler) MUT {}
+
+    .collect FUNCTION(@timeout_milliseconds I32) MUT
+    { .processor.process_completions(@maximum 32, @timeout_milliseconds timeout_milliseconds); }
+
+    .work FUNCTION(@scheduler MUT& std::cort_scheduler, @worker SZ) MUT
+    { run_shared_processor(@driver THIS, @scheduler scheduler, @worker worker); }
+
+    .quiesce FUNCTION() MUT
+    {
+      LOOP WHILE(.processor.pending_count() != 0) DO
+      { .processor.process_completions(@maximum 32, @timeout_milliseconds -1); };
+    }
+  }
+}

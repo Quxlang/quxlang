@@ -97,12 +97,60 @@ IMPORT syscall;
     }
   }
 
+  DOC <$ Reads sixteen cached pages through the runtime-selected future or a concrete native operation in the coroutine frame. $>
+  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) COROUTINE(@runtime MUT& io::async_runtime2, @descriptor io::io_descriptor_ref): SZ
+  {
+    VAR page [page_size]BYTE;
+    VAR buffer io::buffer_ref :(@data page[&0], @size page.SIZE());
+    VAR total SZ;
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(window_size) DO
+    {
+      VAR offset U64 := (index * page_size) AS U64;
+      VAR result io::transfer_result;
+      STATIC_IF(SAME_TYPES(request_type, VOID))
+      { result := AWAIT(runtime.read(@descriptor descriptor, @buffer buffer, @offset offset)); }
+      STATIC_ELSE
+      {
+        VAR request request_type :(@runtime runtime, @descriptor descriptor, @buffer buffer, @offset offset);
+        result := AWAIT(request);
+      }
+      IF (page[0] != ((index + 1) AS ASSUME U8 AS BYTE)) { THROW (1 AS I32); }
+      total += result.size;
+    };
+    RETURN total;
+  }
+
+  DOC <$ Measures the cost of a runtime-selected operation and its future against the same positioned read constructed in the awaiting frame. $>
+  ::runtime2_linux_read INCLUDE_IF(OS_LINUX) BENCHMARK(@concrete BOOL)
+    CASE("selected", @concrete FALSE) CASE("concrete", @concrete TRUE) BODY
+  {
+    VAR file := cached_file();
+    VAR descriptor := file.reference().descriptor;
+    VAR runtime io::async_runtime2;
+    BENCHMARK_LOOP
+    {
+      VAR total SZ;
+      MEASURE COUNT(window_size)
+      {
+        VAR pending std::future#SZ;
+        IF (concrete == FALSE)
+        { pending := ON(runtime) RUN serial_pages#VOID(@runtime runtime, @descriptor descriptor); }
+        ELSE IF (runtime.uses_io_uring())
+        { pending := ON(runtime) RUN serial_pages#(io::io_uring_file_read)(@runtime runtime, @descriptor descriptor); }
+        ELSE
+        { pending := ON(runtime) RUN serial_pages#(io::epoll_file_read)(@runtime runtime, @descriptor descriptor); }
+        total := pending.get();
+      }
+      TEST_ASSERT(total == page_size * window_size);
+    }
+  }
+
   DOC <$ Measures a window of cached positioned reads submitted through async_runtime futures. $>
   ::legacy_futures BENCHMARK(@depth SZ) CASE("depth1", @depth 1) CASE("depth16", @depth 16) BODY
   {
     VAR file := cached_file();
     VAR window read_window;
-    VAR runtime io::async_runtime :(@workers 1, @file_workers 2, @completion_workers 1, @entries 256);
+    VAR runtime io::async_runtime :(@entries 256);
     VAR descriptor := file.reference().descriptor;
     BENCHMARK_LOOP
     {
@@ -116,7 +164,7 @@ IMPORT syscall;
   {
     VAR file := cached_file();
     VAR window read_window;
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 2, @entries 256);
+    VAR runtime io::async_runtime2 :(@entries 256);
     VAR binding := file.reference().descriptor;
     BENCHMARK_LOOP
     {
@@ -132,7 +180,7 @@ IMPORT syscall;
     VAR window read_window;
     VAR context io::async_context :(@entries 256);
     IF (context.valid() == FALSE) { THROW (5 AS I32); }
-    VAR workers io::thread_pool :(@context context, @worker_count 1);
+    VAR workers io::thread_pool :(@context context);
     VAR descriptor := file.reference().descriptor;
     BENCHMARK_LOOP
     {

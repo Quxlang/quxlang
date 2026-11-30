@@ -48,7 +48,9 @@ accepts the complete supplied type, including its reference category:
 
 `@KWARGS ...` captures unmatched named arguments. `@KWARGS:name ...` supplies
 an explicit local name. Explicit parameters consume their matching arguments
-before the named pack is formed. An empty pack is valid.
+before the named pack is formed. In a coroutine, the execution controller is
+bound separately. `PACK_TYPES` in an overload constraint and `FORWARD PACK` in
+the body see the same unmatched caller arguments. An empty pack is valid.
 
 ## Named pack parameters
 

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <optional>
+#include <set>
 #include <quxlang/cpu_attributes.hpp>
 #include <quxlang/data/basic_types.hpp>
 #include <quxlang/data/function_statement.hpp>
@@ -373,6 +374,10 @@ namespace quxlang::parsers
 
         QUXLANG_DEBUG_NAMED_VALUE(remaining, std::string(pos, end));
 
+        parse_iterator expression_begin = pos;
+        std::set< parse_iterator > extended_variant_operands;
+    parse_operands:
+        std::optional< parse_iterator > parenthesized_unwrap;
         expression result;
         std::array< expression*, 10 > bindings{};
 
@@ -796,6 +801,16 @@ namespace quxlang::parsers
                 throw syntax_compilation_error("Expected ')' after " + std::string(*trait) + " type");
             }
             *value_bind_point = std::move(operation);
+            have_anything = true;
+        }
+        else if (skip_keyword_if_is(pos, end, "IS_SUSPEND_NEVER"))
+        {
+            skip_whitespace_and_comments(pos, end);
+            if (!skip_symbol_if_is(pos, end, "(")) throw syntax_compilation_error("Expected '(' after IS_SUSPEND_NEVER");
+            type_symbol operand = parse_type_symbol(ctx);
+            skip_whitespace_and_comments(pos, end);
+            if (!skip_symbol_if_is(pos, end, ")")) throw syntax_compilation_error("Expected ')' after IS_SUSPEND_NEVER type");
+            *value_bind_point = expression_unary_prefix{.operator_str = "IS_SUSPEND_NEVER", .rhs = expression_symbol_reference{.symbol = std::move(operand)}};
             have_anything = true;
         }
         else if (skip_keyword_if_is(pos, end, "IS_INTEGRAL"))
@@ -1277,23 +1292,26 @@ namespace quxlang::parsers
         }
         else if (parse_iterator const unwrap_begin = pos; skip_keyword_if_is(pos, end, "UNWRAP"))
         {
-            expression_variant_unwrap unwrap_expr;
             skip_whitespace_and_comments(pos, end);
-            unwrap_expr.subject = parse_expression_impl(ctx);
+            bool parenthesized = !extended_variant_operands.contains(unwrap_begin) && skip_symbol_if_is(pos, end, "(");
+            expression subject = parse_expression_impl(ctx);
             skip_whitespace_and_comments(pos, end);
-            if (!skip_keyword_if_is(pos, end, "INTO"))
+            if (parenthesized && !skip_symbol_if_is(pos, end, ")"))
+                throw syntax_compilation_error("Expected ')' after UNWRAP operand");
+            skip_whitespace_and_comments(pos, end);
+            if (skip_keyword_if_is(pos, end, "INTO"))
             {
-                throw syntax_compilation_error("Expected INTO after UNWRAP expression");
+                skip_whitespace_and_comments(pos, end);
+                expression_variant_unwrap unwrap_expr{.subject = std::move(subject), .type = parse_type_symbol(ctx)};
+                unwrap_expr.location = ctx.get_location_optional(unwrap_begin, pos);
+                *value_bind_point = std::move(unwrap_expr);
             }
-            skip_whitespace_and_comments(pos, end);
-            std::optional< type_symbol > const target_type = try_parse_type_symbol(ctx);
-            if (!target_type.has_value())
+            else if (parenthesized)
             {
-                throw syntax_compilation_error("Expected type after UNWRAP expression INTO");
+                parenthesized_unwrap = unwrap_begin;
+                *value_bind_point = expression_unary_prefix{.operator_str = "UNWRAP", .rhs = std::move(subject)};
             }
-            unwrap_expr.type = *target_type;
-            unwrap_expr.location = ctx.get_location_optional(unwrap_begin, pos);
-            *value_bind_point = std::move(unwrap_expr);
+            else throw syntax_compilation_error("Expected INTO after UNWRAP expression");
             have_anything = true;
         }
         else if (skip_keyword_if_is(pos, end, "PLACE"))
@@ -2067,6 +2085,13 @@ namespace quxlang::parsers
         }
         else
         {
+            // A trailing INTO can select a variant through a longer operand such as (object).field.
+            if (parenthesized_unwrap && next_keyword(pos, end) == "INTO")
+            {
+                extended_variant_operands.insert(*parenthesized_unwrap);
+                pos = expression_begin;
+                goto parse_operands;
+            }
             return std::move(result);
         }
 

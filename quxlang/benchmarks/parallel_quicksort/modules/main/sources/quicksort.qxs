@@ -117,11 +117,11 @@ DOC <$ Times recursive native-thread sorting and reports elapsed nanoseconds and
 }
 
 DOC <$ Times complete pool-backed sorting and reports elapsed nanoseconds and a checksum. $>
-::quicksort_go BENCHMARK(@n SZ, @cutoff SZ, @passes SZ, @workers SZ) ONESHOT
+::quicksort_go BENCHMARK(@n SZ, @cutoff SZ, @passes SZ) ONESHOT
 {
-  IF (n < 2 || n > 4194304 || cutoff < 2 || passes == 0 || workers == 0)
+  IF (n < 2 || n > 4194304 || cutoff < 2 || passes == 0)
   { PANIC "Invalid benchmark arguments."; }
-  VAR runtime std::thread_pool_cort_runtime:(@workers workers);
+  VAR runtime std::thread_pool_cort_runtime;
   VAR values std::dynarr#U64;
   values.reserve(n);
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(n) DO { values.push_back(0); }

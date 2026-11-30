@@ -47,9 +47,10 @@ DOC <$ Provides one stable operation's access to its owning native completion qu
       VAR event syscall::linux::epoll_event;
       event.events := 1073741825;
       IF (writing) { event.events := 1073741828; }
+      // epoll returns these two data words verbatim. They carry the request's address representation.
       VAR address ADDRESS := async_request_address(@request .request);
-      VAR bits SZ := address - (NULL AS ADDRESS);
-      STATIC_IF(BITS(SZ) == 64)
+      VAR bits UINTPTR := IBC_LOAD#UINTPTR(@ADDR IBC_GETADDR(@PTR address<-));
+      STATIC_IF(BITS(UINTPTR) == 64)
       {
         event.data[0] := bits AS PARTIAL U32;
         event.data[1] := (bits #-- 32) AS CHECKED U32;

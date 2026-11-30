@@ -66,8 +66,8 @@ An ordinary call to `send` or `receive` blocks the calling thread.
 `async_send` and `async_receive` take a mutable `io::async_runtime2` or
 `io::async_runtime` and return a future. A coroutine running on either
 runtime can call `send` or `receive` directly and suspend until completion.
-On `io::async_runtime2`, the pending datagram operation occupies storage in
-the socket coroutine's frame. [Socket operations](socket-operations.md)
+On `io::async_runtime2`, the calling coroutine awaits the native datagram
+operation on macOS and Windows or its future on Linux. [Socket operations](socket-operations.md)
 
 ## Member functions
 

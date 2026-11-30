@@ -1,0 +1,38 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$
+    Drives the workers of an async_runtime2 on a Linux kernel without io_uring.
+    One elected idle worker waits on the shared concurrent_epoll_processor.
+    Other idle workers wait on their scheduler generations.
+    $>
+  ::epoll_driver INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .processor VAR concurrent_epoll_processor;
+
+    DOC <$
+      Delivers readiness notifications on the calling thread. A registration
+      that cannot be continued completes its operations with an error, and the
+      worker continues with the other operations. A failed wait leaves no way
+      to complete any pending operation and panics.
+      $>
+    .collect FUNCTION(@timeout_milliseconds I32) MUT
+    {
+      TRY { .processor.process_events(@maximum 64, @timeout_milliseconds timeout_milliseconds); }
+      CATCH failure CONST& epoll_error
+      {
+        // The processor has already delivered rearm_failed to every affected operation.
+        IF (failure != epoll_error::registration_failed) { PANIC "A worker cannot wait for epoll events."; }
+      }
+    }
+
+    DOC <$ Runs one worker until stop. The worker runs ready invocations, and waits on the epoll instance when it finds none. $>
+    .work FUNCTION(@scheduler MUT& std::cort_scheduler, @worker SZ) MUT
+    { run_shared_processor(@driver THIS, @scheduler scheduler, @worker worker); }
+
+
+  }
+}

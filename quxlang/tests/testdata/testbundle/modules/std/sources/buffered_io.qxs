@@ -58,10 +58,9 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
     {
       VAR offset SZ := .flushed;
       VAR buffer io::buffer_ref :(@data .bytes[&offset], @size .used - offset);
-      VAR transfer io::transfer_result;
-      .file.write(@buffer buffer, @result transfer);
-      IF (transfer.succeeded == FALSE || transfer.size == 0) { THROW (1 AS I32); }
-      .flushed += transfer.size;
+      VAR count := .file.write_bytes(@buffer_ref buffer);
+      IF (count == 0) { THROW io::incomplete_write(); }
+      .flushed += count;
     }
     .used := 0;
     .flushed := 0;
@@ -94,14 +93,7 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
   .write FUNCTION(@ARG:bytes CONST& io::buffer_ref) MUT
   {
     .flush();
-    LOOP INIT { VAR offset SZ := 0; } WHILE (offset < bytes.size) DO
-    {
-      VAR remaining io::buffer_ref :(@data bytes.data + offset, @size bytes.size - offset);
-      VAR transfer io::transfer_result;
-      .file.write(@buffer remaining, @result transfer);
-      IF (transfer.succeeded == FALSE || transfer.size == 0) { THROW (1 AS I32); }
-      offset += transfer.size;
-    }
+    .file.write_bytes(@buffer_ref bytes, @exact_bytes bytes.size);
   }
 
   DOC <$ Appends the decimal representation of an unsigned integer. $>
@@ -189,11 +181,8 @@ DOC <$ Reads bytes and lines from a borrowed file using bounded read-ahead stora
     IF (.position == .available)
     {
       VAR buffer io::buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
-      VAR transfer io::transfer_result;
-      .file.read(@buffer buffer, @result transfer);
-      IF (transfer.succeeded == FALSE) { THROW (1 AS I32); }
+      .available := .file.read_bytes(@buffer_ref buffer);
       .position := 0;
-      .available := transfer.size;
       IF (.available == 0) { value := 0; RETURN FALSE; }
     }
     value := .bytes[.position];

@@ -82,11 +82,10 @@ def main():
     parser.add_argument("--size", type=int, default=1024)
     parser.add_argument("--cutoff", type=int, default=2)
     parser.add_argument("--repetitions", type=int, default=5)
-    parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--work-dir", type=Path, default=REPOSITORY / "tmp/parallel-quicksort")
     parser.add_argument("--qxc", type=Path, default=REPOSITORY / "misc/build/buildspaces/system-clang/quxlang/Release/qxc")
     args = parser.parse_args()
-    if args.size < 2 or args.size > 4194304 or args.cutoff < 2 or args.repetitions < 1 or not args.workers:
+    if args.size < 2 or args.size > 4194304 or args.cutoff < 2 or args.repetitions < 1:
         parser.error("invalid size, cutoff, repetition count, or worker count")
     args.work_dir = args.work_dir.resolve()
     args.work_dir.mkdir(parents=True, exist_ok=True)
@@ -96,8 +95,6 @@ def main():
 
     def measure(name, passes):
         arguments = [f"--n={args.size}", f"--cutoff={args.cutoff}", f"--passes={passes}"]
-        if name == "go":
-            arguments.append(f"--workers={args.workers}")
         return run_case(binaries[name], arguments, expected_checksum(args.size, passes))
 
     for name in binaries:
@@ -116,7 +113,7 @@ def main():
     report = {
         "platform": platform.platform(), "architecture": platform.machine(),
         "size": args.size, "cutoff": args.cutoff, "passes_per_sample": passes,
-        "hardware_concurrency": os.cpu_count(), "pool_workers": args.workers,
+        "hardware_concurrency": os.cpu_count(),
         "steppings": "DEFAULT (no overrides)", "build_command": command,
         "qxc_sha256": digest(args.qxc),
         "source_sha256": digest(ROOT / "modules/main/sources/quicksort.qxs"),

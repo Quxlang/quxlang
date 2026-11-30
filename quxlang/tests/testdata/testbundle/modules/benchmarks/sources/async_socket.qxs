@@ -84,7 +84,7 @@ IMPORT std;
   BODY
   {
     VAR pair datagram_pair;
-    VAR runtime io::async_runtime :(@workers 1, @file_workers 2, @completion_workers 1, @entries 256);
+    VAR runtime io::async_runtime :(@entries 256);
     BENCHMARK_LOOP
     {
       pair.send();
@@ -101,7 +101,7 @@ IMPORT std;
   BODY
   {
     VAR pair datagram_pair;
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 2, @entries 256);
+    VAR runtime io::async_runtime2 :(@entries 256);
     BENCHMARK_LOOP
     {
       IF (prequeued) { pair.send(); }
@@ -111,13 +111,12 @@ IMPORT std;
   }
 
   DOC <$ Measures receives issued one after another by a single coroutine. Every datagram is queued on the socket before the coroutine starts, so the result isolates the cost of a coroutine I/O call. $>
-  ::runtime2_udp_loop BENCHMARK(@count SZ, @workers SZ)
-    CASE("count16-workers1", @count 16, @workers 1)
-    CASE("count16-workers4", @count 16, @workers 4)
+  ::runtime2_udp_loop BENCHMARK(@count SZ)
+    CASE("count16", @count 16)
   BODY
   {
     VAR pair datagram_pair;
-    VAR runtime io::async_runtime2 :(@workers workers, @file_workers 2, @entries 256);
+    VAR runtime io::async_runtime2 :(@entries 256);
     BENCHMARK_LOOP
     {
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO { pair.send(); };
@@ -161,14 +160,13 @@ IMPORT std;
   }
 
   DOC <$ Measures sixteen receives on each of several sockets, with one coroutine per socket running at the same time on async_runtime2. $>
-  ::runtime2_udp_parallel BENCHMARK(@active SZ, @workers SZ)
-    CASE("sockets4-workers1", @active 4, @workers 1)
-    CASE("sockets4-workers4", @active 4, @workers 4)
-    CASE("sockets8-workers4", @active 8, @workers 4)
+  ::runtime2_udp_parallel BENCHMARK(@active SZ)
+    CASE("sockets4", @active 4)
+    CASE("sockets8", @active 8)
   BODY
   {
     VAR pairs [8]datagram_pair;
-    VAR runtime io::async_runtime2 :(@workers workers, @file_workers 2, @entries 256);
+    VAR runtime io::async_runtime2 :(@entries 256);
     BENCHMARK_LOOP
     {
       fill_pairs(@pairs pairs, @active active);
@@ -179,14 +177,13 @@ IMPORT std;
   }
 
   DOC <$ Measures the same parallel receives on async_runtime for comparison. $>
-  ::legacy_udp_parallel BENCHMARK(@active SZ, @workers SZ)
-    CASE("sockets4-workers1", @active 4, @workers 1)
-    CASE("sockets4-workers4", @active 4, @workers 4)
-    CASE("sockets8-workers4", @active 8, @workers 4)
+  ::legacy_udp_parallel BENCHMARK(@active SZ)
+    CASE("sockets4", @active 4)
+    CASE("sockets8", @active 8)
   BODY
   {
     VAR pairs [8]datagram_pair;
-    VAR runtime io::async_runtime :(@workers workers, @file_workers 2, @completion_workers 1, @entries 256);
+    VAR runtime io::async_runtime :(@entries 256);
     BENCHMARK_LOOP
     {
       fill_pairs(@pairs pairs, @active active);
@@ -196,21 +193,31 @@ IMPORT std;
     }
   }
 
-  DOC <$ Reads available bytes from a TCP connection under the controller selected by the benchmark. $>
+  DOC <$ Reads one complete TCP payload, continuing after each short read. $>
   ::read_stream COROUTINE(@socket net::tcp_connection_ref, @buffer io::buffer_ref): SZ
-  { RETURN socket.read(@buffer buffer); }
+  {
+    VAR total SZ;
+    LOOP WHILE(total < buffer.size) DO
+    {
+      VAR remaining io::buffer_ref :(@data buffer.data[&total], @size buffer.size - total);
+      VAR received SZ := socket.read(@buffer remaining);
+      IF (received == 0) { THROW (6 AS I32); }
+      total += received;
+    };
+    RETURN total;
+  }
 
   PRIVATE(MODULE)
   {
-    DOC <$ Owns ten thousand TCP connections over the IPv4 loopback address. Each connection has a client end that the benchmark thread writes and a server end that one coroutine reads into a one-byte buffer. $>
+    DOC <$ Owns ten thousand TCP connections over the IPv4 loopback address. Each connection has a client end that the benchmark thread writes and a server end that one coroutine reads into separate storage. $>
     ::connection_fleet STRUCT ROOTED
     {
       ::capacity STATIC SZ := 10000;
       .clients VAR [capacity]net::tcp_connection;
       .servers VAR [capacity]net::tcp_connection;
-      .incoming VAR [capacity]BYTE;
+      .incoming VAR std::dynarr#BYTE;
       .results VAR [capacity]std::future#SZ;
-      .outgoing VAR [1]BYTE;
+      .outgoing VAR std::dynarr#BYTE;
 
       DOC <$ Connects and accepts each connection in turn, so the listener's backlog holds at most one connection. $>
       .CONSTRUCTOR FUNCTION()
@@ -224,7 +231,6 @@ IMPORT std;
         listener.bind(@endpoint local);
         listener.listen();
         local := listener.local_endpoint();
-        .outgoing[0] := 83;
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
         {
           .clients[index] := net::tcp_connection(@address local.address);
@@ -233,13 +239,29 @@ IMPORT std;
         };
       }
 
-      DOC <$ Writes one byte to every connection. $>
+      DOC <$ Allocates one destination per connection and builds the expected nonzero byte pattern before measurement. $>
+      .prepare FUNCTION(@payload_size SZ) MUT
+      {
+        .incoming.resize(capacity * payload_size);
+        .outgoing.resize(payload_size);
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(payload_size) DO
+        { .outgoing[index] := ((index % 251) + 1) AS CHECKED U8 AS BYTE; };
+      }
+
+      DOC <$ Writes one complete payload to each connection in order. $>
       .write_all FUNCTION() MUT
       {
-        VAR buffer io::buffer_ref :(@data .outgoing[&0], @size 1);
+        VAR data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR .outgoing[0]<-));
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
         {
-          IF (.clients[index].write(@buffer buffer) != 1) { THROW (5 AS I32); }
+          VAR sent SZ;
+          LOOP WHILE(sent < .outgoing.size()) DO
+          {
+            VAR buffer io::buffer_ref :(@data data[&sent], @size .outgoing.size() - sent);
+            VAR count SZ := .clients[index].write(@buffer buffer);
+            IF (count == 0) { THROW (5 AS I32); }
+            sent += count;
+          };
         };
       }
 
@@ -248,22 +270,36 @@ IMPORT std;
       {
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
         {
-          VAR buffer io::buffer_ref :(@data .incoming[&index], @size 1);
+          VAR data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR .incoming[index * .outgoing.size()]<-));
+          VAR buffer io::buffer_ref :(@data data, @size .outgoing.size());
           .results[index] := ON(runtime) RUN read_stream(@socket .servers[index].reference(), @buffer buffer);
         };
       }
 
-      DOC <$ Waits for every read and checks its byte. $>
+      DOC <$ Waits for each reader to complete its payload. $>
       .collect FUNCTION() MUT
       {
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
         {
-          IF (.results[index].get() != 1 || .incoming[index] != 83) { THROW (6 AS I32); }
-          .incoming[index] := 0;
+          IF (.results[index].get() != .outgoing.size()) { THROW (6 AS I32); }
         };
       }
 
-      DOC <$ Runs one sample. A queued sample writes every byte before any coroutine starts. A waiting sample starts every coroutine first, so each read waits for its byte. $>
+      DOC <$ Checks the contents of every completed payload and clears the destinations for the next sample. $>
+      .verify FUNCTION() MUT
+      {
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
+        {
+          VAR offset := index * .outgoing.size();
+          LOOP VALUE(position) FROM(0 AS SZ) UNTIL(.outgoing.size()) DO
+          {
+            IF (.incoming[offset + position] != .outgoing[position]) { THROW (6 AS I32); }
+            .incoming[offset + position] := 0;
+          };
+        };
+      }
+
+      DOC <$ A queued sample writes all payloads before launching the readers. A waiting sample launches all readers before the first write. $>
       .sample FUNCTION(@runtime MUT& AUTO, @queued BOOL) MUT
       {
         IF (queued) { .write_all(); }
@@ -288,38 +324,46 @@ IMPORT std;
   }
 
   DOC <$ Measures one read on each of ten thousand TCP connections through async_runtime2, with one coroutine per connection. The measured time includes starting the coroutines and writing the bytes. $>
-  ::runtime2_tcp_fleet BENCHMARK(@queued BOOL, @workers SZ)
-    CASE("waiting-workers1", @queued FALSE, @workers 1)
-    CASE("waiting-workers4", @queued FALSE, @workers 4)
-    CASE("waiting-workers8", @queued FALSE, @workers 8)
-    CASE("queued-workers1", @queued TRUE, @workers 1)
-    CASE("queued-workers4", @queued TRUE, @workers 4)
-    CASE("queued-workers8", @queued TRUE, @workers 8)
+  ::runtime2_tcp_fleet BENCHMARK(@queued BOOL, @payload_size SZ)
+    CASE("waiting", @queued FALSE, @payload_size 1)
+    CASE("queued", @queued TRUE, @payload_size 1)
+    CASE("waiting-64B", @queued FALSE, @payload_size 64)
+    CASE("queued-64B", @queued TRUE, @payload_size 64)
+    CASE("waiting-1KiB", @queued FALSE, @payload_size 1024)
+    CASE("queued-1KiB", @queued TRUE, @payload_size 1024)
+    CASE("waiting-16KiB", @queued FALSE, @payload_size 16384)
+    CASE("queued-16KiB", @queued TRUE, @payload_size 16384)
   BODY
   {
     VAR fleet MUT->connection_fleet := open_fleet();
-    VAR runtime io::async_runtime2 :(@workers workers, @file_workers 2, @entries 256);
+    fleet->.prepare(@payload_size payload_size);
+    VAR runtime io::async_runtime2 :(@entries 256);
     BENCHMARK_LOOP
     {
       MEASURE COUNT(connection_fleet::capacity) { fleet->.sample(@runtime runtime, @queued queued); }
+      fleet->.verify();
     }
   }
 
   DOC <$ Measures the same ten thousand reads through async_runtime for comparison. $>
-  ::legacy_tcp_fleet BENCHMARK(@queued BOOL, @workers SZ)
-    CASE("waiting-workers1", @queued FALSE, @workers 1)
-    CASE("waiting-workers4", @queued FALSE, @workers 4)
-    CASE("waiting-workers8", @queued FALSE, @workers 8)
-    CASE("queued-workers1", @queued TRUE, @workers 1)
-    CASE("queued-workers4", @queued TRUE, @workers 4)
-    CASE("queued-workers8", @queued TRUE, @workers 8)
+  ::legacy_tcp_fleet BENCHMARK(@queued BOOL, @payload_size SZ)
+    CASE("waiting", @queued FALSE, @payload_size 1)
+    CASE("queued", @queued TRUE, @payload_size 1)
+    CASE("waiting-64B", @queued FALSE, @payload_size 64)
+    CASE("queued-64B", @queued TRUE, @payload_size 64)
+    CASE("waiting-1KiB", @queued FALSE, @payload_size 1024)
+    CASE("queued-1KiB", @queued TRUE, @payload_size 1024)
+    CASE("waiting-16KiB", @queued FALSE, @payload_size 16384)
+    CASE("queued-16KiB", @queued TRUE, @payload_size 16384)
   BODY
   {
     VAR fleet MUT->connection_fleet := open_fleet();
-    VAR runtime io::async_runtime :(@workers workers, @file_workers 2, @completion_workers 1, @entries 256);
+    fleet->.prepare(@payload_size payload_size);
+    VAR runtime io::async_runtime :(@entries 256);
     BENCHMARK_LOOP
     {
       MEASURE COUNT(connection_fleet::capacity) { fleet->.sample(@runtime runtime, @queued queued); }
+      fleet->.verify();
     }
   }
 }

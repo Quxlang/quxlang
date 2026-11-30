@@ -805,6 +805,7 @@ namespace quxlang::vmir2
         void apply_internal(vmir2::storage_rebind const& instruction)
         {
             readonly(instruction.on_storage);
+            if (instruction.consumed_owner) consume(*instruction.consumed_owner);
             if (state[instruction.target_value].alive())
             {
                 throw invalid_instruction_transition_error("storage rebind target already alive");

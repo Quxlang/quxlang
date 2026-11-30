@@ -42,7 +42,7 @@ the `ASSERT_ENABLED` policy is enabled, as described in
 ### `CONSTRUCTOR`
 
 ```quxlang
-.CONSTRUCTOR FUNCTION(@context MUT& async_context, @worker_count SZ)    // (1)
+.CONSTRUCTOR FUNCTION(@context MUT& async_context, @worker_count SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))    // (1)
 .CONSTRUCTOR FUNCTION(@OTHER TEMP& thread_pool)                         // (2)
 ```
 
@@ -53,13 +53,12 @@ the `ASSERT_ENABLED` policy is enabled, as described in
    without workers, and its [`joinable`](#joinable) function returns `FALSE`.
 
 **Parameters**: `context` is the context whose completions the workers process.
-`worker_count` is the number of threads.
+`worker_count` is the number of threads and defaults to the number of online logical processors.
 
 **Preconditions** (1): the context outlives the pool.
 
 **Checked failures** (1): `ASSERT` requires `context.valid()` to return `TRUE`,
-requires `worker_count` to be positive and at most the `entries` value given to
-the constructor of the context, and requires that the context has no attached
+requires a positive `worker_count`, and requires that the context has no attached
 pool and no thread inside `wait_one`.
 
 **Exceptions** (1): an exception that the creation of a thread throws is

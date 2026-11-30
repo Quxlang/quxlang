@@ -7,7 +7,7 @@ DOC <$
   that waits for it. The runtime counts the operation as outstanding from begin
   until finish or abandon. An operation embeds its completion at a stable address.
   $>
-::operation_completion INCLUDE_IF(OS_LINUX || OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::operation_completion INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -23,10 +23,10 @@ DOC <$
   .runtime FUNCTION() CONST: MUT& async_runtime2 { RETURN .owner->; }
 
   DOC <$ Counts the operation as outstanding. The operation calls begin before it hands itself to a kernel queue or a worker. $>
-  .begin FUNCTION() MUT { .owner->.outstanding.ADD#ATOMIC_RELAXED(1); }
+  .begin FUNCTION() MUT { .owner->.scheduler.begin_work(); }
 
   DOC <$ Withdraws an outstanding count after the hand-off was rejected. The operation then reports its result without a completion. $>
-  .abandon FUNCTION() MUT { .owner->.retire(@count 1); }
+  .abandon FUNCTION() MUT { .owner->.scheduler.finish_work(); }
 
   DOC <$
     Publishes completion, notifies a registered continuation, and retires the
@@ -43,7 +43,7 @@ DOC <$
       VAR continuation := previous AS REINTERPRET MUT->std::async_continuation;
       continuation->.notify(@context continuation->.context);
     }
-    runtime->.retire(@count 1);
+    runtime->.scheduler.finish_work();
   }
 
   DOC <$ Reports whether finish has published completion. $>
@@ -67,7 +67,7 @@ PRIVATE(MODULE)
     the result or the exception that result throws, and releases this object.
     The rooted operation keeps the owner at its allocated address.
     $>
-  ::future_operation INCLUDE_IF(OS_LINUX || OS_MACOS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT MOVE_ONLY
+  ::future_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT MOVE_ONLY
   {
     .operation VAR operation_type;
     .producer VAR std::promise#(operation_type::value_type);
@@ -109,7 +109,7 @@ DOC <$
   and returns the future of its result. The runtime owns the operation until its
   result is published. A failure to start is delivered through the future.
   $>
-::submit_operation INCLUDE_IF(OS_LINUX || OS_MACOS) TEMPLATE(@T:operation_type TYPE AUTO)
+::submit_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO)
   FUNCTION(%...values TT, @KWARGS ...): std::future#(operation_type::value_type)
 {
   VAR owner MUT->future_operation#operation_type := NEW future_operation#operation_type :(
@@ -125,4 +125,24 @@ DOC <$
   }
   IF (pending == FALSE) { owner->.publish(); }
   RETURN MOVE(result);
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Retains a file operation and its output reference until the await resumes. A failed transfer throws before assigning the output. $>
+  ::file_transfer_output INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    TEMPLATE(@T:request_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .request VAR request_type;
+    .destination VAR MUT->transfer_result;
+
+    .CONSTRUCTOR FUNCTION(@result WRITE& transfer_result, @KWARGS ...)
+      :> .request:(...FORWARD PACK(KWARGS)) { .destination := result<-; }
+
+    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .request.AWAIT_READY(); }
+    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    { RETURN .request.AWAIT_SUSPEND(@CONTROLLER CONTROLLER, @FRAME FRAME); }
+    .AWAIT_RESUME FUNCTION() MUT { .destination-> := .request.AWAIT_RESUME(); }
+    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  }
 }

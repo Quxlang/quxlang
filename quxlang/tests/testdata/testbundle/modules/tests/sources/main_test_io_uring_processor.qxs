@@ -11,7 +11,6 @@ IMPORT syscall;
   {
     .descriptor VAR I32;
     .poll VAR BOOL;
-    .fail_notification VAR BOOL;
     .skip_completion VAR BOOL;
     .notifications VAR SZ;
     .final_notifications VAR SZ;
@@ -22,6 +21,9 @@ IMPORT syscall;
       IF (.skip_completion) { entry.flags := 64; }
       IF (.poll)
       {
+        // The processor replaces the complete user_data key after preparation.
+        entry.user_data.value := IBC_GETADDR(@PTR THIS<-);
+        STATIC_IF(BITS(SZ) == 32) { entry.user_data.padding := 1; }
         entry.opcode := 6;
         entry.descriptor := .descriptor;
         entry.length := 1;
@@ -30,12 +32,11 @@ IMPORT syscall;
       }
     }
     DOC <$ Records intermediate updates and terminal notifications separately. $>
-    .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+    .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
     {
       .notifications := .notifications + 1;
       .last_result := completion.result;
       IF (completion.is_final) { .final_notifications := .final_notifications + 1; }
-      IF (.fail_notification) { THROW (19 AS I32); }
     }
   }
 
@@ -162,22 +163,13 @@ IMPORT syscall;
     TEST_ASSERT(observed && item.final_notifications == 1);
     TEST_ASSERT(processor.pending_count() == 0);
   }
-  DOC <$ Terminal callback exceptions release registrations and leave other completions available. $>
-  ::callback_failure UNIT_TEST
+  DOC <$ A rejected submission leaves its mapped slot available for the next operation. $>
+  ::rejected_completion_mode UNIT_TEST
   {
     VAR processor io::io_uring_processor;
-    VAR first operation;
-    first.fail_notification := TRUE;
-    processor.enqueue(@operation first);
-    processor.flush();
-    TEST_ASSERT(processor.wait(@timeout_nanoseconds 2000000000));
-    VAR caught BOOL;
-    TRY { processor.process_completions(@maximum 1); }
-    CATCH failure CONST& I32 { caught := failure == 19; }
-    TEST_ASSERT(caught && processor.pending_count() == 0);
     VAR next operation;
     next.skip_completion := TRUE;
-    caught := FALSE;
+    VAR caught BOOL;
     TRY { processor.enqueue(@operation next); }
     CATCH failure CONST& io::io_uring_error { caught := failure == io::io_uring_error::invalid_submission; }
     TEST_ASSERT(caught && processor.pending_count() == 0);

@@ -99,8 +99,7 @@ mechanism.
    are bound to the destination context after the move, because they refer to
    the queue state, which the move transfers without relocating it.
 
-**Parameters**: `entries` is the capacity of the context. The value is the upper
-bound for the worker count of an attached `io::thread_pool`. On Linux with
+**Parameters**: `entries` configures the native backend. On Linux with
 io_uring, the value is the number of submission slots requested from the kernel.
 On Windows, the value is the concurrency value of the completion port. The
 macOS and Linux epoll backends do not pass the value to the operating system.
@@ -165,13 +164,7 @@ remain alive until the callable returns. The callable does not throw.
 **Checked failures**: `ASSERT` requires [`valid`](#valid) to return `TRUE`.
 
 **Target restrictions**: on Windows, the handle supports overlapped I/O. The
-first submission associates the handle with this context's completion port.
-Subsequent submissions to this context reuse that binding. A handle that
-cannot be associated, including a handle bound to another completion port,
-produces an immediate unsuccessful completion. After all operations complete,
-the owner closes the handle through `file_ref::close` or through the
-originating descriptor's `close_windows_handle(@close)` member.
-[Windows descriptor ownership](io-descriptor-ref.md#close_windows_handle)
+handle must be unassociated or associated with this context’s port and completion key. The owner closes the handle after all operations complete. [Windows descriptor ownership](io-descriptor-ref.md)
 On macOS, an `offset` above 9,223,372,036,854,775,807 produces an immediate
 unsuccessful completion.
 

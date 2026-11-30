@@ -152,10 +152,10 @@ zero.
 .enqueue FUNCTION(@operation io_uring_operation_ref) MUT: io_uring_submission_id
 ```
 
-Calls `operation.prepare` with a default-initialized submission entry, stores
-the identity of a new registration in the `user_data` field of the entry, and
-places the entry in the submission queue. The function does not enter the
-kernel and dispatches no callback; [`flush`](#flush) submits the entry.
+Calls `operation.prepare` on a cleared slot in the mapped submission ring.
+The processor then overwrites all eight bytes of `user_data` with the new
+registration's key and queues the entry. Cancellation uses the same key on
+every target. A subsequent call to [`flush`](#flush) submits the entry to the kernel.
 
 **Parameters**: `operation` borrows the operation object. The registration
 keeps the borrowed reference until the final notification of the submission.
@@ -175,8 +175,7 @@ entry refers to satisfies the lifetime requirements of its opcode.
   slot.
 
 In both cases the processor retains no reference to the operation, and
-`pending_count` is unchanged. `prepare` has already been called when either
-exception is thrown.
+`pending_count` is unchanged. The processor checks for a free slot before calling `prepare`.
 
 ### `enqueue_cancel`
 
@@ -290,12 +289,7 @@ registration and decrements [`pending_count`](#pending_count). A multishot
 submission delivers several records through one registration; every record
 except the last has `is_final` equal to `FALSE`.
 
-**Exceptions**: an exception that a callback throws propagates to the caller
-after the record has been consumed. Records that were not yet dispatched remain
-in the queue. A registration whose final callback throws is released. A
-registration whose intermediate callback throws is retained, and the caller
-continues processing or cancels the submission. A failure of the system call
-that retrieves retained overflow records throws `io_uring_error::wait_failed`.
+Callbacks are `NOEXCEPT`. The processor publishes the completion head once after dispatching each batch. Retrieving retained overflow records can throw `io_uring_error::wait_failed`.
 
 **Preconditions**: every completion record of the ring originates from a
 submission of this processor. Completion records injected from another ring
@@ -351,7 +345,7 @@ Removes the eventfd registration.
 ::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
 {
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT;
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT;
+  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT;
 }
 ```
 
@@ -481,7 +475,7 @@ completions one at a time.
     }
   }
   DOC <$ Records intermediate updates and terminal notifications separately. $>
-  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT
+  .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
     .notifications := .notifications + 1;
     .last_result := completion.result;

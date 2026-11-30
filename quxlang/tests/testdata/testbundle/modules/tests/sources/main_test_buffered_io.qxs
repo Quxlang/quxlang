@@ -96,12 +96,12 @@ IMPORT syscall;
         writer.write_byte((index % 251) AS CHECKED U8 AS BYTE);
       }
     }
-    CATCH error CONST& I32 { TEST_ASSERT(error == 1); failed := TRUE; }
+    CATCH failure CONST& io::transfer_failure { TEST_ASSERT(failure.code == 35); failed := TRUE; }
     TEST_ASSERT(failed);
 
     failed := FALSE;
     TRY { writer.write_byte(255); }
-    CATCH error CONST& I32 { TEST_ASSERT(error == 1); failed := TRUE; }
+    CATCH failure CONST& io::transfer_failure { TEST_ASSERT(failure.code == 35); failed := TRUE; }
     TEST_ASSERT(failed);
 
     VAR received [16384]BYTE;
@@ -116,7 +116,7 @@ IMPORT syscall;
       TEST_ASSERT(transfer.succeeded && transfer.size > 0);
       count += transfer.size;
       TRY { writer.flush(); flushed := TRUE; }
-      CATCH error CONST& I32 { TEST_ASSERT(error == 1); }
+      CATCH failure CONST& io::transfer_failure { TEST_ASSERT(failure.code == 35); }
       IF (flushed) { BREAK; }
     }
     TEST_ASSERT(flushed);

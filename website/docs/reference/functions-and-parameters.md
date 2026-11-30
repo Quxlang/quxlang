@@ -57,6 +57,12 @@ present hook with an incompatible or inaccessible signature is a compilation err
 Lifecycle operations, synchronous compiler-generated operations, `BIND_CALL`,
 `RUN`, `GO`, and synchronous hook bodies use their respective invocation protocols.
 
+`SUSPEND_NEVER#T` is a compiler builtin. An ordinary call returning this type produces a wrapper that can be passed by value and participates in overload resolution as `SUSPEND_NEVER#T`. The expression `SUSPEND_NEVER(val)` deduces the payload from the value type of `val`. In a function declared to return `SUSPEND_NEVER#T`, `RETURN SUSPEND_NEVER(val);` initializes the declared payload type. For example, an integer literal can initialize an `I32` payload. `IS_SUSPEND_NEVER(DECLTYPE(val))` tests whether the declared type is a specialization of the builtin.
+
+An owned wrapper contains one payload of type `T`. A reference payload preserves its borrow, and `SUSPEND_NEVER#VOID` has no payload.
+
+`UNWRAP(wrapper)` consumes an owned wrapper and transfers its payload without invoking a copy or move constructor. `wrapper.UNWRAP()` borrows the payload of a value wrapper with the receiver's qualification. For a reference payload, both forms return the original reference. A direct cast, such as `wrapper AS I32`, obtains the value. Awaiting an immediate result delivers the payload without a suspension point. Eligible cooperative cancellation checks run before the call hook and after delivery. Construction, mandatory cleanup and completion delivery retain their shielding.
+
 When `CO_FUNCTUM_CALL` is absent, the following rules apply.
 
 An ordinary function call expression in a coroutine can be intercepted by the

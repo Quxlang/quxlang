@@ -497,7 +497,8 @@ namespace quxlang::vmir2
 
     std::string assembler::to_string_internal(vmir2::storage_rebind inst)
     {
-        return "STORAGE_REBIND %" + std::to_string(inst.on_storage) + " -> %" + std::to_string(inst.target_value) + " STAGE " + std::to_string(static_cast< std::uint16_t >(inst.stage));
+        return "STORAGE_REBIND %" + std::to_string(inst.on_storage) + " -> %" + std::to_string(inst.target_value) + " STAGE " + std::to_string(static_cast< std::uint16_t >(inst.stage)) +
+            (inst.consumed_owner ? " CONSUME %" + std::to_string(*inst.consumed_owner) : "");
     }
 
     std::string assembler::to_string_internal(vmir2::array_deinit_previous inst)

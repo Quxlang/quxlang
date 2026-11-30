@@ -33,6 +33,36 @@ IMPORT syscall;
     }
   }
 
+  DOC <$ Two receivers throw distinct values so a batch can report its first exception after delivering the remaining events. $>
+  ::record_throwing_delivery FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+  {
+    VAR calls := context AS REINTERPRET MUT->SZ;
+    calls-> := calls-> + 1;
+    IF (calls-> <= 2) { THROW SZ(@OTHER calls->); }
+  }
+
+  DOC <$ An exception from a receiver propagates to the caller and every dequeued event reaches its target. $>
+  ::receiver_exception UNIT_TEST
+  {
+    VAR targets [3]io::kqueue_target;
+    VAR processor io::kqueue_processor;
+    VAR calls SZ;
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(targets.SIZE()) DO
+    {
+      targets[index].context := calls<- AS REINTERPRET MUT->VOID;
+      targets[index].deliver := record_throwing_delivery<-;
+      processor.raise(@target targets[index]);
+    };
+    VAR first SZ;
+    LOOP VALUE(attempt) FROM(0 AS SZ) UNTIL(targets.SIZE()) DO
+    {
+      TRY { processor.process_events(@maximum targets.SIZE()); }
+      CATCH number CONST& SZ { IF (first == 0) { first := number; } }
+    };
+    TEST_ASSERT(first == 1);
+    TEST_ASSERT(calls == targets.SIZE());
+  }
+
   DOC <$ Processes events until count deliveries have occurred or the attempts are exhausted. $>
   ::deliver FUNCTION(@processor CONST& io::kqueue_processor, @count SZ): SZ
   {

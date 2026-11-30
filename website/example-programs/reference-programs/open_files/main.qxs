@@ -17,8 +17,11 @@ IMPORT std;
   VAR readable io::file := io::open_read(@path path);
   readable.read(@buffer buffer, @result transfer);
   std::printf#("read-only open, read: {succeeded} {size}\n")(@succeeded transfer.succeeded, @size transfer.size);
-  readable.write(@buffer buffer, @result transfer);
-  std::printf#("read-only open, write: {succeeded} {size}\n")(@succeeded transfer.succeeded, @size transfer.size);
+  TRY { readable.write(@buffer buffer, @result transfer); }
+  CATCH failure CONST& io::transfer_failure
+  {
+    std::printf#("read-only write failed with code {code}\n")(@code failure.code);
+  }
 
   VAR missing std::string := "/dev/null/missing";
   TRY

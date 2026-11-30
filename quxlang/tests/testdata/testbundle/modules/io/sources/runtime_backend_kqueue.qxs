@@ -3,37 +3,127 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT std;
 IMPORT syscall;
 
+DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
+::kqueue_read_watch INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(MODULE)
+  {
+    .target VAR kqueue_target;
+    .receiver VAR MUT->kqueue_target;
+    .access VAR std::unfair_mutex;
+    .descriptor VAR io_descriptor_ref;
+    .next VAR MUT->kqueue_read_watch;
+
+    .CONSTRUCTOR FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target)
+    {
+      .descriptor := descriptor;
+      .receiver := receiver<-;
+      .target.context := THIS<- AS REINTERPRET MUT->VOID;
+      .target.deliver := dispatch<-;
+    }
+
+    ::dispatch FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    {
+      VAR watch := context AS REINTERPRET MUT->kqueue_read_watch;
+      watch->.access.lock();
+      DEFER { watch->.access.unlock(); }
+      VAR receiver := watch->.receiver;
+      IF (receiver??) { receiver->.deliver(@context receiver->.context, @event event); }
+    }
+  }
+}
+
 PRIVATE(MODULE)
 {
-  DOC <$ Supplies the macOS mechanisms of an async_runtime2: one kqueue for socket readiness and native file completions, and a worker pool for positioned transfers that the kernel does not accept. $>
+  DOC <$
+    Supplies the macOS mechanisms of an async_runtime2: one kqueue for socket
+    readiness and native file completions, and a worker pool for positioned
+    transfers that the kernel does not accept. An elected idle worker dequeues
+    events while the remaining workers run invocations or wait for work.
+    $>
   ::runtime_backend INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .processor VAR kqueue_processor;
     .wake_target VAR kqueue_target;
+    .retired VAR ATOMIC#(MUT->kqueue_read_watch);
     .file_work VAR file_work_pool;
     DOC <$ Records whether the running kernel delivers file completions through the kqueue. $>
     .native_aio VAR BOOL;
 
-    DOC <$ The wake event carries no work. Its delivery returns the consumer from its wait. $>
+    DOC <$ The wake event carries no work. Its delivery returns a worker from its wait. $>
     ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event) {}
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ) :> .file_work:(@workers file_workers)
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count())) :> .file_work:(@workers file_workers)
     {
       .native_aio := kqueue_native_aio_available();
       .wake_target.deliver := ignore_event<-;
     }
 
-    DOC <$ Returns the consumer from its wait. $>
-    .wake FUNCTION() MUT { .processor.raise(@target .wake_target); }
+    DOC <$ Returns one waiting worker. A wake issued while no worker waits returns the next worker that waits. $>
+    .wake FUNCTION() MUT
+    {
+      TRY { .processor.raise(@target .wake_target); }
+      CATCH failure CONST& kqueue_error { PANIC "The kqueue cannot wake a worker."; }
+    }
+
+    .persistent_readable FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
+    {
+      VAR watch := NEW kqueue_read_watch :(@descriptor descriptor, @receiver receiver);
+      TRY { .processor.register_readable(@descriptor descriptor, @target watch->.target); }
+      CATCH DEFAULT { DELETE watch; RETHROW; }
+      RETURN watch;
+    }
+
+    .retire_readable FUNCTION(@watch MUT->kqueue_read_watch) MUT
+    {
+      .processor.unregister_readable(@descriptor watch->.descriptor, @target watch->.target);
+      watch->.access.lock();
+      watch->.receiver := NULL;
+      watch->.access.unlock();
+      VAR previous := .retired.LOAD#ATOMIC_ACQUIRE();
+      LOOP DO
+      {
+        watch->.next := previous;
+        IF (.retired.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+          @EXPECTED previous, @DESIRED watch)) { BREAK; }
+      };
+      IF (previous!?) { .wake(); }
+    }
+
+    DOC <$ Reclaims deleted watches between dequeue batches while the caller owns the processor. $>
+    .reclaim FUNCTION() MUT
+    {
+      IF (.retired.LOAD#ATOMIC_ACQUIRE()!?) { RETURN; }
+      VAR watch := .retired.EXCHANGE#ATOMIC_ACQREL(NULL);
+      LOOP WHILE(watch??) DO
+      {
+        VAR next := watch->.next;
+        DELETE watch;
+        watch := next;
+      };
+    }
+
+    DOC <$ The kqueue needs no reference to the scheduler. $>
+    .attach FUNCTION(@scheduler MUT& std::cort_scheduler) MUT {}
+
+    DOC <$ Delivers events to their operations on the calling thread. A failed wait leaves no way to complete any pending operation and panics. $>
+    .collect FUNCTION(@timeout_milliseconds I32) MUT
+    {
+      .reclaim();
+      TRY { .processor.process_events(@maximum 64, @timeout_milliseconds timeout_milliseconds); }
+      CATCH failure CONST& kqueue_error { PANIC "A worker cannot wait for kqueue events."; }
+      STATIC_IF(std::coroutine_diagnostics) { std::coroutine_counters::poller_returns.ADD#ATOMIC_RELAXED(1); }
+    }
+
+    DOC <$
+      Runs one worker until stop. The worker runs ready invocations, and waits
+      on the kqueue when it finds none. The events that it dequeues make
+      invocations ready on its own queue.
+      $>
+    .work FUNCTION(@scheduler MUT& std::cort_scheduler, @worker SZ) MUT
+    { run_shared_processor(@driver THIS, @scheduler scheduler, @worker worker); }
 
     DOC <$ The kqueue discards an undelivered wake event when it closes. $>
-    .quiesce FUNCTION() MUT {}
-
-    DOC <$ Waits for events and delivers them to their operations on the calling thread. A failed wait leaves no way to complete any pending operation and panics. $>
-    .process FUNCTION() MUT
-    {
-      TRY { .processor.process_events(@maximum 64, @timeout_milliseconds -1); }
-      CATCH failure CONST& kqueue_error { PANIC "The kqueue consumer cannot wait for events."; }
-    }
+    .quiesce FUNCTION() MUT { .reclaim(); }
   }
 }

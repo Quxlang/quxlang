@@ -29,7 +29,15 @@ PRIVATE(MODULE)
     DOC <$ Creates the producer for one transfer. $>
     .CONSTRUCTOR FUNCTION() {}
     DOC <$ Publishes completion and schedules the registered continuation. $>
-    .OPERATOR() FUNCTION(@result transfer_result) MUT { .producer.set_value(@value result); }
+    .OPERATOR() FUNCTION(@result transfer_result) MUT
+    {
+      IF (is_cancelled_status(@code result.error))
+      {
+        TRY { THROW operation_cancelled(); }
+        CATCH DEFAULT { .producer.set_exception(@error CURRENT_EXCEPTION()); }
+      }
+      ELSE { .producer.set_value(@value result); }
+    }
   }
 }
 
@@ -44,8 +52,8 @@ DOC <$ Owns a platform completion runtime, completion workers, and a coroutine s
     .scheduler VAR std::thread_pool_cort_runtime;
   }
 
-  DOC <$ Starts workers for coroutine scheduling and completion_workers for native completions. Both counts and entries are positive, and completion_workers does not exceed entries. Queue creation failure throws async_error::initialization_failed. $>
-  .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(4), @completion_workers SZ DEFAULT(1), @file_workers SZ DEFAULT(2), @entries SZ DEFAULT(256))
+  DOC <$ Starts workers for coroutine scheduling and completion_workers for native completions. Worker counts are positive. Queue creation failure throws async_error::initialization_failed. $>
+  .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @completion_workers SZ DEFAULT(1), @file_workers SZ DEFAULT(2), @entries SZ DEFAULT(256))
     :> .platform:(@entries entries), .stream_workers:(@workers file_workers), .scheduler:(@workers workers)
   {
     IF (.platform.valid() == FALSE) { THROW async_error::initialization_failed; }
@@ -221,9 +229,14 @@ PRIVATE(MODULE)
     .OPERATOR() FUNCTION() MUT
     {
       VAR result transfer_result;
-      STATIC_IF(writing) { .reference.write(@buffer .buffer, @result result); }
-      STATIC_ELSE { .reference.read(@buffer .buffer, @result result); }
-      .producer.set_value(@value result);
+      TRY
+      {
+        STATIC_IF(writing) { result := .reference.native_write(@buffer .buffer); }
+        STATIC_ELSE { result := .reference.native_read(@buffer .buffer); }
+        IF (is_cancelled_status(@code result.error)) { THROW operation_cancelled(); }
+        .producer.set_value(@value result);
+      }
+      CATCH DEFAULT { .producer.set_exception(@error CURRENT_EXCEPTION()); }
     }
   }
 

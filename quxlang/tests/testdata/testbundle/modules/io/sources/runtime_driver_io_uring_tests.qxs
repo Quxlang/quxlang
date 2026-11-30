@@ -1,0 +1,248 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  ::ring_observer INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .scheduler VAR MUT->std::cort_scheduler;
+    .ring VAR MUT->uring_worker;
+    .started VAR ATOMIC#BOOL;
+    .completed VAR ATOMIC#U32;
+    .delivered VAR ATOMIC#BOOL;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT { entry.opcode := 0; }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (completion.result != 0) { PANIC "A ring test no-op failed."; }
+      .completed.ADD#ATOMIC_RELEASE(1);
+      IF (.started.EXCHANGE#ATOMIC_ACQREL(TRUE)) { RETURN; }
+      // Submit another completion while this worker owns the consumer claim.
+      .ring->.processor.submit(@operation THIS);
+      VAR observer := THIS<-;
+      .scheduler->.post(@operation -< [=observer]
+      {
+        observer->.delivered.STORE#ATOMIC_RELEASE(TRUE);
+      });
+    }
+  }
+
+  DOC <$ Interrupts the standalone ring driver's wait when its scheduler publishes work. $>
+  ::wake_ring_driver INCLUDE_IF(OS_LINUX) FUNCTION(@context MUT->VOID) NOEXCEPT
+  {
+    VAR driver := context AS REINTERPRET MUT->io_uring_driver;
+    driver->.wake();
+  }
+
+  ::ring_scan_during_notification INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .driver VAR MUT->io_uring_driver;
+    .deliveries VAR SZ;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT { entry.opcode := 0; }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (completion.result != 0) { PANIC "A ring test no-op failed."; }
+      .deliveries++;
+      // A scheduler wake can cause a scan before the consumer publishes its batch head.
+      .driver->.wake();
+      .driver->.read_notifications();
+    }
+  }
+
+  DOC <$ A kernel notification scan during the final callback leaves the ring idle once the consumer retires that batch. $>
+  ::scan_during_final_completion INCLUDE_IF(OS_LINUX) UNIT_TEST
+  {
+    VAR driver MUT->io_uring_driver;
+    TRY { driver := NEW io_uring_driver :(@entries 8); }
+    CATCH failure CONST& io_uring_error { RETURN; }
+    DEFER { DELETE driver; }
+    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    driver->.scheduler := scheduler<-;
+    VAR operation ring_scan_during_notification;
+    operation.driver := driver;
+    VAR ring := driver->.workers[0];
+    ring->.processor.submit(@operation operation);
+    TEST_ASSERT(ring->.processor.wait(@minimum 1, @timeout_nanoseconds 5000000000));
+    driver->.read_notifications();
+    driver->.collect();
+    TEST_ASSERT(operation.deliveries == 1);
+    TEST_ASSERT(driver->.has_pending() == FALSE);
+  }
+
+  DOC <$ Submits a pending poll from its initial notification so that an external producer can cancel the follow-up by descriptor. $>
+  ::poll_after_completion INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .driver VAR MUT->io_uring_driver;
+    .descriptor VAR I32;
+    .polling VAR BOOL;
+    .submitted VAR std::semaphore;
+    .finished VAR std::semaphore;
+    .result VAR I32;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      IF (.polling)
+      {
+        entry.opcode := 6; // IORING_OP_POLL_ADD
+        entry.descriptor := .descriptor;
+        entry.operation_flags := 1; // POLLIN in the native 16-bit poll mask
+        STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+      }
+      ELSE { entry.opcode := 0; }
+    }
+
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (.polling) { .result := completion.result; .finished.release(); RETURN; }
+      IF (completion.result != 0) { PANIC "The initial no-op failed."; }
+      .polling := TRUE;
+      .driver->.submit(@operation THIS);
+      .submitted.release();
+    }
+  }
+
+  DOC <$ Cancels one pending poll on the external producer's ring. $>
+  ::cancel_followup_poll INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .descriptor VAR I32;
+    .finished VAR std::semaphore;
+    .result VAR I32;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      entry.opcode := 14; // IORING_OP_ASYNC_CANCEL
+      entry.descriptor := .descriptor;
+      entry.operation_flags := 2; // IORING_ASYNC_CANCEL_FD
+    }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    { .result := completion.result; .finished.release(); }
+  }
+
+  DOC <$ Descriptor cancellation from the originating thread reaches a follow-up request even when another worker dequeues the first completion. $>
+  ::cancel_after_completion_resubmission INCLUDE_IF(OS_LINUX) UNIT_TEST
+  {
+    VAR driver MUT->io_uring_driver;
+    TRY { driver := NEW io_uring_driver :(@entries 8); }
+    CATCH failure CONST& io_uring_error { RETURN; }
+    DEFER { DELETE driver; }
+    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    driver->.scheduler := scheduler<-;
+    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    TEST_ASSERT(descriptor >= 0);
+    DEFER { syscall::linux::close(@fd descriptor); }
+    VAR poll poll_after_completion;
+    poll.driver := driver;
+    poll.descriptor := descriptor;
+    VAR cancel cancel_followup_poll;
+    cancel.descriptor := descriptor;
+    driver->.submit(@operation poll);
+    VAR origin := uring_producer_index % scheduler.worker_count();
+    VAR servicing := (origin + 1) % scheduler.worker_count();
+    VAR worker std::thread :(@ARG -< [=driver, =servicing] { driver->.work(@worker servicing); });
+    DEFER { scheduler.stop(); worker.join(); }
+    poll.submitted.acquire();
+    driver->.submit(@operation cancel);
+    cancel.finished.acquire();
+    IF (cancel.result != 0)
+    {
+      // Release the poll before reporting a missed cancellation.
+      VAR value U64 := 1;
+      TEST_ASSERT(syscall::linux::write(@fd descriptor,
+        @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR value<-)), @count 8) == 8);
+    }
+    poll.finished.acquire();
+    TEST_ASSERT(cancel.result == 0);
+    TEST_ASSERT(poll.result == -125); // ECANCELED
+  }
+
+  DOC <$ Records the delivery order of no-op completions on a single dispatcher. The final callback stops the dispatcher. $>
+  ::ring_delivery_order INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .scheduler VAR MUT->std::cort_scheduler;
+    .total VAR MUT->SZ;
+    .expected VAR SZ;
+    .last VAR SZ;
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT { entry.opcode := 0; }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (completion.result != 0) { PANIC "A ring test no-op failed."; }
+      .last := .total-> + 1;
+      .total-> := .last;
+      IF (.last == .expected) { .scheduler->.stop(); }
+    }
+  }
+
+  DOC <$ A worker discovers a later completion while a previously advertised ring has several batches ready. $>
+  ::completion_during_ring_backlog INCLUDE_IF(OS_LINUX) UNIT_TEST
+  {
+    VAR driver MUT->io_uring_driver;
+    TRY { driver := NEW io_uring_driver :(@entries 256); }
+    CATCH failure CONST& io_uring_error { RETURN; }
+    DEFER { DELETE driver; }
+    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    driver->.scheduler := scheduler<-;
+    VAR total SZ;
+    VAR backlog ring_delivery_order;
+    VAR later ring_delivery_order;
+    backlog.scheduler := scheduler<-; later.scheduler := scheduler<-;
+    backlog.total := total<-; later.total := total<-;
+    backlog.expected := 131; later.expected := 131;
+    VAR first := driver->.workers[0];
+    VAR last := driver->.workers[scheduler.worker_count() - 1];
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(129 AS SZ) DO { first->.processor.enqueue(@operation backlog); };
+    first->.processor.flush();
+    TEST_ASSERT(first->.processor.wait(@minimum 129, @timeout_nanoseconds 5000000000));
+    driver->.read_notifications();
+    last->.processor.submit(@operation later);
+    VAR minimum U32 := 1;
+    IF (last == first) { minimum := 130; }
+    TEST_ASSERT(last->.processor.wait(@minimum minimum, @timeout_nanoseconds 5000000000));
+    first->.processor.submit(@operation backlog);
+    driver->.work(@worker 0);
+    TEST_ASSERT(total == 131);
+    TEST_ASSERT(later.last < backlog.last);
+  }
+
+  DOC <$ Available workers service completions after a coalesced signal. Completion publication across a batch limit and during a consumer claim requires no later external submission. $>
+  ::available_workers_drain_ready_rings INCLUDE_IF(OS_LINUX) UNIT_TEST
+  {
+    VAR rings MUT->io_uring_driver;
+    TRY { rings := NEW io_uring_driver :(@entries 128); }
+    CATCH failure CONST& io_uring_error { RETURN; }
+    DEFER { DELETE rings; }
+    VAR scheduler std::cort_scheduler :(@wake_context rings AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    VAR first ring_observer;
+    VAR second ring_observer;
+    first.scheduler := scheduler<-; second.scheduler := scheduler<-;
+    first.ring := rings->.workers[0]; second.ring := rings->.workers[scheduler.worker_count() - 1];
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(65 AS SZ) DO { first.ring->.processor.enqueue(@operation first); };
+    first.ring->.processor.flush();
+    second.ring->.processor.submit(@operation second);
+    TEST_ASSERT(first.ring->.processor.wait(@minimum 65, @timeout_nanoseconds 5000000000));
+    TEST_ASSERT(second.ring->.processor.wait(@minimum 1, @timeout_nanoseconds 5000000000));
+    rings->.scheduler := scheduler<-;
+    VAR workers std::dynarr#std::thread;
+    DEFER
+    {
+      scheduler.stop();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers.size()) DO { workers[index].join(); };
+    }
+    // Leave the first ring to another worker whenever one is available.
+    VAR first_available SZ := 0;
+    IF (scheduler.worker_count() > 1) { first_available := 1; }
+    LOOP VALUE(index) FROM(first_available) UNTIL(scheduler.worker_count()) DO
+    { workers.push_back(std::thread(@ARG -< [=rings, =index] { rings->.work(@worker index); })); };
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 10000000000;
+    LOOP WHILE(first.completed.LOAD#ATOMIC_ACQUIRE() < 66 || second.completed.LOAD#ATOMIC_ACQUIRE() < 2) DO
+    {
+      TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+      RUNTIME_MODULE::yield_thread_execution();
+    };
+    scheduler.drain();
+    TEST_ASSERT(first.delivered.LOAD#ATOMIC_ACQUIRE() && second.delivered.LOAD#ATOMIC_ACQUIRE());
+    TEST_ASSERT(first.completed.LOAD#ATOMIC_ACQUIRE() == 66 && second.completed.LOAD#ATOMIC_ACQUIRE() == 2);
+  }
+}

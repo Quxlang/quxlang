@@ -1,0 +1,13 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Enables process-wide counters for diagnostic builds of the coroutine scheduler and I/O benchmarks. $>
+::coroutine_diagnostics OPTION BOOL DEFAULT_VALUE(FALSE);
+
+::coroutine_counters INCLUDE_IF(coroutine_diagnostics) NAMESPACE
+{
+  ::child_handoffs VAR ATOMIC#U64;
+  ::queued_children VAR ATOMIC#U64;
+  ::read_registrations VAR ATOMIC#U64;
+  ::read_would_block VAR ATOMIC#U64;
+  ::poller_returns VAR ATOMIC#U64;
+}

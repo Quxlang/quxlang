@@ -4,8 +4,13 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Holds the completion records that one consumer releases before invoking their callbacks. $>
-  ::uring_completion_batch INCLUDE_IF(OS_LINUX) ALIAS [16]syscall::linux::io_uring_completion_entry;
+  DOC <$ Encodes a registration address in the complete eight-byte kernel key used for completion and cancellation. $>
+  ::uring_submission_key INCLUDE_IF(OS_LINUX) FUNCTION(@identity ADDRESS): syscall::linux::io_uring_address
+  {
+    VAR key syscall::linux::io_uring_address;
+    key.value := identity;
+    RETURN key;
+  }
 
   DOC <$ Maps one shared ring region and reports native mapping failures. The 32-bit mmap2 ABI receives page offsets. $>
   ::map_uring_region INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor I32, @size SZ, @offset SZ): ADDRESS
@@ -135,9 +140,8 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Checks completion delivery and reserves the current tail for the serialized producer. $>
-    .submission_slot FUNCTION(@flags U8) CONST: U32
+    .submission_slot FUNCTION() CONST: U32
     {
-      IF ((flags #&& 64) != 0) { THROW io_uring_error::invalid_submission; }
       VAR tail U32 := .submission_tail->.LOAD#ATOMIC_RELAXED();
       IF (.submission_space(@tail tail) == 0) { THROW io_uring_error::queue_full; }
       RETURN tail;
@@ -147,21 +151,9 @@ PRIVATE(MODULE)
     .submission_entry FUNCTION(@tail U32) MUT: IBC MUT& io_uring_submission_entry
     { RETURN .submission_entries[(tail #&& .submission_mask) AS SZ]; }
 
-    DOC <$ Copies an arbitrary prepared entry into its mapped slot and assigns the ring's completion identity. $>
-    .stage FUNCTION(@entry CONST& io_uring_submission_entry, @identity ADDRESS, @tail U32) MUT
-    {
-      VAR destination IBC MUT& io_uring_submission_entry := .submission_entry(@tail tail);
-      destination := entry;
-      destination.user_data.value := identity;
-      STATIC_IF(BITS(SZ) == 32) { destination.user_data.padding := 0; }
-    }
-
-    DOC <$ Publishes a prepared entry for a later flush by the serialized producer. $>
-    .publish FUNCTION(@entry CONST& io_uring_submission_entry, @identity ADDRESS, @tail U32) MUT
-    {
-      .stage(@entry entry, @identity identity, @tail tail);
-      .submission_tail->.STORE#ATOMIC_RELEASE(tail + 1);
-    }
+    DOC <$ Publishes the serialized producer's initialized slot. $>
+    .publish FUNCTION(@tail U32) MUT
+    { .submission_tail->.STORE#ATOMIC_RELEASE(tail + 1); }
 
     DOC <$ Submits pending entries through a fixed producer tail. A full submission returns directly. Interrupted or partial submissions retry the unconsumed suffix. $>
     .enter_submissions FUNCTION(@tail U32, @remaining U32) MUT
@@ -177,49 +169,21 @@ PRIVATE(MODULE)
       };
     }
 
-    DOC <$ Publishes and submits the producer's staged entries on an otherwise empty submission queue. On failure, the producer withdraws the unconsumed suffix and reports the accepted prefix. $>
-    .submit_staged FUNCTION(@tail U32, @count U32) MUT: SZ
+    DOC <$ Submits one prepared entry on an empty submission queue. If the kernel rejects the entry, the producer withdraws it before reporting the failure. $>
+    .submit_prepared FUNCTION(@tail U32) MUT
     {
-      VAR end U32 := tail + count;
-      .submission_tail->.STORE#ATOMIC_RELEASE(end);
-      TRY { .enter_submissions(@tail end, @remaining count); }
+      VAR end U32 := tail + 1;
+      .publish(@tail tail);
+      TRY { .enter_submissions(@tail end, @remaining 1); }
       CATCH DEFAULT
       {
-        // With synchronous SQ submission only this producer can advance the head.
-        VAR head U32 := .submission_head->.LOAD#ATOMIC_ACQUIRE();
-        VAR unconsumed U32 := end - head;
-        IF (unconsumed >= count)
+        // Only the serialized producer can advance the submission head through io_uring_enter.
+        IF (.submission_head->.LOAD#ATOMIC_ACQUIRE() != end)
         {
           .submission_tail->.STORE#ATOMIC_RELEASE(tail);
           RETHROW;
         }
-        .submission_tail->.STORE#ATOMIC_RELEASE(head);
-        RETURN (count - unconsumed) AS SZ;
       }
-      RETURN count AS SZ;
-    }
-
-    DOC <$ Submits one external entry on an otherwise empty submission queue. The direct producer always flushes or withdraws its staged slots before releasing the queue. $>
-    .submit FUNCTION(@entry CONST& io_uring_submission_entry, @identity ADDRESS) MUT
-    {
-      IF ((entry.flags #&& 64) != 0) { THROW io_uring_error::invalid_submission; }
-      VAR tail U32 := .submission_tail->.LOAD#ATOMIC_RELAXED();
-      .stage(@entry entry, @identity identity, @tail tail);
-      .submit_staged(@tail tail, @count 1);
-    }
-
-    DOC <$ Encodes a prefix directly in the slots of an otherwise empty submission queue, publishes its tail once, and submits the batch. $>
-    .submit_batch FUNCTION(@count SZ, @prepare AUTO& AUTO) MUT: SZ
-    {
-      IF (count == 0) { RETURN 0; }
-      VAR tail U32 := .submission_tail->.LOAD#ATOMIC_RELAXED();
-      VAR queued U32 := .submission_mask + 1;
-      IF (count < (queued AS SZ)) { queued := count AS CHECKED U32; }
-      LOOP VALUE(index) FROM(0 AS U32) UNTIL(queued) DO
-      {
-        prepare(@index index AS SZ, @entry .submission_entry(@tail tail + index));
-      };
-      RETURN .submit_staged(@tail tail, @count queued);
     }
 
     DOC <$ Submits all currently queued entries. A failure preserves unconsumed entries for a later retry. $>
@@ -236,18 +200,15 @@ PRIVATE(MODULE)
         || (.submission_flags->.LOAD#ATOMIC_ACQUIRE() #&& 2) != 0;
     }
 
-    DOC <$ Reads the completion count at a consumer head, waiting or retrieving kernel-retained overflow when necessary. $>
-    .completion_count FUNCTION(@head U32, @maximum SZ, @block BOOL) MUT: SZ
+    DOC <$ Counts published records at the consumer head and retrieves kernel-retained overflow when the mapped queue is empty. $>
+    .completion_count FUNCTION(@head U32, @maximum SZ) MUT: SZ
     {
       IF (maximum == 0) { RETURN 0; }
       VAR tail U32 := .completion_tail->.LOAD#ATOMIC_ACQUIRE();
       IF (head == tail)
       {
-        VAR minimum U32;
-        IF (block) { minimum := 1; }
-        // Nonblocking dispatch enters only to retrieve kernel-retained overflow records.
-        ELSE IF ((.submission_flags->.LOAD#ATOMIC_ACQUIRE() #&& 2) == 0) { RETURN 0; }
-        .wait(@minimum minimum, @timeout_nanoseconds -1);
+        IF ((.submission_flags->.LOAD#ATOMIC_ACQUIRE() #&& 2) == 0) { RETURN 0; }
+        .wait(@minimum 0);
         tail := .completion_tail->.LOAD#ATOMIC_ACQUIRE();
       }
       VAR count SZ := (tail - head) AS SZ;
@@ -255,57 +216,23 @@ PRIVATE(MODULE)
       RETURN count;
     }
 
-    DOC <$ Releases each slot before calling a potentially throwing standalone operation. A thrown callback leaves the following records in the queue. $>
+    DOC <$ Dispatches one bounded batch of records and releases its slots with one consumer-head store after the nonthrowing callbacks. $>
     .dispatch_batch FUNCTION(@maximum SZ, @notify AUTO& AUTO) MUT: SZ
     {
       VAR head U32 := .completion_head->.LOAD#ATOMIC_RELAXED();
-      VAR count SZ := .completion_count(@head head, @maximum maximum, @block FALSE);
-      VAR dispatched SZ;
+      VAR count SZ := .completion_count(@head head, @maximum maximum);
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
       {
         VAR entry syscall::linux::io_uring_completion_entry := .completion_entries[(head #&& .completion_mask) AS SZ];
         head := head + 1;
-        .completion_head->.STORE#ATOMIC_RELEASE(head);
         VAR completion io_uring_completion_result;
         completion.result := entry.result;
         completion.flags := entry.flags;
         completion.is_final := (entry.flags #&& 2) == 0;
-        IF (notify(@identity entry.user_data.value, @completion completion)) { dispatched++; }
+        notify(@identity entry.user_data.value, @completion completion);
       };
-      RETURN dispatched;
-    }
-
-    DOC <$ Copies single-shot completions before releasing their slots as a group. Nonthrowing runtime callbacks may immediately refill the freed capacity. $>
-    .dispatch_single_shot FUNCTION(@snapshot MUT& uring_completion_batch, @maximum SZ, @notify AUTO& AUTO) MUT: SZ
-    {
-      VAR head U32 := .completion_head->.LOAD#ATOMIC_RELAXED();
-      VAR remaining SZ := .completion_count(@head head, @maximum maximum, @block TRUE);
-      IF (remaining == 0) { RETURN 0; }
-      IF (remaining == 1)
-      {
-        VAR entry syscall::linux::io_uring_completion_entry := .completion_entries[(head #&& .completion_mask) AS SZ];
-        .completion_head->.STORE#ATOMIC_RELEASE(head + 1);
-        IF (notify(@identity entry.user_data.value, @result entry.result)) { RETURN 1; }
-        RETURN 0;
-      }
-      VAR dispatched SZ;
-      LOOP WHILE (remaining != 0) DO
-      {
-        VAR count SZ := remaining;
-        IF (count > snapshot.SIZE()) { count := snapshot.SIZE(); }
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
-        {
-          snapshot[index] := .completion_entries[(head #&& .completion_mask) AS SZ];
-          head++;
-        };
-        .completion_head->.STORE#ATOMIC_RELEASE(head);
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
-        {
-          IF (notify(@identity snapshot[index].user_data.value, @result snapshot[index].result)) { dispatched++; }
-        };
-        remaining -= count;
-      };
-      RETURN dispatched;
+      IF (count != 0) { .completion_head->.STORE#ATOMIC_RELEASE(head); }
+      RETURN count;
     }
 
     DOC <$ Waits for minimum completions without submitting entries or dispatching callbacks. A negative timeout_nanoseconds waits indefinitely. FALSE denotes timeout or signal interruption. The caller serializes waits with completion processing. $>

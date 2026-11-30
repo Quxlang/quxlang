@@ -3,8 +3,7 @@
 The program writes a header to standard output with one direct write and then formats three
 measurements through a buffered writer. The program demonstrates
 [`std::standard_output`](../standard-modules/std/buffered-io.md#standard_output),
-[`io::file_ref`](../standard-modules/io/file-ref.md), [`io::buffer_ref` and
-`io::transfer_result`](../standard-modules/io/buffer-ref.md), and
+[`io::file_ref`](../standard-modules/io/file-ref.md), [`io::buffer_ref`](../standard-modules/io/buffer-ref.md), and
 [`std::buffered_writer`](../standard-modules/std/buffered-io.md#buffered_writer).
 
 ```quxlang
@@ -26,10 +25,7 @@ initializer](../reference/arrays.md#positional-initialization) supplies as chara
 expression `header[&0]` produces, and through the element count that
 [`SIZE`](../reference/arrays.md#element-count) returns. A buffer reference owns no storage.
 
-[`write`](../standard-modules/io/file-ref.md#write) performs one native write and stores the outcome
-in the `io::transfer_result` object that the call passes as `@result`. The function does not throw.
-The program inspects the members `succeeded` and `size` and returns the exit status 1 when the write
-failed or transferred fewer than 14 bytes.
+The program passes the header to `write_bytes` as a borrowed range. It returns exit status 1 if the write transfers fewer than 14 bytes or throws `io::transfer_failure`. [File byte transfers](../standard-modules/io/file-ref.md#read_bytes-and-write_bytes)
 
 The [constructor](../standard-modules/std/buffered-io.md#buffered_writer-constructor) of
 `std::buffered_writer` receives the file reference as the argument named `EXPLICIT` and borrows the

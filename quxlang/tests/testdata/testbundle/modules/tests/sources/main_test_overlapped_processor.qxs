@@ -103,11 +103,9 @@ IMPORT syscall;
     TEST_ASSERT(descriptor.is_valid());
     DEFER { syscall::windows::close_handle(@handle handle); }
     VAR binding := processor.associate(@descriptor descriptor);
-    VAR other io::overlapped_processor;
+    VAR borrowed := descriptor;
+    VAR repeated := processor.associate(@descriptor borrowed);
     VAR rejected BOOL;
-    TRY { other.associate(@descriptor descriptor); }
-    CATCH failure CONST& io::overlapped_error { rejected := failure.code != 0; }
-    TEST_ASSERT(rejected);
 
     VAR item operation;
     AUTO reject := -< [] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32 = 5;
@@ -146,8 +144,34 @@ IMPORT syscall;
         @count 5, @transferred NULL, @overlapped overlapped) != 0) { RETURN 0; }
       RETURN syscall::windows::get_last_error();
     };
-    binding.submit(@request item.request, @start read);
-    TEST_ASSERT(processor.process_completions(@maximum 1, @timeout_milliseconds 5000) == 1);
+    VAR first_wake operation;
+    VAR middle_wake operation;
+    VAR final_wake operation;
+    VAR another operation;
+    VAR second_buffer [3]BYTE;
+    AUTO another_read := -< [second_buffer] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+    {
+      IF (syscall::windows::read_file(@handle handle, @buffer second_buffer[&0], @count 3,
+        @transferred NULL, @overlapped overlapped) != 0) { RETURN 0; }
+      RETURN syscall::windows::get_last_error();
+    };
+    processor.post(@request first_wake.request, @transferred 11);
+    repeated.submit(@request item.request, @start read);
+    processor.post(@request middle_wake.request, @transferred 13);
+    binding.submit(@request another.request, @start another_read, @offset 2);
+    processor.post(@request final_wake.request, @transferred 17);
+    VAR delivered SZ;
+    LOOP WHILE(delivered < 5) DO
+    {
+      VAR count := processor.process_completions(@maximum 5, @timeout_milliseconds 5000);
+      TEST_ASSERT(count != 0);
+      delivered += count;
+    };
+    TEST_ASSERT(delivered == 5 && another.count == 1 && another.result.error == 0);
+    TEST_ASSERT(another.result.transferred == 3 && second_buffer == data);
+    TEST_ASSERT(first_wake.count == 1 && first_wake.result.transferred == 11);
+    TEST_ASSERT(middle_wake.count == 1 && middle_wake.result.transferred == 13);
+    TEST_ASSERT(final_wake.count == 1 && final_wake.result.transferred == 17);
     TEST_ASSERT(item.count == 2 && item.result.transferred == 5 && item.result.error == 0);
     TEST_ASSERT(readback[2] == 9 && readback[3] == 25 && readback[4] == 64);
     TEST_ASSERT(processor.pending_count() == 0);

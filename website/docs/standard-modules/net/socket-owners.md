@@ -138,11 +138,7 @@ performs no native call.
 **Return value**: a copy of the owned reference. The owner retains the closing
 obligation. A closed owner returns an invalid reference.
 
-The returned reference borrows the socket. On Windows, successful closure
-through any reference invalidates all copies, including the owner's reference.
-On Linux and macOS, the owner and its references retain their descriptor number
-after another reference closes it. The owner normally closes the socket or
-transfers that obligation through `release()`.
+The returned reference borrows the socket. The owner closes the socket or transfers that obligation through `release()`. Borrowed copies retain their native value after closure.
 
 ### `is_open`
 
@@ -212,15 +208,12 @@ Calls [`bind`](socket-references.md#bind) of the owned reference.
 The coroutine forms of `connect`, `accept`, `read`, `write`, `send`, and
 `receive` borrow the owner. On both `io::async_runtime2` and
 `io::async_runtime`, the caller keeps the owner open and at a stable address
-until the call returns. On `io::async_runtime2`, the socket coroutine keeps
-the operation and its waiter in the coroutine frame.
+until the call returns. On `io::async_runtime2`, the calling frame holds the
+native operation on macOS and Windows or its future on Linux.
 
 The `async_` members submit a borrowed socket descriptor. The owner can move
 while the future is pending. Its socket and the referenced buffers must stay
-alive through completion. On Windows the operation retains its own copy of the descriptor, which
-keeps the open-handle record alive. Moving the owner preserves the socket's
-completion-port association. Successful
-closure invalidates all references sharing the record.
+alive through completion. Moving the owner preserves the native socket and its completion-port association.
 [Socket operations](socket-operations.md#lifetime-and-concurrency-contract)
 
 ## Target restrictions

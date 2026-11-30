@@ -4,8 +4,8 @@ Module `net` · source files `socket_owners.qxs`, `socket_refs.qxs`
 
 `net::tcp_connection` owns one TCP stream socket, and `net::tcp_connection_ref`
 refers to one without owning it. Both types provide the same connection
-operations: `connect` establishes a connection to a remote endpoint, `read` and
-`write` transfer bytes, and `shutdown` disables one or both directions. A
+operations. `connect` establishes a connection to a remote endpoint,
+`read_bytes` and `write_bytes` transfer bytes, and `shutdown` disables one or both directions. A
 connection object is created unconnected by its address constructor and
 connected with `connect`, or is returned already connected by
 [`accept`](tcp-listener.md#accept) of a listener. The members that every socket
@@ -49,6 +49,7 @@ only in these two types.
 | Member | Description |
 | --- | --- |
 | [`connect`](#connect) | Establishes a connection to a remote endpoint. |
+| [`read_bytes`, `write_bytes`](socket-operations.md#tcp-byte-transfers) | Transfer up to a limit or exactly the requested count using an owned buffer or borrowed storage. |
 | [`read`](#read) | Receives a prefix of the requested bytes. |
 | [`write`](#write) | Sends a prefix of the given bytes. |
 | [`shutdown`](#shutdown) | Disables receiving, sending, or both. |
@@ -69,8 +70,8 @@ below are those of both types.
    the supplied `io::async_runtime2` or `io::async_runtime` and return a
    single-consumer future.
 3. `connect`, `read`, and `write` suspend a coroutine running on either I/O
-   runtime until completion. The `io::async_runtime2` form borrows the operation
-   from the socket coroutine's frame.
+   runtime until completion. On `io::async_runtime2`, the calling coroutine
+   awaits the native operation on macOS and Windows or its future on Linux.
 
 The result of an operation and the `net::error` values that report its native
 failures are the same in all three forms. Forms (2) and (3) also propagate

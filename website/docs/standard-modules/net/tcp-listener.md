@@ -96,8 +96,8 @@ until a connection is available.
    `io::async_runtime` and returns a future for the connection. The operation
    can be submitted before any client connects.
 3. Suspends a coroutine running on either I/O runtime until a connection is
-   accepted or an error occurs. The `io::async_runtime2` form keeps the
-   pending accept in the socket coroutine's frame.
+   accepted or the operation throws. On `io::async_runtime2`, the calling
+   coroutine awaits the native accept on macOS and Windows or its future on Linux.
 
 [Socket operations](socket-operations.md) specifies the three forms.
 

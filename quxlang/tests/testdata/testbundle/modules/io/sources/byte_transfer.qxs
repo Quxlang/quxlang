@@ -1,0 +1,69 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Owns a contiguous sequence of bytes. Copying a buffer copies its bytes. Moving it transfers its allocation. $>
+::buffer ALIAS std::dynarr#BYTE;
+
+DOC <$ The supplied byte range is too small for the requested exact transfer. $>
+::invalid_transfer_size STRUCT {}
+
+DOC <$ An exact write completed a nonempty transfer with zero bytes of progress. $>
+::incomplete_write STRUCT {}
+
+DOC <$ Describes the requested byte count for one stream transfer. $>
+::byte_count STRUCT
+{
+  PRIVATE(MODULE)
+  {
+    .specified VAR BOOL;
+    .count VAR SZ;
+  }
+  .exact VAR BOOL;
+
+  DOC <$ Selects the size of an owned destination before reading. $>
+  .allocation_size FUNCTION(@available SZ) CONST: SZ
+  {
+    IF (.specified) { RETURN .count; }
+    RETURN available;
+  }
+
+  DOC <$ Selects the prefix of an existing range before performing any I/O. $>
+  .prefix FUNCTION(@available SZ) CONST: SZ
+  {
+    IF (.specified == FALSE) { RETURN available; }
+    IF (.count <= available) { RETURN .count; }
+    IF (.exact) { THROW invalid_transfer_size(); }
+    RETURN available;
+  }
+}
+
+DOC <$ Uses the full extent of the supplied storage. $>
+::transfer_count FUNCTION(): byte_count { RETURN byte_count(); }
+
+DOC <$ Selects a single transfer of at most max_bytes. $>
+::transfer_count FUNCTION(@max_bytes SZ): byte_count
+{
+  VAR result byte_count;
+  result.specified := TRUE;
+  result.count := max_bytes;
+  RETURN result;
+}
+
+DOC <$ Selects a transfer that completes after exactly exact_bytes. $>
+::transfer_count FUNCTION(@exact_bytes SZ): byte_count
+{
+  VAR result byte_count;
+  result.specified := TRUE;
+  result.count := exact_bytes;
+  result.exact := TRUE;
+  RETURN result;
+}
+
+DOC <$ Borrows the mutable storage of an owned buffer until the buffer is resized, moved or destroyed. $>
+::borrow_buffer FUNCTION(@buffer:bytes MUT& buffer): buffer_ref
+{
+  VAR data MUT=>>BYTE;
+  IF (bytes.size() != 0) { data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-)); }
+  RETURN buffer_ref(@data data, @size bytes.size());
+}

@@ -1,0 +1,276 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT net;
+IMPORT std;
+
+::page_size STATIC SZ := 4096;
+
+DOC <$ Repeatedly transfers one private page at a fixed offset in the shared file. $>
+::file_worker COROUTINE(@file io::file_ref, @index SZ, @iterations SZ, @writing BOOL,
+  @ready MUT->std::semaphore, @start std::future#VOID)
+{
+  VAR bytes [page_size]BYTE;
+  VAR marker BYTE := (1 + (index % 251)) AS CHECKED U8 AS BYTE;
+  VAR offset U64 := (index AS U64) *? page_size;
+  VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+  ready->.release();
+  AWAIT(start);
+  IF (writing)
+  {
+    bytes[0] := marker;
+    bytes[page_size - 1] := marker;
+    LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
+    {
+      VAR result io::transfer_result;
+      file.write(@buffer buffer, @offset offset, @result result);
+      IF (result.succeeded == FALSE || result.size != page_size)
+      {
+        std::printfln#("Positioned write at offset {} returned {} bytes, error {}.")(% [offset, result.size, result.error]);
+        PANIC "Positioned write failed.";
+      }
+    };
+  }
+  ELSE
+  {
+    LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
+    {
+      VAR result io::transfer_result;
+      file.read(@buffer buffer, @offset offset, @result result);
+      IF (result.succeeded == FALSE || result.size != page_size)
+      {
+        std::printfln#("Positioned read at offset {} returned {} bytes, error {}.")(% [offset, result.size, result.error]);
+        PANIC "Positioned read failed.";
+      }
+      IF (bytes[0] != marker || bytes[page_size - 1] != marker)
+      {
+        std::printfln#("Positioned read at offset {} expected markers {}, received {} and {}.")(
+          % [offset, marker AS U8, bytes[0] AS U8, bytes[page_size - 1] AS U8]);
+        PANIC "Positioned read failed verification.";
+      }
+    };
+  }
+}
+
+DOC <$ Starts every file coroutine before releasing the cohort and timing its execution. $>
+::measure_file FUNCTION(@runtime MUT& io::async_runtime2, @file io::file_ref, @concurrency SZ, @iterations SZ, @writing BOOL): U64
+{
+  VAR completed std::dynarr#(std::future#VOID);
+  VAR start_signals std::dynarr#(std::promise#VOID);
+  VAR ready std::semaphore;
+  completed.resize(concurrency);
+  start_signals.resize(concurrency);
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+  {
+    completed[index] := ON(runtime) RUN file_worker(@file file, @index index, @iterations iterations,
+      @writing writing, @ready ready<-, @start start_signals[index].get_future());
+  };
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO { ready.acquire(); };
+  VAR start U64 := RUNTIME_MODULE::BENCHMARK_CLOCK();
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO { start_signals[index].set_value(); };
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO { completed[index].get(); };
+  RETURN RUNTIME_MODULE::BENCHMARK_CLOCK() - start;
+}
+
+DOC <$ Echoes one byte per request on an established connection. $>
+::echo_server COROUTINE(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ, @ready MUT->std::semaphore)
+{
+  VAR bytes [1]BYTE;
+  VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);
+  ready->.release();
+  TRY
+  {
+    LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
+    {
+      VAR received SZ;
+      STATIC_IF(SAME_TYPES(DECLTYPE(reader), net::tcp_connection_ref))
+      { received := reader.read(@buffer buffer); }
+      STATIC_ELSE { received := AWAIT(reader->.read_bytes(@buffer_ref buffer)); }
+      IF (received != 1 || socket.write(@buffer buffer) != 1)
+      { PANIC "TCP server transfer failed."; }
+    };
+  }
+  CATCH DEFAULT { PANIC "TCP server I/O threw."; }
+}
+
+DOC <$ Sends a one-byte request and verifies the echoed byte before sending the next request. $>
+::echo_client COROUTINE(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ,
+  @ready MUT->std::semaphore, @start std::future#VOID)
+{
+  VAR bytes [1]BYTE;
+  VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);
+  ready->.release();
+  AWAIT(start);
+  TRY
+  {
+    LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
+    {
+      VAR marker BYTE := (1 + (iteration % 251)) AS CHECKED U8 AS BYTE;
+      bytes[0] := marker;
+      IF (socket.write(@buffer buffer) != 1)
+      { PANIC "TCP client write failed."; }
+      bytes[0] := 0;
+      VAR received SZ;
+      STATIC_IF(SAME_TYPES(DECLTYPE(reader), net::tcp_connection_ref))
+      { received := reader.read(@buffer buffer); }
+      STATIC_ELSE { received := AWAIT(reader->.read_bytes(@buffer_ref buffer)); }
+      IF (received != 1 || bytes[0] != marker)
+      { PANIC "TCP echo failed verification."; }
+    };
+  }
+  CATCH DEFAULT { PANIC "TCP client I/O threw."; }
+}
+
+DOC <$ Establishes the TCP fleet and starts every peer before releasing the clients and timing the exchanges. $>
+::measure_tcp TEMPLATE(@persistent VALUE BOOL) FUNCTION(@runtime MUT& io::async_runtime2, @concurrency SZ, @iterations SZ): U64
+{
+  VAR clients std::dynarr#net::tcp_connection;
+  VAR servers std::dynarr#net::tcp_connection;
+  clients.resize(concurrency);
+  servers.resize(concurrency);
+  VAR loopback net::ipv4_address;
+  loopback.data[0] := 127;
+  loopback.data[3] := 1;
+  VAR local net::endpoint;
+  local.address := net::ip_address(@OTHER loopback);
+  VAR listener net::tcp_listener :(@address local.address);
+  listener.bind(@endpoint local);
+  listener.listen();
+  local := listener.local_endpoint();
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+  {
+    clients[index] := net::tcp_connection(@address local.address);
+    clients[index].connect(@endpoint local);
+    servers[index] := listener.accept();
+  };
+
+  VAR client_done std::dynarr#(std::future#VOID);
+  VAR server_done std::dynarr#(std::future#VOID);
+  VAR start_signals std::dynarr#(std::promise#VOID);
+  VAR ready std::semaphore;
+  client_done.resize(concurrency);
+  server_done.resize(concurrency);
+  start_signals.resize(concurrency);
+  VAR setup U64 := RUNTIME_MODULE::BENCHMARK_CLOCK();
+  STATIC_IF(persistent)
+  {
+    VAR readers std::dynarr#(MUT->net::kqueue_tcp_reader);
+    readers.reserve(concurrency * 2);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+    {
+      readers.push_back(NEW net::kqueue_tcp_reader :(@runtime runtime, @socket servers[index].reference()));
+      readers.push_back(NEW net::kqueue_tcp_reader :(@runtime runtime, @socket clients[index].reference()));
+    };
+    setup := RUNTIME_MODULE::BENCHMARK_CLOCK() - setup;
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+    {
+      server_done[index] := ON(runtime) RUN echo_server(@reader readers[index * 2], @socket servers[index].reference(), @iterations iterations, @ready ready<-);
+      client_done[index] := ON(runtime) RUN echo_client(@reader readers[index * 2 + 1], @socket clients[index].reference(), @iterations iterations,
+        @ready ready<-, @start start_signals[index].get_future());
+    };
+    VAR elapsed := join_echo(@ready ready, @client_done client_done, @server_done server_done, @signals start_signals);
+    VAR retiring := RUNTIME_MODULE::BENCHMARK_CLOCK();
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(readers.size()) DO { DELETE readers[index]; };
+    VAR retired := RUNTIME_MODULE::BENCHMARK_CLOCK() - retiring;
+    std::printfln#("reader setup_ns={} retire_ns={}")(% [setup, retired]);
+    close_echo(@servers servers, @clients clients);
+    RETURN elapsed;
+  }
+  STATIC_ELSE
+  {
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+    {
+      server_done[index] := ON(runtime) RUN echo_server(@reader servers[index].reference(), @socket servers[index].reference(), @iterations iterations, @ready ready<-);
+      client_done[index] := ON(runtime) RUN echo_client(@reader clients[index].reference(), @socket clients[index].reference(), @iterations iterations,
+        @ready ready<-, @start start_signals[index].get_future());
+    };
+    VAR elapsed := join_echo(@ready ready, @client_done client_done, @server_done server_done, @signals start_signals);
+    close_echo(@servers servers, @clients clients);
+    RETURN elapsed;
+  }
+}
+
+::join_echo FUNCTION(@ready MUT& std::semaphore, @client_done MUT& std::dynarr#(std::future#VOID),
+  @server_done MUT& std::dynarr#(std::future#VOID), @signals MUT& std::dynarr#(std::promise#VOID)): U64
+{
+  VAR concurrency := signals.size();
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+  {
+    ready.acquire();
+    ready.acquire();
+  };
+  VAR start U64 := RUNTIME_MODULE::BENCHMARK_CLOCK();
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO { signals[index].set_value(); };
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+  {
+    client_done[index].get();
+    server_done[index].get();
+  };
+  RETURN RUNTIME_MODULE::BENCHMARK_CLOCK() - start;
+}
+
+::close_echo FUNCTION(@servers MUT& std::dynarr#net::tcp_connection, @clients MUT& std::dynarr#net::tcp_connection)
+{
+  VAR concurrency := clients.size();
+
+  // Close the server first so repeated samples release ephemeral client ports.
+  VAR bytes [1]BYTE;
+  VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(concurrency) DO
+  {
+    IF (servers[index].close() == FALSE || clients[index].read(@buffer buffer) != 0 || clients[index].close() == FALSE)
+    { PANIC "TCP connection teardown failed."; }
+  };
+}
+
+DOC <$ Runs one sample and prints its backend, worker count, and measured duration in nanoseconds. $>
+::main FUNCTION(): I32
+{
+  IF (std::args::count() != 5)
+  { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Expected workload, concurrency, iterations, and fixture path."); }
+  VAR workload std::string := std::args::at(@index 1);
+  VAR parser RUNTIME_MODULE::DEFAULT_PARSER;
+  VAR concurrency SZ;
+  VAR iterations SZ;
+  parser.PARSE#SZ(@INPUT std::args::at(@index 2), @OUTPUT concurrency);
+  parser.PARSE#SZ(@INPUT std::args::at(@index 3), @OUTPUT iterations);
+  IF (concurrency == 0 || iterations == 0)
+  { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Invalid concurrency or iteration count."); }
+
+  VAR runtime io::async_runtime2;
+  VAR elapsed U64;
+  IF (workload == "tcp-echo")
+  {
+    elapsed := measure_tcp#(@persistent FALSE)(@runtime runtime, @concurrency concurrency, @iterations iterations);
+  }
+  ELSE IF (workload == "tcp-echo-persistent")
+  {
+    STATIC_IF(OS_MACOS) { elapsed := measure_tcp#(@persistent TRUE)(@runtime runtime, @concurrency concurrency, @iterations iterations); }
+    STATIC_ELSE { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Persistent kqueue reads require macOS."); }
+  }
+  ELSE
+  {
+    VAR path std::string := std::args::at(@index 4);
+    VAR file io::file;
+    VAR writing BOOL := workload == "file-write";
+    IF (writing) { file := io::open_read_write(@path path); }
+    ELSE IF (workload == "file-read") { file := io::open_read(@path path); }
+    ELSE { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Unknown workload."); }
+    elapsed := measure_file(@runtime runtime, @file file.reference(), @concurrency concurrency, @iterations iterations, @writing writing);
+  }
+  STATIC_IF(std::coroutine_diagnostics)
+  {
+    std::printfln#("read_registrations={} read_would_block={} poller_returns={} child_handoffs={} queued_children={}")(
+      % [std::coroutine_counters::read_registrations.LOAD#ATOMIC_RELAXED(), std::coroutine_counters::read_would_block.LOAD#ATOMIC_RELAXED(),
+         std::coroutine_counters::poller_returns.LOAD#ATOMIC_RELAXED(), std::coroutine_counters::child_handoffs.LOAD#ATOMIC_RELAXED(),
+         std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED()]);
+  }
+  VAR backend STRING_CONSTANT := "kqueue";
+  STATIC_IF(OS_LINUX)
+  {
+    IF (runtime.uses_io_uring()) { backend := "io_uring"; }
+    ELSE { backend := "epoll"; }
+  }
+  std::printfln#("{} {} {}")(% [backend, runtime.worker_count(), elapsed]);
+  RETURN 0;
+}

@@ -14,7 +14,6 @@ PRIVATE(MODULE)
     STRUCT MOVE_ONLY
   {
     .completion_port VAR ADDRESS;
-    .identity VAR std::shared_ptr#windows_port_identity;
   }
 
   DOC <$
@@ -28,7 +27,6 @@ PRIVATE(MODULE)
   {
     VAR null_address ADDRESS;
     VAR invalid_file_handle ADDRESS := null_address - (1 AS SZ);
-    state.identity := std::make_shared#windows_port_identity();
     state.completion_port := syscall::windows::create_io_completion_port(
       @file_handle invalid_file_handle,
       @existing_completion_port null_address,
@@ -43,7 +41,7 @@ PRIVATE(MODULE)
   ::associate_windows_async_file INCLUDE_IF(OS_WINDOWS)
     FUNCTION(@state MUT& windows_async_context_state, @descriptor CONST& io_descriptor_ref): BOOL
   {
-    RETURN associate_windows_handle(@port state.completion_port, @identity state.identity,
+    RETURN associate_windows_handle(@port state.completion_port,
       @descriptor descriptor, @completion_key 0) == 0;
   }
 
@@ -167,6 +165,8 @@ PRIVATE(MODULE)
       RETURN TRUE;
     }
     VAR result_size SZ := 0;
+    VAR failure U32;
+    IF (succeeded == FALSE) { failure := syscall::windows::get_last_error(); }
     IF (succeeded)
     {
       ASSERT((transferred AS SZ) <= request->.buffer.size,
@@ -176,7 +176,7 @@ PRIVATE(MODULE)
     complete_async_request(
       @request request,
       @succeeded succeeded,
-      @size result_size
+      @size result_size, @error failure
     );
     RETURN TRUE;
   }

@@ -13,19 +13,13 @@ underlying descriptor reference without transfer operations.
 ## Declaration
 
 ```quxlang
-::file_ref INCLUDE_IF(OS_LINUX) STRUCT
-::file_ref INCLUDE_IF(OS_MACOS) STRUCT
-::file_ref INCLUDE_IF(OS_WINDOWS) STRUCT
+::file_ref INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT
 ::file_ref INCLUDE_IF(ARCH_IS_JVM) STRUCT
 ```
 
-The module declares one structure per target family and selects one with
-[`INCLUDE_IF`](../../reference/availability-and-targets.md). The Linux, macOS,
-and Windows structures have the same public members and differ in the native
-calls that the members perform. The JVM structure wraps a
-`java.io.RandomAccessFile` object and has a different member set, which
-[JVM targets](#jvm-targets) describes. The structures carry no struct modifier
-and are copyable.
+Linux, macOS, and Windows share the native declaration. The JVM declaration
+wraps a `java.io.RandomAccessFile` object. Both structures are copyable.
+[JVM targets](#jvm-targets)
 
 ## Member summary
 
@@ -50,6 +44,7 @@ The following members exist on Linux, macOS, and Windows.
 | --- | --- |
 | [`read`](#read) | Reads at the current file position on the calling thread. |
 | [`write`](#write) | Writes at the current file position on the calling thread. |
+| [`read_bytes`, `write_bytes`](#read_bytes-and-write_bytes) | Transfer bytes using an owned buffer or a borrowed range. |
 | [`close`](#close) | Closes the referenced native file. |
 
 **Coroutine operations**
@@ -58,6 +53,7 @@ The following members exist on Linux, macOS, and Windows.
 | --- | --- |
 | [`read` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based read completes. |
 | [`write` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based write completes. |
+| [`read_bytes`, `write_bytes`](#read_bytes-and-write_bytes) | Suspend on pending transfers through an I/O runtime. |
 
 ## Data members
 
@@ -88,9 +84,9 @@ The native value is available as `descriptor.native_handle()`.
 .is_valid FUNCTION() CONST: BOOL
 ```
 
-Returns `descriptor.is_valid()`. On Windows, a successful close through the
-owner or another copy invalidates this reference. On Linux and macOS, a copy
-retains its original descriptor value after closure.
+Returns `descriptor.is_valid()`, which checks the stored native value. A
+borrowed copy retains that value after the owner closes the file, so the caller
+must know that the file is open before using the copy for I/O.
 [Descriptor validity](io-descriptor-ref.md#is_valid)
 
 ### `read`
@@ -106,17 +102,14 @@ system advances the file position by the number of bytes read.
 **Parameters**: `buffer` designates the destination bytes. `result` receives the
 [`io::transfer_result`](buffer-ref.md#iotransfer_result).
 
-**Result**: `result.succeeded` is `TRUE` when the native call succeeds. A
-successful read can transfer fewer bytes than `buffer.size`. A successful read
-of zero bytes into a nonempty buffer denotes end of file. A failed native call,
-including a call on an invalid descriptor, produces `succeeded` equal to `FALSE`.
-The function does not throw and does not retry an interrupted call.
+On success, `result.succeeded` is `TRUE` and `result.size` is the number of bytes transferred. A zero-byte read into a nonempty buffer indicates end of file.
+
+Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure` with the native diagnostic in `code`. The member assigns `result` only on success.
 
 **Preconditions**: the storage that `buffer` designates is alive and contains
 `buffer.size` bytes.
 
-**Target restrictions**: on Linux and macOS the function calls `read` and sets
-`result.size` to zero on failure. On Windows the function calls `ReadFile`
+**Target restrictions**: on Linux and macOS the function makes one `read` call. On Windows the function calls `ReadFile`
 without an `OVERLAPPED` structure, requests at most 4,294,967,295 bytes per
 call, and stores the byte count that the call reports. A Windows handle opened
 with `FILE_FLAG_OVERLAPPED` is not suitable for this synchronous function.
@@ -131,15 +124,19 @@ Performs one native write of at most `buffer.size` bytes at the current file
 position of the descriptor and stores the outcome in `result`. The referenced
 bytes are not modified.
 
-**Result**: `result.succeeded` is `TRUE` when the native call succeeds. A
-successful write can transfer fewer bytes than `buffer.size`; the caller
-continues with the bytes not yet written. A failed native call, such as a write
-through a descriptor opened for reading only, produces `succeeded` equal to
-`FALSE`. The function does not throw and does not retry an interrupted call.
+On success, `result.succeeded` is `TRUE` and `result.size` is the number of bytes transferred. A short write commits the reported prefix.
+
+Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure` with the native diagnostic in `code`. The member assigns `result` only on success.
 
 **Target restrictions**: the Linux and macOS implementations call `write`. The
 Windows implementation calls `WriteFile` under the same conditions as
 [`read`](#read).
+
+### `read_bytes` and `write_bytes`
+
+`read_bytes(@buffer_ref view)` reads into the borrowed range and returns its byte count. An owned read, such as `read_bytes(@exact_bytes 8)`, returns an `io::buffer`. An explicit `@buffer` argument supplies that buffer by value. An owned write similarly accepts its buffer by value. A borrowed write accepts a view by value and requires the backing storage to outlive completion.
+
+`@max_bytes` bounds one transfer. `@exact_bytes` repeats short transfers until the specified count is reached. An exact read throws `io::unexpected_end_of_data` on premature end-of-data. A nonempty exact write that makes zero progress throws `io::incomplete_write`. A borrowed range that cannot hold an exact transfer throws `io::invalid_transfer_size` before I/O. [Byte transfers](async-runtime2.md#byte-transfers)
 
 ### `close`
 
@@ -153,12 +150,7 @@ Closes the referenced descriptor or handle with one native call.
 empty reference or a descriptor that is already closed returns `FALSE` on Linux
 and macOS.
 
-On Windows, successful closure invalidates all references sharing the
-descriptor's open-handle record. A failed close preserves that record. On
-Linux and macOS, every copy retains the old numeric descriptor and can report
-`is_valid() == TRUE` after closure. The operating system may reuse its value
-for another file. The caller finishes all operations before closing the file.
-[Windows descriptor closure](io-descriptor-ref.md#close_windows_handle)
+The caller finishes all operations before closing the file and discards every borrowed copy afterwards. The operating system can reuse the stored native value. [Descriptor lifetime](io-descriptor-ref.md)
 
 ### `read` and `write` coroutines
 
@@ -174,19 +166,12 @@ its outcome in a writable `transfer_result`.
 | `file.read(@buffer buffer, @result result)` | Reads at the shared cursor on a file worker. |
 | `file.write(@buffer buffer, @result result)` | Writes at the shared cursor on a file worker. |
 
-On `async_runtime2` a positioned call submits a request held in the coroutine
-frame and awaits its completion. A cursor call awaits the future of the
-synchronous operation on the blocking file pool. Both allow other coroutines
-to run on the scheduler worker while the transfer is pending.
+On `async_runtime2` a positioned call awaits the native operation on macOS and
+Windows or its future on Linux. A cursor call runs the transfer on a blocking
+file worker. The scheduler worker can run other coroutines while a transfer is pending.
 [File member coroutines](async-runtime2.md#file-member-coroutines)
 
-A rejected positioned submission or a failed positioned transfer produces
-`succeeded == FALSE` and `size == 0`. A successful read at end of file
-produces `succeeded == TRUE` and `size == 0`. The offset has type `U64`.
-`async_runtime2` reports an unsuccessful result for an offset greater than
-`2⁶³ − 1` on every native target. The macOS backend of `async_runtime`
-also reports larger offsets as failed transfers. A cursor transfer reports
-the result of the corresponding synchronous member.
+On `async_runtime2`, a successful positioned or cursor transfer initializes the output argument. A nonempty read at end of file reports zero bytes. An invalid descriptor, an offset greater than `2⁶³ − 1`, or a native failure throws `io::transfer_failure`. A cancelled operation throws `io::operation_cancelled` during resumption. The legacy `async_runtime` reports an unsuccessful positioned transfer through `succeeded` and delivers native cancellation through an exception.
 
 The file descriptor and the storage designated by `buffer` must stay valid
 through resumption. Concurrent operations that use overlapping buffer
@@ -197,7 +182,7 @@ calls on it must use that runtime. With `async_runtime2`, synchronous
 success must generate a completion packet. A cursor call requires a
 synchronous handle. Platform details appear in the two runtime references.
 [Platform implementations](async-context.md#platform-implementations) and
-[runtime2 dispatch](async-runtime2.md#platform-storage-and-dispatch).
+[runtime2 dispatch](async-runtime2.md#scheduling-and-shutdown).
 
 In an ordinary function, the call forms without an offset perform the
 synchronous cursor operations on the calling thread. [Read](#read) and [write](#write).

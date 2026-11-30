@@ -143,7 +143,7 @@ IMPORT syscall;
   DOC <$ Registers every operation of a group from a producer thread. $>
   ::registrar STRUCT
   {
-    .processor VAR MUT->io::epoll_processor;
+    .processor VAR MUT->io::concurrent_epoll_processor;
     .group VAR MUT->waiter_group;
 
     .OPERATOR() FUNCTION()
@@ -414,7 +414,7 @@ IMPORT syscall;
       second_group.items[index].watched := descriptor;
       second_group.items[index].wanted := io::epoll_events::readable;
     }
-    VAR processor io::epoll_processor;
+    VAR processor io::concurrent_epoll_processor;
     VAR first_registrar registrar;
     first_registrar.processor := processor<-;
     first_registrar.group := first_group<-;
@@ -440,6 +440,54 @@ IMPORT syscall;
       IF (first_group.items[index].count != 1 || second_group.items[index].count != 1) { exact := FALSE; }
     }
     TEST_ASSERT(exact);
+  }
+
+  DOC <$ Waits for a callback on a second descriptor to enter event delivery. $>
+  ::parallel_waiter STRUCT
+  {
+    .watched VAR io::io_descriptor_ref;
+    .entered VAR MUT->ATOMIC#U32;
+    .overlapped VAR BOOL;
+
+    .descriptor FUNCTION() CONST NOEXCEPT: io::io_descriptor_ref { RETURN .watched; }
+    .interest FUNCTION() CONST NOEXCEPT: io::epoll_events { RETURN io::epoll_events::readable; }
+    .rearm_failed FUNCTION() MUT NOEXCEPT { PANIC "Unexpected epoll rearm failure."; }
+    .notify FUNCTION(@events io::epoll_events) MUT NOEXCEPT: io::operation_status
+    {
+      .entered->.ADD#ATOMIC_ACQREL(1);
+      VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+      LOOP WHILE(.entered->.LOAD#ATOMIC_ACQUIRE() < 2) DO
+      {
+        IF (RUNTIME_MODULE::BENCHMARK_CLOCK() >= deadline) { RETURN io::operation_status::finished; }
+        RUNTIME_MODULE::yield_thread_execution();
+      };
+      .overlapped := events.readable;
+      RETURN io::operation_status::finished;
+    }
+  }
+
+  DOC <$ Two consumers deliver one event each and can execute callbacks for different descriptors concurrently. $>
+  ::parallel_delivery UNIT_TEST
+  {
+    VAR entered ATOMIC#U32;
+    VAR first parallel_waiter;
+    VAR second parallel_waiter;
+    first.entered := entered<-;
+    second.entered := entered<-;
+    first.watched := open_counter(1);
+    DEFER { syscall::linux::close(@fd first.watched.native_handle()); }
+    second.watched := open_counter(1);
+    DEFER { syscall::linux::close(@fd second.watched.native_handle()); }
+    TEST_ASSERT(first.watched.is_valid() && second.watched.is_valid());
+    VAR processor io::concurrent_epoll_processor;
+    processor.add(first);
+    processor.add(second);
+    VAR queue := processor<-;
+    VAR consumer std::thread :(@ARG -< [=queue] { queue->.process_events(@maximum 1, @timeout_milliseconds 5000); });
+    VAR delivered := processor.process_events(@maximum 1, @timeout_milliseconds 5000);
+    consumer.join();
+    TEST_ASSERT(delivered == 1 && entered.LOAD#ATOMIC_ACQUIRE() == 2);
+    TEST_ASSERT(first.overlapped && second.overlapped && processor.pending_count() == 0);
   }
 
   DOC <$ An outer processor observes the inner processor's readiness and leaves its events for the inner consumer. $>

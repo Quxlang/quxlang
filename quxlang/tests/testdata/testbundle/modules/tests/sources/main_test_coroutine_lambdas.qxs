@@ -178,7 +178,7 @@ IMPORT std;
   ::thread_pool_inferred_result UNIT_TEST
   {
     VAR callable := -< (@value I32) = value + 1;
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR pending := ON(runtime) RUN callable(@value 41);
     TEST_ASSERT(SAME_TYPES(DECLTYPE(pending), std::future#I32));
     TEST_ASSERT(pending.get() == 42);
@@ -197,7 +197,7 @@ IMPORT std;
       VAR second I32 := child(@value 21);
       RETURN AWAIT(first) + second;
     };
-    VAR runtime std::thread_pool_cort_runtime:(@workers 1);
+    VAR runtime std::thread_pool_cort_runtime;
     VAR pending := ON(runtime) RUN parent();
     TEST_ASSERT(pending.get() == 42);
   }

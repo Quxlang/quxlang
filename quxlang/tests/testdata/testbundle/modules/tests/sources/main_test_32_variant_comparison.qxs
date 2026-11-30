@@ -98,6 +98,7 @@ PRIVATE(MODULE)
     VAR second comparison_variant_record;
     TEST_ASSERT(first == second && (first <=> second) == ORDER::EQUAL);
     second.values[1] := 1 AS I32;
+    TEST_ASSERT((UNWRAP (second).values[1] INTO I32) == 1);
     TEST_ASSERT(first != second && first < second);
     first := second; second.sequence := 1;
     TEST_ASSERT(first != second && first < second);

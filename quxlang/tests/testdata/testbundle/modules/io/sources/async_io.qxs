@@ -25,7 +25,6 @@ PRIVATE(MODULE)
   ::async_context_control INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS)
     STRUCT ROOTED
   {
-    .capacity VAR SZ;
     .outstanding VAR ATOMIC#SZ;
     .drain_mutex VAR std::ordering_mutex;
     .drain_condition VAR std::condition_variable;
@@ -155,7 +154,7 @@ PRIVATE(MODULE)
     FUNCTION(
       @request MUT->async_request,
       @succeeded BOOL,
-      @size SZ
+      @size SZ, @error U32 DEFAULT(0)
     )
   {
     IF (request->.file_control??)
@@ -167,6 +166,7 @@ PRIVATE(MODULE)
     VAR result transfer_result;
     result.size := size;
     result.succeeded := succeeded;
+    result.error := error;
     (request->.callback->)(@result result);
     DESTROY AT(request->.callback_storage) async_completion;
 
@@ -216,7 +216,7 @@ DOC <$
 
   }
 
-  DOC <$ Creates a completion queue with room for entries in flight. $>
+  DOC <$ Creates a native completion queue. Entries selects the requested io_uring submission ring size or Windows port concurrency. $>
   .CONSTRUCTOR FUNCTION(@entries SZ)
   {
     ASSERT(entries != 0, "An async context requires at least one entry.");
@@ -225,7 +225,6 @@ DOC <$
     NEW TO(.control);
     VAR initialized BOOL := FALSE;
     DEFER { IF (initialized == FALSE) { DELETE FROM(.control); } }
-    .control->.capacity := entries;
     STATIC_IF(OS_LINUX)
     {
       .control->.valid := initialize_linux_async_context(
@@ -576,11 +575,10 @@ DOC <$
   }
 
   DOC <$ Starts worker_count completion workers for context. Partial construction stops and joins every worker already started. $>
-  .CONSTRUCTOR FUNCTION(@context MUT& async_context, @worker_count SZ)
+  .CONSTRUCTOR FUNCTION(@context MUT& async_context, @worker_count SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
   {
     ASSERT(context.valid(), "Cannot start completion workers for an unavailable context.");
-    ASSERT(worker_count > 0 && worker_count <= context.control->.capacity,
-      "Completion worker count must be positive and within context capacity.");
+    ASSERT(worker_count > 0, "A completion pool requires at least one worker.");
     .workers.reserve(worker_count);
     context.control->.drain_mutex.lock();
     ASSERT(context.control->.pool_attached == FALSE && context.control->.manual_waiters == 0,

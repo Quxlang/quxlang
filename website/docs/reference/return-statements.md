@@ -29,6 +29,8 @@ construct the declared return type. This permits ordinary value conversion and
 user-defined conversion constructors where their normal rules allow them; it
 does not bypass explicit conversion or reference-qualification requirements.
 
+When a direct call or constructor expression produces a `ROOTED` value of the function's return type, the callee constructs the result in the caller's return storage. This applies to both declared and deduced return types. The object has a stable address from construction through destruction.
+
 Returning a reference preserves the declared reference category:
 
 ```quxlang

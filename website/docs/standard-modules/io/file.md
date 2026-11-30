@@ -51,6 +51,7 @@ stored reference is empty).
 | --- | --- |
 | [`read`](#read) | Reads at the current file position on the calling thread. |
 | [`write`](#write) | Writes at the current file position on the calling thread. |
+| [`read_bytes`, `write_bytes`](file-ref.md#read_bytes-and-write_bytes) | Transfer bytes at the current position using an owned buffer or a borrowed range. Both members support bounded and exact transfers. |
 | [`read` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based read completes. |
 | [`write` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based write completes. |
 
@@ -104,10 +105,7 @@ so a file opened in a scope that exits through an exception is closed.
 responsibility. A closed owner returns an empty reference.
 
 The returned reference borrows the resource for transfers. The owner retains
-the obligation to close it. On Windows, successful closure through any
-reference invalidates all copies, including the reference held by the owner.
-On Linux and macOS, a borrowed reference retains its descriptor number after
-closure. Calling `release()` transfers the closing obligation to the caller.
+the obligation to close it. A borrowed reference retains its native value after closure. Calling `release()` transfers the closing obligation to the caller.
 
 ### `is_open`
 
@@ -136,9 +134,7 @@ owner is closed.
 .read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
 ```
 
-Performs [`file_ref::read`](file-ref.md#read) through the owned reference when
-the owner is open. A closed owner performs no native call and stores an
-unsuccessful result (`succeeded` equal to `FALSE`, `size` equal to zero).
+Forwards the read to the owned reference. On native targets a closed owner throws `io::transfer_failure` with the platform’s invalid-descriptor or invalid-handle code. [File reference read](file-ref.md#read)
 
 ### `write`
 
@@ -146,9 +142,7 @@ unsuccessful result (`succeeded` equal to `FALSE`, `size` equal to zero).
 .write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
 ```
 
-Performs [`file_ref::write`](file-ref.md#write) through the owned reference when
-the owner is open. A closed owner performs no native call and stores an
-unsuccessful result.
+Forwards the write to the owned reference. On native targets a closed owner throws `io::transfer_failure` with the platform’s invalid-descriptor or invalid-handle code. [File reference write](file-ref.md#write)
 
 ### `close`
 
@@ -162,11 +156,10 @@ Relinquishes ownership and then closes the native file with
 **Return value**: `TRUE` for a closed owner, without a native call. Otherwise the
 result of the native close.
 
-The owner is closed after the call in every case. A failed native close is not
-retried, because ownership was relinquished before the native call. On
-Windows, successful closure also invalidates previously obtained copies of
-the file reference. Moving the owner or calling `release()` transfers the
-open file with its existing completion-port association.
+The owner is closed after the call in every case. Borrowed copies keep their
+stored native values and must be discarded when the file is closed. On
+Windows, moving the owner or calling `release()` transfers the open file with
+its existing completion-port association.
 
 ### `read` and `write` coroutines
 
@@ -183,8 +176,8 @@ file.write(@buffer buffer, @result result);
 The owner forwards each call through its borrowed file reference. Here
 `buffer` is an `io::buffer_ref`, `offset` is a `U64` byte position, and
 `result` is a writable `io::transfer_result`. The controller supplies the
-runtime. On `async_runtime2`, the positioned forms use a frame-local transfer
-waiter. The cursor forms await a file worker operating on the shared file
+runtime. On `async_runtime2`, a positioned call awaits the native operation
+on macOS and Windows or its future on Linux. The cursor forms await a file worker operating on the shared file
 position. [File member coroutines](async-runtime2.md#file-member-coroutines)
 
 The owner must stay alive and retain the open file until the calling

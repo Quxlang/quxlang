@@ -248,6 +248,156 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(driver.calls == 1);
   }
 
+  ::marker_controller STRUCT
+  {
+    .base BASE immediate_controller;
+    .CO_FUNCTION_CALL FUNCTION(@FUNCTION:callee AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    {
+      .calls++;
+      VAR bound := BIND_CALL callee(...FORWARD PACK(arguments));
+      RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
+    }
+  }
+
+  ::borrow FUNCTION(@value MUT& I32): MUT& I32 { RETURN value; }
+  ::set_value FUNCTION(@value MUT& I32) { value := 41; }
+  ::acquire FUNCTION(@deaths MUT& I32): resource { RETURN resource(@deaths deaths); }
+  ::marker_calls COROUTINE(@value MUT& I32)
+  {
+    set_value(@value value);
+    borrow(@value value) += 1;
+  }
+
+  DOC <$ Immediate hooks deliver VOID, preserve a mutable borrow, and obtain an owned value without invoking the controller's await adapter. $>
+  ::marker_results DUAL_TEST
+  {
+    VAR driver marker_controller;
+    VAR source virtual_derived;
+    VAR result I32;
+    VAR first virtual_call#(@source CONST& virtual_base, @result MUT& I32, @CONTROLLER marker_controller)::FRAME_TYPE;
+    first.INITIALIZE(@source source, @result result);
+    TEST_ASSERT(first.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(result == 37);
+    VAR second marker_calls#(@value MUT& I32, @CONTROLLER marker_controller)::FRAME_TYPE;
+    second.INITIALIZE(@value result);
+    TEST_ASSERT(second.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(result == 42 && driver.calls == 3);
+  }
+
+  ::use_owned_result COROUTINE(@deaths MUT& I32, @observed MUT& I32)
+  {
+    {
+      VAR owned := acquire(@deaths deaths);
+      observed := deaths;
+    }
+    observed += deaths;
+  }
+
+  DOC <$ An immediate hook transfers a move-only result to the caller and its guard runs once at scope exit. $>
+  ::owned_marker_lifetime DUAL_TEST
+  {
+    VAR controller marker_controller;
+    VAR deaths I32;
+    VAR observed I32;
+    VAR frame use_owned_result#(@deaths MUT& I32, @observed MUT& I32, @CONTROLLER marker_controller)::FRAME_TYPE;
+    frame.INITIALIZE(@deaths deaths, @observed observed);
+    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(controller.calls == 1 && deaths == 1 && observed == 1);
+  }
+
+  ::immediate_number FUNCTION(@value I32): SUSPEND_NEVER#I32 { RETURN SUSPEND_NEVER(value); }
+  ::immediate_literal FUNCTION(): SUSPEND_NEVER#I32 { RETURN SUSPEND_NEVER(41); }
+  ::read_immediate FUNCTION(@value SUSPEND_NEVER#I32): I32 { RETURN value AS I32; }
+  ::read_immediate FUNCTION(@value I32): I32 { RETURN 0; }
+
+  ::await_immediate COROUTINE(@value SUSPEND_NEVER#I32, @observed MUT& I32)
+  { observed := AWAIT(value); }
+
+  DOC <$ An ordinary call preserves the immediate result type for overload resolution. Borrowing its payload permits repeated access, and extraction consumes the wrapper. $>
+  ::immediate_result_by_value DUAL_TEST
+  {
+    VAR wrapped := immediate_number(@value UNWRAP(immediate_literal()));
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(wrapped), SUSPEND_NEVER#I32));
+    TEST_ASSERT(IS_SUSPEND_NEVER(DECLTYPE(wrapped)));
+    TEST_ASSERT(IS_SUSPEND_NEVER(I32) == FALSE);
+    TEST_ASSERT(SIZEOF(SUSPEND_NEVER#I32) == SIZEOF(I32));
+    wrapped.UNWRAP() += 1;
+    TEST_ASSERT(read_immediate(@value wrapped) == 42);
+    TEST_ASSERT(wrapped AS I32 == 42);
+    VAR seen I32;
+    VAR controller immediate_controller;
+    VAR frame await_immediate#(@value SUSPEND_NEVER#I32, @observed MUT& I32, @CONTROLLER immediate_controller)::FRAME_TYPE;
+    frame.INITIALIZE(@value wrapped, @observed seen);
+    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) && seen == 42);
+    VAR extracted := UNWRAP(wrapped);
+    TEST_ASSERT(extracted == 42);
+    VAR borrowed SUSPEND_NEVER#(MUT& I32) :(@ARG extracted);
+    borrowed.UNWRAP() += 1;
+    UNWRAP(borrowed) += 1;
+    TEST_ASSERT(extracted == 44);
+    VAR empty SUSPEND_NEVER#VOID;
+    UNWRAP(empty);
+  }
+
+  DOC <$ Extraction transfers the existing object and keeps its destructor active until the new binding leaves scope. $>
+  ::immediate_result_ownership DUAL_TEST
+  {
+    VAR deaths I32;
+    {
+      VAR call := BIND_CALL acquire(@deaths deaths);
+      VAR wrapped SUSPEND_NEVER#resource :(@bound MOVE(call));
+      VAR original := wrapped.UNWRAP()<-;
+      VAR extracted := UNWRAP(wrapped);
+      TEST_ASSERT(extracted<- == original);
+      TEST_ASSERT(deaths == 0);
+    }
+    TEST_ASSERT(deaths == 1);
+  }
+
+  ::consumed_immediate_result STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR wrapped := immediate_number(@value 41);
+    VAR first := UNWRAP(wrapped);
+    VAR second := UNWRAP(wrapped);
+  }
+
+  ::rooted_payload STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .address VAR MUT->rooted_payload;
+    .CONSTRUCTOR FUNCTION(@ARG I32) { .address := THIS<-; }
+  }
+
+  ::make_rooted FUNCTION(): rooted_payload { RETURN rooted_payload(1); }
+  ::rooted_immediate FUNCTION(): SUSPEND_NEVER#rooted_payload
+  {
+    VAR bound := BIND_CALL make_rooted();
+    RETURN SUSPEND_NEVER#rooted_payload(@bound MOVE(bound));
+  }
+
+  DOC <$ A rooted payload retains its construction address when an immediate result transfers ownership. $>
+  ::immediate_rooted_payload DUAL_TEST
+  {
+    VAR payload rooted_payload := UNWRAP(rooted_immediate());
+    TEST_ASSERT(payload.address == payload<-);
+  }
+
+  ::before_immediate_call COROUTINE(@effect MUT& I32, @handled MUT& BOOL) CANCELLABLE
+  {
+    TRY { set_value(@value effect); }
+    CATCH cancelled CONST& COROUTINE_CANCELLED { handled := TRUE; }
+  }
+
+  ::immediate_cancellation_boundary DUAL_TEST
+  {
+    VAR controller marker_controller;
+    VAR effect I32;
+    VAR handled BOOL;
+    VAR frame before_immediate_call#(@effect MUT& I32, @handled MUT& BOOL, @CONTROLLER marker_controller)::FRAME_TYPE;
+    frame.INITIALIZE(@effect effect, @handled handled);
+    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER controller));
+    TEST_ASSERT(handled && effect == 0 && controller.calls == 0);
+  }
+
   ::replacement_controller STRUCT
   {
     .base BASE immediate_controller;

@@ -1,6 +1,6 @@
 # Socket operations
 
-Module `net` · source files `socket_async.qxs`, `socket_async_uring.qxs`, `socket_async_readiness.qxs`, `socket_async_windows.qxs`, `socket_transport.qxs`, `socket_readiness.qxs`, `socket_operations.qxs`, `socket_state.qxs`, `socket_extensions.qxs`
+Module `net` · source files `socket_async_uring.qxs`, `socket_async_readiness.qxs`, `socket_async_windows.qxs`, `socket_transport.qxs`, `socket_readiness.qxs`, `socket_operations.qxs`, `socket_state.qxs`, `socket_extensions.qxs`
 
 The `net` module has six socket operations that can wait for the network:
 `connect`, `accept`, `read`, `write`, `send`, and `receive`. Each operation is
@@ -85,11 +85,13 @@ and `io::async_controller` for an `io::async_runtime`. Both controllers
 select the coroutine forms of all six operations. Nested coroutine calls and
 coroutines launched with `GO` inherit the selected runtime.
 
-Under `io::async_controller2`, the socket coroutine stores its operation and
-waiter in its frame. The waiter borrows the operation, starts the native
-request, and arranges resumption when the operation completes. The socket
-coroutine returns the result or rethrows the failure. An inline completion
-allows the coroutine to continue immediately. Under `io::async_controller`,
+For an ordinary socket call under `io::async_controller2`, the calling frame
+awaits the socket operation directly. On macOS and Windows, the frame holds
+the native operation. On Linux it holds the future of the operation selected
+by the runtime. A directly launched member, such as `ON(runtime) RUN listener.accept()`,
+awaits the same operation in the launched coroutine and returns its result through the launch future.
+Immediate completion lets the caller continue in its current
+activation. A pending operation schedules the continuation when it completes. Under `io::async_controller`,
 the socket coroutine submits the operation and awaits its future.
 [Processor-backed runtime](../io/async-runtime2.md) ·
 [I/O controller](../io/async-controller.md)
@@ -112,15 +114,11 @@ the socket coroutine submits the operation and awaits its future.
 - Both runtimes wait for pending socket operations during `drain()` and
   destruction. An `accept` on a listener with no incoming connection can keep
   the drain pending indefinitely.
-- On Windows, the first native asynchronous submission associates the open
-  socket with its runtime's completion port. A native submission through a
-  different runtime fails with `io::async_error::submission_failed`. All
-  owners and references to the open socket share its association record.
-  An in-flight operation retains a descriptor copy so its record stays alive
-  during deferred start and completion. The caller keeps the socket open. After all operations complete, a
-  successful close through the socket owner or a reference invalidates all
-  copies. A newly opened socket has its own record even if Windows reuses a
-  numeric handle. [Windows descriptor ownership](../io/io-descriptor-ref.md)
+- On Windows, each overlapped submission requires an unassociated socket or a socket already associated with the runtime’s port and completion key. The caller keeps the socket open through completion and retires all borrowed references upon closure. [Windows descriptor ownership](../io/io-descriptor-ref.md)
+
+## TCP byte transfers
+
+TCP connections and connection references provide `read_bytes` and `write_bytes` with the same byte-count and ownership conventions as files. A bounded read can return a short prefix or zero bytes at orderly shutdown. An exact read consumes successive prefixes and throws `io::unexpected_end_of_data` if the peer shuts down early. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime2.md#byte-transfers)
 
 ## Socket creation
 
@@ -145,15 +143,14 @@ Each backend defines a distinct request structure for each of the six
 asynchronous socket operations. The request borrows the socket and any
 caller-supplied payload buffer through completion.
 
-The processor-backed runtime uses the same native queue for socket
-notifications and positioned file completions. The target and the Linux
-`io::linux_use_io_uring` module option select the socket transport at compile
-time. [`io::async_runtime2`](../io/async-runtime2.md)
+On Linux, `async_runtime2` selects io_uring when the option permits it and
+the kernel accepts the rings. Otherwise it uses epoll. On macOS the runtime
+uses kqueue, and on Windows it uses an I/O completion port. [`io::async_runtime2`](../io/async-runtime2.md)
 
 | Target | Synchronous form | Future and coroutine forms |
 | --- | --- | --- |
-| Linux, `io::linux_use_io_uring` equal to `TRUE` (default) | Nonblocking native call; on a would-block result, `ppoll` on the calling thread, then a repeated call | One io_uring request per operation, submitted to the ring of the runtime |
-| Linux, `io::linux_use_io_uring` equal to `FALSE` | As above | The submitting thread attempts the nonblocking operation. The runtime waits for epoll readiness after a would-block result. |
+| Linux, io_uring selected | Nonblocking native call followed by `ppoll` and a retry if the call would block | Operations submit to a worker ring. A UDP receive first attempts a nonblocking `recvmsg` on the submitting thread. |
+| Linux, epoll selected | As above | The submitting thread attempts the nonblocking operation. The runtime waits for epoll readiness after a would-block result. |
 | macOS | Nonblocking native call; on a would-block result, `poll` on the calling thread, then a repeated call | As for the Linux epoll backend, with a one-shot kqueue event as the readiness registration |
 | Windows | Blocking Winsock call | Overlapped Winsock call whose completion packet is delivered to the I/O completion port of the runtime |
 
@@ -170,8 +167,7 @@ the translated error.
 
 On Linux, `io::async_runtime2` tracks a pending reader and writer
 independently under one epoll watch for the socket. On macOS, it uses the
-kqueue read and write filters. Both readiness backends deliver notifications
-on the runtime's completion thread.
+kqueue read and write filters. On both readiness backends, an elected scheduler worker processes the native notifications.
 
 **Synchronous waiting on Linux and macOS**. The synchronous form uses the same
 nonblocking calls and waits with `ppoll` (Linux) or `poll` (macOS) without a
@@ -182,8 +178,9 @@ pending error of the socket after the socket becomes writable.
 accept, receive, and send requests. A UDP send or receive retains one socket
 descriptor, a 28-byte IPv4/IPv6 address buffer, one `iovec`, and one
 `msghdr` at a stable address. The completed byte count replaces the vector
-length. A receive decodes the source endpoint when the caller retrieves the
-result. A request that
+length. A UDP receive that would block or receives `EINTR` submits the same
+message to io_uring. Both completion paths decode the source endpoint when
+the caller retrieves the result. A request that
 completes with an interruption is submitted again, except for `connect`, which
 reports `error::interrupted`. Accepted sockets are created nonblocking and
 close-on-exec.

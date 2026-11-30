@@ -1,0 +1,129 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT syscall;
+
+DOC <$ Issues a positioned read on an overlapped file. The descriptor and buffer storage outlive completion. $>
+::overlapped_file_read INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  ::value_type ALIAS transfer_result;
+  PRIVATE(MODULE)
+  {
+    .completion VAR operation_completion;
+    .request VAR overlapped_request;
+    .descriptor VAR io_descriptor_ref;
+    .buffer VAR buffer_ref;
+    .offset VAR U64;
+    .outcome VAR transfer_result;
+  }
+
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer:bytes buffer_ref, @offset U64)
+    :> .completion:(@runtime runtime), .request:(@operation THIS), .buffer:(@OTHER bytes)
+  { .descriptor := descriptor; .offset := offset; }
+
+  .start FUNCTION() MUT: BOOL
+  {
+    IF (.offset > 9223372036854775807) { .outcome.error := 87; RETURN TRUE; }
+    VAR operation := THIS<-;
+    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+    {
+      IF (syscall::windows::read_file(@handle handle, @buffer operation->.buffer.data,
+        @count windows_transfer_size(@size operation->.buffer.size), @transferred NULL, @overlapped overlapped) != 0)
+      { RETURN TRUE; }
+      VAR code U32 := syscall::windows::get_last_error();
+      IF (code == windows_io_pending) { RETURN TRUE; }
+      IF (code == 38 || code == 109) { operation->.outcome.succeeded := TRUE; RETURN FALSE; }
+      operation->.outcome.error := code;
+      RETURN FALSE;
+    };
+    .completion.begin();
+    TRY
+    {
+      VAR bound := .completion.runtime().associate(@descriptor .descriptor);
+      IF (bound.issue(@request .request, @start issue, @offset .offset)) { RETURN FALSE; }
+    }
+    CATCH failure CONST& overlapped_error { .outcome.error := failure.code; }
+    CATCH DEFAULT { .completion.abandon(); RETHROW; }
+    .completion.abandon();
+    RETURN TRUE;
+  }
+
+  .on_notify FUNCTION(@completion overlapped_completion_result) MUT NOEXCEPT
+  {
+    .outcome.succeeded := completion.error == 0 || completion.error == 38 || completion.error == 109;
+    IF (completion.error == 0) { .outcome.size := completion.transferred AS SZ; }
+    IF (.outcome.succeeded == FALSE) { .outcome.error := completion.error; }
+    .completion.finish();
+  }
+
+  .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+  { RETURN .completion.suspend(@continuation continuation); }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
+  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+  { RETURN .suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
+  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+}
+
+DOC <$ Issues a positioned write on an overlapped file. The descriptor and buffer storage outlive completion. $>
+::overlapped_file_write INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  ::value_type ALIAS transfer_result;
+  PRIVATE(MODULE)
+  {
+    .completion VAR operation_completion;
+    .request VAR overlapped_request;
+    .descriptor VAR io_descriptor_ref;
+    .buffer VAR buffer_ref;
+    .offset VAR U64;
+    .outcome VAR transfer_result;
+  }
+
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer:bytes buffer_ref, @offset U64)
+    :> .completion:(@runtime runtime), .request:(@operation THIS), .buffer:(@OTHER bytes)
+  { .descriptor := descriptor; .offset := offset; }
+
+  .start FUNCTION() MUT: BOOL
+  {
+    IF (.offset > 9223372036854775807) { .outcome.error := 87; RETURN TRUE; }
+    VAR operation := THIS<-;
+    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+    {
+      IF (syscall::windows::write_file(@handle handle, @buffer operation->.buffer.data,
+        @count windows_transfer_size(@size operation->.buffer.size), @transferred NULL, @overlapped overlapped) != 0)
+      { RETURN TRUE; }
+      VAR code U32 := syscall::windows::get_last_error();
+      IF (code == windows_io_pending) { RETURN TRUE; }
+      operation->.outcome.error := code;
+      RETURN FALSE;
+    };
+    .completion.begin();
+    TRY
+    {
+      VAR bound := .completion.runtime().associate(@descriptor .descriptor);
+      IF (bound.issue(@request .request, @start issue, @offset .offset)) { RETURN FALSE; }
+    }
+    CATCH failure CONST& overlapped_error { .outcome.error := failure.code; }
+    CATCH DEFAULT { .completion.abandon(); RETHROW; }
+    .completion.abandon();
+    RETURN TRUE;
+  }
+
+  .on_notify FUNCTION(@completion overlapped_completion_result) MUT NOEXCEPT
+  {
+    .outcome.succeeded := completion.error == 0;
+    IF (completion.error == 0) { .outcome.size := completion.transferred AS SZ; }
+    IF (.outcome.succeeded == FALSE) { .outcome.error := completion.error; }
+    .completion.finish();
+  }
+
+  .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+  { RETURN .completion.suspend(@continuation continuation); }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
+  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+  { RETURN .suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
+  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+}

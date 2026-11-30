@@ -1,0 +1,79 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Owns the native request and operation-specific Winsock state until the packet is delivered. Each specialization adapts one socket operation to the runtime's completion protocol. $>
+  ::overlapped_socket_operation INCLUDE_IF(OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type ALIAS operation_type::value_type;
+    .operation VAR operation_type;
+    .request VAR io::overlapped_request;
+    .completion VAR io::operation_completion;
+    .failure VAR EXCEPTION_PTR;
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @KWARGS ...)
+      :> .operation:(...FORWARD PACK(KWARGS)), .request:(@operation THIS), .completion:(@runtime runtime) {}
+
+    .start FUNCTION() MUT: BOOL
+    {
+      VAR bound := .completion.runtime().associate(@descriptor .operation.handle);
+      VAR operation := .operation<-;
+      VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+      { RETURN operation->.issue(@overlapped overlapped) == FALSE; };
+      .completion.begin();
+      TRY { IF (bound.issue(@request .request, @start issue)) { RETURN FALSE; } }
+      CATCH DEFAULT { .completion.abandon(); RETHROW; }
+      .completion.abandon();
+      RETURN TRUE;
+    }
+
+    .overlapped FUNCTION() MUT: MUT->syscall::windows::overlapped { RETURN .request.native_header(); }
+
+    .on_notify FUNCTION(@completion io::overlapped_completion_result) MUT NOEXCEPT
+    {
+      TRY { .operation.complete(@submission THIS, @size completion.transferred AS SZ, @error completion.error); }
+      CATCH DEFAULT { .failure := CURRENT_EXCEPTION(); }
+      .completion.finish();
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    { RETURN .completion.suspend(@continuation continuation); }
+    .result FUNCTION() MUT: value_type
+    {
+      IF (.failure??) { THROW_EXCEPTION_PTR(.failure); }
+      STATIC_IF(SAME_TYPES(value_type, VOID)) { .operation.result(); }
+      STATIC_ELSE { RETURN .operation.result(); }
+    }
+    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    { RETURN .suspend(@continuation CONTROLLER.continuation()); }
+    .AWAIT_RESUME FUNCTION() MUT: value_type
+    {
+      STATIC_IF(SAME_TYPES(value_type, VOID)) { .result(); }
+      STATIC_ELSE { RETURN .result(); }
+    }
+    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  }
+}
+
+DOC <$ Performs one connect operation on a Windows completion port. $>
+::overlapped_socket_connect INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#connect_operation;
+
+DOC <$ Performs one accept operation on a Windows completion port. $>
+::overlapped_socket_accept INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#accept_operation;
+
+DOC <$ Performs one read operation on a Windows completion port. $>
+::overlapped_socket_read INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#read_operation;
+
+DOC <$ Performs one write operation on a Windows completion port. $>
+::overlapped_socket_write INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#write_operation;
+
+DOC <$ Performs one send operation on a Windows completion port. $>
+::overlapped_socket_send INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#send_operation;
+
+DOC <$ Performs one receive operation on a Windows completion port. $>
+::overlapped_socket_receive INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#receive_operation;

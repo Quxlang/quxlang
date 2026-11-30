@@ -1,0 +1,150 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT syscall;
+
+DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one persistent kqueue registration. The reader permits one outstanding read. The socket and runtime outlive the reader. $>
+::kqueue_tcp_reader INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(MODULE)
+  {
+    .runtime VAR MUT->io::async_runtime2;
+    .socket VAR tcp_connection_ref;
+    .target VAR io::kqueue_target;
+    .watch VAR MUT->io::kqueue_read_watch;
+    .mutex VAR std::unfair_mutex;
+    .pending VAR MUT->kqueue_reader_operation;
+    .readable VAR BOOL;
+    .status VAR U32;
+
+    ::ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    {
+      VAR reader := context AS REINTERPRET MUT->kqueue_tcp_reader;
+      reader->.mutex.lock();
+      VAR operation := reader->.pending;
+      VAR code := io::kqueue_readiness_error(@event event->);
+      IF (operation!?)
+      {
+        reader->.readable := TRUE;
+        IF (code != 0) { reader->.status := code; }
+        reader->.mutex.unlock();
+        RETURN;
+      }
+      VAR finished BOOL := TRUE;
+      TRY
+      {
+        IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
+        finished := operation->.attempt();
+      }
+      CATCH DEFAULT { operation->.failure := CURRENT_EXCEPTION(); }
+      IF (finished) { reader->.pending := NULL; }
+      reader->.mutex.unlock();
+      IF (finished) { operation->.completion.finish(); }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket tcp_connection_ref)
+    :> .socket:(@OTHER socket)
+  {
+    .runtime := runtime<-;
+    .target.context := THIS<- AS REINTERPRET MUT->VOID;
+    .target.deliver := ready<-;
+    .watch := runtime.persistent_readable(@descriptor io::io_descriptor_ref(@native_handle socket.native_socket()), @receiver .target);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  { .runtime->.retire_readable(@watch .watch); }
+
+  DOC <$ Returns an awaitable for one read into borrowed storage. A zero count indicates end-of-stream for a nonempty buffer. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref) MUT: kqueue_reader_operation
+  { RETURN kqueue_reader_operation(@reader THIS, @buffer_ref bytes); }
+}
+
+DOC <$ Retains the destination and the completion of one read on a scoped TCP reader. $>
+::kqueue_reader_operation INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(MODULE)
+  {
+    .reader VAR MUT->kqueue_tcp_reader;
+    .bytes VAR io::buffer_ref;
+    .completion VAR io::operation_completion;
+    .size VAR SZ;
+    .failure VAR EXCEPTION_PTR;
+
+    .CONSTRUCTOR FUNCTION(@reader MUT& kqueue_tcp_reader, @buffer_ref:bytes io::buffer_ref)
+      :> .bytes:(@OTHER bytes), .completion:(@runtime reader.runtime->)
+    { .reader := reader<-; }
+
+    .attempt FUNCTION() MUT: BOOL
+    { RETURN transfer_socket#(@writing FALSE)(@handle .reader->.socket.native_socket(), @buffer .bytes, @result .size); }
+
+    DOC <$ Publishes a blocked read or completes it from readiness recorded since the preceding receive attempt. $>
+    .publish_blocked_read FUNCTION() MUT: BOOL
+    {
+      .reader->.mutex.lock();
+      DEFER { .reader->.mutex.unlock(); }
+      IF (.reader->.readable)
+      {
+        .reader->.readable := FALSE;
+        VAR code := .reader->.status;
+        .reader->.status := 0;
+        IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
+        IF (.attempt()) { RETURN TRUE; }
+      }
+      .completion.begin();
+      .reader->.pending := THIS<-;
+      RETURN FALSE;
+    }
+  }
+
+  .AWAIT_READY FUNCTION() MUT: BOOL
+  {
+    IF (.attempt()) { RETURN TRUE; }
+    RETURN .publish_blocked_read();
+  }
+
+  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+
+  .AWAIT_RESUME FUNCTION() MUT: SZ
+  {
+    IF (.failure??) { THROW_EXCEPTION_PTR(.failure); }
+    RETURN .size;
+  }
+
+  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+}
+
+PRIVATE(MODULE) ::readiness_before_publication INCLUDE_IF(OS_MACOS) UNIT_TEST
+{
+  VAR runtime io::async_runtime2;
+  VAR address ipv4_address;
+  address.data[0] := 127; address.data[3] := 1;
+  VAR local endpoint;
+  local.address := ip_address(@OTHER address);
+  VAR listener tcp_listener :(@address local.address);
+  listener.bind(@endpoint local);
+  listener.listen();
+  VAR client tcp_connection :(@address local.address);
+  client.connect(@endpoint listener.local_endpoint());
+  VAR server := listener.accept();
+  VAR reader kqueue_tcp_reader :(@runtime runtime, @socket server.reference());
+  VAR sent [1]BYTE; sent[0] := 91;
+  VAR bytes [1]BYTE;
+  VAR read kqueue_reader_operation :(@reader reader, @buffer_ref io::buffer_ref(@data bytes[&0], @size 1));
+  TEST_ASSERT(read.attempt() == FALSE);
+  TEST_ASSERT(client.write(@buffer io::buffer_ref(@data sent[&0], @size 1)) == 1);
+  VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+  LOOP DO
+  {
+    reader.mutex.lock();
+    VAR ready := reader.readable;
+    reader.mutex.unlock();
+    IF (ready) { BREAK; }
+    TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+    RUNTIME_MODULE::yield_thread_execution();
+  };
+  TEST_ASSERT(read.publish_blocked_read());
+  TEST_ASSERT(read.AWAIT_RESUME() == 1 && bytes[0] == 91);
+}

@@ -24,11 +24,13 @@ Linux backends of `io::async_context` and `io::async_runtime2`.
 ::epoll_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
 ::epoll_registration_id INCLUDE_IF(OS_LINUX) STRUCT
 ::epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+::concurrent_epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
 ```
 
 | Entity | Description |
 | --- | --- |
 | [`io::epoll_processor`](#member-summary) | Owner of the epoll instance. |
+| [`io::concurrent_epoll_processor`](#concurrent-event-processing) | Owner of an epoll instance shared by several event-processing threads. |
 | [`io::epoll_operation_ref`](#ioepoll_operation_ref) | Borrowed interface of an operation object. |
 | [`io::epoll_events`](#ioepoll_events) | Set of readiness conditions. |
 | [`io::operation_status`](#iooperation_status) | Result of one notification. |
@@ -88,21 +90,25 @@ consume the readiness.
 
 ## Concurrency contract
 
-| Role | Member functions | Requirement |
-| --- | --- | --- |
-| Producer | [`add`](#add), [`wake`](#wake) | Any thread. Several producers can run concurrently with each other and with the consumer. |
-| Consumer | [`process_events`](#process_events), [`remove`](#remove) | One serialized consumer. A notification runs in the consumer role and can call `add` and `remove`. |
-| Exclusive | Construction, destruction | No other access to the processor. |
+The caller serializes registration, removal, event processing and inspection of
+the pending count. Each notification runs on the thread calling
+`process_events` and can call `add` or `remove`. Any thread may call `wake`.
+Construction and destruction require exclusive access.
 
-One [`std::ordering_mutex`](../std/mutexes.md) protects the descriptor table,
-the registration lists, and the arming of kernel registrations. `add` holds the
-mutex for its whole table update, including its system call. `process_events`
-holds the mutex while it selects the registrations of an event and while it
-arms the descriptor afterwards, and releases the mutex for the wait and for
-every notification. A notification can begin on the consumer thread as soon as
-the call of `add` that registered its operation releases the mutex.
-[`pending_count`](#pending_count) reads atomic state and returns an advisory
-snapshot.
+## Concurrent event processing
+
+`io::concurrent_epoll_processor` owns an `epoll_processor` and uses a mutex
+to protect its registration table during selection and rearming. It supports concurrent `add`, `process_events`,
+`pending_count` and `wake` calls on Linux. Each `process_events` caller delivers
+notifications for the descriptors it dequeues. Notifications for one descriptor
+run serially. Notifications for different descriptors can run concurrently.
+
+`add(operation)` borrows the operation until its notification returns
+`finished` or its terminal `rearm_failed` callback runs. Registration may
+trigger a callback before `add` returns. The concurrent processor exposes no
+registration identity for early removal. Destruction requires exclusive access
+after all registrations and callbacks finish. A call to `wake()` releases one
+waiter, including a waiter that enters after the wake was issued.
 
 ## Member summary
 
@@ -250,15 +256,15 @@ its interest list. The borrow is valid during the processor's lifetime.
 
 Returns one thread from its wait in [`process_events`](#process_events). The
 woken call delivers no notification for the wake and counts none. A wake that
-is issued while no thread waits ends the next wait. Each call ends one wait.
+is issued while no thread waits ends the next wait. Wakes can coalesce before delivery.
 
 The processor owns an event counter for this purpose and watches it with an
 edge-triggered registration, so a wake costs one write and the consumer
 performs no read. A failure to write the counter panics.
 
 A scheduler calls `wake` to interrupt an indefinite wait, for example before
-shutdown. `io::async_runtime2` uses it to stop its consumer thread on a Linux
-kernel without io_uring.
+shutdown. When `io::async_runtime2` uses epoll, the concurrent processor wakes
+the elected polling worker.
 
 ### `process_events`
 
@@ -344,7 +350,7 @@ converts to the reference at the call of `add`.
   operation afterwards. The descriptor follows the lifetime requirements of
   [`add`](#add).
 - `rearm_failed` reports a terminal failure to continue the registration. It
-  runs on the consumer thread outside the processor mutex. The callback may
+  runs on the thread processing the event. The callback may
   release its operation object. The processor makes no further calls on the
   operation for this registration.
 

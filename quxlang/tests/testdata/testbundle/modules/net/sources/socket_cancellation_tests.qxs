@@ -1,0 +1,129 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT syscall;
+
+::socket_cancellation_tests INCLUDE_IF(OS_LINUX || OS_WINDOWS) NAMESPACE
+{
+  ::cancel_test_receive INCLUDE_IF(OS_LINUX) ALIAS io_uring_socket_receive;
+  ::cancel_test_receive INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_receive;
+
+  ::cancel_by_descriptor INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type ALIAS I32;
+    .descriptor VAR I32;
+    .completion VAR io::operation_completion;
+    .status VAR I32;
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @descriptor I32)
+      :> .completion:(@runtime runtime) { .descriptor := descriptor; }
+
+    .prepare FUNCTION(@entry MUT& io::io_uring_submission_entry) MUT
+    {
+      entry.opcode := 14; // IORING_OP_ASYNC_CANCEL
+      entry.descriptor := .descriptor;
+      entry.operation_flags := 2; // IORING_ASYNC_CANCEL_FD
+    }
+
+    .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
+    { .status := completion.result; .completion.finish(); }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      .completion.begin();
+      TRY { .completion.runtime().submit_uring(@operation THIS); }
+      CATCH DEFAULT { .completion.abandon(); RETHROW; }
+      RETURN FALSE;
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    { RETURN .completion.suspend(@continuation continuation); }
+
+    .result FUNCTION() CONST: I32 { RETURN .status; }
+  }
+
+  ::cancel_pending_receive INCLUDE_IF(OS_LINUX)
+    FUNCTION(@runtime MUT& io::async_runtime2, @socket socket_operation_handle): BOOL
+  {
+    VAR cancelled := io::submit_operation#cancel_by_descriptor(@runtime runtime, @descriptor socket);
+    VAR status := cancelled.get();
+    TEST_ASSERT(status == 0 || status == -2); // ENOENT denotes a completed receive.
+    RETURN status == 0;
+  }
+
+  ::cancel_pending_receive INCLUDE_IF(OS_WINDOWS)
+    FUNCTION(@runtime MUT& io::async_runtime2, @socket socket_operation_handle): BOOL
+  { RETURN syscall::windows::cancel_io_ex(@handle socket.native_handle(), @overlapped NULL) != 0; }
+
+  ::observed_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .operation VAR cancel_test_receive;
+    .ready VAR MUT->std::semaphore;
+    .immediate VAR BOOL;
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket socket_operation_handle,
+      @buffer io::buffer_ref, @ready MUT& std::semaphore)
+      :> .operation:(@runtime runtime, @socket socket, @buffer buffer)
+    {
+      .ready := ready<-;
+      // The external thread submits both the receive and its ring-local cancellation.
+      .immediate := .operation.start();
+    }
+    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .immediate; }
+    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    {
+      VAR pending := .operation.suspend(@continuation CONTROLLER.continuation());
+      .ready->.release();
+      RETURN pending;
+    }
+    .AWAIT_RESUME FUNCTION() MUT: datagram_result { RETURN .operation.result(); }
+    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  }
+
+  ::await_cancelled_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS)
+    COROUTINE(@transfer MUT& observed_receive, @cleaned MUT& BOOL)
+  {
+    TRY { AWAIT(transfer); }
+    CATCH cancelled CONST& io::operation_cancelled { cleaned := TRUE; RETHROW; }
+  }
+
+  DOC <$ Native cancellation resumes the awaiting coroutine through its cleanup handler and publishes the same exception through the future. A late cancellation preserves received bytes. $>
+  ::cancelled_datagram_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS) UNIT_TEST
+  {
+    VAR runtime io::async_runtime2;
+    STATIC_IF(OS_LINUX) { IF (runtime.uses_io_uring() == FALSE) { RETURN; } }
+    VAR loopback ipv4_address;
+    loopback.data[0] := 127; loopback.data[3] := 1;
+    VAR local endpoint;
+    local.address := ip_address(@OTHER loopback);
+    VAR receiver udp_session :(@address local.address);
+    receiver.bind(@endpoint local);
+    VAR socket := receiver.reference();
+    VAR byte [1]BYTE;
+    VAR buffer io::buffer_ref :(@data byte[&0], @size 1);
+    VAR ready std::semaphore;
+    VAR cleaned BOOL;
+    VAR transfer observed_receive :(@runtime runtime, @socket socket.handle, @buffer buffer, @ready ready);
+    TEST_ASSERT(transfer.immediate == FALSE);
+    VAR awaiting := ON(runtime) RUN await_cancelled_receive(@transfer transfer, @cleaned cleaned);
+    ready.acquire();
+    TEST_ASSERT(cancel_pending_receive(@runtime runtime, @socket socket.handle));
+    VAR caught BOOL;
+    TRY { awaiting.get(); } CATCH cancelled CONST& io::operation_cancelled { caught := TRUE; }
+    TEST_ASSERT(cleaned && caught);
+
+    VAR receiving := receiver.async_receive(@runtime runtime, @buffer buffer);
+    TEST_ASSERT(cancel_pending_receive(@runtime runtime, @socket socket.handle));
+    caught := FALSE;
+    TRY { receiving.get(); } CATCH cancelled CONST& io::operation_cancelled { caught := TRUE; }
+    TEST_ASSERT(caught);
+
+    VAR sender udp_session :(@address local.address);
+    VAR payload [1]BYTE; payload[0] := 37;
+    VAR final_read := receiver.async_receive(@runtime runtime, @buffer buffer);
+    TEST_ASSERT(sender.send(@destination receiver.local_endpoint(), @buffer io::buffer_ref(@data payload[&0], @size 1)) == 1);
+    TEST_ASSERT(final_read.get().size == 1 && byte[0] == 37);
+    TEST_ASSERT(cancel_pending_receive(@runtime runtime, @socket socket.handle) == FALSE);
+    runtime.drain();
+  }
+}

@@ -53,7 +53,7 @@ synchronized buffers. Windows positioned operations require handles opened with
 `FILE_FLAG_OVERLAPPED`; a handle belongs to one completion port.
 
 The runtime constructor accepts positive `@workers`, `@completion_workers`,
-`@file_workers`, and `@entries` counts. Their defaults are 4, 1, 2, and 256.
+`@file_workers`, and `@entries` counts. Their defaults are the number of online logical processors, 1, 2, and 256, respectively.
 The completion worker count cannot exceed the entry count. Queue creation failure
 throws `io::async_error::initialization_failed`. Submission and native transfer
 failures produce an unsuccessful transfer result. Requests retain their state

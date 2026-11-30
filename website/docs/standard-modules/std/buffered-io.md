@@ -21,7 +21,7 @@ formatted output without an explicit writer object.
 | [`buffered_writer`](#buffered_writer) | Buffers output bytes for a borrowed file. |
 | [`buffered_reader`](#buffered_reader) | Reads bytes and lines from a borrowed file. |
 
-Every failure that these types report is thrown as the `I32` value `1`.
+File transfers propagate `io::operation_cancelled` on native cancellation and `io::transfer_failure` on other native failures. A nonempty write that makes zero progress throws `io::incomplete_write`.
 
 ## Standard stream functions
 
@@ -113,10 +113,7 @@ The function writes all pending bytes to the file. A native write that
 transfers only part of the pending bytes is followed by further writes until
 the buffer is empty.
 
-**Exceptions**: The function throws the `I32` value `1` when a transfer fails
-or transfers zero bytes. The bytes that were transferred before the failure
-remain written, and the bytes that were not transferred remain in the buffer
-for a subsequent `flush`.
+A failed flush propagates the file transfer exception. A zero-byte write of a nonempty range throws `io::incomplete_write`. A subsequent flush resumes at the first unwritten byte.
 
 ### `write_byte`
 
@@ -151,9 +148,7 @@ flush that follows storage fails, `value` remains in the buffer.
 [`io::buffer_ref`](../io/buffer-ref.md) whose storage remains alive during the
 call.
 
-**Exceptions**: (1) and (2) propagate the exception of [`flush`](#flush).
-(3) throws the `I32` value `1` when the initial flush fails, or when a
-transfer of the range fails or transfers zero bytes.
+All three overloads propagate exceptions from `flush`. Overload (3) also propagates exceptions from writing the supplied range.
 
 ### `write_unsigned`
 
@@ -244,7 +239,7 @@ zero.
 **Return value**: `TRUE` when a byte was supplied, and `FALSE` at end of file,
 which is a successful transfer of zero bytes.
 
-**Exceptions**: The function throws the `I32` value `1` when the read fails.
+The function propagates the file transfer exception when a refill fails.
 
 ### `read_line`
 

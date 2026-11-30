@@ -4,41 +4,34 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Creates the coroutine worker pool on first use. Its address is stable until exclusive destruction. $>
-  ::scheduler_pool INCLUDE_IF(OS_LINUX || OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  DOC <$ Validates the worker count before constructing the scheduler and its processor. $>
+  ::runtime_worker_count FUNCTION(@workers SZ): SZ
   {
-    .pool VAR ATOMIC#(MUT->std::thread_pool_cort_runtime);
-    .creation VAR std::thin_mutex;
-    .workers VAR SZ;
-    .CONSTRUCTOR FUNCTION(@workers SZ)
+    IF (workers == 0) { THROW async_error::initialization_failed; }
+    RETURN workers;
+  }
+
+  DOC <$ Runs one scheduler worker for a runtime with a shared kernel processor. Only the elected worker dequeues a batch. It hands polling to another idle worker before driving a coroutine. $>
+  ::run_shared_processor FUNCTION(@driver MUT& AUTO, @scheduler MUT& std::cort_scheduler, @worker SZ)
+  {
+    scheduler.enter(@worker worker);
+    DEFER { scheduler.leave(); }
+    VAR pending := -< [] (): BOOL = FALSE;
+    LOOP DO
     {
-      IF (workers == 0) { THROW async_error::initialization_failed; }
-      .workers := workers;
-    }
-    .get FUNCTION() MUT: MUT& std::thread_pool_cort_runtime
-    {
-      VAR pool MUT->std::thread_pool_cort_runtime := .pool.LOAD#ATOMIC_ACQUIRE();
-      IF (pool!?) {
-        .creation.lock();
-        DEFER { .creation.unlock(); }
-        pool := .pool.LOAD#ATOMIC_RELAXED();
-        IF (pool!?) {
-          pool := NEW std::thread_pool_cort_runtime:(@workers .workers);
-          .pool.STORE#ATOMIC_RELEASE(pool);
-        }
+      VAR activation := scheduler.take();
+      IF (activation.exists()) { scheduler.run(activation); CONTINUE; }
+      VAR action := scheduler.park(@pending pending);
+      IF (action == std::cort_wait::stop) { RETURN; }
+      IF (action == std::cort_wait::poll)
+      {
+        LOOP DO
+        {
+          driver.collect(@timeout_milliseconds -1);
+          IF (scheduler.continue_polling() == FALSE) { BREAK; }
+        };
       }
-      RETURN pool->;
-    }
-    .drain FUNCTION() MUT
-    {
-      VAR pool MUT->std::thread_pool_cort_runtime := .pool.LOAD#ATOMIC_ACQUIRE();
-      IF (pool??) { pool->.drain(); }
-    }
-    .DESTRUCTOR FUNCTION()
-    {
-      VAR pool MUT->std::thread_pool_cort_runtime := .pool.LOAD#ATOMIC_RELAXED();
-      DELETE OPTIONAL pool;
-    }
+    };
   }
 }
 
@@ -46,83 +39,110 @@ DOC <$
   Runs asynchronous file and socket operations and schedules the coroutines that
   await them. Each operation is an object of its own type, such as file_read. A
   coroutine awaits an operation in its own frame. The read and write members
-  return a future for callers outside a coroutine. One consumer thread delivers
-  kernel events to their operations. Any thread may start an operation.
+  return a future for callers outside a coroutine. The scheduler workers deliver kernel
+  events and drive ready coroutines. Any thread may start an operation.
   $>
-::async_runtime2 INCLUDE_IF(OS_LINUX || OS_MACOS) STRUCT ROOTED
+::async_runtime2 INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {
+    // The scheduler outlives the file workers that retire the last operation.
+    .scheduler VAR std::cort_scheduler;
     .backend VAR runtime_backend;
     .stream_work VAR file_work_pool;
-    .scheduler VAR scheduler_pool;
-    // Exclusive shutdown starts after the final operation retires.
-    ::consumer_stopped STATIC SZ := (0 AS SZ) #!!;
-    .outstanding VAR ATOMIC#SZ;
-    .drain_wait VAR ATOMIC#U32;
-    .pool_submission VAR ATOMIC#BOOL;
-    .consumer VAR std::thread;
+    .workers VAR std::dynarr#std::thread;
 
-    DOC <$ Releases the outstanding count of completed or rejected operations. Only a thread waiting in drain needs an idle notification. $>
-    .retire FUNCTION(@count SZ) MUT
+    DOC <$ Interrupts the worker polling the runtime's processor. The scheduler invokes this callback while the backend is running. $>
+    ::wake_worker FUNCTION(@context MUT->VOID) NOEXCEPT
     {
-      // The total order pairs the zero transition with drain's registration and count recheck.
-      IF (.outstanding.FETCH_SUBTRACT#ATOMIC_SEQCST(count) == count && .drain_wait.LOAD#ATOMIC_SEQCST() != 0)
-      {
-        .drain_wait.STORE#ATOMIC_RELEASE(0);
-        RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .drain_wait<-), @size SIZEOF(U32));
-      }
+      VAR runtime := context AS REINTERPRET MUT->async_runtime2;
+      runtime->.backend.wake();
     }
 
-    DOC <$ Delivers kernel events until exclusive shutdown. $>
-    .dispatch FUNCTION() MUT
+    DOC <$ Stops the backend and joins every worker that started successfully. $>
+    .stop_workers FUNCTION() MUT
     {
-      LOOP DO
+      .scheduler.stop();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO { .workers[index].join(); };
+      .backend.quiesce();
+    }
+  }
+
+  DOC <$ Starts workers that run coroutines and service the selected kernel processor. Entries selects the Linux ring capacity. Both worker counts are positive. $>
+  .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+    :> .scheduler:(@workers runtime_worker_count(@workers workers), @wake_context THIS<- AS REINTERPRET MUT->VOID, @wake wake_worker<-),
+       .backend:(@entries entries, @file_workers file_workers, @workers workers), .stream_work:(@workers file_workers)
+  {
+    .workers.reserve(workers);
+    .backend.attach(@scheduler .scheduler);
+    VAR runtime MUT->async_runtime2 := THIS<-;
+    TRY
+    {
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers) DO
       {
-        .backend.process();
-        IF (.outstanding.LOAD#ATOMIC_ACQUIRE() == consumer_stopped) { RETURN; }
+        .workers.push_back(std::thread(@ARG -< [=runtime, =index] {
+          runtime->.backend.work(@scheduler runtime->.scheduler, @worker index);
+        }));
       };
     }
+    CATCH DEFAULT { .stop_workers(); RETHROW; }
   }
 
-  DOC <$ Starts the consumer thread. Entries selects the io_uring queue capacity on a Linux kernel that provides io_uring. File workers bounds each pool of blocking file workers, and workers selects the coroutine pool size. Both counts are positive. $>
-  .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(1))
-    :> .backend:(@entries entries, @file_workers file_workers), .stream_work:(@workers file_workers), .scheduler:(@workers workers)
-  {
-    VAR runtime MUT->async_runtime2 := THIS<-;
-    .consumer := std::thread(@ARG -< [=runtime] { runtime->.dispatch(); });
-  }
+  DOC <$ Returns the number of scheduler workers created by this runtime. $>
+  .worker_count FUNCTION() CONST: SZ { RETURN .scheduler.worker_count(); }
 
-  DOC <$ Drains the runtime, stops the consumer, and joins every thread. No operation may start during destruction. $>
+  DOC <$ Drains accepted work and joins the workers. External submissions end before destruction. $>
   .DESTRUCTOR FUNCTION()
   {
     .drain();
-    .outstanding.STORE#ATOMIC_RELEASE(consumer_stopped);
-    .backend.wake();
-    .consumer.join();
-    .backend.quiesce();
+    .stop_workers();
   }
 
-  DOC <$ Returns the kqueue that delivers this runtime's events. Socket operations register their readiness waits on it. $>
-  .kqueue INCLUDE_IF(OS_MACOS) FUNCTION() MUT: MUT& kqueue_processor { RETURN .backend.processor; }
+  DOC <$ Registers a one-shot readiness notification on the runtime's kqueue. $>
+  .watch_readable INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
+  { .backend.processor.watch_readable(@descriptor descriptor, @target target); }
+
+  .watch_writable INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
+  { .backend.processor.watch_writable(@descriptor descriptor, @target target); }
+
+  DOC <$ Registers a persistent reader. The receiver and open descriptor outlive retirement of the returned watch. $>
+  .persistent_readable INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
+  { RETURN .backend.persistent_readable(@descriptor descriptor, @receiver receiver); }
+
+  DOC <$ Ends a persistent watch and waits for a dispatcher using its receiver. $>
+  .retire_readable INCLUDE_IF(OS_MACOS) FUNCTION(@watch MUT->kqueue_read_watch) MUT
+  { .backend.retire_readable(@watch watch); }
 
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
   .uses_io_uring INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL { RETURN .backend.uring??; }
 
-  DOC <$ Submits one io_uring operation of this runtime, which uses io_uring. The operation receives one completion. A rejected submission throws io_uring_error and retains no reference. $>
+  DOC <$ Submits one native request on a runtime using io_uring. Its owner counts the operation through operation_completion.begin before submission, abandon on rejection and finish on terminal completion. The operation receives one completion for each accepted request. $>
   .submit_uring INCLUDE_IF(OS_LINUX) FUNCTION(@operation io_uring_operation_ref) MUT
-  { .backend.submit(@operation operation); }
+  { .backend.uring->.submit(@operation operation); }
 
-  DOC <$ Returns the epoll processor that delivers the readiness notifications of this runtime, which does not use io_uring. $>
-  .epoll INCLUDE_IF(OS_LINUX) FUNCTION() MUT: MUT& epoll_processor { RETURN .backend.epoll->; }
+  DOC <$ Registers a one-shot operation with the runtime's epoll driver. $>
+  .watch_epoll INCLUDE_IF(OS_LINUX) FUNCTION(@ARG:operation epoll_operation_ref) MUT
+  { .backend.epoll->.processor.add(operation); }
+
+  DOC <$ Associates an open overlapped descriptor with this runtime for one submission. The descriptor must use ordinary completion notifications and belong to this port or have no association. $>
+  .associate INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref) MUT: overlapped_handle_ref
+  { RETURN .backend.processor.associate(@descriptor descriptor); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
   .read INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
+  DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
+  .read INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  { RETURN submit_operation#overlapped_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
+
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
   .write INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
+
+  DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
+  .write INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  { RETURN submit_operation#overlapped_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
   .read INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
@@ -165,23 +185,5 @@ DOC <$
   }
 
   DOC <$ Waits for started operations and scheduled coroutines, including the work that they start. A single external thread drains after external threads stop starting work. $>
-  .drain FUNCTION() MUT
-  {
-    LOOP DO
-    {
-      IF (.outstanding.LOAD#ATOMIC_ACQUIRE() != 0)
-      {
-        LOOP DO
-        {
-          .drain_wait.STORE#ATOMIC_SEQCST(1);
-          IF (.outstanding.LOAD#ATOMIC_SEQCST() == 0) { BREAK; }
-          RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .drain_wait<-), @expected 1);
-        };
-        .drain_wait.STORE#ATOMIC_RELAXED(0);
-      }
-      IF (.pool_submission.LOAD#ATOMIC_ACQUIRE() == FALSE) { RETURN; }
-      .pool_submission.EXCHANGE#ATOMIC_ACQREL(FALSE);
-      .scheduler.drain();
-    };
-  }
+  .drain FUNCTION() MUT { .scheduler.drain(); }
 }

@@ -142,7 +142,7 @@ DOC <$
   { RETURN .completion.suspend(@continuation continuation); }
 
   DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
   .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
@@ -150,7 +150,7 @@ DOC <$
   .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
   { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
   .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
@@ -241,7 +241,7 @@ DOC <$
   { RETURN .completion.suspend(@continuation continuation); }
 
   DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
   .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
@@ -249,7 +249,7 @@ DOC <$
   .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
   { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .outcome; }
+  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
   .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

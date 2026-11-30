@@ -1,0 +1,196 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  ::worker_after_notification COROUTINE(@signal future#VOID, @entered MUT& semaphore, @home MUT& SZ): SZ
+  {
+    AWAIT(cort_yield());
+    home := cort_current_worker->.index;
+    entered.release();
+    AWAIT(signal);
+    RETURN cort_current_worker->.index;
+  }
+
+  ::await_all_parked FUNCTION(@scheduler MUT& cort_scheduler)
+  {
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP WHILE(scheduler.idle.LOAD#ATOMIC_ACQUIRE() != scheduler.worker_count()) DO
+    {
+      TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+      RUNTIME_MODULE::yield_thread_execution();
+    };
+  }
+
+  DOC <$ An external completion reserves the idle initiating worker. When that worker is occupied, an available worker delivers the result. A sole busy worker delivers it after becoming available. $>
+  ::completion_affinity INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  {
+    VAR runtime thread_pool_cort_runtime;
+    LOOP VALUE(round) FROM(0 AS SZ) UNTIL(2 AS SZ) DO
+    {
+      await_all_parked(@scheduler runtime.scheduler);
+      VAR signal promise#VOID;
+      VAR entered semaphore;
+      VAR home SZ;
+      VAR result := ON(runtime) RUN worker_after_notification(@signal signal.get_future(), @entered entered, @home home);
+      entered.acquire();
+      await_all_parked(@scheduler runtime.scheduler);
+      TEST_ASSERT(result.is_ready() == FALSE);
+      VAR release semaphore;
+      VAR busy semaphore;
+      VAR occupied SZ;
+      DEFER { release.release(); runtime.drain(); }
+      IF (round == 1)
+      {
+        runtime.post(@operation -< [busy, release, occupied] { occupied := cort_current_worker->.index; busy.release(); release.acquire(); });
+        busy.acquire();
+      }
+      signal.set_value();
+      IF (round == 1 && runtime.scheduler.worker_count() == 1)
+      { TEST_ASSERT(result.is_ready() == FALSE); release.release(); }
+      VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+      LOOP WHILE(result.is_ready() == FALSE) DO
+      {
+        TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+        RUNTIME_MODULE::yield_thread_execution();
+      };
+      VAR resumed := result.get();
+      IF (round == 0 || occupied != home || runtime.scheduler.worker_count() == 1) { TEST_ASSERT(resumed == home); }
+      ELSE { TEST_ASSERT(resumed != home); }
+    };
+  }
+
+  DOC <$ A worker runs its newest locally posted operation first, then externally posted operations in arrival order. $>
+  ::local_and_external_backlog INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  {
+    VAR scheduler cort_scheduler :(@wake_context NULL, @wake NULL);
+    VAR sequence U32;
+    LOOP VALUE(index) FROM(1 AS U32) UNTIL(3 AS U32) DO
+    {
+      scheduler.post(@operation -< [sequence, =index] { sequence := sequence * 10 + index; });
+    };
+    scheduler.enter(@worker 0);
+    DEFER { scheduler.leave(); }
+    LOOP VALUE(index) FROM(3 AS U32) UNTIL(5 AS U32) DO
+    {
+      scheduler.post(@operation -< [sequence, =index] { sequence := sequence * 10 + index; });
+    };
+    LOOP VALUE(index) FROM(0 AS U32) UNTIL(4 AS U32) DO
+    {
+      VAR activation := scheduler.take();
+      TEST_ASSERT(activation.exists());
+      scheduler.run(activation);
+    };
+    TEST_ASSERT(sequence == 4312);
+    TEST_ASSERT(scheduler.take().exists() == FALSE);
+    scheduler.drain();
+  }
+
+  DOC <$ Returns a value on the child's first activation. $>
+  ::child_value COROUTINE(@value U32): U32 { RETURN value; }
+
+  DOC <$ A worker accepting two children during one activation returns before either child runs. It drives the first child before the queued sibling and delivers both results. $>
+  ::two_children_during_activation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  {
+    VAR scheduler cort_scheduler :(@wake_context NULL, @wake NULL);
+    VAR first future#U32;
+    VAR second future#U32;
+    scheduler.post(@operation -< [scheduler, first, second]
+    {
+      first := scheduler.call_coroutine(@COROUTINE child_value, @ARGUMENTS ...{ .value = 11 AS U32 });
+      second := scheduler.call_coroutine(@COROUTINE child_value, @ARGUMENTS ...{ .value = 22 AS U32 });
+    });
+    scheduler.enter(@worker 0);
+    DEFER { scheduler.leave(); }
+    VAR parent := scheduler.take();
+    TEST_ASSERT(parent.exists());
+    scheduler.run(parent);
+    TEST_ASSERT(first.is_ready() == FALSE && second.is_ready() == FALSE);
+    VAR child := scheduler.take();
+    TEST_ASSERT(child.exists());
+    scheduler.run(child);
+    TEST_ASSERT(first.is_ready() && second.is_ready() == FALSE);
+    VAR sibling := scheduler.take();
+    TEST_ASSERT(sibling.exists());
+    scheduler.run(sibling);
+    TEST_ASSERT(second.is_ready() && first.get() == 11 && second.get() == 22);
+    TEST_ASSERT(scheduler.take().exists() == FALSE);
+    scheduler.drain();
+  }
+
+  DOC <$ Records a scheduler wake until the elected worker consumes it. $>
+  ::wake_test_poller FUNCTION(@context MUT->VOID) NOEXCEPT
+  {
+    VAR event := context AS REINTERPRET MUT->semaphore;
+    event->.release();
+  }
+
+  DOC <$ A reservation between poller election and entry into the processor wait wakes the elected worker and delivers the posted invocation. $>
+  ::reservation_before_processor_wait INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  {
+    VAR event semaphore;
+    VAR scheduler cort_scheduler :(@wake_context event<- AS REINTERPRET MUT->VOID, @wake wake_test_poller<-);
+    scheduler.enter(@worker 0);
+    DEFER { scheduler.leave(); }
+    VAR pending := -< [] (): BOOL = FALSE;
+    TEST_ASSERT(scheduler.park(@pending pending) == cort_wait::poll);
+    VAR calls SZ;
+    VAR producer thread :(@ARG -< [scheduler, calls]
+    {
+      scheduler.post(@operation -< [calls] { calls++; });
+    });
+    producer.join();
+    TEST_ASSERT(event.try_acquire());
+    TEST_ASSERT(scheduler.continue_polling() == FALSE);
+    VAR activation := scheduler.take();
+    TEST_ASSERT(activation.exists());
+    scheduler.run(activation);
+    TEST_ASSERT(calls == 1 && scheduler.take().exists() == FALSE);
+    scheduler.drain();
+  }
+
+  DOC <$ A worker polling a shared processor can request another idle worker to service published work before it finishes its own batch. A sole poller continues polling. $>
+  ::poller_requests_available_worker INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  {
+    VAR event semaphore;
+    VAR scheduler cort_scheduler :(@wake_context event<- AS REINTERPRET MUT->VOID, @wake wake_test_poller<-);
+    scheduler.enter(@worker 0);
+    DEFER { scheduler.leave(); }
+    VAR published ATOMIC#BOOL;
+    VAR serviced ATOMIC#BOOL;
+    VAR pending := -< [published] (): BOOL = published.LOAD#ATOMIC_ACQUIRE();
+    TEST_ASSERT(scheduler.park(@pending pending) == cort_wait::poll);
+
+    VAR peers dynarr#thread;
+    DEFER
+    {
+      scheduler.stop();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(peers.size()) DO { peers[index].join(); };
+    }
+    LOOP VALUE(index) FROM(1 AS SZ) UNTIL(scheduler.worker_count()) DO
+    {
+      peers.push_back(thread(@ARG -< [scheduler, published, serviced, =index]
+      {
+        scheduler.enter(@worker index);
+        DEFER { scheduler.leave(); }
+        VAR ready := -< [published] (): BOOL = published.LOAD#ATOMIC_ACQUIRE();
+        LOOP WHILE(scheduler.park(@pending ready) != cort_wait::stop) DO
+        {
+          IF (ready()) { serviced.STORE#ATOMIC_RELEASE(TRUE); RETURN; }
+        };
+      }));
+    };
+    await_all_parked(@scheduler scheduler);
+    published.STORE#ATOMIC_RELEASE(TRUE);
+    scheduler.request_worker();
+    IF (scheduler.worker_count() > 1)
+    {
+      VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+      LOOP WHILE(serviced.LOAD#ATOMIC_ACQUIRE() == FALSE) DO
+      {
+        TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+        RUNTIME_MODULE::yield_thread_execution();
+      };
+    }
+    TEST_ASSERT(scheduler.continue_polling());
+  }
+}

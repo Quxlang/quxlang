@@ -1,0 +1,199 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Owns a worker's submission and completion rings. Producers serialize submission. One worker at a time may claim the completion queue. $>
+  ::uring_worker INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .driver VAR MUT->io_uring_driver;
+    .processor VAR linux_uring_processor#(@count_registrations FALSE);
+    .submitting VAR std::unfair_mutex;
+    DOC <$ The driver's ready mutex protects pending, claimed and the ready list link. A pending ring belongs to the list whenever it has no consumer. $>
+    .pending VAR BOOL;
+    .claimed VAR BOOL;
+    .next_ready VAR MUT->uring_worker;
+
+    .CONSTRUCTOR FUNCTION(@driver MUT& io_uring_driver, @entries U32)
+      :> .processor:(@submission_entries entries, @completion_entries entries, @single_issuer FALSE)
+    { .driver := driver<-; }
+  }
+
+  DOC <$ Selects the ring for submissions on this thread. A completion callback submits follow-up work to the ring that delivered its event. $>
+  ::uring_submission_ring INCLUDE_IF(OS_LINUX) VAR PER_THREAD MUT->uring_worker;
+
+  ::next_uring_producer_index INCLUDE_IF(OS_LINUX) VAR ATOMIC#SZ;
+  DOC <$ Assigns the external submitting thread a stable ring selection across runtimes. $>
+  ::uring_producer_index INCLUDE_IF(OS_LINUX) VAR PER_THREAD SZ := next_uring_producer_index.FETCH_ADD#ATOMIC_RELAXED(1);
+
+  DOC <$ Drives one io_uring per worker. Every ring signals the elected worker through the shared eventfd. A notification prompts a scan of every ring. $>
+  ::io_uring_driver INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .workers VAR std::dynarr#(MUT->uring_worker);
+    .scheduler VAR MUT->std::cort_scheduler;
+    .completion_event VAR I32;
+    .ready_mutex VAR std::unfair_mutex;
+    DOC <$ Workers can check for a ready ring while parking. List changes and claims hold ready_mutex. $>
+    .first_ready VAR ATOMIC#(MUT->uring_worker);
+    .last_ready VAR MUT->uring_worker;
+    DOC <$ The ready mutex protects this pointer to the tail observed by the last scan. After a worker claims that ring, the next claim starts a new scan. $>
+    .last_in_pass VAR MUT->uring_worker;
+
+    DOC <$ Appends an unclaimed pending ring. The caller holds ready_mutex and the ring is outside the list. $>
+    .enqueue_ready FUNCTION(@ring MUT->uring_worker) MUT
+    {
+      ring->.next_ready := NULL;
+      IF (.last_ready??) { .last_ready->.next_ready := ring; }
+      ELSE { .first_ready.STORE#ATOMIC_SEQCST(ring); }
+      .last_ready := ring;
+    }
+
+    .release FUNCTION() MUT
+    {
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO { DELETE .workers[index]; };
+      .workers.clear();
+      IF (.completion_event >= 0) { syscall::linux::close(@fd .completion_event); .completion_event := -1; }
+    }
+
+    .CONSTRUCTOR FUNCTION(@entries U32, @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+    {
+      .completion_event := -1;
+      VAR constructed BOOL;
+      DEFER { IF (constructed == FALSE) { .release(); } }
+      .completion_event := syscall::linux::eventfd2(@initial 0, @flags 524288); // EFD_CLOEXEC
+      IF (.completion_event < 0) { THROW io_uring_error::initialization_failed; }
+      .workers.reserve(workers);
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers) DO
+      {
+        VAR worker := NEW uring_worker :(@driver THIS, @entries entries);
+        .workers.push_back(worker);
+        worker->.processor.register_completion_event(@descriptor .completion_event);
+      };
+      constructed := TRUE;
+    }
+
+    .DESTRUCTOR FUNCTION() { .release(); }
+
+    .submit FUNCTION(@operation io_uring_operation_ref) MUT
+    {
+      VAR target := uring_submission_ring;
+      IF (target!? || IBC_GETADDR(@PTR target->.driver) != IBC_GETADDR(@PTR THIS<-))
+      { target := .workers[uring_producer_index % .workers.size()]; }
+      target->.submitting.lock();
+      DEFER { target->.submitting.unlock(); }
+      target->.processor.submit(@operation operation);
+    }
+
+    DOC <$ Appends newly ready rings and records the tail of this pass. The caller holds the ready mutex. $>
+    .scan_ready_rings FUNCTION() MUT: SZ
+    {
+      VAR published SZ;
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
+      {
+        VAR ring := .workers[index];
+        IF (ring->.pending || ring->.processor.has_completions() == FALSE) { CONTINUE; }
+        ring->.pending := TRUE;
+        IF (ring->.claimed == FALSE) { .enqueue_ready(@ring ring); published++; }
+      };
+      .last_in_pass := .last_ready;
+      RETURN published;
+    }
+
+    DOC <$ Waits for a completion or scheduler wake. The elected worker services one ready ring and requests workers for additional ready rings. $>
+    .read_notifications FUNCTION() MUT
+    {
+      VAR value U64;
+      VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR value<-));
+      LOOP DO
+      {
+        VAR count := syscall::linux::read(@fd .completion_event, @buffer bytes, @count 8) AS PARTIAL I32;
+        IF (count == 8) { BREAK; }
+        IF (count != -4) { PANIC "Cannot read the io_uring completion event."; }
+      };
+      .ready_mutex.lock();
+      VAR published := .scan_ready_rings();
+      .ready_mutex.unlock();
+      // The elected worker handles one ring itself.
+      LOOP WHILE(published > 1) DO { .scheduler->.request_worker(); published--; };
+    }
+
+    DOC <$ Reports whether a ring is available for a worker to claim. $>
+    .has_pending FUNCTION() CONST: BOOL { RETURN .first_ready.LOAD#ATOMIC_SEQCST()??; }
+
+    DOC <$ Claims one ready ring, drains a bounded batch, and republishes any further work before running a user activation. $>
+    .collect FUNCTION() MUT
+    {
+      IF (.has_pending() == FALSE) { RETURN; }
+      .ready_mutex.lock();
+      VAR ring := .first_ready.LOAD#ATOMIC_RELAXED();
+      IF (ring!?) { .ready_mutex.unlock(); RETURN; }
+      VAR additional SZ;
+      IF (.last_in_pass!?) { additional := .scan_ready_rings(); }
+      IF (.last_in_pass == ring) { .last_in_pass := NULL; }
+      .first_ready.STORE#ATOMIC_SEQCST(ring->.next_ready);
+      IF (ring->.next_ready!?) { .last_ready := NULL; }
+      ring->.claimed := TRUE;
+      ring->.pending := FALSE;
+      .ready_mutex.unlock();
+      LOOP WHILE(additional != 0) DO { .scheduler->.request_worker(); additional--; };
+
+      {
+        VAR previous := uring_submission_ring;
+        uring_submission_ring := ring;
+        DEFER { uring_submission_ring := previous; }
+        TRY { ring->.processor.process_completions(@maximum 64); }
+        CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
+      }
+      .ready_mutex.lock();
+      // A scan during a callback can see records from the batch that just retired.
+      VAR again := ring->.processor.has_completions();
+      ring->.pending := again;
+      ring->.claimed := FALSE;
+      IF (again) { .enqueue_ready(@ring ring); }
+      .ready_mutex.unlock();
+      IF (again) { .scheduler->.request_worker(); }
+    }
+
+    .work FUNCTION(@worker SZ) MUT
+    {
+      uring_submission_ring := .workers[worker];
+      .scheduler->.enter(@worker worker);
+      DEFER { .scheduler->.leave(); uring_submission_ring := NULL; }
+      VAR driver := THIS<-;
+      VAR pending := -< [=driver] (): BOOL = driver->.has_pending();
+      LOOP DO
+      {
+        .collect();
+        VAR activation := .scheduler->.take();
+        IF (activation.exists()) { .scheduler->.run(activation); CONTINUE; }
+        VAR action := .scheduler->.park(@pending pending);
+        IF (action == std::cort_wait::stop) { RETURN; }
+        IF (action == std::cort_wait::poll)
+        {
+          LOOP DO
+          {
+            IF (.has_pending() == FALSE) { .read_notifications(); }
+            .collect();
+            IF (.scheduler->.continue_polling() == FALSE) { BREAK; }
+          };
+        }
+      };
+    }
+
+    DOC <$ Interrupts the elected worker’s eventfd wait when the scheduler publishes work or begins shutdown. $>
+    .wake FUNCTION() MUT
+    {
+      VAR increment U64 := 1;
+      VAR bytes := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR increment<-));
+      LOOP DO
+      {
+        VAR count := syscall::linux::write(@fd .completion_event, @buffer bytes, @count 8) AS PARTIAL I32;
+        IF (count == 8) { RETURN; }
+        IF (count != -4) { PANIC "Cannot wake the io_uring poller."; }
+      };
+    }
+
+  }
+}

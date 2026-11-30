@@ -9,12 +9,13 @@ IMPORT std;
 
   VAR header [14]BYTE :['m', 'e', 'a', 's', 'u', 'r', 'e', 'm', 'e', 'n', 't', 's', ':', '\n'];
   VAR header_bytes io::buffer_ref :(@data header[&0], @size header.SIZE());
-  VAR transfer io::transfer_result;
-  standard_output.write(@buffer header_bytes, @result transfer);
-  IF (transfer.succeeded == FALSE || transfer.size != header.SIZE())
+  VAR header_size SZ;
+  TRY
   {
-    RETURN 1;
+    header_size := standard_output.write_bytes(@buffer_ref header_bytes);
+    IF (header_size != header.SIZE()) { RETURN 1; }
   }
+  CATCH failure CONST& io::transfer_failure { RETURN 1; }
 
   VAR offsets [3]I64 :[-40, 0, 125];
   VAR writer std::buffered_writer :(@EXPLICIT standard_output);
@@ -30,6 +31,6 @@ IMPORT std;
   }
   writer.flush();
 
-  std::printf#("header bytes transferred directly: {size}\n")(@size transfer.size);
+  std::printf#("header bytes transferred directly: {size}\n")(@size header_size);
   RETURN 0;
 }

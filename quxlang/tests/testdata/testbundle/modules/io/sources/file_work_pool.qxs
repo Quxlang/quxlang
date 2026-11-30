@@ -12,7 +12,7 @@ PRIVATE(MODULE)
     .run VAR CONST->PROCEDURE(@context MUT->VOID);
   }
 
-  DOC <$ Executes blocking file operations in submission order on worker threads. A worker starts when work arrives and no existing worker is idle, up to the configured count. Each operation completes on the worker that ran it. $>
+  DOC <$ Workers take blocking file operations in submission order. The pool starts workers as the number of queued and running operations grows, up to its configured capacity. Each operation completes on the worker that ran it. $>
   ::file_work_pool STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .capacity VAR SZ;
@@ -21,7 +21,8 @@ PRIVATE(MODULE)
     .work_available VAR std::condition_variable;
     .first VAR MUT->file_work;
     .last VAR MUT->file_work;
-    .idle VAR SZ;
+    DOC <$ Counts queued and running operations under the pool mutex. $>
+    .outstanding VAR SZ;
     .stopping VAR BOOL;
 
     DOC <$ Records the worker limit, which is positive. No thread starts before the first submission. $>
@@ -44,18 +45,18 @@ PRIVATE(MODULE)
     DOC <$ Runs submitted operations until the pool stops. $>
     .work FUNCTION() MUT
     {
+      .mutex.lock();
       LOOP DO
       {
-        .mutex.lock();
-        .idle++;
         LOOP WHILE(.first!? && .stopping == FALSE) DO { .work_available.wait(@locked_mutex .mutex); };
-        .idle--;
         IF (.first!?) { .mutex.unlock(); RETURN; }
         VAR work MUT->file_work := .first;
         .first := work->.next;
         IF (.first!?) { .last := NULL; }
         .mutex.unlock();
         work->.run(@context work->.context);
+        .mutex.lock();
+        .outstanding--;
       };
     }
 
@@ -65,7 +66,7 @@ PRIVATE(MODULE)
       {
         .mutex.lock();
         DEFER { .mutex.unlock(); }
-        IF (.idle == 0 && .workers.size() < .capacity)
+        IF (.outstanding >= .workers.size() && .workers.size() < .capacity)
         {
           IF (.workers.empty()) { .workers.reserve(.capacity); }
           VAR pool MUT->file_work_pool := THIS<-;
@@ -76,6 +77,7 @@ PRIVATE(MODULE)
         IF (.last??) { .last->.next := work; }
         ELSE { .first := work; }
         .last := work;
+        .outstanding++;
       }
       .work_available.notify_one();
     }

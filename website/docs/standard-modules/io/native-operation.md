@@ -163,9 +163,8 @@ descriptor at any time.
 
 Associates the open handle identified by `descriptor` with the context's
 completion port. The handle supports overlapped I/O. An operation obtains
-a copy of the descriptor for any deferred start. Copies share the same
-association. The caller keeps the native resource open until completion.
-[Windows descriptor ownership and closure](io-descriptor-ref.md#close_windows_handle)
+a copy of the descriptor for any deferred start. Every alias of the handle must use the same port and key. The caller keeps the native resource open until completion.
+[Windows descriptor ownership and closure](io-descriptor-ref.md)
 
 **Exceptions**: a failed association throws
 [`async_error::submission_failed`](async-context.md#ioasync_error).

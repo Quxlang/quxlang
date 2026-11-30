@@ -91,6 +91,18 @@ PRIVATE(MODULE)
       .native_ref.connect(@endpoint endpoint);
     }
 
+
+    DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
+    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime2, @KWARGS:arguments ...) CONST: AUTO
+    { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
+
+    DOC <$ Returns the awaitable for connect to the calling I/O controller. $>
+    .connect INCLUDE_IF(kind == socket_kind::connection)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @endpoint CONST& endpoint) CONST: AUTO
+    {
+      RETURN .native_ref.connect(@io_runtime runtime, @endpoint endpoint);
+    }
+
     DOC <$ The async_connect function executes a connect operation through the owned socket reference. The socket outlives completion. $>
     .async_connect INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@runtime MUT& AUTO(runtime_type), @endpoint CONST& endpoint) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#VOID
     {
@@ -98,7 +110,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The connect coroutine executes a connect operation through the owned socket reference. The socket outlives completion. $>
-    .connect INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @endpoint CONST& endpoint) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): VOID
+    .connect INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @endpoint CONST& endpoint) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): VOID
     {
       .native_ref.connect(@endpoint endpoint);
     }
@@ -109,6 +121,14 @@ PRIVATE(MODULE)
       RETURN .native_ref.accept();
     }
 
+
+    DOC <$ Returns the awaitable for accept to the calling I/O controller. $>
+    .accept INCLUDE_IF(kind == socket_kind::listener)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2) CONST: AUTO
+    {
+      RETURN .native_ref.accept(@io_runtime runtime);
+    }
+
     DOC <$ The async_accept function executes an accept operation through the owned socket reference. The socket outlives completion. $>
     .async_accept INCLUDE_IF(kind == socket_kind::listener) FUNCTION(@runtime MUT& AUTO(runtime_type)) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#tcp_connection
     {
@@ -116,7 +136,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The accept coroutine executes an accept operation through the owned socket reference. The socket outlives completion. $>
-    .accept INCLUDE_IF(kind == socket_kind::listener) COROUTINE(@CONTROLLER AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): tcp_connection
+    .accept INCLUDE_IF(kind == socket_kind::listener) COROUTINE(@CONTROLLER AUTO(controller_type)) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): tcp_connection
     {
       RETURN .native_ref.accept();
     }
@@ -127,6 +147,14 @@ PRIVATE(MODULE)
       RETURN .native_ref.read(@buffer buffer);
     }
 
+
+    DOC <$ Returns the awaitable for read to the calling I/O controller. $>
+    .read INCLUDE_IF(kind == socket_kind::connection)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer CONST& io::buffer_ref) CONST: AUTO
+    {
+      RETURN .native_ref.read(@io_runtime runtime, @buffer buffer);
+    }
+
     DOC <$ The async_read function executes a read operation through the owned socket reference. The socket outlives completion. $>
     .async_read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ
     {
@@ -134,7 +162,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The read coroutine executes a read operation through the owned socket reference. The socket outlives completion. $>
-    .read INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
+    .read INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
     {
       RETURN .native_ref.read(@buffer buffer);
     }
@@ -145,6 +173,14 @@ PRIVATE(MODULE)
       RETURN .native_ref.write(@buffer buffer);
     }
 
+
+    DOC <$ Returns the awaitable for write to the calling I/O controller. $>
+    .write INCLUDE_IF(kind == socket_kind::connection)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer CONST& io::buffer_ref) CONST: AUTO
+    {
+      RETURN .native_ref.write(@io_runtime runtime, @buffer buffer);
+    }
+
     DOC <$ The async_write function executes a write operation through the owned socket reference. The socket outlives completion. $>
     .async_write INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ
     {
@@ -152,7 +188,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The write coroutine executes a write operation through the owned socket reference. The socket outlives completion. $>
-    .write INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
+    .write INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
     {
       RETURN .native_ref.write(@buffer buffer);
     }
@@ -163,6 +199,14 @@ PRIVATE(MODULE)
       RETURN .native_ref.send(@buffer buffer, @destination destination);
     }
 
+
+    DOC <$ Returns the awaitable for send to the calling I/O controller. $>
+    .send INCLUDE_IF(kind == socket_kind::datagram)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST: AUTO
+    {
+      RETURN .native_ref.send(@io_runtime runtime, @buffer buffer, @destination destination);
+    }
+
     DOC <$ The async_send function executes a send operation through the owned socket reference. The socket outlives completion. $>
     .async_send INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ
     {
@@ -170,7 +214,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The send coroutine executes a send operation through the owned socket reference. The socket outlives completion. $>
-    .send INCLUDE_IF(kind == socket_kind::datagram) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
+    .send INCLUDE_IF(kind == socket_kind::datagram) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
     {
       RETURN .native_ref.send(@buffer buffer, @destination destination);
     }
@@ -181,6 +225,14 @@ PRIVATE(MODULE)
       RETURN .native_ref.receive(@buffer buffer);
     }
 
+
+    DOC <$ Returns the awaitable for receive to the calling I/O controller. $>
+    .receive INCLUDE_IF(kind == socket_kind::datagram)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer CONST& io::buffer_ref) CONST: AUTO
+    {
+      RETURN .native_ref.receive(@io_runtime runtime, @buffer buffer);
+    }
+
     DOC <$ The async_receive function executes a receive operation through the owned socket reference. The socket outlives completion. $>
     .async_receive INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#datagram_result
     {
@@ -188,10 +240,60 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The receive coroutine executes a receive operation through the owned socket reference. The socket outlives completion. $>
-    .receive INCLUDE_IF(kind == socket_kind::datagram) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): datagram_result
+    .receive INCLUDE_IF(kind == socket_kind::datagram) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): datagram_result
     {
       RETURN .native_ref.receive(@buffer buffer);
     }
+
+    DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.read_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Returns an owned buffer containing the bytes read. $>
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): io::buffer
+    {
+      RETURN .native_ref.read_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.write_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer, @KWARGS:limits ...) CONST ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.write_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.read_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Returns an owned buffer containing the bytes read. $>
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): io::buffer
+    {
+      RETURN .native_ref.read_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.write_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
+    }
+
+    DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer, @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      RETURN .native_ref.write_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
+    }
+
+
   }
 }
 

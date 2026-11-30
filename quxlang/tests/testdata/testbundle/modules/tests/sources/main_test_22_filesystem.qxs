@@ -83,11 +83,15 @@ IMPORT io;
   TEST_ASSERT(owned_file.is_open() == FALSE);
 
   VAR read_result io::transfer_result;
-  owned_file.read(@buffer buffer, @result read_result);
-  TEST_ASSERT(read_result.succeeded == FALSE);
+  VAR read_failed BOOL;
+  TRY { owned_file.read(@buffer buffer, @result read_result); }
+  CATCH failure CONST& io::transfer_failure { read_failed := failure.code == 6; }
+  TEST_ASSERT(read_failed);
   VAR write_result io::transfer_result;
-  owned_file.write(@buffer buffer, @result write_result);
-  TEST_ASSERT(write_result.succeeded == FALSE);
+  VAR write_failed BOOL;
+  TRY { owned_file.write(@buffer buffer, @result write_result); }
+  CATCH failure CONST& io::transfer_failure { write_failed := failure.code == 6; }
+  TEST_ASSERT(write_failed);
   TEST_ASSERT(owned_file.close());
   TEST_ASSERT(owned_file.is_open() == FALSE);
 }
@@ -145,8 +149,10 @@ IMPORT io;
   VAR readable io::file := io::open_read(@path path);
   readable.read(@buffer buffer, @result transfer);
   TEST_ASSERT(transfer.succeeded && transfer.size == 0);
-  readable.write(@buffer buffer, @result transfer);
-  TEST_ASSERT(transfer.succeeded == FALSE);
+  VAR rejected BOOL;
+  TRY { readable.write(@buffer buffer, @result transfer); }
+  CATCH failure CONST& io::transfer_failure { rejected := failure.code == 9; }
+  TEST_ASSERT(rejected);
   TEST_ASSERT(readable.close());
 }
 

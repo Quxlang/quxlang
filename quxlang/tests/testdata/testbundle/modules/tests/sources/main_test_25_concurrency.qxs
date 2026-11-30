@@ -451,7 +451,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 
 ::async_native_thread_pool_dispatch INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
 {
-  VAR context io::async_context := io::async_context(@entries 8);
+  VAR context io::async_context := io::async_context(@entries 1);
   IF (context.valid() == FALSE)
   {
     RETURN;
@@ -512,10 +512,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
     @context context,
     @native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptor))
   );
-  VAR pool io::thread_pool := io::thread_pool(
-    @context context,
-    @worker_count 2
-  );
+  VAR pool io::thread_pool := io::thread_pool(@context context);
   VAR bytes [4]BYTE;
   bytes[0] := 1;
   bytes[1] := 2;
@@ -553,7 +550,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 
 ::async_windows_thread_pool_dispatch INCLUDE_IF(OS_WINDOWS) UNIT_TEST
 {
-  VAR context io::async_context := io::async_context(@entries 4);
+  VAR context io::async_context := io::async_context(@entries 1);
   TEST_ASSERT(context.valid());
 
   VAR name std::string := std::fmt#("quxlang-async-{process_id}.tmp")(
@@ -577,10 +574,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
     @context context,
     @native_ref io::file_ref(@descriptor descriptor)
   );
-  VAR pool io::thread_pool := io::thread_pool(
-    @context context,
-    @worker_count 2
-  );
+  VAR pool io::thread_pool := io::thread_pool(@context context);
   VAR bytes [1]BYTE;
   bytes[0] := 113;
   VAR buffer io::buffer_ref := io::buffer_ref(

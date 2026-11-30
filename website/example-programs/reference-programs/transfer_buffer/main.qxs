@@ -23,8 +23,10 @@ IMPORT std;
     @first bytes[0] AS U8, @second bytes[1] AS U8, @third bytes[2] AS U8, @fourth bytes[3] AS U8);
 
   VAR closed io::file;
-  closed.read(@buffer prefix, @result result);
-  std::printf#("closed owner succeeded: {succeeded}, size: {size}\n")(
-    @succeeded result.succeeded, @size result.size);
+  TRY { closed.read(@buffer prefix, @result result); }
+  CATCH failure CONST& io::transfer_failure
+  {
+    std::printf#("closed owner read failed with code {code}\n")(@code failure.code);
+  }
   RETURN 0;
 }

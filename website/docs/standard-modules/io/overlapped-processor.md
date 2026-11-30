@@ -73,13 +73,11 @@ An associated handle must support overlapped I/O. A file is opened with
 `FILE_FLAG_OVERLAPPED`. The handle requires `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
 to be clear so the port receives a packet on immediate success. Each operation issued on the handle that can
 generate a packet for this port must use a request submitted through its
-binding. Copies of the originating descriptor share the first association.
-Further calls on the same processor reuse it. A different processor or an
-incompatible completion key raises `overlapped_error`. The returned
+binding. Every submission requires the handle to be unassociated or already associated with this processor and its completion key. The returned
 `overlapped_handle_ref` borrows the native handle and the processor, both of
 which must outlive its submissions. The owner waits for outstanding I/O before
 closing the handle. Opening a new handle permits association with a different
-port. [Descriptor ownership and closure](io-descriptor-ref.md#close_windows_handle) · [Windows handle association](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport) · [Windows completion modes](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfilecompletionnotificationmodes)
+port. [Descriptor ownership and closure](io-descriptor-ref.md) · [Windows handle association](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport) · [Windows completion modes](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfilecompletionnotificationmodes)
 
 ## Requests and cancellation
 
@@ -119,7 +117,9 @@ each receiver directly. A larger `maximum` permits multiple batches. A zero
 maximum returns immediately. A zero timeout polls, a positive timeout waits
 that many milliseconds for the first packet, and a negative timeout waits
 indefinitely. Once a batch arrives, further dequeues in the same call poll.
-A batch consisting entirely of packets whose starters are active returns zero.
+A packet dequeued during issuance counts toward `maximum`. Its notification
+counts toward the return value when the requeued packet reaches its receiver.
+A batch consisting entirely of deferred packets ends the call.
 A timeout returns the count dispatched so far. A native wait failure throws
 `io::overlapped_error`. [Windows batch dequeue](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex)
 
