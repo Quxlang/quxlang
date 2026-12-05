@@ -607,6 +607,10 @@ namespace quxlang
             static_snapshot_ref const& ref = qt.template get_as< static_snapshot_ref >();
             return "SS" + mangle_internal(ref.functanoid) + "N" + mangle_counted_string(ref.name) + "G" + std::to_string(ref.generation) + "P" + std::to_string(ref.snapshot_id) + "E";
         }
+        else if (qt.template type_is< initialization_expression >())
+        {
+            throw quxlang::compiler_bug("initialization_expression requires resolution before mangling");
+        }
         else if (qt.template type_is< initialization_reference >())
         {
             throw quxlang::compiler_bug("initialization_reference is not a canonical symbol and cannot be mangled; instantiate it first");

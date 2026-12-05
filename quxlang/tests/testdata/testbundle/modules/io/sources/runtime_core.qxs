@@ -68,7 +68,14 @@ DOC <$
     }
   }
 
-  DOC <$ Starts workers that run coroutines and service the selected kernel processor. Entries selects the Linux ring capacity. Both worker counts are positive. $>
+  DOC <$
+    Starts workers that run coroutines and service the selected kernel processor.
+    The entries argument selects the Linux ring capacity. The file_workers argument
+    sets the capacity for cursor transfers and for macOS positioned transfers
+    that use workers.
+    Linux epoll positioned transfers use one worker slot per online physical core.
+    Both configurable worker counts are positive.
+    $>
   .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
     :> .scheduler:(@workers runtime_worker_count(@workers workers), @wake_context THIS<- AS REINTERPRET MUT->VOID, @wake wake_worker<-),
        .backend:(@entries entries, @file_workers file_workers, @workers workers), .stream_work:(@workers file_workers)

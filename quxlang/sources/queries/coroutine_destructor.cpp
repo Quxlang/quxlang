@@ -53,8 +53,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_destructor_spec > quxlang::corou
                 initialization_reference initialization;
                 initialization.initializee = destructor_symbol;
                 initialization.lookup_kind = function_lookup_kind::invocation;
-                initialization.implicit_named_arguments.insert("CONTROLLER");
-                initialization.parameters = instatype_from_invotype(invotype{.named{
+                initialization.arguments = instatype_from_invotype(invotype{.named{
                     {"THIS", make_mref(current)},
                     {"CONTROLLER", make_mref(remove_ref(input.controller_type))},
                 }});
@@ -82,7 +81,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_destructor_spec > quxlang::corou
                 initialization_reference initialization;
                 initialization.initializee = destructor_symbol;
                 initialization.lookup_kind = function_lookup_kind::invocation;
-                initialization.parameters = instatype_from_invotype(invotype{.named{{"THIS", make_mref(current)}}});
+                initialization.arguments = instatype_from_invotype(invotype{.named{{"THIS", make_mref(current)}}});
                 initialization.adaptations = allowed_adaptations::none;
                 selected.operation = co_await rpnx::querygraph::request< functum_initialize_query >(initialization);
                 selected.requires_subobject_cleanup = true;

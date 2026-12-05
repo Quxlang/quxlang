@@ -13,6 +13,10 @@ LANGUAGE QUXLANG EN 0.0;
     DOC <$ Deduces the argument type while retaining receiver identity. $>
     .deduced_value FUNCTION(@value DECAY(element_type)): element_type
     { .calls++; RETURN value; }
+    DOC <$ Adds a template value to an ordinary argument. $>
+    .offset_value TEMPLATE(@amount VALUE I32)
+      FUNCTION(@value I32): I32
+    { RETURN value + amount; }
   }
 
   DOC <$ Ordinary named template arguments preserve the member receiver across distinct instantiations. $>
@@ -35,5 +39,48 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(first == 17);
     TEST_ASSERT(second == 4294967313);
     TEST_ASSERT(object.calls == 2);
+  }
+
+  DOC <$ Resolves member template arguments in the caller's template scope. $>
+  ::caller TEMPLATE(@T:argument_type TYPE, @amount:increment VALUE I32)
+    FUNCTION(@value argument_type): argument_type
+  {
+    VAR object receiver;
+    TEST_ASSERT(object.offset_value#(@amount increment)(@value 5) == 5 + increment);
+    RETURN object.explicit_value#(@T argument_type)(@value value);
+  }
+
+  DOC <$ Member template argument evaluation preserves distinct caller type and value bindings. $>
+  ::caller_template_scope DUAL_TEST
+  {
+    TEST_ASSERT(caller#(@T I32, @amount 3)(@value 17) == 17);
+    TEST_ASSERT(caller#(@T I64, @amount 7)(@value 4294967313) == 4294967313);
+  }
+
+  DOC <$ Declares a member template whose formal type and condition depend on its enclosing template. $>
+  ::bounded_receiver TEMPLATE(@T TYPE, @limit VALUE I64) STRUCT
+  {
+    .select TEMPLATE(@value VALUE T) ENABLE_IF(SAME_TYPES(T, I64) && value < limit)
+      FUNCTION(): T { RETURN value; }
+  }
+
+  DOC <$ Supplies an argument from a caller with different bindings for the enclosing template's names. $>
+  ::shadowing_caller TEMPLATE(@T TYPE, @limit VALUE I64) FUNCTION(): I64
+  {
+    VAR object bounded_receiver#(@T I64, @limit 8);
+    RETURN object.select#(@value limit)();
+  }
+
+  DOC <$ Member formals and conditions resolve their declaration's parent while argument expressions resolve caller bindings. $>
+  ::declaration_parent_scope DUAL_TEST
+  {
+    TEST_ASSERT(shadowing_caller#(@T I32, @limit 7)() == 7);
+    TEST_ASSERT(shadowing_caller#(@T U32, @limit 3)() == 3);
+  }
+
+  DOC <$ The enclosing template's condition rejects an argument at its declared limit. $>
+  ::declaration_parent_condition STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    AUTO result := shadowing_caller#(@T I32, @limit 8)();
   }
 }

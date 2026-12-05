@@ -767,25 +767,29 @@ namespace quxlang
         type_symbol type_of_this;
         /** Invocation requires execution-controller arguments; specialization permits their descriptor defaults. */
         function_lookup_kind lookup_kind = function_lookup_kind::invocation;
-        /** Implicit arguments require matching named formals and cannot enter a named-rest pack. */
-        std::set< std::string > implicit_named_arguments;
 
-        RPNX_MEMBER_METADATA(ensig_initialization, ensig, params, adaptations, type_of_this, lookup_kind, implicit_named_arguments);
+        RPNX_MEMBER_METADATA(ensig_initialization, ensig, params, adaptations, type_of_this, lookup_kind);
     };
 
+    /** Describes source-level specialization arguments whose expressions require lexical resolution. */
+    struct initialization_expression
+    {
+        type_symbol initializee;
+        std::vector< expression_arg > arguments;
+
+        RPNX_MEMBER_METADATA(initialization_expression, initializee, arguments);
+    };
+
+    /** Supplies resolved type/value arguments and matching policies for an initializee. */
     struct initialization_reference
     {
         type_symbol initializee;
-        std::optional< type_symbol > context;
-        std::vector< expression_arg > arguments;
-        instatype parameters;
+        instatype arguments;
         allowed_adaptations adaptations = allowed_adaptations::destination_rebinding;
         /** Distinguishes explicit descriptor specialization from selection for an actual invocation. */
         function_lookup_kind lookup_kind = function_lookup_kind::specialization;
-        /** Names supplied by the execution context rather than an explicit source argument. */
-        std::set< std::string > implicit_named_arguments;
 
-        RPNX_MEMBER_METADATA(initialization_reference, initializee, context, arguments, parameters, adaptations, lookup_kind, implicit_named_arguments);
+        RPNX_MEMBER_METADATA(initialization_reference, initializee, arguments, adaptations, lookup_kind);
     };
 
     /// Reference to a selected overload instantiated with canonical formal template arguments.
@@ -1915,7 +1919,7 @@ namespace quxlang
     /** Tests invocation or specialization viability with explicit argument types. */
     struct expression_callable_test
     {
-        initialization_reference invocation;
+        initialization_expression invocation;
         callable_test_operation operation = callable_test_operation::invocable;
         QUXLANG_WITH_SOURCE_LOCATION_METADATA(expression_callable_test, invocation, operation);
     };

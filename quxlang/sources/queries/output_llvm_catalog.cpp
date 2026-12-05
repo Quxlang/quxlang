@@ -633,7 +633,6 @@ rpnx::querygraph::coroutine< quxlang::output_llvm_catalog_spec > quxlang::output
                     throw semantic_compilation_error("Native ASSERT lowering requires MODULE(RUNTIME)::ASSERT_FAIL");
                 }
                 initialization_reference runtime_init = llvm_backend::runtime_procedure_initialization(runtime_reference.procedure, uintpointer_type);
-                runtime_init.context = absolute_module_reference{.module_name = "RUNTIME"};
                 runtime_lookup_requests.push_back(std::make_pair(runtime_reference, rpnx::querygraph::request< lookup_query >(contextual_type_reference{
                                                                                         .context = absolute_module_reference{.module_name = "RUNTIME"},
                                                                                         .type = std::move(runtime_init),

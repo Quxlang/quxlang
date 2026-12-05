@@ -265,18 +265,17 @@ rpnx::querygraph::coroutine< quxlang::output_cortado_input_spec > quxlang::outpu
                     .of = runtime_context,
                     .name = runtime_procedure_name(dependency),
                 },
-            .context = runtime_context,
             .adaptations = allowed_adaptations::none,
             .lookup_kind = function_lookup_kind::invocation,
         };
         if (dependency == vmir_runtime_dependency::assert_fail)
         {
             type_symbol const string_type = readonly_constant{.kind = constant_kind::string};
-            initialization.parameters.named["EXPR"] = make_type_instantiation(string_type);
-            initialization.parameters.named["FILE"] = make_type_instantiation(uintpointer_type);
-            initialization.parameters.named["LINE"] = make_type_instantiation(uintpointer_type);
-            initialization.parameters.named["COLUMN"] = make_type_instantiation(uintpointer_type);
-            initialization.parameters.named["TAG"] = make_type_instantiation(ptrref_type{
+            initialization.arguments.named["EXPR"] = make_type_instantiation(string_type);
+            initialization.arguments.named["FILE"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["LINE"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["COLUMN"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["TAG"] = make_type_instantiation(ptrref_type{
                 .target = string_type,
                 .ptr_class = pointer_class::instance,
                 .qual = qualifier::constant,
@@ -285,14 +284,14 @@ rpnx::querygraph::coroutine< quxlang::output_cortado_input_spec > quxlang::outpu
         else if (dependency == vmir_runtime_dependency::panic)
         {
             type_symbol const string_type = readonly_constant{.kind = constant_kind::string};
-            initialization.parameters.named["MESSAGE"] = make_type_instantiation(string_type);
-            initialization.parameters.named["FILE"] = make_type_instantiation(uintpointer_type);
-            initialization.parameters.named["LINE"] = make_type_instantiation(uintpointer_type);
-            initialization.parameters.named["COLUMN"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["MESSAGE"] = make_type_instantiation(string_type);
+            initialization.arguments.named["FILE"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["LINE"] = make_type_instantiation(uintpointer_type);
+            initialization.arguments.named["COLUMN"] = make_type_instantiation(uintpointer_type);
         }
         else
         {
-            initialization.parameters.named["GUARD"] = make_type_instantiation(ptrref_type{
+            initialization.arguments.named["GUARD"] = make_type_instantiation(ptrref_type{
                 .target = initguard_type{},
                 .ptr_class = pointer_class::ref,
                 .qual = qualifier::mut,

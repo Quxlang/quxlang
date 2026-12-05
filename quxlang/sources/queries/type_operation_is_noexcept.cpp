@@ -23,7 +23,7 @@ rpnx::querygraph::coroutine< quxlang::type_operation_is_noexcept_spec > quxlang:
         input.operation == noexcept_operation::copy ? make_cref(input.of_type) : make_tref(input.of_type);
     std::optional< instanciation_reference > const& selected = co_await rpnx::querygraph::request< functum_initialize_query >(initialization_reference{
         .initializee = submember{.of = input.of_type, .name = member},
-        .parameters = instatype_from_invotype(arguments),
+        .arguments = instatype_from_invotype(arguments),
         .adaptations = allowed_adaptations::destination_rebinding,
         .lookup_kind = function_lookup_kind::invocation,
     });

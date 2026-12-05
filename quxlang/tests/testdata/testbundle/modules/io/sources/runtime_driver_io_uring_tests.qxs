@@ -36,40 +36,77 @@ PRIVATE(MODULE)
     driver->.wake();
   }
 
-  ::ring_scan_during_notification INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::ring_during_notification INCLUDE_IF(OS_LINUX) STRUCT ROOTED
   {
     .driver VAR MUT->io_uring_driver;
+    .ring VAR MUT->uring_worker;
     .deliveries VAR SZ;
+    .recursive_deliveries VAR SZ;
 
     .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT { entry.opcode := 0; }
     .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
     {
       IF (completion.result != 0) { PANIC "A ring test no-op failed."; }
       .deliveries++;
-      // A scheduler wake can cause a scan before the consumer publishes its batch head.
-      .driver->.wake();
-      .driver->.read_notifications();
+      .recursive_deliveries := .driver->.collect_ring(@ring .ring, @activation uring_parked);
     }
   }
 
-  DOC <$ A kernel notification scan during the final callback leaves the ring idle once the consumer retires that batch. $>
-  ::scan_during_final_completion INCLUDE_IF(OS_LINUX) UNIT_TEST
+  DOC <$ A completion holds the consumer claim until its callback and batch retirement finish. $>
+  ::claim_through_final_completion INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
-    TRY { driver := NEW io_uring_driver :(@entries 8); }
-    CATCH failure CONST& io_uring_error { RETURN; }
+    driver := NEW io_uring_driver :(@entries 8);
     DEFER { DELETE driver; }
     VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
     driver->.scheduler := scheduler<-;
-    VAR operation ring_scan_during_notification;
+    VAR operation ring_during_notification;
     operation.driver := driver;
     VAR ring := driver->.workers[0];
+    operation.ring := ring;
     ring->.processor.submit(@operation operation);
     TEST_ASSERT(ring->.processor.wait(@minimum 1, @timeout_nanoseconds 5000000000));
-    driver->.read_notifications();
-    driver->.collect();
-    TEST_ASSERT(operation.deliveries == 1);
-    TEST_ASSERT(driver->.has_pending() == FALSE);
+    TEST_ASSERT(driver->.collect_ring(@ring ring, @activation uring_parked) == 1);
+    TEST_ASSERT(operation.deliveries == 1 && operation.recursive_deliveries == 0);
+    TEST_ASSERT(ring->.processor.has_completions() == FALSE);
+  }
+
+  DOC <$ Records whether a no-op completed while its sole scheduler worker was in user code. $>
+  ::reaped_noop INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .delivered VAR ATOMIC#BOOL;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT { entry.opcode := 0; }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (completion.result != 0) { PANIC "The reaper test no-op failed."; }
+      .delivered.STORE#ATOMIC_RELEASE(TRUE);
+    }
+  }
+
+  DOC <$ With the sole worker in one activation, the reaper completes its request before that activation returns. $>
+  ::reaper_services_stalled_worker INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver MUT->io_uring_driver;
+    driver := NEW io_uring_driver :(@entries 8, @workers 1);
+    DEFER { DELETE driver; }
+    VAR scheduler std::cort_scheduler :(@workers 1, @wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    driver->.scheduler := scheduler<-;
+    VAR operation reaped_noop;
+    VAR request := operation<-;
+    VAR delivered_during_activation BOOL;
+    VAR observed := delivered_during_activation<-;
+    VAR worker std::thread :(@ARG -< [=driver] { driver->.work(@worker 0); });
+    DEFER { scheduler.stop(); worker.join(); }
+    scheduler.post(@operation -< [=driver, =request, =observed]
+    {
+      driver->.submit(@operation request->);
+      VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 2000000000;
+      LOOP WHILE(request->.delivered.LOAD#ATOMIC_ACQUIRE() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {};
+      observed-> := request->.delivered.LOAD#ATOMIC_ACQUIRE();
+    });
+    scheduler.drain();
+    TEST_ASSERT(delivered_during_activation);
   }
 
   DOC <$ Submits a pending poll from its initial notification so that an external producer can cancel the follow-up by descriptor. $>
@@ -122,11 +159,10 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Descriptor cancellation from the originating thread reaches a follow-up request even when another worker dequeues the first completion. $>
-  ::cancel_after_completion_resubmission INCLUDE_IF(OS_LINUX) UNIT_TEST
+  ::cancel_after_completion_resubmission INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
-    TRY { driver := NEW io_uring_driver :(@entries 8); }
-    CATCH failure CONST& io_uring_error { RETURN; }
+    driver := NEW io_uring_driver :(@entries 8);
     DEFER { DELETE driver; }
     VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
     driver->.scheduler := scheduler<-;
@@ -176,11 +212,10 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A worker discovers a later completion while a previously advertised ring has several batches ready. $>
-  ::completion_during_ring_backlog INCLUDE_IF(OS_LINUX) UNIT_TEST
+  ::completion_during_ring_backlog INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
-    TRY { driver := NEW io_uring_driver :(@entries 256); }
-    CATCH failure CONST& io_uring_error { RETURN; }
+    driver := NEW io_uring_driver :(@entries 256);
     DEFER { DELETE driver; }
     VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
     driver->.scheduler := scheduler<-;
@@ -195,7 +230,6 @@ PRIVATE(MODULE)
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(129 AS SZ) DO { first->.processor.enqueue(@operation backlog); };
     first->.processor.flush();
     TEST_ASSERT(first->.processor.wait(@minimum 129, @timeout_nanoseconds 5000000000));
-    driver->.read_notifications();
     last->.processor.submit(@operation later);
     VAR minimum U32 := 1;
     IF (last == first) { minimum := 130; }
@@ -207,11 +241,10 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Available workers service completions after a coalesced signal. Completion publication across a batch limit and during a consumer claim requires no later external submission. $>
-  ::available_workers_drain_ready_rings INCLUDE_IF(OS_LINUX) UNIT_TEST
+  ::available_workers_drain_ready_rings INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR rings MUT->io_uring_driver;
-    TRY { rings := NEW io_uring_driver :(@entries 128); }
-    CATCH failure CONST& io_uring_error { RETURN; }
+    rings := NEW io_uring_driver :(@entries 128);
     DEFER { DELETE rings; }
     VAR scheduler std::cort_scheduler :(@wake_context rings AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
     VAR first ring_observer;

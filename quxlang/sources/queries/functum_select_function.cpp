@@ -233,7 +233,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
         {
             std::stringstream ss;
-            ss << "Considering overload " << describe_overload(o) << " with parameters " << quxlang::to_string(input.parameters);
+            ss << "Considering overload " << describe_overload(o) << " with parameters " << quxlang::to_string(input.arguments);
 
             if (ss.str() == "Considering overload BYTE::.OPERATOR==!$[0] [@OTHER BYTE, @THIS BYTE] with parameters CALLABLE(@OTHER NUMERIC_LITERAL, @THIS & BYTE)")
             {
@@ -246,20 +246,19 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
 
         std::optional< instatype > candidate = co_await rpnx::querygraph::request< function_ensig_init_with_query >({
             .ensig = o.ensig,
-            .params = input.parameters,
+            .params = input.arguments,
             .adaptations = input.adaptations,
             .type_of_this = selection_type_of_this,
             .lookup_kind = input.lookup_kind,
-            .implicit_named_arguments = input.implicit_named_arguments,
         });
 
         if (candidate && typeis< submember >(input.initializee))
         {
             auto const& member = as< submember >(input.initializee);
-            if (keywords::is_constructor_name(member.name) && candidate->named.contains("OTHER") && input.parameters.named.contains("OTHER"))
+            if (keywords::is_constructor_name(member.name) && candidate->named.contains("OTHER") && input.arguments.named.contains("OTHER"))
             {
                 auto const& other_type = parameter_instantiation_type(candidate->named.at("OTHER"));
-                type_symbol const& actual_other_type = parameter_instantiation_type(input.parameters.named.at("OTHER"));
+                type_symbol const& actual_other_type = parameter_instantiation_type(input.arguments.named.at("OTHER"));
                 if (!is_ref(other_type) && other_type == member.of && actual_other_type == member.of)
                 {
                     candidate.reset();
@@ -345,7 +344,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                 bool other_better = false;
                 bool candidate_better = false;
 
-                for (auto const& [name, arg] : input.parameters.named)
+                for (auto const& [name, arg] : input.arguments.named)
                 {
                     auto const& arg_type = parameter_instantiation_type(arg);
                     type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, candidate.ensig.interface.named.contains(name) ? candidate.ensig.interface.named.at(name).type : arg_type);
@@ -384,9 +383,9 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                     candidate_better = candidate_better || candidate_beats_other;
                 }
 
-                for (std::size_t i = 0; i < input.parameters.positional.size(); i++)
+                for (std::size_t i = 0; i < input.arguments.positional.size(); i++)
                 {
-                    auto const& arg_type = parameter_instantiation_type(input.parameters.positional.at(i));
+                    auto const& arg_type = parameter_instantiation_type(input.arguments.positional.at(i));
                     type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(candidate.ensig, i).type);
                     type_symbol other_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(other.ensig, i).type);
 
@@ -430,7 +429,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         for (detail::functum_select_function_helpers::function_overload_candidate const& candidate : best_match)
         {
             std::size_t fixed_count = 0;
-            for (std::pair< std::string const, parameter_instantiation > const& argument : input.parameters.named)
+            for (std::pair< std::string const, parameter_instantiation > const& argument : input.arguments.named)
             {
                 fixed_count += candidate.ensig.interface.named.contains(argument.first);
             }
@@ -439,7 +438,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         std::erase_if(best_match, [&](detail::functum_select_function_helpers::function_overload_candidate const& candidate)
         {
             std::size_t fixed_count = 0;
-            for (std::pair< std::string const, parameter_instantiation > const& argument : input.parameters.named)
+            for (std::pair< std::string const, parameter_instantiation > const& argument : input.arguments.named)
             {
                 fixed_count += candidate.ensig.interface.named.contains(argument.first);
             }

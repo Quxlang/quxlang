@@ -12,6 +12,7 @@ namespace quxlang
     struct builtin_template_instanciation_query
     {
         static constexpr auto query_id = "builtin_template_instanciation";
+        /** Receives a canonical initializee and resolved type/value parameters. */
         using input_type = initialization_reference;
         using output_type = std::optional< instanciation_reference >;
     };

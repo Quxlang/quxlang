@@ -394,7 +394,7 @@ namespace quxlang
 
     inline bool type_is_contextual(type_symbol const& ref)
     {
-        if (ref.type_is< context_reference >() || ref.type_is< freebound_identifier >())
+        if (ref.type_is< context_reference >() || ref.type_is< freebound_identifier >() || ref.type_is< initialization_expression >())
         {
             return true;
         }

@@ -12,6 +12,7 @@ namespace quxlang
     struct templex_select_template_query
     {
         static constexpr auto query_id = "templex_select_template";
+        /** Receives a canonical initializee and resolved type/value parameters. */
         using input_type = initialization_reference;
         using output_type = std::optional< temploid_reference >;
     };

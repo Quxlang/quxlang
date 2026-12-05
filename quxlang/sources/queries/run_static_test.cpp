@@ -26,7 +26,8 @@
 
 namespace quxlang::detail
 {
-    struct run_static_test_helpers
+    /** Formats failures from compilation and execution of one static test. */
+    struct static_test_diagnostics
     {
         static auto static_test_failure_message(type_symbol const& test_symbol, char const* phase, char const* detail) -> std::string
         {
@@ -80,6 +81,16 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
     bool known_failing = (co_await rpnx::querygraph::request< test_execution_status_query >(input)) == test_execution_status::known_failing;
 
     auto const& test = as< ast2_test >(sym);
+    bool skipped = false;
+    try
+    {
+        skipped = !known_failing && test.skip.has_value()
+            && (co_await rpnx::querygraph::request< constexpr_bool_query >(constexpr_input{.expr = test.skip->condition, .context = input}));
+    }
+    catch (constexpr_runtime_error const& error)
+    {
+        throw detail::static_test_diagnostics::static_test_failure_error(input, "evaluating SKIP_TEST_IF", error.what());
+    }
     std::optional< vmir2::functanoid_routine3 > routine;
 
     try
@@ -88,31 +99,31 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
     }
     catch (compiler_bug const& error)
     {
-        throw detail::run_static_test_helpers::static_test_compiler_bug(input, "compiling", error);
+        throw detail::static_test_diagnostics::static_test_compiler_bug(input, "compiling", error);
     }
     catch (constexpr_runtime_error const& error)
     {
-        if (!known_failing && (test.expected_mode == static_test_expected_mode::expect_fail || test.expected_mode == static_test_expected_mode::expect_compilation_failure))
+        if (!known_failing && !skipped && (test.expected_mode == static_test_expected_mode::expect_fail || test.expected_mode == static_test_expected_mode::expect_compilation_failure))
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, "compiling", error.what());
+        throw detail::static_test_diagnostics::static_test_failure_error(input, "compiling", error.what());
     }
     catch (compilation_error const& error)
     {
-        if (!known_failing && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
+        if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, "compiling", error);
+        throw detail::static_test_diagnostics::static_test_failure_error(input, "compiling", error);
     }
     catch (std::logic_error const& error)
     {
-        if (!known_failing && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
+        if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, "compiling", error.what());
+        throw detail::static_test_diagnostics::static_test_failure_error(input, "compiling", error.what());
     }
 
     try
@@ -545,9 +556,9 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
             }
         }
 
-        if (known_failing)
+        if (known_failing || skipped)
         {
-            co_return true;
+            co_return !skipped;
         }
 
         run_under_profiling_void([&] { return "run_static_test " + quxlang::to_string(input); },
@@ -558,38 +569,38 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
     }
     catch (constexpr_runtime_error const& error)
     {
-        if (!known_failing && test.expected_mode == static_test_expected_mode::expect_fail)
+        if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_fail)
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, known_failing ? "compiling" : "executing", error.what());
+        throw detail::static_test_diagnostics::static_test_failure_error(input, known_failing ? "compiling" : "executing", error.what());
     }
     catch (compiler_bug const& error)
     {
-        throw detail::run_static_test_helpers::static_test_compiler_bug(input, known_failing ? "compiling" : "executing", error);
+        throw detail::static_test_diagnostics::static_test_compiler_bug(input, known_failing ? "compiling" : "executing", error);
     }
     catch (compilation_error const& error)
     {
-        if (!known_failing && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
+        if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, known_failing ? "compiling" : "executing", error);
+        throw detail::static_test_diagnostics::static_test_failure_error(input, known_failing ? "compiling" : "executing", error);
     }
     catch (std::logic_error const& error)
     {
-        if (!known_failing && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
+        if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
         {
             co_return true;
         }
-        throw detail::run_static_test_helpers::static_test_failure_error(input, known_failing ? "compiling" : "executing", error.what());
+        throw detail::static_test_diagnostics::static_test_failure_error(input, known_failing ? "compiling" : "executing", error.what());
     }
 
-    if (!known_failing && test.expected_mode == static_test_expected_mode::expect_fail)
+    if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_fail)
     {
         throw quxlang::semantic_compilation_error("STATIC_TEST EXPECT_FAIL completed successfully: " + quxlang::to_string(input));
     }
-    if (!known_failing && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
+    if (!known_failing && !skipped && test.expected_mode == static_test_expected_mode::expect_compilation_failure)
     {
         throw quxlang::semantic_compilation_error("STATIC_TEST EXPECT_COMPILATION_FAILURE compiled and executed successfully: " + quxlang::to_string(input));
     }

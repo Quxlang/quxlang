@@ -17,9 +17,8 @@ PRIVATE(MODULE)
     .uring VAR MUT->io_uring_driver;
     DOC <$ Refers to the epoll driver when the kernel provides no io_uring. $>
     .epoll VAR MUT->epoll_driver;
-    .file_work VAR file_work_pool;
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ) :> .file_work:(@workers file_workers)
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ)
     {
       STATIC_IF(linux_use_io_uring)
       {

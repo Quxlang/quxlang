@@ -122,10 +122,11 @@ DOC <$ Returns the number of online logical processors. A failed topology query 
 }
 
 DOC <$
-  The detector counts each online Linux core once, including partially online SMT sibling
-  groups. A CPU without readable sibling topology counts as one core.
+  Returns the number of online physical cores, counting each group of online SMT
+  siblings once. A CPU without readable sibling topology counts as one core.
+  A failed online CPU query returns one.
   $>
-PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
+::native_core_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
 {
   VAR online [4096]BYTE;
   VAR online_size := read_online_cpu_list(@buffer online[&0], @capacity 4096);
@@ -181,7 +182,8 @@ PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_MACOS) FUNCTION(@text STRI
   RETURN 1;
 }
 
-PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+DOC <$ Returns the physical core count reported by macOS, or one when the query fails. $>
+::native_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
 { RETURN macos_processor_count(@text "hw.physicalcpu"); }
 
 DOC <$ Returns the logical processor count reported by the operating system, or one when the query fails. $>
@@ -198,7 +200,8 @@ DOC <$ Returns the number of active logical processors across Windows processor 
 
 ::native_thread_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
 
-PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
+DOC <$ Returns the physical core count reported by Windows, or one when the query fails. $>
+::native_core_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
 {
   VAR size U32 := 0;
   syscall::windows::get_logical_processor_information_ex(@relationship 0, @buffer NULL, @length size<-);
@@ -228,7 +231,8 @@ PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_WINDOWS) FUNCTION():
   RETURN 1;
 }
 
-PRIVATE(MODULE) ::allocator_detect_core_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ
+DOC <$ Returns the fallback physical core count on targets without a topology query. $>
+::native_core_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ
 {
   RETURN 1;
 }
@@ -240,7 +244,7 @@ PRIVATE(MODULE) ::allocator_process_start FUNCTION()
   allocator_topology_mutex.lock();
   IF (allocator_topology_ready.LOAD#ATOMIC_RELAXED() == FALSE)
   {
-    allocator_host_core_count := allocator_detect_core_count();
+    allocator_host_core_count := native_core_count();
     allocator_transfer_shard_count := allocator_shards_for_cores(@cores allocator_host_core_count);
     allocator_budget_process_start();
     allocator_topology_ready.STORE#ATOMIC_RELEASE(TRUE);

@@ -4030,18 +4030,22 @@ namespace quxlang::llvm_backend::detail
                                });
         }
 
-        /** Declares ordered unit-test procedures not otherwise defined by this packet. */
+        /** Declares suite entries using the return contract of the unit-test procedure table. */
         void declare_unit_test_procedures()
         {
-            llvm::FunctionType* procedure_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), false);
             for (quxlang::llvm_backend::unit_test_entry const& unit_test : input.unit_tests)
             {
                 if (!unit_test.procedure_symbol.has_value() || functions.contains(*unit_test.procedure_symbol))
                 {
                     continue;
                 }
-                llvm::Function* procedure = llvm::Function::Create(procedure_type, llvm::GlobalValue::ExternalLinkage, symbol_link_name(*unit_test.procedure_symbol), module.get());
+                quxlang::type_symbol table_type = quxlang::llvm_backend::unit_test_proc_object_type();
+                quxlang::sigtype const& signature = table_type.get_as< quxlang::ptrref_type >().target.get_as< quxlang::procedure_type >().signature;
+                callable_abi abi = callable_abi_from_signature(signature);
+                llvm::Function* procedure = llvm::Function::Create(abi.llvm_type, llvm::GlobalValue::ExternalLinkage, symbol_link_name(*unit_test.procedure_symbol), module.get());
+                apply_calling_convention(procedure, abi);
                 functions.emplace(*unit_test.procedure_symbol, procedure);
+                function_abis.emplace(*unit_test.procedure_symbol, std::move(abi));
             }
         }
 
@@ -4207,7 +4211,7 @@ namespace quxlang::llvm_backend::detail
 
             if (object_type != quxlang::llvm_backend::unit_test_proc_object_type())
             {
-                throw quxlang::semantic_compilation_error("UNIT_TEST_PROC object must have type CONST=>> PROCEDURE()");
+                throw quxlang::semantic_compilation_error("UNIT_TEST_PROC object must have type CONST=>> PROCEDURE(: RUNTIME::UNIT_TEST_RESULT)");
             }
 
             llvm::Type* const storage_type = value_storage_type(object_type);

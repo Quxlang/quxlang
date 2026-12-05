@@ -12,6 +12,12 @@ PRIVATE(MODULE)
   ::epoll_driver INCLUDE_IF(OS_LINUX) STRUCT ROOTED
   {
     .processor VAR concurrent_epoll_processor;
+    .positioned_file_work VAR file_work_pool;
+
+    DOC <$ Sets the positioned file worker limit to the number of online physical cores. $>
+    .CONSTRUCTOR FUNCTION()
+      :> .positioned_file_work:(@workers RUNTIME_MODULE::native_core_count())
+    {}
 
     DOC <$
       Delivers readiness notifications on the calling thread. A registration

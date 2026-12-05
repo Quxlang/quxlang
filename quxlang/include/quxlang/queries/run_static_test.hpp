@@ -11,6 +11,7 @@ namespace quxlang
     {
         static constexpr auto query_id = "run_static_test";
         using input_type = type_symbol;
+        /// True for a completed or disabled test; false for SKIP_TEST_IF.
         using output_type = bool;
     };
 } // namespace quxlang

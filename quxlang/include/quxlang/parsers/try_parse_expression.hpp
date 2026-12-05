@@ -512,8 +512,6 @@ namespace quxlang::parsers
             skip_whitespace_and_comments(pos, end);
             if (!skip_symbol_if_is(pos, end, "(")) throw syntax_compilation_error("Expected '(' after " + kw_pre_translate);
             intrinsic.invocation.initializee = parse_type_symbol(ctx);
-            intrinsic.invocation.lookup_kind = intrinsic.operation == callable_test_operation::function_instantiable ?
-                function_lookup_kind::specialization : function_lookup_kind::invocation;
             skip_whitespace_and_comments(pos, end);
             if (!skip_symbol_if_is(pos, end, ")"))
             {

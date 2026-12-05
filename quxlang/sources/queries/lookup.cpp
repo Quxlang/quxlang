@@ -23,10 +23,11 @@ namespace quxlang::detail
 
     auto require_accessible_declaration(contextual_type_reference const& input, type_symbol const& selected_declaration) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< void >
     {
-        bool accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-            .accessor_context = input.context,
-            .selected_declaration = selected_declaration,
-        });
+        bool accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration)) ||
+            (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                .accessor_context = input.context,
+                .selected_declaration = selected_declaration,
+            }));
         if (!accessible)
         {
             throw semantic_compilation_error("Lookup of " + to_string(selected_declaration) + " is inaccessible in context " + to_string(input.context));
@@ -461,15 +462,10 @@ namespace quxlang::detail
         co_return type;
     }
 
-    auto lookup_impl_overloads(contextual_type_reference const& input, initialization_reference const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
+    auto lookup_impl_overloads(contextual_type_reference const& input, initialization_expression const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
     {
-        initialization_reference output;
-        output.adaptations = param_set.adaptations;
-        output.lookup_kind = param_set.lookup_kind;
-        output.implicit_named_arguments = param_set.implicit_named_arguments;
-        output.context = param_set.context.value_or(input.context);
+        initialization_expression output;
         output.arguments = param_set.arguments;
-        output.parameters = param_set.parameters;
 
         auto callee_canonical = co_await rpnx::querygraph::request< lookup_query >({
             .context = input.context,
@@ -488,92 +484,43 @@ namespace quxlang::detail
             output.initializee = std::move(attached_symbol);
         }
 
-        auto initializee_kind = co_await rpnx::querygraph::request< symbol_type_query >(output.initializee);
-        if (output.initializee.type_is< instanciation_reference >())
+        co_return co_await rpnx::querygraph::request< resolved_initialization_query >(
+            resolved_initialization_input{.initialization = std::move(output), .context = input.context});
+    }
+
+    auto lookup_impl_overloads(contextual_type_reference const& input, initialization_reference const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
+    {
+        initialization_reference output = param_set;
+
+        auto callee_canonical = co_await rpnx::querygraph::request< lookup_query >({
+            .context = input.context,
+            .type = param_set.initializee,
+        });
+        if (!callee_canonical.has_value())
         {
-            instanciation_reference const& descriptor = output.initializee.get_as< instanciation_reference >();
-            std::optional< ast2_function_declaration > declaration = co_await rpnx::querygraph::request< function_declaration_query >(descriptor.temploid);
-            if (declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine)
-            {
-                instatype const& concrete = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(descriptor);
-                instatype parameters;
-                parameters.positional = concrete.positional;
-                for (std::pair< std::string const, parameter_instantiation > const& parameter : descriptor.params.named)
-                {
-                    parameters.named.emplace(parameter.first, concrete.named.at(parameter.first));
-                }
-                for (std::pair< std::string const, parameter_instantiation > const& parameter : output.parameters.named)
-                {
-                    parameters.named[parameter.first] = parameter.second;
-                }
-                if (!output.parameters.positional.empty()) parameters.positional = output.parameters.positional;
-                output.parameters = std::move(parameters);
-                output.initializee = descriptor.temploid;
-                initializee_kind = symbol_kind::function;
-            }
-        }
-        if (initializee_kind == symbol_kind::functum || initializee_kind == symbol_kind::function)
-        {
-            instatype supplied_parameters;
-            for (expression_arg const& argument : output.arguments)
-            {
-                constexpr_input_v3 evaluation;
-                evaluation.expr = argument.value;
-                evaluation.context = *output.context;
-                constexpr_result_v3 result = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(std::move(evaluation));
-                if (!result.type_binding_result.has_value())
-                {
-                    throw semantic_compilation_error("Function specialization arguments must name types");
-                }
-                if (argument.unpack)
-                {
-                    type_symbol const schema = remove_ref(*result.type_binding_result);
-                    if (!schema.type_is< composite_type >())
-                        throw semantic_compilation_error("Function specialization unpack requires a composite type");
-                    for (std::pair< std::string const, type_symbol > const& field : schema.get_as< composite_type >().fields)
-                    {
-                        parameter_instantiation parameter = make_type_instantiation(field.second);
-                        if (is_positional_composite_member(field.first)) supplied_parameters.positional.push_back(std::move(parameter));
-                        else if (!supplied_parameters.named.emplace(field.first, std::move(parameter)).second)
-                            throw semantic_compilation_error("Duplicate specialization argument @" + field.first);
-                    }
-                    continue;
-                }
-                parameter_instantiation parameter = make_type_instantiation(*result.type_binding_result);
-                if (argument.name.has_value())
-                {
-                    if (!supplied_parameters.named.emplace(*argument.name, std::move(parameter)).second)
-                        throw semantic_compilation_error("Duplicate specialization argument @" + *argument.name);
-                }
-                else supplied_parameters.positional.push_back(std::move(parameter));
-            }
-            for (std::pair< std::string const, parameter_instantiation >& parameter : supplied_parameters.named)
-            {
-                output.parameters.named[parameter.first] = std::move(parameter.second);
-            }
-            if (!supplied_parameters.positional.empty()) output.parameters.positional = std::move(supplied_parameters.positional);
-            output.arguments.clear();
-            std::optional< instanciation_reference > specialization = co_await rpnx::querygraph::request< instanciation_query >(output);
-            if (!specialization.has_value()) co_return std::nullopt;
-            co_return *specialization;
-        }
-        if (initializee_kind == symbol_kind::templex || initializee_kind == symbol_kind::template_)
-        {
-            for (expression_arg const& argument : output.arguments)
-            {
-                if (argument.unpack) throw semantic_compilation_error("Specialization unpack requires a function binding");
-            }
-            auto inst = co_await rpnx::querygraph::request< instanciation_query >(output);
-            if (!inst.has_value())
-            {
-                co_return std::nullopt;
-            }
-            co_return co_await expand_alias(input, *inst);
+            co_return std::nullopt;
         }
 
-        assert(!type_is_contextual(output));
+        output.initializee = callee_canonical.value();
+        if (output.initializee.type_is< attached_type_reference >() &&
+            output.initializee.get_as< attached_type_reference >().carrying_type.type_is< void_type >())
+        {
+            type_symbol attached_symbol = output.initializee.get_as< attached_type_reference >().attached_symbol;
+            output.initializee = std::move(attached_symbol);
+        }
 
-        co_return output;
+        symbol_kind kind = co_await rpnx::querygraph::request< symbol_type_query >(output.initializee);
+        if (kind != symbol_kind::functum && kind != symbol_kind::function && kind != symbol_kind::templex &&
+            kind != symbol_kind::template_ && kind != symbol_kind::funtanoid)
+        {
+            co_return output;
+        }
+        std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(std::move(output));
+        if (!selected.has_value()) co_return std::nullopt;
+        co_await require_accessible_declaration(input, *selected);
+        if (kind == symbol_kind::templex || kind == symbol_kind::template_)
+            co_return co_await expand_alias(input, *selected);
+        co_return *selected;
     }
 
     auto lookup_impl_overloads(contextual_type_reference const& input, instanciation_reference const& inst) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >

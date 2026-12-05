@@ -7,6 +7,7 @@
 #include <quxlang/queries/run_static_test.hpp>
 #include <quxlang/queries/run_static_tests.hpp>
 #include <quxlang/queries/target_configuration.hpp>
+#include <quxlang/queries/symboid.hpp>
 
 #include <new>
 #include <quxlang/queries/test_execution_status.hpp>
@@ -17,7 +18,7 @@ namespace quxlang
     struct run_static_tests_spec
     {
         using query = run_static_tests_query;
-        using dependencies = rpnx::typelist< test_execution_status_query, target_configuration_query, list_static_tests_query, run_static_test_query >;
+        using dependencies = rpnx::typelist< test_execution_status_query, target_configuration_query, list_static_tests_query, run_static_test_query, symboid_query >;
     };
 
     rpnx::querygraph::coroutine< run_static_tests_spec > run_static_tests_impl(std::monostate input);

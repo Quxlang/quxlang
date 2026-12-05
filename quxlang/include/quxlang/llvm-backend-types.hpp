@@ -431,11 +431,11 @@ namespace quxlang::llvm_backend
         };
     }
 
-    /// Returns the object type of UNIT_TEST_PROC.
+    /// Returns the procedure table type whose entries return RUNTIME::UNIT_TEST_RESULT.
     inline auto unit_test_proc_object_type() -> type_symbol
     {
         return ptrref_type{
-            .target = procedure_type{.signature = sigtype{.return_type = void_type{}}},
+            .target = procedure_type{.signature = sigtype{.return_type = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "UNIT_TEST_RESULT"}}},
             .ptr_class = pointer_class::array,
             .qual = qualifier::constant,
         };
@@ -563,19 +563,19 @@ namespace quxlang::llvm_backend
         switch (procedure)
         {
         case runtime_procedure::exception_native_throw:
-            initialization.parameters.named["FRAME"] = make_type_instantiation(ptrref_type{
+            initialization.arguments.named["FRAME"] = make_type_instantiation(ptrref_type{
                 .target = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "EXCEPTION_FRAME"},
                 .ptr_class = pointer_class::instance, .qual = qualifier::mut,
             });
             return initialization;
         case runtime_procedure::exception_record_release:
         case runtime_procedure::exception_resume:
-            initialization.parameters.named["RECORD"] = make_type_instantiation(address_type{});
+            initialization.arguments.named["RECORD"] = make_type_instantiation(address_type{});
             return initialization;
         case runtime_procedure::exception_terminate:
             return initialization;
         case runtime_procedure::exception_personality:
-            initialization.parameters.positional = {
+            initialization.arguments.positional = {
                 make_type_instantiation(int_type{.bits = 32, .has_sign = true}),
                 make_type_instantiation(int_type{.bits = 32, .has_sign = true}),
                 make_type_instantiation(int_type{.bits = 64, .has_sign = false}),
@@ -583,19 +583,19 @@ namespace quxlang::llvm_backend
             };
             return initialization;
         case runtime_procedure::assert_fail:
-            initialization.parameters = runtime_assert_fail_parameters(uintpointer_type);
+            initialization.arguments = runtime_assert_fail_parameters(uintpointer_type);
             return initialization;
         case runtime_procedure::panic:
-            initialization.parameters = runtime_panic_parameters(uintpointer_type);
+            initialization.arguments = runtime_panic_parameters(uintpointer_type);
             return initialization;
         case runtime_procedure::initguard_try_acquire:
         case runtime_procedure::thread_initguard_try_acquire:
         case runtime_procedure::initguard_complete:
         case runtime_procedure::initguard_abort:
-            initialization.parameters = runtime_initguard_parameters();
+            initialization.arguments = runtime_initguard_parameters();
             return initialization;
         case runtime_procedure::thread_destructor_register:
-            initialization.parameters = runtime_thread_destructor_register_parameters();
+            initialization.arguments = runtime_thread_destructor_register_parameters();
             return initialization;
         }
         throw compiler_bug("unknown runtime procedure");

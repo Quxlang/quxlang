@@ -153,7 +153,7 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::tcp_round_trip UNIT_TEST
+  ::tcp_round_trip UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR runtime io::async_runtime;
     tcp_round_trip_on_runtime(@runtime runtime);
@@ -265,7 +265,7 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::udp_round_trip UNIT_TEST
+  ::udp_round_trip UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR runtime io::async_runtime;
     udp_round_trip_on_runtime(@runtime runtime);
@@ -363,7 +363,7 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::invalid_socket UNIT_TEST
+  ::invalid_socket UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR runtime io::async_runtime;
     invalid_socket_on_runtime(@runtime runtime);
@@ -406,7 +406,7 @@ IMPORT std;
     };
   }
 
-  ::pending_receives_progress UNIT_TEST
+  ::pending_receives_progress UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR runtime io::async_runtime;
     pending_receives_progress_on_runtime(@runtime runtime);

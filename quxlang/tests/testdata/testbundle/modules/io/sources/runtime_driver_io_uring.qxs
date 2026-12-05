@@ -5,20 +5,30 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Owns a worker's submission and completion rings. Producers serialize submission. One worker at a time may claim the completion queue. $>
+  ::uring_at_boundary STATIC U32 := 0;
+  ::uring_parked STATIC U32 := 1;
+  ::uring_reaper_idle STATIC U32 := 0;
+  ::uring_reaper_monitoring STATIC U32 := 1;
+  ::uring_reaper_stopped STATIC U32 := 2;
+  ::uring_reaper_period_nanoseconds STATIC I32 := 2000000;
+
+  DOC <$ Owns a worker's ring. One producer holds submitting and one consumer holds collecting. The activation identifies user code between dispatch boundaries. $>
   ::uring_worker INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .driver VAR MUT->io_uring_driver;
     .processor VAR linux_uring_processor#(@count_registrations FALSE);
     .submitting VAR std::unfair_mutex;
-    DOC <$ The driver's ready mutex protects pending, claimed and the ready list link. A pending ring belongs to the list whenever it has no consumer. $>
-    .pending VAR BOOL;
-    .claimed VAR BOOL;
-    .next_ready VAR MUT->uring_worker;
+    .collecting VAR std::unfair_mutex;
+    .activation VAR ATOMIC#U32;
+    DOC <$ The reaper alone accesses the last sampled activation. $>
+    .sampled_activation VAR U32;
 
     .CONSTRUCTOR FUNCTION(@driver MUT& io_uring_driver, @entries U32)
       :> .processor:(@submission_entries entries, @completion_entries entries, @single_issuer FALSE)
-    { .driver := driver<-; }
+    {
+      .driver := driver<-;
+      .activation.STORE#ATOMIC_RELAXED(uring_parked);
+    }
   }
 
   DOC <$ Selects the ring for submissions on this thread. A completion callback submits follow-up work to the ring that delivered its event. $>
@@ -28,54 +38,53 @@ PRIVATE(MODULE)
   DOC <$ Assigns the external submitting thread a stable ring selection across runtimes. $>
   ::uring_producer_index INCLUDE_IF(OS_LINUX) VAR PER_THREAD SZ := next_uring_producer_index.FETCH_ADD#ATOMIC_RELAXED(1);
 
-  DOC <$ Drives one io_uring per worker. Every ring signals the elected worker through the shared eventfd. A notification prompts a scan of every ring. $>
+  DOC <$ Drives one ring per worker. An idle poller waits on the ring descriptors. A reaper services rings whose owners remain in the same user activation across two samples. $>
   ::io_uring_driver INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .workers VAR std::dynarr#(MUT->uring_worker);
     .scheduler VAR MUT->std::cort_scheduler;
-    .completion_event VAR I32;
-    .ready_mutex VAR std::unfair_mutex;
-    DOC <$ Workers can check for a ready ring while parking. List changes and claims hold ready_mutex. $>
-    .first_ready VAR ATOMIC#(MUT->uring_worker);
-    .last_ready VAR MUT->uring_worker;
-    DOC <$ The ready mutex protects this pointer to the tail observed by the last scan. After a worker claims that ring, the next claim starts a new scan. $>
-    .last_in_pass VAR MUT->uring_worker;
+    .idle_queue VAR linux_epoll_queue;
+    .scheduler_wake VAR epoll_wake_counter;
+    .reaper_state VAR ATOMIC#U32;
+    .reaper VAR std::thread;
 
-    DOC <$ Appends an unclaimed pending ring. The caller holds ready_mutex and the ring is outside the list. $>
-    .enqueue_ready FUNCTION(@ring MUT->uring_worker) MUT
-    {
-      ring->.next_ready := NULL;
-      IF (.last_ready??) { .last_ready->.next_ready := ring; }
-      ELSE { .first_ready.STORE#ATOMIC_SEQCST(ring); }
-      .last_ready := ring;
-    }
-
+    DOC <$ Releases the reaper before destroying the rings. Scheduler workers have already left the driver. $>
     .release FUNCTION() MUT
     {
+      IF (.reaper.joinable())
+      {
+        .reaper_state.STORE#ATOMIC_RELEASE(uring_reaper_stopped);
+        RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .reaper_state<-), @size SIZEOF(U32));
+        .reaper.join();
+      }
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO { DELETE .workers[index]; };
       .workers.clear();
-      IF (.completion_event >= 0) { syscall::linux::close(@fd .completion_event); .completion_event := -1; }
     }
 
+    DOC <$ Creates the worker rings, their idle readiness queue and the sleeping reaper. $>
     .CONSTRUCTOR FUNCTION(@entries U32, @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
     {
-      .completion_event := -1;
       VAR constructed BOOL;
       DEFER { IF (constructed == FALSE) { .release(); } }
-      .completion_event := syscall::linux::eventfd2(@initial 0, @flags 524288); // EFD_CLOEXEC
-      IF (.completion_event < 0) { THROW io_uring_error::initialization_failed; }
+      .scheduler_wake.attach(@queue .idle_queue);
       .workers.reserve(workers);
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers) DO
       {
         VAR worker := NEW uring_worker :(@driver THIS, @entries entries);
         .workers.push_back(worker);
-        worker->.processor.register_completion_event(@descriptor .completion_event);
+        VAR descriptor := io_descriptor_ref(@native_handle worker->.processor.ring.descriptor);
+        // EPOLLIN | EPOLLET. Scheduler wakeups use the separate event counter.
+        IF (.idle_queue.arm(@operation epoll_control_add, @target descriptor, @flags 2147483649, @generation 0) != 0)
+        { THROW io_uring_error::initialization_failed; }
       };
+      VAR driver := THIS<-;
+      .reaper := std::thread(@ARG -< [=driver] { driver->.reap_stalled_rings(); });
       constructed := TRUE;
     }
 
     .DESTRUCTOR FUNCTION() { .release(); }
 
+    DOC <$ Submits on the current worker's ring or on the external producer's stable ring. $>
     .submit FUNCTION(@operation io_uring_operation_ref) MUT
     {
       VAR target := uring_submission_ring;
@@ -86,114 +95,160 @@ PRIVATE(MODULE)
       target->.processor.submit(@operation operation);
     }
 
-    DOC <$ Appends newly ready rings and records the tail of this pass. The caller holds the ready mutex. $>
-    .scan_ready_rings FUNCTION() MUT: SZ
+    DOC <$ Holds a ring's consumer claim through a bounded batch. A foreign consumer abandons its claim if the ring owner has changed state. $>
+    .collect_ring FUNCTION(@ring MUT->uring_worker, @activation U32): SZ
     {
-      VAR published SZ;
+      IF (ring->.processor.has_completions() == FALSE || ring->.collecting.try_lock() == FALSE) { RETURN 0; }
+      DEFER { ring->.collecting.unlock(); }
+      IF (ring->.activation.LOAD#ATOMIC_ACQUIRE() != activation) { RETURN 0; }
+      VAR previous := uring_submission_ring;
+      uring_submission_ring := ring;
+      DEFER { uring_submission_ring := previous; }
+      TRY { RETURN ring->.processor.process_completions(@maximum 64); }
+      CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
+    }
+
+    DOC <$ Starts monitoring when the first worker enters an activation after an idle period. $>
+    .arm_reaper FUNCTION() MUT
+    {
+      IF (.reaper_state.LOAD#ATOMIC_SEQCST() != uring_reaper_idle) { RETURN; }
+      VAR idle U32 := uring_reaper_idle;
+      IF (.reaper_state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+        @EXPECTED idle, @DESIRED uring_reaper_monitoring))
+      { RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .reaper_state<-), @size SIZEOF(U32)); }
+    }
+
+    DOC <$ Waits one full monitoring period between samples. $>
+    .wait_reaper_period FUNCTION() CONST
+    {
+      STATIC_IF(SIZEOF(UINTPTR) == 8 || ARCH_IS_RISCV32)
+      {
+        VAR interval syscall::timespec64;
+        interval.nanoseconds := uring_reaper_period_nanoseconds;
+        VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR interval<-));
+        LOOP WHILE(syscall::linux::nanosleep(@req bytes, @rem bytes) == -4) DO {};
+      }
+      STATIC_ELSE
+      {
+        VAR interval [2]I32;
+        interval[1] := uring_reaper_period_nanoseconds;
+        VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR interval[0]<-));
+        LOOP WHILE(syscall::linux::nanosleep(@req bytes, @rem bytes) == -4) DO {};
+      }
+    }
+
+    DOC <$ Samples active owners and drains only rings whose owner stayed in one activation through a full monitoring period. $>
+    .reap_stalled_rings FUNCTION() MUT
+    {
+      LOOP DO
+      {
+        VAR state := .reaper_state.LOAD#ATOMIC_ACQUIRE();
+        IF (state == uring_reaper_stopped) { RETURN; }
+        IF (state == uring_reaper_idle)
+        {
+          RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .reaper_state<-), @expected state);
+          CONTINUE;
+        }
+        VAR active BOOL;
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
+        {
+          VAR ring := .workers[index];
+          VAR activation := ring->.activation.LOAD#ATOMIC_ACQUIRE();
+          IF (activation > uring_parked)
+          {
+            active := TRUE;
+            IF (activation == ring->.sampled_activation)
+            {
+              VAR collected := .collect_ring(@ring ring, @activation activation);
+              IF (collected != 0 && ring->.activation.LOAD#ATOMIC_ACQUIRE() == uring_parked
+                && ring->.processor.has_completions()) { .wake(); }
+            }
+          }
+          ring->.sampled_activation := activation;
+        };
+        IF (active) { .wait_reaper_period(); CONTINUE; }
+
+        IF (.reaper_state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_SEQCST, @FAILURE ATOMIC_ACQUIRE)(
+          @EXPECTED state, @DESIRED uring_reaper_idle))
+        {
+          // A worker may have entered while monitoring was still armed.
+          LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
+          {
+            IF (.workers[index]->.activation.LOAD#ATOMIC_SEQCST() > uring_parked)
+            { .arm_reaper(); BREAK; }
+          };
+        }
+      };
+    }
+
+    DOC <$ An elected idle worker services one bounded batch per parked ring. A positive result calls for another pass before waiting. $>
+    .collect_parked FUNCTION() MUT: BOOL
+    {
+      VAR collected BOOL;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
       {
         VAR ring := .workers[index];
-        IF (ring->.pending || ring->.processor.has_completions() == FALSE) { CONTINUE; }
-        ring->.pending := TRUE;
-        IF (ring->.claimed == FALSE) { .enqueue_ready(@ring ring); published++; }
+        IF (ring->.activation.LOAD#ATOMIC_ACQUIRE() == uring_parked)
+        { IF (.collect_ring(@ring ring, @activation uring_parked) != 0) { collected := TRUE; } }
       };
-      .last_in_pass := .last_ready;
-      RETURN published;
+      RETURN collected;
     }
 
-    DOC <$ Waits for a completion or scheduler wake. The elected worker services one ready ring and requests workers for additional ready rings. $>
-    .read_notifications FUNCTION() MUT
+    DOC <$ Waits on the ring descriptors and the scheduler's wake counter. Readiness prompts another scan of parked rings. $>
+    .wait_for_rings FUNCTION() CONST
     {
-      VAR value U64;
-      VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR value<-));
-      LOOP DO
-      {
-        VAR count := syscall::linux::read(@fd .completion_event, @buffer bytes, @count 8) AS PARTIAL I32;
-        IF (count == 8) { BREAK; }
-        IF (count != -4) { PANIC "Cannot read the io_uring completion event."; }
-      };
-      .ready_mutex.lock();
-      VAR published := .scan_ready_rings();
-      .ready_mutex.unlock();
-      // The elected worker handles one ring itself.
-      LOOP WHILE(published > 1) DO { .scheduler->.request_worker(); published--; };
+      VAR events [epoll_batch_capacity]syscall::linux::epoll_event;
+      TRY { .idle_queue.wait(@events events[&0], @maximum epoll_batch_capacity AS ASSUME I32, @timeout_milliseconds -1); }
+      CATCH DEFAULT { PANIC "Cannot wait for io_uring rings."; }
     }
 
-    DOC <$ Reports whether a ring is available for a worker to claim. $>
-    .has_pending FUNCTION() CONST: BOOL { RETURN .first_ready.LOAD#ATOMIC_SEQCST()??; }
-
-    DOC <$ Claims one ready ring, drains a bounded batch, and republishes any further work before running a user activation. $>
-    .collect FUNCTION() MUT
-    {
-      IF (.has_pending() == FALSE) { RETURN; }
-      .ready_mutex.lock();
-      VAR ring := .first_ready.LOAD#ATOMIC_RELAXED();
-      IF (ring!?) { .ready_mutex.unlock(); RETURN; }
-      VAR additional SZ;
-      IF (.last_in_pass!?) { additional := .scan_ready_rings(); }
-      IF (.last_in_pass == ring) { .last_in_pass := NULL; }
-      .first_ready.STORE#ATOMIC_SEQCST(ring->.next_ready);
-      IF (ring->.next_ready!?) { .last_ready := NULL; }
-      ring->.claimed := TRUE;
-      ring->.pending := FALSE;
-      .ready_mutex.unlock();
-      LOOP WHILE(additional != 0) DO { .scheduler->.request_worker(); additional--; };
-
-      {
-        VAR previous := uring_submission_ring;
-        uring_submission_ring := ring;
-        DEFER { uring_submission_ring := previous; }
-        TRY { ring->.processor.process_completions(@maximum 64); }
-        CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
-      }
-      .ready_mutex.lock();
-      // A scan during a callback can see records from the batch that just retired.
-      VAR again := ring->.processor.has_completions();
-      ring->.pending := again;
-      ring->.claimed := FALSE;
-      IF (again) { .enqueue_ready(@ring ring); }
-      .ready_mutex.unlock();
-      IF (again) { .scheduler->.request_worker(); }
-    }
-
+    DOC <$ Drains the local ring at dispatch boundaries. An elected idle worker also services parked rings. $>
     .work FUNCTION(@worker SZ) MUT
     {
-      uring_submission_ring := .workers[worker];
+      VAR ring := .workers[worker];
+      uring_submission_ring := ring;
+      ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
       .scheduler->.enter(@worker worker);
       DEFER { .scheduler->.leave(); uring_submission_ring := NULL; }
       VAR driver := THIS<-;
-      VAR pending := -< [=driver] (): BOOL = driver->.has_pending();
+      VAR pending := -< [=ring] (): BOOL = ring->.processor.has_completions();
+      VAR collect_local := -< [=driver, =ring] {
+        driver->.collect_ring(@ring ring, @activation uring_at_boundary);
+      };
+      VAR next_activation U32 := uring_parked + 1;
       LOOP DO
       {
-        .collect();
+        IF (ring->.processor.has_completions()) { .scheduler->.publish_local_completions(@collect collect_local); }
         VAR activation := .scheduler->.take();
-        IF (activation.exists()) { .scheduler->.run(activation); CONTINUE; }
+        IF (activation.exists())
+        {
+          ring->.activation.STORE#ATOMIC_SEQCST(next_activation);
+          .arm_reaper();
+          .scheduler->.run(activation);
+          ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
+          next_activation++;
+          IF (next_activation <= uring_parked) { next_activation := uring_parked + 1; }
+          CONTINUE;
+        }
+        // A local backlog must not prevent an idle worker from servicing parked rings.
+        IF (ring->.processor.has_completions()) { .collect_parked(); }
+        ring->.activation.STORE#ATOMIC_RELEASE(uring_parked);
         VAR action := .scheduler->.park(@pending pending);
         IF (action == std::cort_wait::stop) { RETURN; }
         IF (action == std::cort_wait::poll)
         {
           LOOP DO
           {
-            IF (.has_pending() == FALSE) { .read_notifications(); }
-            .collect();
+            VAR collected := .collect_parked();
             IF (.scheduler->.continue_polling() == FALSE) { BREAK; }
+            IF (collected == FALSE) { .wait_for_rings(); }
           };
         }
+        ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
       };
     }
 
-    DOC <$ Interrupts the elected worker’s eventfd wait when the scheduler publishes work or begins shutdown. $>
-    .wake FUNCTION() MUT
-    {
-      VAR increment U64 := 1;
-      VAR bytes := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR increment<-));
-      LOOP DO
-      {
-        VAR count := syscall::linux::write(@fd .completion_event, @buffer bytes, @count 8) AS PARTIAL I32;
-        IF (count == 8) { RETURN; }
-        IF (count != -4) { PANIC "Cannot wake the io_uring poller."; }
-      };
-    }
-
+    DOC <$ Interrupts the idle worker's poll when the scheduler publishes work or begins shutdown. $>
+    .wake FUNCTION() MUT { .scheduler_wake.signal(); }
   }
 }

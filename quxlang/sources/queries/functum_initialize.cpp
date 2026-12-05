@@ -24,25 +24,24 @@ rpnx::querygraph::coroutine< quxlang::functum_initialize_spec > quxlang::functum
     {
         co_return co_await rpnx::querygraph::request< function_instanciation_query >(initialization_reference{
             .initializee = *selection,
-            .parameters = input.parameters,
+            .arguments = input.arguments,
             .adaptations = input.adaptations,
             .lookup_kind = input.lookup_kind,
-            .implicit_named_arguments = input.implicit_named_arguments,
         });
     }
 
-    if (typeis< submember >(input.initializee) && keywords::is_constructor_name(as< submember >(input.initializee).name) && input.parameters.named.contains("ARG"))
+    if (typeis< submember >(input.initializee) && keywords::is_constructor_name(as< submember >(input.initializee).name) && input.arguments.named.contains("ARG"))
     {
         for (std::string const name : {"EXPLICIT", "OTHER"})
         {
-            if (input.parameters.named.contains(name))
+            if (input.arguments.named.contains(name))
             {
                 continue;
             }
             initialization_reference candidate = input;
-            auto argument = candidate.parameters.named.extract("ARG");
+            auto argument = candidate.arguments.named.extract("ARG");
             argument.key() = name;
-            candidate.parameters.named.insert(std::move(argument));
+            candidate.arguments.named.insert(std::move(argument));
             auto result = co_await rpnx::querygraph::request< functum_initialize_query >(candidate);
             if (result)
             {

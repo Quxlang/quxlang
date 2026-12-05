@@ -47,11 +47,10 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
     }
     auto call_set = co_await rpnx::querygraph::request< function_ensig_init_with_query >(ensig_initialization{
                                                                        .ensig = *formal_ensig,
-                                                                       .params = input.parameters,
+                                                                       .params = input.arguments,
                                                                        .adaptations = input.adaptations,
                                                                        .type_of_this = type_of_this,
                                                                        .lookup_kind = input.lookup_kind,
-                                                                       .implicit_named_arguments = input.implicit_named_arguments,
                                                                    });
 
     if (!call_set)

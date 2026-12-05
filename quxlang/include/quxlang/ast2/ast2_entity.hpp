@@ -518,9 +518,15 @@ namespace quxlang
         QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_implementation_declaration, interface_type, declarations);
     };
 
-    /**
-     * Test declaration parsed from STATIC_TEST, UNIT_TEST, or DUAL_TEST syntax.
-     */
+    /** Describes a condition evaluated before a test body and the reason reported when it is true. */
+    struct ast2_test_skip
+    {
+        expression condition;
+        std::string reason;
+        RPNX_MEMBER_METADATA(ast2_test_skip, condition, reason);
+    };
+
+    /** Test declaration parsed from STATIC_TEST, UNIT_TEST, or DUAL_TEST syntax. */
     struct ast2_test
     {
         ast2_test_mode mode = ast2_test_mode::static_only;
@@ -529,9 +535,11 @@ namespace quxlang
         std::optional< expression > known_broken;
         /// When true, compilation is required but execution is opt-in.
         std::optional< expression > known_failing;
+        /// Evaluated in the execution phase of each selected test mode.
+        std::optional< ast2_test_skip > skip;
         ast2_function_definition definition;
 
-        QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_test, mode, expected_mode, known_broken, known_failing, definition);
+        QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_test, mode, expected_mode, known_broken, known_failing, skip, definition);
     };
 
     /** A named set of compile-time benchmark arguments. */

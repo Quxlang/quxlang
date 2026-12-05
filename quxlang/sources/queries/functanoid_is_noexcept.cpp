@@ -49,7 +49,7 @@ rpnx::querygraph::coroutine< quxlang::functanoid_is_noexcept_spec > quxlang::fun
         }
         std::optional< instanciation_reference > const& body = co_await rpnx::querygraph::request< functum_initialize_query >(initialization_reference{
             .initializee = submember{.of = owner, .name = "DESTRUCTOR"},
-            .parameters = instatype_from_invotype(invotype{.named = {{"THIS", make_mref(owner)}}}),
+            .arguments = instatype_from_invotype(invotype{.named = {{"THIS", make_mref(owner)}}}),
             .adaptations = allowed_adaptations::none,
             .lookup_kind = function_lookup_kind::invocation,
         });

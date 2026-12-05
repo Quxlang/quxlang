@@ -16,9 +16,9 @@ rpnx::querygraph::coroutine< quxlang::declarations_spec > quxlang::declarations_
         throw quxlang::compiler_bug("Cannot have declarations of a module");
     }
 
-    if (typeis< initialization_reference >(input))
+    if (typeis< initialization_expression >(input) || typeis< initialization_reference >(input))
     {
-        throw quxlang::compiler_bug("Non-canonical symbol passed to declarations resolver: initialization_reference. Canonicalize with lookup/instanciation before calling declarations.");
+        throw quxlang::compiler_bug("Non-canonical initialization passed to declarations resolver. Canonicalize with lookup/instanciation before calling declarations.");
     }
 
     if (!typeis< subsymbol >(input) && !typeis< submember >(input))

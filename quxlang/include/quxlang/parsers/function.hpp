@@ -88,8 +88,8 @@ namespace quxlang::parsers
     template < typename It >
     std::string parse_argument_name(It& pos, It end, bool required = true)
     {
-        static constexpr std::array< std::string_view, 68 > argument_keywords = {
-            "T", "BITS", "EXPONENT", "ARGUMENT", "CHANNEL", "CLOCK", "ELAPSED", "FIRST", "INPUT", "ITERATIONS", "JSON", "NAME", "OFFSET", "OUTPUT", "REPETITIONS", "START", "STATE", "SIZE", "ALIGN", "PTR", "ADDR", "COUNT", "THIS", "INITVAL", "GENERIC_THIS", "GENERIC_OTHER", "RHS", "LHS", "RETURN", "ARG", "OTHER", "INDEX", "VALUE", "EXPR", "FILE", "LINE", "COLUMN", "TAG", "MESSAGE", "GUARD", "NODE", "DEINITIALIZER", "FRAME", "RECORD", "EXCEPTION", "SUCCESS", "FAILURE", "EXPECTED", "DESIRED", "EXPLICIT", "REINTERPRET", "CHECKED", "ASSUME", "PARTIAL", "APPROXIMATE", "OUTPUT_ITERATOR", "INPUT_ITERATOR", "DESERIALIZE_INPUT_ITERATOR",
+        static constexpr std::array< std::string_view, 70 > argument_keywords = {
+            "T", "BITS", "EXPONENT", "ARGUMENT", "CHANNEL", "CLOCK", "ELAPSED", "FIRST", "INPUT", "ITERATIONS", "JSON", "NAME", "OFFSET", "OUTPUT", "REPETITIONS", "START", "STATE", "SIZE", "ALIGN", "PTR", "ADDR", "COUNT", "THIS", "INITVAL", "GENERIC_THIS", "GENERIC_OTHER", "RHS", "LHS", "RETURN", "ARG", "OTHER", "INDEX", "VALUE", "EXPR", "FILE", "LINE", "COLUMN", "TAG", "MESSAGE", "SKIPPED", "REASON", "GUARD", "NODE", "DEINITIALIZER", "FRAME", "RECORD", "EXCEPTION", "SUCCESS", "FAILURE", "EXPECTED", "DESIRED", "EXPLICIT", "REINTERPRET", "CHECKED", "ASSUME", "PARTIAL", "APPROXIMATE", "OUTPUT_ITERATOR", "INPUT_ITERATOR", "DESERIALIZE_INPUT_ITERATOR",
             "CONTROLLER", "KIND", "COROUTINE", "FUNCTION", "FUNCTUM", "ARGUMENTS", "DESTINATION", "RECEIVER", "CALLBACK", "USING",
         };
 

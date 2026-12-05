@@ -40,6 +40,7 @@
 #include <quxlang/queries/constexpr_routine_v3.hpp>
 #include <quxlang/queries/constexpr_u64.hpp>
 #include <quxlang/queries/declaration_is_accessible.hpp>
+#include <quxlang/queries/declaration_is_public.hpp>
 #include <quxlang/queries/ensig_argument_initialize.hpp>
 #include <quxlang/queries/enum_info.hpp>
 #include <quxlang/queries/flagset_info.hpp>
@@ -65,6 +66,7 @@
 #include <quxlang/queries/implementation_interface_type.hpp>
 #include <quxlang/queries/implicitly_convertible_to.hpp>
 #include <quxlang/queries/instanciation.hpp>
+#include <quxlang/queries/resolved_initialization.hpp>
 #include <quxlang/queries/instanciation_concrete_params.hpp>
 #include <quxlang/queries/interface_slot_list.hpp>
 #include <quxlang/queries/lookup.hpp>
@@ -127,6 +129,7 @@ namespace quxlang
         constexpr_routine_v3_query,
         constexpr_u64_query,
         declaration_is_accessible_query,
+        declaration_is_public_query,
         ensig_argument_initialize_query,
         enum_info_query,
         flagset_info_query,
@@ -152,6 +155,7 @@ namespace quxlang
         implementation_interface_type_query,
         implicitly_convertible_to_qg_query,
         instanciation_query,
+        resolved_initialization_query,
         instanciation_concrete_params_query,
         interface_slot_list_query,
         lookup_query,
@@ -208,6 +212,7 @@ namespace quxlang
         constexpr_routine_v3_query,
         constexpr_u64_query,
         declaration_is_accessible_query,
+        declaration_is_public_query,
         ensig_argument_initialize_query,
         enum_info_query,
         flagset_info_query,
@@ -233,6 +238,7 @@ namespace quxlang
         implementation_interface_type_query,
         implicitly_convertible_to_qg_query,
         instanciation_query,
+        resolved_initialization_query,
         instanciation_concrete_params_query,
         interface_slot_list_query,
         lookup_query,

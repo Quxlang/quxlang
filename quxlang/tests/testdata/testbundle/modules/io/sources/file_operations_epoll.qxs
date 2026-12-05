@@ -49,7 +49,7 @@ DOC <$
     IF (.descriptor.is_valid() == FALSE) { .outcome.error := 9; RETURN TRUE; } // EBADF
     IF (.offset > 9223372036854775807) { .outcome.error := 22; RETURN TRUE; } // EINVAL
     .completion.begin();
-    TRY { .completion.runtime().backend.file_work.submit(@work .work<-); }
+    TRY { .completion.runtime().backend.epoll->.positioned_file_work.submit(@work .work<-); }
     CATCH DEFAULT { .completion.abandon(); RETHROW; }
     RETURN FALSE;
   }
@@ -118,7 +118,7 @@ DOC <$
     IF (.descriptor.is_valid() == FALSE) { .outcome.error := 9; RETURN TRUE; } // EBADF
     IF (.offset > 9223372036854775807) { .outcome.error := 22; RETURN TRUE; } // EINVAL
     .completion.begin();
-    TRY { .completion.runtime().backend.file_work.submit(@work .work<-); }
+    TRY { .completion.runtime().backend.epoll->.positioned_file_work.submit(@work .work<-); }
     CATCH DEFAULT { .completion.abandon(); RETHROW; }
     RETURN FALSE;
   }

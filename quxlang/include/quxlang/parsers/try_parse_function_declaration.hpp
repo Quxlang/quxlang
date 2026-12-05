@@ -323,6 +323,40 @@ namespace quxlang::parsers
         while (true)
         {
             skip_whitespace_and_comments(pos, end);
+            if (skip_keyword_if_is(pos, end, "SKIP_TEST_IF"))
+            {
+                if (out->skip.has_value())
+                {
+                    throw syntax_compilation_error("Duplicate test execution tag: SKIP_TEST_IF");
+                }
+                skip_whitespace_and_comments(pos, end);
+                if (!skip_symbol_if_is(pos, end, "("))
+                {
+                    throw syntax_compilation_error("Expected '(' after SKIP_TEST_IF");
+                }
+                skip_whitespace_and_comments(pos, end);
+                ast2_test_skip skip;
+                skip.condition = parse_expression(ctx);
+                skip_whitespace_and_comments(pos, end);
+                if (!skip_symbol_if_is(pos, end, ","))
+                {
+                    throw syntax_compilation_error("Expected ',' before SKIP_TEST_IF reason");
+                }
+                skip_whitespace_and_comments(pos, end);
+                std::optional< std::string > reason = try_parse_string_literal(pos, end);
+                if (!reason.has_value())
+                {
+                    throw syntax_compilation_error("Expected SKIP_TEST_IF reason string");
+                }
+                skip.reason = std::move(*reason);
+                skip_whitespace_and_comments(pos, end);
+                if (!skip_symbol_if_is(pos, end, ")"))
+                {
+                    throw syntax_compilation_error("Expected ')' after SKIP_TEST_IF reason");
+                }
+                out->skip = std::move(skip);
+                continue;
+            }
             std::optional< expression >* condition = nullptr;
             bool conditional = false;
             std::string tag_name;

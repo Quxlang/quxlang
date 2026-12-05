@@ -78,6 +78,17 @@ namespace quxlang::qxc_detail
 class qxc_implementation
 {
   public:
+    /** Reports compile-time test outcomes and the reason for each conditional skip. */
+    void print_static_test_results(quxlang::static_test_results const& results)
+    {
+        for (std::pair< std::string const, std::string > const& skipped : results.skipped)
+        {
+            std::cout << "SKIPPED: " << skipped.first << " - " << skipped.second << '\n';
+        }
+        std::cout << results.passed << " static tests passed, " << results.skipped.size() << " skipped, "
+                  << results.known_broken << " known broken, " << results.known_failing << " known failing" << std::endl;
+    }
+
     /** Returns a deterministic BLAKE2b-512 digest of the loaded source bundle. */
     auto source_bundle_hash(quxlang::source_bundle const& bundle) -> std::string
     {
@@ -348,7 +359,6 @@ class qxc_implementation
 
         quxlang::type_symbol uintpointer_type = graph.make_request< quxlang::uintpointer_type_query >(std::monostate{});
         quxlang::initialization_reference runtime_init = quxlang::llvm_backend::runtime_procedure_initialization(reference.procedure, uintpointer_type);
-        runtime_init.context = quxlang::absolute_module_reference{.module_name = "RUNTIME"};
         std::optional< quxlang::type_symbol > runtime_lookup = graph.make_request< quxlang::lookup_query >(quxlang::contextual_type_reference{
             .context = quxlang::absolute_module_reference{.module_name = "RUNTIME"},
             .type = std::move(runtime_init),
@@ -717,7 +727,7 @@ class qxc_implementation
                     if (target_config.run_static_tests)
                     {
                         quxlang::static_test_results test_results = static_tests_request.get();
-                        std::cout << test_results.passed << " static tests passed, " << test_results.known_broken << " known broken, " << test_results.known_failing << " known failing" << std::endl;
+                        print_static_test_results(test_results);
                     }
                     std::cout << "Checked target: " << target_name << std::endl;
                     active_target_name.reset();
@@ -741,7 +751,7 @@ class qxc_implementation
                     if (target_config.run_static_tests)
                     {
                         quxlang::static_test_results test_results = static_tests_request.get();
-                        std::cout << test_results.passed << " static tests passed, " << test_results.known_broken << " known broken, " << test_results.known_failing << " known failing" << std::endl;
+                        print_static_test_results(test_results);
                     }
 
                     for (std::pair< std::string const, std::vector<std::byte> > const& artifact_entry : artifacts)

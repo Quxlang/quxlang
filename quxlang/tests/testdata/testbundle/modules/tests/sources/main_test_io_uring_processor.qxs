@@ -48,7 +48,7 @@ IMPORT syscall;
   }
 
   DOC <$ An immediate submission reaches the kernel without a separate flush and completes once. $>
-  ::immediate_submission UNIT_TEST
+  ::immediate_submission UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor :(@submission_entries 2, @completion_entries 4);
     VAR first operation;
@@ -65,7 +65,7 @@ IMPORT syscall;
   }
 
   DOC <$ Queued operations submit in batches and completion processing respects its bound. $>
-  ::batch UNIT_TEST
+  ::batch UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor :(@submission_entries 2, @completion_entries 4);
     VAR first operation;
@@ -91,7 +91,7 @@ IMPORT syscall;
   }
 
   DOC <$ A multishot registration survives intermediate updates and cancellation produces separate terminal notifications. $>
-  ::multishot UNIT_TEST
+  ::multishot UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 526336);
     TEST_ASSERT(descriptor >= 0);
@@ -121,7 +121,7 @@ IMPORT syscall;
   }
 
   DOC <$ Completion notification signals a registered eventfd independently of callback dispatch. $>
-  ::completion_event UNIT_TEST
+  ::completion_event UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 526336);
     TEST_ASSERT(descriptor >= 0);
@@ -146,7 +146,7 @@ IMPORT syscall;
     processor.unregister_completion_event();
   }
   DOC <$ A separate completion consumer can dispatch operations submitted by the creating thread. $>
-  ::separate_consumer UNIT_TEST
+  ::separate_consumer UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor;
     VAR item operation;
@@ -164,7 +164,7 @@ IMPORT syscall;
     TEST_ASSERT(processor.pending_count() == 0);
   }
   DOC <$ A rejected submission leaves its mapped slot available for the next operation. $>
-  ::rejected_completion_mode UNIT_TEST
+  ::rejected_completion_mode UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor;
     VAR next operation;
@@ -180,7 +180,7 @@ IMPORT syscall;
     TEST_ASSERT(next.final_notifications == 1);
   }
   DOC <$ Kernel overflow retention preserves every registration when completions exceed the mapped queue capacity. $>
-  ::completion_overflow UNIT_TEST
+  ::completion_overflow UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor :(@submission_entries 2, @completion_entries 4);
     VAR items [6]operation;
@@ -206,7 +206,7 @@ IMPORT syscall;
     };
   }
   DOC <$ Cancellation queued before terminal dispatch retains its target identity until the cancellation completes. $>
-  ::cancel_completed_request UNIT_TEST
+  ::cancel_completed_request UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR processor io::io_uring_processor;
     VAR original operation;

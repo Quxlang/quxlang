@@ -36,7 +36,7 @@ rpnx::querygraph::coroutine< quxlang::run_static_tests_spec > quxlang::run_stati
         std::set< type_symbol > const & tests = co_await rpnx::querygraph::request< list_static_tests_query >(module_symbol);
         for (type_symbol const& test : tests)
         {
-            co_await rpnx::querygraph::request< run_static_test_query >(test);
+            bool executed = co_await rpnx::querygraph::request< run_static_test_query >(test);
             if ((co_await rpnx::querygraph::request< test_execution_status_query >(test)) == test_execution_status::known_broken)
             {
                 ++results.known_broken;
@@ -44,6 +44,11 @@ rpnx::querygraph::coroutine< quxlang::run_static_tests_spec > quxlang::run_stati
             else if ((co_await rpnx::querygraph::request< test_execution_status_query >(test)) == test_execution_status::known_failing)
             {
                 ++results.known_failing;
+            }
+            else if (!executed)
+            {
+                ast2_symboid const& declaration = co_await rpnx::querygraph::request< symboid_query >(test);
+                results.skipped.emplace(to_string(test), as< ast2_test >(declaration).skip->reason);
             }
             else
             {

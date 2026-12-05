@@ -11,13 +11,6 @@ rpnx::querygraph::coroutine< quxlang::templex_initialize_spec > quxlang::templex
         co_return std::nullopt;
     }
 
-    co_return co_await rpnx::querygraph::request< template_instanciation_query >(initialization_reference{
-        .initializee = *selection,
-        .context = input.context,
-        .arguments = input.arguments,
-        .parameters = input.parameters,
-        .adaptations = input.adaptations,
-        .lookup_kind = input.lookup_kind,
-        .implicit_named_arguments = input.implicit_named_arguments,
-    });
+    input.initializee = *selection;
+    co_return co_await rpnx::querygraph::request< template_instanciation_query >(std::move(input));
 }

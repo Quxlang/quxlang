@@ -23,6 +23,22 @@ Tests are named declarations with one of three execution modes:
 - `UNIT_TEST` is collected into a configured runtime unit-test suite.
 - `DUAL_TEST` exercises both supported paths.
 
+## Conditional skips
+
+A test can declare a runtime requirement with `SKIP_TEST_IF`:
+
+```quxlang
+::completion_test UNIT_TEST
+  SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel")
+{
+  verify_completion();
+}
+```
+
+The runner evaluates the condition before the test body. A true condition
+reports the reason and counts the test as skipped. The body must compile.
+Static tests support the same modifier with a compile-time condition.
+
 ## Expected static failures
 
 Only `STATIC_TEST` accepts expectation modifiers:

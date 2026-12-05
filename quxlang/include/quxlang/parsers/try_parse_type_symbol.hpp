@@ -999,7 +999,7 @@ namespace quxlang::parsers
         }
         else if (skip_symbol_if_is(pos, end, "#("))
         {
-            initialization_reference param_set;
+            initialization_expression param_set;
             param_set.initializee = std::move(output);
             param_set.arguments = parse_call_argument_list(ctx, ")", "T");
             output = std::move(param_set);
@@ -1007,7 +1007,7 @@ namespace quxlang::parsers
         }
         else if (skip_symbol_if_is(pos, end, "#["))
         {
-            initialization_reference param_set;
+            initialization_expression param_set;
             param_set.initializee = std::move(output);
             std::array< expression_arg, 2 > arguments = parse_index_value_template_argument_pair(ctx);
             param_set.arguments.push_back(std::move(arguments[0]));
@@ -1017,7 +1017,7 @@ namespace quxlang::parsers
         }
         else if (skip_symbol_if_is(pos, end, "#"))
         {
-            initialization_reference param_set;
+            initialization_expression param_set;
             param_set.initializee = std::move(output);
             param_set.arguments.push_back(parse_named_type_template_argument(ctx, "T"));
 

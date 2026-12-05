@@ -339,14 +339,14 @@ rpnx::querygraph::coroutine< quxlang::struct_runtime_info_spec > quxlang::struct
             {
                 target_initialization.initializee = overrider.final_overrider;
             }
-            target_initialization.parameters.named["THIS"] = make_type_instantiation(concrete_virtual_this_type(slot.key.signature.this_parameter, target_owner));
+            target_initialization.arguments.named["THIS"] = make_type_instantiation(concrete_virtual_this_type(slot.key.signature.this_parameter, target_owner));
             for (type_symbol const& positional : slot.key.signature.positional_parameters)
             {
-                target_initialization.parameters.positional.push_back(make_type_instantiation(positional));
+                target_initialization.arguments.positional.push_back(make_type_instantiation(positional));
             }
             for (std::pair< std::string const, type_symbol > const& named : slot.key.signature.named_parameters)
             {
-                target_initialization.parameters.named[named.first] = make_type_instantiation(named.second);
+                target_initialization.arguments.named[named.first] = make_type_instantiation(named.second);
             }
             std::optional< instanciation_reference > const target_routine = co_await rpnx::querygraph::request< functum_initialize_query >(std::move(target_initialization));
             if (!target_routine.has_value())

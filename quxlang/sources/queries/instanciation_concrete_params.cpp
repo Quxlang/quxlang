@@ -119,15 +119,17 @@ namespace quxlang
                 }
                 co_return *resolved;
             }
+            if (typeis< initialization_expression >(type))
+            {
+                initialization_expression output = as< initialization_expression >(type);
+                output.initializee = co_await self(self, output.initializee);
+                co_return output;
+            }
             if (typeis< initialization_reference >(type))
             {
                 initialization_reference output = as< initialization_reference >(type);
                 output.initializee = co_await self(self, output.initializee);
-                if (output.context.has_value())
-                {
-                    output.context = co_await self(self, *output.context);
-                }
-                for (parameter_instantiation& param : output.parameters.positional)
+                for (parameter_instantiation& param : output.arguments.positional)
                 {
                     type_symbol lowered = co_await self(self, parameter_instantiation_type(param));
                     if (param.template type_is< parameter_value_instantiation >())
@@ -139,7 +141,7 @@ namespace quxlang
                         param = make_type_instantiation(std::move(lowered));
                     }
                 }
-                for (auto& [name, param] : output.parameters.named)
+                for (auto& [name, param] : output.arguments.named)
                 {
                     (void)name;
                     type_symbol lowered = co_await self(self, parameter_instantiation_type(param));

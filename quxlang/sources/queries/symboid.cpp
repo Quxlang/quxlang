@@ -420,6 +420,10 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         }
     };
 
+    if (typeis< initialization_expression >(input))
+    {
+        throw quxlang::compiler_bug("symboid resolver requires initialization expressions to be resolved first");
+    }
     if (typeis< initialization_reference >(input))
     {
         auto const& init = as< initialization_reference >(input);

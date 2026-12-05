@@ -300,9 +300,8 @@ rpnx::querygraph::coroutine< quxlang::benchmark_function_spec > quxlang::benchma
                 std::optional< type_symbol > method = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
                     .context = input.benchmark,
                     .type =
-                        initialization_reference{
+                        initialization_expression{
                             .initializee = submember{.of = *parser, .name = "PARSE"},
-                            .context = input.benchmark,
                             .arguments = {{.name = "T", .value = expression_symbol_reference{.symbol = *parameter_type}}},
                         },
                 });
@@ -313,8 +312,7 @@ rpnx::querygraph::coroutine< quxlang::benchmark_function_spec > quxlang::benchma
                 type_symbol string_type = subsymbol{.of = absolute_module_reference{.module_name = "std"}, .name = "string"};
                 std::optional< instanciation_reference > parse = co_await rpnx::querygraph::request< instanciation_query >(initialization_reference{
                     .initializee = *method,
-                    .context = input.benchmark,
-                    .parameters = instatype_from_invotype(invotype{.named =
+                    .arguments = instatype_from_invotype(invotype{.named =
                                                                        {
                                                                            {"THIS", make_mref(*parser)},
                                                                            {"INPUT", make_cref(string_type)},
@@ -325,6 +323,12 @@ rpnx::querygraph::coroutine< quxlang::benchmark_function_spec > quxlang::benchma
                 if (!parse)
                 {
                     throw semantic_compilation_error("CLI parser has no compatible PARSE#T(@INPUT CONST& std::string, @OUTPUT WRITE& T)");
+                }
+                if (!(co_await rpnx::querygraph::request< declaration_is_public_query >(*parse)) &&
+                    !(co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                        .accessor_context = input.benchmark, .selected_declaration = *parse})))
+                {
+                    throw semantic_compilation_error("CLI parser overload is private in the benchmark context");
                 }
                 static_cast< void >(co_await rpnx::querygraph::request< vm_procedure3_query >(*parse));
             }

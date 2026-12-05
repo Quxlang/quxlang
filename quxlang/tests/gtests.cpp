@@ -1702,7 +1702,7 @@ TEST(typeutils, named_arguments_print_in_stable_order)
     temploid_reference temploid{.templexoid = receiver};
     temploid_reference overload_temploid{.templexoid = receiver, .overload_id = 2};
 
-    ASSERT_EQ(to_string(type_symbol(initialization_reference{.initializee = receiver, .parameters = quxlang::instatype_from_invotype(inv)})), "foo #(@THIS I32, @OTHER I64, @AAA BYTE, @ZZZ BOOL, % [SZ])");
+    ASSERT_EQ(to_string(type_symbol(initialization_reference{.initializee = receiver, .arguments = quxlang::instatype_from_invotype(inv)})), "foo #(@THIS I32, @OTHER I64, @AAA BYTE, @ZZZ BOOL, % [SZ])");
     ASSERT_EQ(to_string(type_symbol(temploid)), "foo!$[]");
     ASSERT_EQ(to_string(type_symbol(overload_temploid)), "foo!$[2]");
     ASSERT_EQ(to_string(type_symbol(instanciation_reference{.temploid = temploid, .params = quxlang::instatype_from_invotype(inv)})), "foo#{@THIS I32, @OTHER I64, @AAA BYTE, @ZZZ BOOL, SZ}");
@@ -1785,15 +1785,14 @@ TEST(parsing, parse_new_template_parameter_kinds)
     EXPECT_THROW(parse_file_text("::invalid_class TEMPLATE(@T CLASS AUTO) STRUCT {}"), std::logic_error);
 }
 
-TEST(parsing, initialization_reference_arguments_are_expressions)
+TEST(parsing, initialization_expression_arguments_are_expressions)
 {
     using namespace quxlang;
 
     auto positional = parse_type_symbol("foo#(% [I32, I64])");
-    ASSERT_TRUE(typeis< initialization_reference >(positional));
-    auto const& positional_init = as< initialization_reference >(positional);
+    ASSERT_TRUE(typeis< initialization_expression >(positional));
+    auto const& positional_init = as< initialization_expression >(positional);
     ASSERT_EQ(positional_init.arguments.size(), 2);
-    ASSERT_EQ(positional_init.parameters.size(), 0);
     ASSERT_FALSE(positional_init.arguments.at(0).name.has_value());
     ASSERT_FALSE(positional_init.arguments.at(1).name.has_value());
     ASSERT_TRUE(typeis< expression_symbol_reference >(positional_init.arguments.front().value));
@@ -1801,8 +1800,8 @@ TEST(parsing, initialization_reference_arguments_are_expressions)
     ASSERT_EQ(parse_type_symbol(to_string(positional)), positional);
 
     quxlang::type_symbol arg = parse_type_symbol("foo#(I32)");
-    ASSERT_TRUE(typeis< initialization_reference >(arg));
-    initialization_reference const& arg_init = as< initialization_reference >(arg);
+    ASSERT_TRUE(typeis< initialization_expression >(arg));
+    initialization_expression const& arg_init = as< initialization_expression >(arg);
     ASSERT_EQ(arg_init.arguments.size(), 1);
     ASSERT_EQ(arg_init.arguments.front().name, std::optional< std::string >{"T"});
 
@@ -1813,22 +1812,22 @@ TEST(parsing, initialization_reference_arguments_are_expressions)
     ASSERT_EQ(member_dot.template_arguments.front().name, std::optional< std::string >{"T"});
 
     auto named = parse_type_symbol("foo#(@n 1)");
-    ASSERT_TRUE(typeis< initialization_reference >(named));
-    auto const& named_init = as< initialization_reference >(named);
+    ASSERT_TRUE(typeis< initialization_expression >(named));
+    auto const& named_init = as< initialization_expression >(named);
     ASSERT_EQ(named_init.arguments.size(), 1);
     ASSERT_EQ(named_init.arguments.front().name, std::optional< std::string >{"n"});
     ASSERT_TRUE(typeis< expression_numeric_literal >(named_init.arguments.front().value));
 
     auto named_t = parse_type_symbol("foo#(@T bar)");
-    ASSERT_TRUE(typeis< initialization_reference >(named_t));
-    auto const& named_t_init = as< initialization_reference >(named_t);
+    ASSERT_TRUE(typeis< initialization_expression >(named_t));
+    auto const& named_t_init = as< initialization_expression >(named_t);
     ASSERT_EQ(named_t_init.arguments.size(), 1);
     ASSERT_EQ(named_t_init.arguments.front().name, std::optional< std::string >{"T"});
     ASSERT_TRUE(typeis< expression_symbol_reference >(named_t_init.arguments.front().value));
 
     auto shorthand_t = parse_type_symbol("foo#bar");
-    ASSERT_TRUE(typeis< initialization_reference >(shorthand_t));
-    auto const& shorthand_t_init = as< initialization_reference >(shorthand_t);
+    ASSERT_TRUE(typeis< initialization_expression >(shorthand_t));
+    auto const& shorthand_t_init = as< initialization_expression >(shorthand_t);
     ASSERT_EQ(shorthand_t_init.arguments.size(), 1);
     ASSERT_EQ(shorthand_t_init.arguments.front().name, std::optional< std::string >{"T"});
     ASSERT_EQ(shorthand_t_init.arguments.front().value, named_t_init.arguments.front().value);
@@ -4167,7 +4166,7 @@ TEST(llvm_backend, thread_initguard_try_acquire_emits_thread_local_guard)
                 quxlang::temploid_reference{
                 .templexoid = quxlang::llvm_backend::runtime_procedure_initializee(procedure),
             },
-            .params = quxlang::llvm_backend::runtime_procedure_initialization(procedure, quxlang::int_type{64, false}).parameters,
+            .params = quxlang::llvm_backend::runtime_procedure_initialization(procedure, quxlang::int_type{64, false}).arguments,
         };
     };
 
@@ -7799,9 +7798,9 @@ TEST(parsing, constexpr_allocator_call_expression)
     ASSERT_TRUE(call.callee.template type_is< quxlang::expression_symbol_reference >());
 
     auto const& callee = call.callee.get_as< quxlang::expression_symbol_reference >();
-    ASSERT_TRUE(callee.symbol.template type_is< quxlang::initialization_reference >());
+    ASSERT_TRUE(callee.symbol.template type_is< quxlang::initialization_expression >());
 
-    auto const& init = callee.symbol.get_as< quxlang::initialization_reference >();
+    auto const& init = callee.symbol.get_as< quxlang::initialization_expression >();
     ASSERT_TRUE(init.initializee.template type_is< quxlang::freebound_identifier >());
     EXPECT_EQ(init.initializee.get_as< quxlang::freebound_identifier >().name, "CONSTEXPR_ALLOC");
     ASSERT_EQ(init.arguments.size(), 1);
@@ -8973,7 +8972,7 @@ namespace
     {
         quxlang::initialization_reference init{
             .initializee = quxlang::with_context(parse_type_symbol(initializee_text), mainmodule),
-            .parameters = std::move(params),
+            .arguments = std::move(params),
         };
         std::optional< quxlang::instanciation_reference > inst = compiler.get_instanciation(std::move(init), std::nullopt);
         if (!inst.has_value())
@@ -9178,7 +9177,7 @@ TEST(quxlang, value_template_parameter_is_available_in_function_parameter_type_a
     std::optional< quxlang::instanciation_reference > function_symbol;
     ASSERT_NO_THROW(function_symbol = graph.make_request< quxlang::instanciation_query >(quxlang::initialization_reference{
                         .initializee = *template_symbol,
-                        .parameters = std::move(call_params),
+                        .arguments = std::move(call_params),
                     }));
     ASSERT_TRUE(function_symbol.has_value());
 
@@ -9250,7 +9249,7 @@ TEST(quxlang, member_function_instantiation_uses_formal_thistype_and_concrete_pa
 
     quxlang::initialization_reference touch_init{
         .initializee = quxlang::with_context(touch_symbol, mainmodule),
-        .parameters = touch_params,
+        .arguments = touch_params,
     };
     auto touch_inst_opt = graph.make_request< quxlang::instanciation_query >(touch_init);
     ASSERT_TRUE(touch_inst_opt.has_value());
@@ -9299,7 +9298,7 @@ TEST(quxlang, member_function_instantiation_uses_formal_thistype_and_concrete_pa
 
     quxlang::initialization_reference explicit_touch_init{
         .initializee = quxlang::with_context(explicit_touch_symbol, mainmodule),
-        .parameters = explicit_touch_params,
+        .arguments = explicit_touch_params,
     };
     auto explicit_touch_inst_opt = graph.make_request< quxlang::instanciation_query >(explicit_touch_init);
     ASSERT_TRUE(explicit_touch_inst_opt.has_value());
@@ -9872,7 +9871,7 @@ TEST(quxlang, struct_layout_keeps_attached_field_type_with_attached_storage)
         .attached_symbol = foo_symbol,
     };
     quxlang::initialization_reference free_init{.initializee = parse_type_symbol("MODULE(main)::holder")};
-    free_init.parameters.named["fn"] = quxlang::make_type_instantiation(free_attached_foo);
+    free_init.arguments.named["fn"] = quxlang::make_type_instantiation(free_attached_foo);
     std::optional< quxlang::instanciation_reference > free_holder = graph.make_request< quxlang::instanciation_query >(free_init);
     ASSERT_TRUE(free_holder.has_value());
 
@@ -9895,7 +9894,7 @@ TEST(quxlang, struct_layout_keeps_attached_field_type_with_attached_storage)
         .attached_symbol = foo_symbol,
     };
     quxlang::initialization_reference bound_init{.initializee = parse_type_symbol("MODULE(main)::holder")};
-    bound_init.parameters.named["fn"] = quxlang::make_type_instantiation(bound_attached_foo);
+    bound_init.arguments.named["fn"] = quxlang::make_type_instantiation(bound_attached_foo);
     std::optional< quxlang::instanciation_reference > bound_holder = graph.make_request< quxlang::instanciation_query >(bound_init);
     ASSERT_TRUE(bound_holder.has_value());
 
@@ -10047,28 +10046,28 @@ TEST(quxlang, byte_and_u8_are_not_implicitly_interchangeable)
 
     auto u8_ctor = quxlang::initialization_reference{
         .initializee = quxlang::submember{.of = u8, .name = "CONSTRUCTOR"},
-        .parameters = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(u8)}, {"OTHER", byte}}}),
+        .arguments = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(u8)}, {"OTHER", byte}}}),
         .adaptations = quxlang::allowed_adaptations::source_rebinding,
     };
     EXPECT_FALSE(c.get_instanciation(u8_ctor, std::nullopt).has_value());
 
     auto byte_ctor = quxlang::initialization_reference{
         .initializee = quxlang::submember{.of = byte, .name = "CONSTRUCTOR"},
-        .parameters = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(byte)}, {"OTHER", u8}}}),
+        .arguments = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(byte)}, {"OTHER", u8}}}),
         .adaptations = quxlang::allowed_adaptations::source_rebinding,
     };
     EXPECT_FALSE(c.get_instanciation(byte_ctor, std::nullopt).has_value());
 
     auto explicit_u8_ctor = quxlang::initialization_reference{
         .initializee = quxlang::submember{.of = u8, .name = "CONSTRUCTOR"},
-        .parameters = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(u8)}, {"EXPLICIT", byte}}}),
+        .arguments = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(u8)}, {"EXPLICIT", byte}}}),
         .adaptations = quxlang::allowed_adaptations::destination_rebinding,
     };
     EXPECT_TRUE(c.get_instanciation(explicit_u8_ctor, std::nullopt).has_value());
 
     auto explicit_byte_ctor = quxlang::initialization_reference{
         .initializee = quxlang::submember{.of = byte, .name = "CONSTRUCTOR"},
-        .parameters = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(byte)}, {"EXPLICIT", u8}}}),
+        .arguments = quxlang::instatype_from_invotype(quxlang::invotype{.named = {{"THIS", quxlang::create_nslot(byte)}, {"EXPLICIT", u8}}}),
         .adaptations = quxlang::allowed_adaptations::destination_rebinding,
     };
     EXPECT_TRUE(c.get_instanciation(explicit_byte_ctor, std::nullopt).has_value());
@@ -10126,7 +10125,7 @@ TEST(builtin_state, byte_assignment_is_intrinsic_and_has_no_generated_vm_routine
 
     quxlang::initialization_reference assignment_ref{
         .initializee = quxlang::submember{.of = quxlang::byte_type{}, .name = "OPERATOR:="},
-        .parameters = quxlang::instatype_from_invotype(quxlang::invotype{
+        .arguments = quxlang::instatype_from_invotype(quxlang::invotype{
             .named =
                 {
                 {"THIS", quxlang::make_wref(quxlang::byte_type{})},
@@ -10333,7 +10332,7 @@ TEST(quxlang, constexpr_allocator_builtin_lookup_and_overloads)
     auto parsed = parse_expression_text("CONSTEXPR_ALLOC#I32");
     ASSERT_TRUE(parsed.type_is< quxlang::expression_symbol_reference >());
     auto input = parsed.get_as< quxlang::expression_symbol_reference >().symbol;
-    ASSERT_TRUE(input.type_is< quxlang::initialization_reference >());
+    ASSERT_TRUE(input.type_is< quxlang::initialization_expression >());
 
     auto resolved = c.get_lookup(
         quxlang::contextual_type_reference{
@@ -10367,14 +10366,13 @@ TEST(quxlang, constexpr_allocator_builtin_lookup_and_overloads)
     auto canonical_callee = c.get_lookup(
         quxlang::contextual_type_reference{
         .context = mainmodule,
-        .type = as< quxlang::initialization_reference >(input).initializee,
+        .type = as< quxlang::initialization_expression >(input).initializee,
         },
         std::nullopt);
     ASSERT_TRUE(canonical_callee.has_value());
 
-    auto canonical_select_input = as< quxlang::initialization_reference >(input);
-    canonical_select_input.context = mainmodule;
-    canonical_select_input.initializee = *canonical_callee;
+    quxlang::initialization_reference canonical_select_input{.initializee = *canonical_callee};
+    canonical_select_input.arguments = as< quxlang::instanciation_reference >(*resolved).params;
 
     auto selected_template = c.get_templex_select_template(std::move(canonical_select_input), std::nullopt);
     ASSERT_TRUE(selected_template.has_value());

@@ -65,7 +65,7 @@ IMPORT syscall;
   }
 
   DOC <$ Failed submissions complete nested coroutine invocations and permit runtime draining. $>
-  ::submission_failure UNIT_TEST
+  ::submission_failure UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR runtime io::async_runtime;
     VAR file io::file_ref;
@@ -103,7 +103,7 @@ IMPORT syscall;
   }
 
   DOC <$ Positioned writes and nested reads complete on a single scheduler worker, preserving file ownership and byte contents. $>
-  ::positioned_round_trip INCLUDE_IF(OS_MACOS || OS_LINUX) UNIT_TEST
+  ::positioned_round_trip INCLUDE_IF(OS_MACOS || OS_LINUX) UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;

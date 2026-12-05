@@ -125,6 +125,7 @@ DOC <$ Transparent aliases preserve identity, lexical lookup, and declaration pr
     VAR value owner::public_type;
     value.number := 37;
     TEST_ASSERT(value.number == 37);
+    TEST_ASSERT(value.explicit_value#(I32)(@value 43) == 43);
     TEST_ASSERT(owner::public_space::number == 41);
     TEST_ASSERT(SAME_TYPES(owner::public_pointer#(I32), ->owner::public_type));
   }
@@ -292,7 +293,12 @@ DOC <$ Transparent aliases preserve identity, lexical lookup, and declaration pr
 
   PRIVATE(alias_tests::friends) ::private_integer ALIAS I32;
   PRIVATE(alias_tests::friends) ::private_pointer TEMPLATE(@T TYPE) ALIAS ->T;
-  PRIVATE(alias_tests::owner) ::hidden_type STRUCT { .number VAR I32; }
+  PRIVATE(alias_tests::owner) ::hidden_type STRUCT
+  {
+    .number VAR I32;
+    DOC <$ Public member templates are callable through an alias to the private receiver type. $>
+    .explicit_value TEMPLATE(@T TYPE) FUNCTION(@value T) CONST: T { RETURN value; }
+  }
   PRIVATE(alias_tests::owner) ::hidden_space NAMESPACE { ::number STATIC I32 := 41; }
   ::invalid_private_target ALIAS hidden_type;
   ::owner NAMESPACE

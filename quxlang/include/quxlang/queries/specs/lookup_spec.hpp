@@ -7,11 +7,10 @@
 #include <quxlang/queries/constexpr_eval_v3.hpp>
 #include <quxlang/queries/constexpr_routine_v3.hpp>
 #include <quxlang/queries/declaration_is_accessible.hpp>
+#include <quxlang/queries/declaration_is_public.hpp>
 #include <quxlang/queries/exists.hpp>
 #include <quxlang/queries/function_declaration.hpp>
 #include <quxlang/queries/function_pack_info.hpp>
-#include <quxlang/queries/instanciation.hpp>
-#include <quxlang/queries/instanciation_concrete_params.hpp>
 #include <quxlang/queries/lookup.hpp>
 #include <quxlang/queries/public_struct_field_declaration_list.hpp>
 #include <quxlang/queries/machine_info.hpp>
@@ -20,6 +19,8 @@
 #include <quxlang/queries/struct_constructor_forms.hpp>
 #include <quxlang/queries/symboid.hpp>
 #include <quxlang/queries/symbol_type.hpp>
+#include <quxlang/queries/resolved_initialization.hpp>
+#include <quxlang/queries/instanciation.hpp>
 #include <quxlang/queries/type_is_stringlike.hpp>
 
 #include <quxlang/manipulators/body_context.hpp>
@@ -32,7 +33,7 @@ namespace quxlang
     struct lookup_spec
     {
         using query = lookup_query;
-        using dependencies = rpnx::typelist< body_parent, published_name_info, vm_procedure3_query, functanoid_return_type_query, constexpr_eval_v3_query, constexpr_routine_v3_query, constexpr_u64_query, declaration_is_accessible_query, exists_query, function_declaration_query, function_pack_info_query, instanciation_query, instanciation_concrete_params_query, lookup_query, machine_info_query, module_ast_query, public_struct_field_declaration_list_query, struct_constructor_forms_query, subtag_binding_query, symboid_query, symbol_type_query, type_is_stringlike_query >;
+        using dependencies = rpnx::typelist< body_parent, published_name_info, vm_procedure3_query, functanoid_return_type_query, constexpr_eval_v3_query, constexpr_routine_v3_query, constexpr_u64_query, declaration_is_accessible_query, declaration_is_public_query, exists_query, function_declaration_query, function_pack_info_query, lookup_query, machine_info_query, module_ast_query, public_struct_field_declaration_list_query, struct_constructor_forms_query, subtag_binding_query, symboid_query, symbol_type_query, instanciation_query, resolved_initialization_query, type_is_stringlike_query >;
     };
 
     /** @brief Resolves a type reference using exhaustive variant dispatch. */
@@ -109,7 +110,10 @@ namespace quxlang
         /** @brief Preserves the boolean type. */
         auto lookup_impl_overloads(contextual_type_reference const&, bool_type const& type) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >;
 
-        /** @brief Resolves an initializee and instantiates template selections. */
+        /** @brief Resolves source initialization expressions in their lexical scope. */
+        auto lookup_impl_overloads(contextual_type_reference const& input, initialization_expression const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >;
+
+        /** @brief Applies semantic initialization arguments and checks access to the selected declaration. */
         auto lookup_impl_overloads(contextual_type_reference const& input, initialization_reference const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >;
 
         /** @brief Preserves a resolved instantiation while expanding aliases. */

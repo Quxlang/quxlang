@@ -12,6 +12,7 @@ namespace quxlang
     struct templex_initialize_query
     {
         static constexpr auto query_id = "templex_initialize";
+        /** Receives a canonical initializee and resolved type/value parameters. */
         using input_type = initialization_reference;
         using output_type = std::optional< instanciation_reference >;
     };

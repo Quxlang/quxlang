@@ -54,6 +54,36 @@ same observable behavior in compile-time evaluation and native execution.
 A dual test must satisfy the restrictions of both paths. Runtime-only behavior
 should use `UNIT_TEST`; a compile-time-only contract should use `STATIC_TEST`.
 
+## Conditional skips
+
+`SKIP_TEST_IF(condition, "reason")` is a test declaration modifier:
+
+```quxlang
+::completion_test UNIT_TEST
+  SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel")
+{
+  verify_completion();
+}
+```
+
+The condition must produce `BOOL`. The reason must be a string literal. Each
+test accepts one `SKIP_TEST_IF` modifier. The condition resolves in the test's
+declaration scope and is evaluated once before the body would execute. A true
+condition reports the test name and reason as `SKIPPED`; it does not execute
+the body or throw an exception. A false condition permits normal execution.
+Skipped tests have a separate count and do not cause the suite to fail.
+
+`STATIC_TEST` evaluates the condition during compilation. `UNIT_TEST` evaluates
+it at runtime, allowing checks of kernel capabilities. `DUAL_TEST` evaluates it
+independently in both phases, so its condition must support both phases.
+The test body must compile even when the condition is true. A condition that
+fails to compile or fails during evaluation is a test failure.
+
+`KNOWN_BROKEN` exclusion and disabled `KNOWN_FAILING` execution take precedence
+over conditional skipping. Selecting `--include-failing-tests` permits runtime
+evaluation of `SKIP_TEST_IF` on a known-failing test. Listing or filtering out a
+test does not evaluate its runtime skip condition.
+
 ## Expected static failures
 
 Only `STATIC_TEST` accepts an expectation modifier, written after the test kind

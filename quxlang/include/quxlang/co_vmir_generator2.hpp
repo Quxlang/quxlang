@@ -49,6 +49,8 @@
 #include <quxlang/queries/constexpr_routine_v3.hpp>
 #include "quxlang/queries/constexpr_u64.hpp"
 #include "quxlang/queries/declaration_is_accessible.hpp"
+#include "quxlang/queries/declaration_is_public.hpp"
+#include "quxlang/queries/resolved_initialization.hpp"
 #include "quxlang/queries/ensig_argument_initialize.hpp"
 #include "quxlang/queries/enum_info.hpp"
 #include "quxlang/queries/flagset_info.hpp"
@@ -1124,7 +1126,7 @@ namespace quxlang
             parameters.named["DESERIALIZE_INPUT_ITERATOR"] = current_type(block, input);
             initialization_reference probe{
                 .initializee = constructor,
-                .parameters = instatype_from_invotype(parameters),
+                .arguments = instatype_from_invotype(parameters),
                 .adaptations = allowed_adaptations::destination_rebinding,
             };
             if ((co_await co_select_invocation(std::move(probe))).operation.has_value())
@@ -2124,17 +2126,30 @@ namespace quxlang
             co_return submember{.of = object_type, .name = "CONSTRUCTOR"};
         }
 
+        /** Requires a selected declaration to be accessible from the supplied lexical scope. */
+        auto co_require_accessible_declaration(type_symbol const& selected_declaration, type_symbol accessor_context) -> co_type< void >
+        {
+            bool accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration)) ||
+                (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                    .accessor_context = accessor_context,
+                    .selected_declaration = selected_declaration,
+                }));
+            if (!accessible)
+            {
+                throw semantic_compilation_error("Selected overload " + to_string(selected_declaration) + " is private in context " + to_string(accessor_context));
+            }
+        }
+
         /** Performs ordered invocation lookup before materializing any implicit execution argument. */
         auto co_select_invocation(initialization_reference input, std::optional< type_symbol > execution_controller = std::nullopt) -> co_type< invocation_selection >
         {
             input.lookup_kind = function_lookup_kind::invocation;
             if (!execution_controller.has_value() && state.coroutine.has_value() && !state.generating_controller_hook)
                 execution_controller = state.locals.at(state.coroutine->controller).type;
-            if (execution_controller.has_value() && !input.parameters.named.contains("CONTROLLER"))
+            if (execution_controller.has_value() && !input.arguments.named.contains("CONTROLLER"))
             {
                 initialization_reference contextual = input;
-                contextual.parameters.named.emplace("CONTROLLER", make_type_instantiation(*execution_controller));
-                contextual.implicit_named_arguments.insert("CONTROLLER");
+                contextual.arguments.named.emplace("CONTROLLER", make_type_instantiation(*execution_controller));
                 std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(std::move(contextual));
                 if (selected.has_value()) co_return invocation_selection{.operation = std::move(selected), .uses_implicit_controller = true};
             }
@@ -2165,7 +2180,7 @@ namespace quxlang
 
             initialization_reference initialization{
                 .initializee = submember{.of = object_type, .name = subobject ? "SUBOBJECT_DESTRUCTOR" : "FULLOBJECT_DESTRUCTOR"},
-                .parameters = instatype_from_invotype(invotype{.named = {{"THIS", dvalue_slot{object_type}}}}),
+                .arguments = instatype_from_invotype(invotype{.named = {{"THIS", dvalue_slot{object_type}}}}),
                 .adaptations = allowed_adaptations::destination_rebinding,
                 .lookup_kind = function_lookup_kind::invocation,
             };
@@ -2293,7 +2308,7 @@ namespace quxlang
             }
 
             instatype call_parameters = instatype_from_invotype(calltype);
-            initialization_reference functanoid_unnormalized{.initializee = func, .context = body_context(), .parameters = call_parameters, .adaptations = adaptations};
+            initialization_reference functanoid_unnormalized{.initializee = func, .arguments = call_parameters, .adaptations = adaptations};
 
             // co_yield rpnx::querygraph::debug_message("co_gen_call_functum initialization params: ({})", quxlang::to_string(functanoid_unnormalized));
             //  Get call type
@@ -2360,6 +2375,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error(co_await this->co_invalid_call_message(func, calltype, call_parameters, overloads, adaptations));
             }
+            co_await co_require_accessible_declaration(*instanciation, body_context());
 
             if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
             {
@@ -2533,6 +2549,10 @@ namespace quxlang
                 }
                 return false;
             }
+            if (typeis< initialization_expression >(type))
+            {
+                return has_forbidden_codegen_thistype(as< initialization_expression >(type).initializee, in_symbol_identity);
+            }
             if (typeis< initialization_reference >(type))
             {
                 initialization_reference const& init = as< initialization_reference >(type);
@@ -2540,18 +2560,14 @@ namespace quxlang
                 {
                     return true;
                 }
-                if (init.context.has_value() && has_forbidden_codegen_thistype(*init.context, in_symbol_identity))
-                {
-                    return true;
-                }
-                for (parameter_instantiation const& param : init.parameters.positional)
+                for (parameter_instantiation const& param : init.arguments.positional)
                 {
                     if (has_forbidden_codegen_thistype(parameter_instantiation_type(param), in_symbol_identity))
                     {
                         return true;
                     }
                 }
-                for (auto const& [name, param] : init.parameters.named)
+                for (auto const& [name, param] : init.arguments.named)
                 {
                     (void)name;
                     if (has_forbidden_codegen_thistype(parameter_instantiation_type(param), in_symbol_identity))
@@ -2676,8 +2692,7 @@ namespace quxlang
 
                 std::optional< instanciation_reference > const& instantiated = co_await rpnx::querygraph::request< instanciation_query >(initialization_reference{
                     .initializee = selected_function,
-                    .context = body_context(),
-                    .parameters = instatype_from_invotype(proc_type.signature.params),
+                    .arguments = instatype_from_invotype(proc_type.signature.params),
                     .adaptations = allowed_adaptations::none,
                 });
                 if (!instantiated.has_value())
@@ -2685,6 +2700,7 @@ namespace quxlang
                     throw semantic_compilation_error("Procedure pointer target function could not be instantiated");
                 }
                 routine = *instantiated;
+                co_await co_require_accessible_declaration(routine, body_context());
             }
             if (!typeis< instanciation_reference >(routine))
             {
@@ -2714,7 +2730,7 @@ namespace quxlang
         auto co_resolve_functum_instanciation(block_index& bidx, type_symbol func, invotype calltype, allowed_adaptations adaptations) -> co_type< instanciation_reference >
         {
             instatype call_parameters = instatype_from_invotype(calltype);
-            initialization_reference functanoid_unnormalized{.initializee = func, .context = body_context(), .parameters = call_parameters, .adaptations = adaptations, .lookup_kind = function_lookup_kind::invocation};
+            initialization_reference functanoid_unnormalized{.initializee = func, .arguments = call_parameters, .adaptations = adaptations, .lookup_kind = function_lookup_kind::invocation};
 
             auto kind = (co_await rpnx::querygraph::request< symbol_type_query >(func));
             if (kind != symbol_kind::functum)
@@ -2729,6 +2745,7 @@ namespace quxlang
                 throw semantic_compilation_error(co_await this->co_invalid_call_message(func, calltype, call_parameters, functum_overloads, adaptations));
             }
 
+            co_await co_require_accessible_declaration(*instanciation, body_context());
             co_return *instanciation;
         }
 
@@ -2760,9 +2777,10 @@ namespace quxlang
                 auto parameter = parameters.named.extract("ARG");
                 parameter.key() = name;
                 parameters.named.insert(std::move(parameter));
-                auto selected = co_await rpnx::querygraph::request< instanciation_query >({.initializee = what.temploid, .context = body_context(), .parameters = parameters, .adaptations = adaptations, .lookup_kind = function_lookup_kind::invocation});
+                auto selected = co_await rpnx::querygraph::request< instanciation_query >({.initializee = what.temploid, .arguments = parameters, .adaptations = adaptations, .lookup_kind = function_lookup_kind::invocation});
                 if (selected)
                 {
+                    co_await co_require_accessible_declaration(*selected, body_context());
                     auto argument = args.named.extract("ARG");
                     argument.key() = name;
                     args.named.insert(std::move(argument));
@@ -4010,8 +4028,7 @@ namespace quxlang
 
             invocation_selection selection = co_await co_select_invocation(initialization_reference{
                 .initializee = ctor,
-                .context = body_context(),
-                .parameters = instatype_from_invotype(calltype),
+                .arguments = instatype_from_invotype(calltype),
                 .adaptations = allowed_adaptations::destination_rebinding,
             });
 
@@ -4021,6 +4038,7 @@ namespace quxlang
                 co_return std::nullopt;
             }
 
+            co_await co_require_accessible_declaration(*instanciation, body_context());
             auto new_object = create_local_value(new_type);
             args.named["THIS"] = new_object;
             auto retval = co_await this->co_gen_call_functanoid(bidx, *instanciation, args, allowed_adaptations::destination_rebinding, true, std::nullopt, selection.uses_implicit_controller);
@@ -4587,20 +4605,27 @@ namespace quxlang
         /** Tests invocation or specialization with argument types without generating a call or evaluating defaults. */
         auto co_generate(block_index& block, expression_callable_test const& expr) -> co_type< value_index >
         {
-            initialization_reference request = expr.invocation;
+            initialization_expression request = expr.invocation;
             lexical_block = block;
             co_await co_prepare_value(request);
-            if (expr.operation == callable_test_operation::function_instantiable)
+            std::optional< type_symbol > function = co_await rpnx::querygraph::request< lookup_query >(
+                contextual_type_reference{.context = body_context(), .type = request.initializee});
+            if (!function.has_value())
             {
-                type_symbol function = co_await co_resolve_type_symbol(block, request.initializee);
-                if (function.template type_is< attached_type_reference >()) function = function.template get_as< attached_type_reference >().attached_symbol;
-                if ((co_await rpnx::querygraph::request< symbol_type_query >(function)) != symbol_kind::function)
-                    throw semantic_compilation_error("FUNCTION_CAN_INSTANTIATE_WITH requires a selected function declaration");
-                request.initializee = std::move(function);
+                if (expr.operation == callable_test_operation::function_instantiable)
+                    throw semantic_compilation_error("Type could not be resolved");
+                co_return create_bool_value(block, false);
             }
-            type_symbol invocation = std::move(request);
-            std::optional< type_symbol > selected = co_await rpnx::querygraph::request< lookup_query >(
-                contextual_type_reference{.context = body_context(), .type = std::move(invocation)});
+            if (function->template type_is< attached_type_reference >()) function = function->template get_as< attached_type_reference >().attached_symbol;
+            if (expr.operation == callable_test_operation::function_instantiable &&
+                (co_await rpnx::querygraph::request< symbol_type_query >(*function)) != symbol_kind::function)
+                throw semantic_compilation_error("FUNCTION_CAN_INSTANTIATE_WITH requires a selected function declaration");
+            request.initializee = std::move(*function);
+            std::optional< type_symbol > selected = co_await rpnx::querygraph::request< resolved_initialization_query >(resolved_initialization_input{
+                .initialization = std::move(request),
+                .context = body_context(),
+                .lookup_kind = expr.operation == callable_test_operation::function_instantiable ? function_lookup_kind::specialization : function_lookup_kind::invocation,
+            });
             bool callable = selected.has_value() && selected->template type_is< instanciation_reference >() &&
                 (co_await rpnx::querygraph::request< symbol_type_query >(*selected)) == symbol_kind::funtanoid;
             if (callable && expr.operation == callable_test_operation::coroutine_invocable)
@@ -4636,8 +4661,9 @@ namespace quxlang
             std::uint64_t index = co_await co_constexpr_u64(block, *expr.index);
             if (index >= count) throw semantic_compilation_error("Functum overload index out of range");
             temploid_reference selected{.templexoid = std::move(callable), .overload_id = index};
-            if (!(co_await rpnx::querygraph::request< declaration_is_accessible_query >(
-                declaration_access_request{.accessor_context = body_context(), .selected_declaration = selected})))
+            if (!(co_await rpnx::querygraph::request< declaration_is_public_query >(selected)) &&
+                !(co_await rpnx::querygraph::request< declaration_is_accessible_query >(
+                    declaration_access_request{.accessor_context = body_context(), .selected_declaration = selected})))
                 throw semantic_compilation_error("Selected function overload is private in this context");
             co_return create_binding(value_index(0), std::move(selected));
         }
@@ -4928,10 +4954,11 @@ namespace quxlang
                         co_return co_await co_gen_call_ctor(bidx, storage->target, std::move(args), execution);
                     }
                 }
-                initialization_reference application{.initializee = attached_symbol, .context = body_context(),
-                    .parameters = instatype{.named = {{"T", make_type_instantiation(payload)}}}};
+                initialization_reference application{.initializee = attached_symbol,
+                    .arguments = instatype{.named = {{"T", make_type_instantiation(payload)}}}};
                 std::optional< instanciation_reference > marker = co_await rpnx::querygraph::request< instanciation_query >(std::move(application));
                 if (!marker) throw semantic_compilation_error("Cannot form SUSPEND_NEVER for " + to_string(payload));
+                co_await co_require_accessible_declaration(*marker, body_context());
                 if (payload.template type_is< void_type >()) args.named.clear();
                 co_return co_await co_gen_call_ctor(bidx, *marker, std::move(args), execution);
             }
@@ -5542,7 +5569,7 @@ namespace quxlang
                         {
                             throw semantic_compilation_error("Non-native atomic " + member->name + " requires RUNTIME_MODULE::ATOMIC_" + member->name);
                         }
-                        initialization_reference runtime_template{.initializee = runtime_operation, .context = body_context()};
+                        initialization_expression runtime_template{.initializee = runtime_operation};
                         runtime_template.arguments.push_back(expression_arg{.name = "T", .value = expression_symbol_reference{.symbol = *atomic_type_argument(member->of)}});
                         std::optional< type_symbol > resolved = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = runtime_template});
                         if (!resolved.has_value())
@@ -10251,8 +10278,8 @@ namespace quxlang
                     type_symbol const rhs_equality = submember{rhs_underlying_type, "OPERATOR==RHS"};
                     invotype const lhs_equality_parameters{.named = {{"THIS", lhs_type}, {"OTHER", rhs_type}}};
                     invotype const rhs_equality_parameters{.named = {{"THIS", rhs_type}, {"OTHER", lhs_type}}};
-                    std::optional< instanciation_reference > const lhs_equality_call = (co_await co_select_invocation(initialization_reference{.initializee = lhs_equality, .parameters = instatype_from_invotype(lhs_equality_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
-                    std::optional< instanciation_reference > const rhs_equality_call = (co_await co_select_invocation(initialization_reference{.initializee = rhs_equality, .parameters = instatype_from_invotype(rhs_equality_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+                    std::optional< instanciation_reference > const lhs_equality_call = (co_await co_select_invocation(initialization_reference{.initializee = lhs_equality, .arguments = instatype_from_invotype(lhs_equality_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+                    std::optional< instanciation_reference > const rhs_equality_call = (co_await co_select_invocation(initialization_reference{.initializee = rhs_equality, .arguments = instatype_from_invotype(rhs_equality_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
 
                     std::optional< value_index > equality;
                     if (lhs_equality_call.has_value())
@@ -10284,8 +10311,8 @@ namespace quxlang
                 type_symbol const rhs_spaceship = submember{rhs_underlying_type, "OPERATOR<=>RHS"};
                 invotype const lhs_spaceship_parameters{.named = {{"THIS", lhs_type}, {"OTHER", rhs_type}}};
                 invotype const rhs_spaceship_parameters{.named = {{"THIS", rhs_type}, {"OTHER", lhs_type}}};
-                std::optional< instanciation_reference > const lhs_spaceship_call = (co_await co_select_invocation(initialization_reference{.initializee = lhs_spaceship, .parameters = instatype_from_invotype(lhs_spaceship_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
-                std::optional< instanciation_reference > const rhs_spaceship_call = (co_await co_select_invocation(initialization_reference{.initializee = rhs_spaceship, .parameters = instatype_from_invotype(rhs_spaceship_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+                std::optional< instanciation_reference > const lhs_spaceship_call = (co_await co_select_invocation(initialization_reference{.initializee = lhs_spaceship, .arguments = instatype_from_invotype(lhs_spaceship_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+                std::optional< instanciation_reference > const rhs_spaceship_call = (co_await co_select_invocation(initialization_reference{.initializee = rhs_spaceship, .arguments = instatype_from_invotype(rhs_spaceship_parameters), .adaptations = allowed_adaptations::destination_rebinding})).operation;
 
                 std::optional< value_index > ordering;
                 if (lhs_spaceship_call.has_value())
@@ -10316,7 +10343,7 @@ namespace quxlang
             invotype lhs_param_info{.named = {{"THIS", lhs_type}, {"OTHER", rhs_type}}};
             invotype rhs_param_info{.named = {{"THIS", rhs_type}, {"OTHER", lhs_type}}};
 
-            auto lhs_exists_and_callable_with = (co_await co_select_invocation(initialization_reference{.initializee = lhs_function, .parameters = instatype_from_invotype(lhs_param_info), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+            auto lhs_exists_and_callable_with = (co_await co_select_invocation(initialization_reference{.initializee = lhs_function, .arguments = instatype_from_invotype(lhs_param_info), .adaptations = allowed_adaptations::destination_rebinding})).operation;
 
             if (lhs_exists_and_callable_with)
             {
@@ -10324,7 +10351,7 @@ namespace quxlang
                 co_return co_await co_gen_call_functum(bidx, lhs_function, lhs_args);
             }
 
-            auto rhs_exists_and_callable_with = (co_await co_select_invocation(initialization_reference{.initializee = rhs_function, .parameters = instatype_from_invotype(rhs_param_info), .adaptations = allowed_adaptations::destination_rebinding})).operation;
+            auto rhs_exists_and_callable_with = (co_await co_select_invocation(initialization_reference{.initializee = rhs_function, .arguments = instatype_from_invotype(rhs_param_info), .adaptations = allowed_adaptations::destination_rebinding})).operation;
 
             if (rhs_exists_and_callable_with)
             {
@@ -11042,7 +11069,7 @@ namespace quxlang
                 {
                     throw semantic_compilation_error("Allocator class has no " + member + " member");
                 }
-                type_symbol member_reference = initialization_reference{.initializee = std::move(*allocator_member), .context = body_context(), .arguments = std::move(template_arguments)};
+                type_symbol member_reference = initialization_expression{.initializee = std::move(*allocator_member), .arguments = std::move(template_arguments)};
                 std::optional< type_symbol > resolved = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = std::move(member_reference)});
                 if (!resolved.has_value())
                 {
@@ -11108,14 +11135,14 @@ namespace quxlang
             {
                 signature.named[argument.first] = current_type(block, argument.second);
             }
-            initialization_reference selection{.initializee = operation, .context = body_context(), .parameters = instatype_from_invotype(signature)};
+            initialization_reference selection{.initializee = operation, .arguments = instatype_from_invotype(signature)};
             invocation_selection selected = co_await co_select_invocation(selection);
             std::optional< instanciation_reference > invocation = selected.operation;
             if (!invocation.has_value())
             {
                 signature.named.erase("INDEX");
                 arguments.named.erase("INDEX");
-                selection.parameters = instatype_from_invotype(signature);
+                selection.arguments = instatype_from_invotype(signature);
                 selected = co_await co_select_invocation(selection);
                 invocation = selected.operation;
             }
@@ -11123,6 +11150,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error("Generator must accept INITVAL NVALUE[T], optionally with INDEX SZ");
             }
+            co_await co_require_accessible_declaration(*invocation, body_context());
             type_symbol result_type = co_await rpnx::querygraph::request< functanoid_return_type_query >(*invocation);
             if (!typeis< void_type >(result_type))
             {
@@ -11719,10 +11747,10 @@ namespace quxlang
             state.next_lambda_index = lookup.state.next_lambda_index;
             invocation_selection selected = co_await lookup.co_select_invocation(initialization_reference{
                 .initializee = member,
-                .context = lookup.body_context(),
-                .parameters = instatype_from_invotype(lookup.codegen_args_to_invotype(current, arguments)),
+                .arguments = instatype_from_invotype(lookup.codegen_args_to_invotype(current, arguments)),
                 .adaptations = allowed_adaptations::destination_rebinding,
             });
+            if (selected.operation.has_value()) co_await lookup.co_require_accessible_declaration(*selected.operation, lookup.body_context());
             co_return selected.operation.has_value();
         }
 
@@ -13290,14 +13318,14 @@ namespace quxlang
             type_symbol callable_type = remove_ref(this->current_type(expression_block, callable));
             std::optional< instanciation_reference > invocation = co_await rpnx::querygraph::request< instanciation_query >(initialization_reference{
                 .initializee = submember{.of = callable_type, .name = "OPERATOR()"},
-                .context = this->body_context(),
-                .parameters = instatype_from_invotype(invotype{.named = {{"THIS", make_mref(callable_type)}}}),
+                .arguments = instatype_from_invotype(invotype{.named = {{"THIS", make_mref(callable_type)}}}),
                 .lookup_kind = function_lookup_kind::invocation,
             });
             if (!invocation.has_value())
             {
                 throw semantic_compilation_error("DEFER requires an owned callable with OPERATOR() accepting a mutable receiver and no arguments");
             }
+            co_await co_require_accessible_declaration(*invocation, body_context());
             type_symbol guard_type = instanciation_reference{
                 .temploid = temploid_reference{.templexoid = builtin_symbol{"__DEFERRED"}},
                 .params = instatype{.named = {{"T", make_type_instantiation(callable_type)}}},
@@ -13305,8 +13333,7 @@ namespace quxlang
             type_symbol callable_constructor = co_await this->co_select_constructor_entry(callable_type, false);
             std::optional< instanciation_reference > callable_initialization = co_await rpnx::querygraph::request< instanciation_query >(initialization_reference{
                 .initializee = callable_constructor,
-                .context = guard_type,
-                .parameters = instatype_from_invotype(invotype{.named = {{"THIS", create_nslot(callable_type)}, {"OTHER", this->current_type(expression_block, callable)}}}),
+                .arguments = instatype_from_invotype(invotype{.named = {{"THIS", create_nslot(callable_type)}, {"OTHER", this->current_type(expression_block, callable)}}}),
                 .adaptations = allowed_adaptations::destination_rebinding,
                 .lookup_kind = function_lookup_kind::invocation,
             });
@@ -13314,6 +13341,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error("DEFER cannot construct its owned callable from this expression");
             }
+            co_await co_require_accessible_declaration(*callable_initialization, guard_type);
             value_index guard = co_await this->co_gen_call_ctor(expression_block, guard_type, codegen_invocation_args{.named = {{"OTHER", callable}}});
             this->generate_jump(expression_block, after_block);
             this->generate_survivor_local(expression_block, after_block, get_local_index(guard));
@@ -13334,9 +13362,8 @@ namespace quxlang
                 {
                     throw semantic_compilation_error("THROW requires a complete owned runtime value");
                 }
-                initialization_reference operation{
+                initialization_expression operation{
                     .initializee = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "EXCEPTION_CREATE"},
-                    .context = body_context(),
                 };
                 operation.arguments.push_back(expression_arg{.name = "T", .value = expression_symbol_reference{.symbol = payload_type}});
                 std::optional< type_symbol > resolved = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = operation});
@@ -13404,8 +13431,8 @@ namespace quxlang
                         {
                             throw semantic_compilation_error("CATCH requires a CONST& or MUT& reference type");
                         }
-                        initialization_reference operation{
-                            .initializee = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "EXCEPTION_MATCH"}, .context = body_context(),
+                        initialization_expression operation{
+                            .initializee = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "EXCEPTION_MATCH"},
                         };
                         operation.arguments.push_back(expression_arg{.name = "T", .value = expression_symbol_reference{.symbol = reference.target}});
                         std::optional< type_symbol > matching = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = operation});
@@ -13958,10 +13985,11 @@ namespace quxlang
                             co_return receiver;
                         }
 
-                        bool const accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-                            .accessor_context = ctx,
-                            .selected_declaration = candidate.selected_declaration,
-                        });
+                        bool const accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(candidate.selected_declaration)) ||
+                            (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                                .accessor_context = ctx,
+                                .selected_declaration = candidate.selected_declaration,
+                            }));
                         if (!accessible)
                         {
                             throw semantic_compilation_error("Member " + to_string(candidate.selected_declaration) + " is private in context " + to_string(ctx));
@@ -14013,11 +14041,15 @@ namespace quxlang
                         }
 
                         type_symbol inherited_member = submember{.of = candidate.receiver_type, .name = field_name};
-                        if (!template_arguments.empty())
+                        std::optional< type_symbol > inherited_function = co_await rpnx::querygraph::request< lookup_query >(
+                            contextual_type_reference{.context = candidate.receiver_type, .type = std::move(inherited_member)});
+                        if (inherited_function.has_value() && !template_arguments.empty())
                         {
-                            inherited_member = initialization_reference{.initializee = std::move(inherited_member), .context = body_context(), .arguments = std::move(template_arguments)};
+                            inherited_function = co_await rpnx::querygraph::request< resolved_initialization_query >(resolved_initialization_input{
+                                .initialization = initialization_expression{.initializee = *inherited_function, .arguments = std::move(template_arguments)},
+                                .context = body_context(),
+                            });
                         }
-                        std::optional< type_symbol > const& inherited_function = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = candidate.receiver_type, .type = std::move(inherited_member)});
                         if (inherited_function.has_value())
                         {
                             co_return create_binding(receiver, std::move(*inherited_function));
@@ -14081,10 +14113,12 @@ namespace quxlang
                     {
                         if (field.name == field_name)
                         {
-                            bool const accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-                                .accessor_context = ctx,
-                                .selected_declaration = submember{base_type_noref, field_name},
-                            });
+                            submember selected_declaration{base_type_noref, field_name};
+                            bool const accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration)) ||
+                                (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                                    .accessor_context = ctx,
+                                    .selected_declaration = selected_declaration,
+                                }));
                             if (!accessible)
                             {
                                 throw semantic_compilation_error("Member " + to_string(submember{base_type_noref, field_name}) + " is private in context " + to_string(ctx));
@@ -14104,10 +14138,12 @@ namespace quxlang
                     {
                         if (field.name == field_name)
                         {
-                            bool const accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-                                .accessor_context = ctx,
-                                .selected_declaration = submember{base_type_noref, field_name},
-                            });
+                            submember selected_declaration{base_type_noref, field_name};
+                            bool const accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration)) ||
+                                (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                                    .accessor_context = ctx,
+                                    .selected_declaration = selected_declaration,
+                                }));
                             if (!accessible)
                             {
                                 throw semantic_compilation_error("Member " + to_string(submember{base_type_noref, field_name}) + " is private in context " + to_string(ctx));
@@ -14133,16 +14169,18 @@ namespace quxlang
             std::optional< type_symbol > lookup_result = member;
             if (!template_arguments.empty())
             {
-                initialization_reference lookup_target{.initializee = *member, .context = body_context(), .arguments = std::move(template_arguments)};
-                lookup_result = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = base_type_noref, .type = std::move(lookup_target)});
+                initialization_expression lookup_target{.initializee = *member, .arguments = std::move(template_arguments)};
+                lookup_result = co_await rpnx::querygraph::request< resolved_initialization_query >(
+                    resolved_initialization_input{.initialization = std::move(lookup_target), .context = body_context()});
             }
 
             if (lookup_result)
             {
-                bool const accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-                    .accessor_context = body_context(),
-                    .selected_declaration = *lookup_result,
-                });
+                bool const accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(*lookup_result)) ||
+                    (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                        .accessor_context = body_context(),
+                        .selected_declaration = *lookup_result,
+                    }));
                 if (!accessible)
                 {
                     throw semantic_compilation_error("Member " + to_string(*lookup_result) + " is private in context " + to_string(body_context()));
@@ -14295,8 +14333,7 @@ namespace quxlang
                 type_symbol target_functum = submember{.of = source_type, .name = slot.key.name};
                 std::optional< type_symbol > target_function = co_await rpnx::querygraph::request< instanciation_query >(initialization_reference{
                     .initializee = std::move(target_functum),
-                    .context = generic_type,
-                    .parameters = std::move(target_parameters),
+                    .arguments = std::move(target_parameters),
                     .adaptations = allowed_adaptations::destination_rebinding,
                     .lookup_kind = function_lookup_kind::invocation,
                 });
@@ -14304,6 +14341,7 @@ namespace quxlang
                 {
                     throw semantic_compilation_error("Type " + to_string(source_type) + " does not implement generic function " + slot.key.name);
                 }
+                co_await co_require_accessible_declaration(*target_function, generic_type);
                 if (!target_function->type_is< instanciation_reference >())
                 {
                     throw compiler_bug("Generic implementation function did not resolve to an instanciation");
@@ -16645,7 +16683,7 @@ namespace quxlang
             co_return result;
         }
 
-        /** Resolves a typed allocator using the canonical payload's context for its type argument. */
+        /** Resolves a typed allocator with the canonical payload as its type argument. */
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_resolve_default_allocator_member(std::string member_name, type_symbol const& payload_type) -> co_type< type_symbol >
         {
             initialization_reference typed_allocator{
@@ -16654,12 +16692,8 @@ namespace quxlang
                         .of = absolute_module_reference{.module_name = "RUNTIME"},
                         .name = "DEFAULT_ALLOCATOR",
                     },
-                .context = payload_type,
             };
-            typed_allocator.arguments.push_back(expression_arg{
-                .name = "T",
-                .value = expression_symbol_reference{.symbol = payload_type},
-            });
+            typed_allocator.arguments.named.emplace("T", make_type_instantiation(payload_type));
             std::optional< type_symbol > resolved = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
                 .context = body_context(),
                 .type = subsymbol{
@@ -18051,14 +18085,14 @@ namespace quxlang
             if (!lifecycle && execution.mode != call_execution_mode::run) co_await co_coroutine_check_cancel(block);
             if (lifecycle && !callable.template type_is< instanciation_reference >())
             {
-                initialization_reference adaptation{.initializee = callable, .context = body_context()};
+                initialization_reference adaptation{.initializee = callable};
                 for (value_index argument : arguments.positional)
                 {
-                    adaptation.parameters.positional.push_back(make_type_instantiation(current_type(block, argument)));
+                    adaptation.arguments.positional.push_back(make_type_instantiation(current_type(block, argument)));
                 }
                 for (std::pair< std::string const, value_index > const& argument : arguments.named)
                 {
-                    adaptation.parameters.named[argument.first] = make_type_instantiation(current_type(block, argument.second));
+                    adaptation.arguments.named[argument.first] = make_type_instantiation(current_type(block, argument.second));
                 }
                 std::optional< instanciation_reference > descriptor = co_await rpnx::querygraph::request< instanciation_query >(std::move(adaptation));
                 if (!descriptor.has_value())
@@ -18071,6 +18105,7 @@ namespace quxlang
                     throw semantic_compilation_error(std::move(message));
                 }
                 callable = *descriptor;
+                co_await co_require_accessible_declaration(callable, body_context());
             }
             composite_type argument_type;
             codegen_invocation_args argument_values;
@@ -18357,8 +18392,8 @@ namespace quxlang
                 initialization_reference callback;
                 callback.initializee = submember{.of = remove_ref(current_type(block, *state.coroutine_controller)), .name = "CO_CANCELLED"};
                 callback.lookup_kind = function_lookup_kind::invocation;
-                callback.parameters.named["THIS"] = make_type_instantiation(current_type(block, *state.coroutine_controller));
-                callback.parameters.named["ARG"] = make_type_instantiation(current_type(block, *state.coroutine_frame));
+                callback.arguments.named["THIS"] = make_type_instantiation(current_type(block, *state.coroutine_controller));
+                callback.arguments.named["ARG"] = make_type_instantiation(current_type(block, *state.coroutine_frame));
                 std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(callback);
                 if (!selected.has_value() || !(co_await rpnx::querygraph::request< functanoid_is_noexcept_query >(*selected)))
                 {
@@ -19446,7 +19481,7 @@ namespace quxlang
             initialization_reference rethrow;
             rethrow.lookup_kind = function_lookup_kind::invocation;
             rethrow.initializee = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "THROW_EXCEPTION_PTR"};
-            rethrow.parameters.named["ARG"] = make_type_instantiation(make_cref(exception_type));
+            rethrow.arguments.named["ARG"] = make_type_instantiation(make_cref(exception_type));
             std::optional< instanciation_reference > propagation = co_await rpnx::querygraph::request< instanciation_query >(std::move(rethrow));
             if (!propagation.has_value())
             {
@@ -19456,13 +19491,40 @@ namespace quxlang
             co_return;
         }
 
-        /** Generates a test entry calling its ordinary function body under a stable function identity. */
+        /** Generates a compile-time test entry calling its ordinary function body. */
         [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_test() -> co_type< vmir2::functanoid_routine3 >
         {
             this->generate_entry_block();
             block_index current_block(0);
             co_await this->co_gen_call_functum(current_block, subsymbol{.of = this->ctx, .name = "__TEST_BODY"}, {});
             this->generate_return(current_block);
+            co_await this->co_generate_dtors();
+            co_return this->get_result();
+        }
+
+        /** Generates a runtime test entry that returns its skip decision and reason to the runner. */
+        [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_unit_test(std::optional< ast2_test_skip > const& skip) -> co_type< vmir2::functanoid_routine3 >
+        {
+            type_symbol result_type = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "UNIT_TEST_RESULT"};
+            this->create_return_parameter(result_type);
+            this->generate_entry_block();
+            block_index current_block(0);
+            if (skip.has_value())
+            {
+                block_index skipped_block = this->generate_subblock(current_block, "test_skipped");
+                block_index body_block = this->generate_subblock(current_block, "test_body");
+                value_index condition = co_await this->co_generate_bool_expr(current_block, skip->condition);
+                this->generate_branch(condition, current_block, skipped_block, body_block);
+                codegen_invocation_args arguments;
+                arguments.named["SKIPPED"] = this->create_bool_value(skipped_block, true);
+                arguments.named["REASON"] = this->create_string_literal(skip->reason);
+                value_index result = co_await this->co_gen_call_ctor(skipped_block, result_type, std::move(arguments));
+                co_await this->co_return_value(skipped_block, result);
+                current_block = body_block;
+            }
+            co_await this->co_gen_call_functum(current_block, subsymbol{.of = this->ctx, .name = "__TEST_BODY"}, {});
+            value_index result = co_await this->co_gen_call_ctor(current_block, result_type, {});
+            co_await this->co_return_value(current_block, result);
             co_await this->co_generate_dtors();
             co_return this->get_result();
         }

@@ -4,6 +4,8 @@
 #define QUXLANG_QUERIES_RUN_STATIC_TESTS_HEADER_GUARD
 
 #include <variant>
+#include <map>
+#include <string>
 #include <quxlang/data/basic_types.hpp>
 
 namespace quxlang
@@ -15,7 +17,9 @@ namespace quxlang
         std::size_t known_broken = 0;
         /// Compiled tests whose execution is disabled.
         std::size_t known_failing = 0;
-        RPNX_MEMBER_METADATA(static_test_results, passed, known_broken, known_failing);
+        /// Maps skipped test names to their declared reasons.
+        std::map< std::string, std::string > skipped;
+        RPNX_MEMBER_METADATA(static_test_results, passed, known_broken, known_failing, skipped);
     };
 
     /** Executes enabled compile-time tests and returns their totals. */

@@ -20,7 +20,9 @@ without a durability flush. TCP uses IPv4 loopback and each runtime's default
 socket options. The server closes each connection first after timing, allowing
 later samples to reuse client ports.
 
-Quxlang uses its runtime defaults of one scheduler worker per online logical CPU and two workers per blocking file pool.
+Quxlang uses its runtime defaults of one scheduler worker per online logical
+CPU. On Linux with epoll, the positioned file pool has one worker slot per online
+physical core. The macOS positioned file fallback pool has two worker slots.
 Go uses its normal runtime defaults. The report records the actual
 `GOMAXPROCS` and Quxlang worker configuration. The number of live tasks is
 independent of the number of scheduler workers.

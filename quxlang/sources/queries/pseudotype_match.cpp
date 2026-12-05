@@ -261,13 +261,18 @@ namespace quxlang
                 }
                 return true;
             }
+            if (typeis< initialization_expression >(pseudotype_symbol))
+            {
+                initialization_expression const& pseudotype = as< initialization_expression >(pseudotype_symbol);
+                initialization_expression const& candidate = as< initialization_expression >(candidate_symbol);
+                return pseudotype.arguments == candidate.arguments && self(self, pseudotype.initializee, candidate.initializee);
+            }
             if (typeis< initialization_reference >(pseudotype_symbol))
             {
                 initialization_reference const& pseudotype = as< initialization_reference >(pseudotype_symbol);
                 initialization_reference const& candidate = as< initialization_reference >(candidate_symbol);
-                if (pseudotype.arguments != candidate.arguments || pseudotype.adaptations != candidate.adaptations
-                    || pseudotype.lookup_kind != candidate.lookup_kind || pseudotype.implicit_named_arguments != candidate.implicit_named_arguments
-                    || pseudotype.context.has_value() != candidate.context.has_value())
+                if (pseudotype.adaptations != candidate.adaptations
+                    || pseudotype.lookup_kind != candidate.lookup_kind)
                 {
                     return false;
                 }
@@ -275,14 +280,7 @@ namespace quxlang
                 {
                     return false;
                 }
-                if (pseudotype.context.has_value())
-                {
-                    if (!self(self, *pseudotype.context, *candidate.context))
-                    {
-                        return false;
-                    }
-                }
-                if (!match_parameters(pseudotype.parameters, candidate.parameters))
+                if (!match_parameters(pseudotype.arguments, candidate.arguments))
                 {
                     return false;
                 }

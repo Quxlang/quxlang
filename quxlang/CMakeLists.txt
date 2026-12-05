@@ -37,6 +37,7 @@ set(QUXLANG_SOURCES include/quxlang/fwd.hpp include/quxlang/data/fwd.hpp include
         include/quxlang/vmir2/vmir2.hpp
         include/quxlang/data/numeric_literal.hpp
         include/quxlang/data/lookup_type.hpp
+        include/quxlang/manipulators/template_selection.hpp
         sources/manipulators/typeutils.cpp
         sources/manipulators/defer.cpp
         include/quxlang/manipulators/defer.hpp
@@ -255,6 +256,7 @@ set(QUXLANG_QUERY_SPEC_HEADERS
         include/quxlang/queries/specs/active_subdeclarations_spec.hpp
         include/quxlang/queries/specs/active_symboid_subdeclarations_spec.hpp
         include/quxlang/queries/specs/declaration_is_accessible_spec.hpp
+        include/quxlang/queries/specs/declaration_is_public_spec.hpp
         include/quxlang/queries/specs/declaration_privacy_spec.hpp
         include/quxlang/queries/specs/argument_adaptation_is_better_fit_spec.hpp
         include/quxlang/queries/specs/argument_adaptation_rank_spec.hpp
@@ -358,6 +360,8 @@ set(QUXLANG_QUERY_SPEC_HEADERS
         include/quxlang/queries/specs/implementation_interface_type_spec.hpp
         include/quxlang/queries/specs/implicitly_convertible_to_spec.hpp
         include/quxlang/queries/specs/indexed_source_bundle_spec.hpp
+        include/quxlang/queries/resolved_initialization.hpp
+        include/quxlang/queries/specs/resolved_initialization_spec.hpp
         include/quxlang/queries/specs/instanciation_spec.hpp
         include/quxlang/queries/specs/instanciation_subtag_bindings_spec.hpp
         include/quxlang/queries/specs/instanciation_tempar_map_spec.hpp
@@ -467,6 +471,7 @@ set(QUXLANG_QUERY_SOURCES
         sources/queries/active_subdeclarations.cpp
         sources/queries/active_symboid_subdeclarations.cpp
         sources/queries/declaration_is_accessible.cpp
+        sources/queries/declaration_is_public.cpp
         sources/queries/declaration_privacy.cpp
         sources/queries/argument_adaptation_is_better_fit.cpp
         sources/queries/argument_adaptation_rank.cpp
@@ -570,6 +575,7 @@ set(QUXLANG_QUERY_SOURCES
         sources/queries/implementation_interface_type.cpp
         sources/queries/implicitly_convertible_to.cpp
         sources/queries/indexed_source_bundle.cpp
+        sources/queries/resolved_initialization.cpp
         sources/queries/instanciation.cpp
         sources/queries/instanciation_concrete_params.cpp
         sources/queries/instanciation_subtag_bindings.cpp

@@ -248,6 +248,18 @@ namespace
 {
 }
 
+::UNIT_TEST_RESULT STRUCT
+{
+  .skipped VAR BOOL;
+  .reason VAR STRING_CONSTANT;
+  .CONSTRUCTOR FUNCTION() {}
+  .CONSTRUCTOR FUNCTION(@SKIPPED:skipped BOOL, @REASON:reason STRING_CONSTANT)
+  {
+    .skipped := skipped;
+    .reason := reason;
+  }
+}
+
 ::UNIT_TEST_MAIN FUNCTION(): I32
 {
   IF (UNIT_TEST_COUNT == 0)
@@ -2391,7 +2403,7 @@ TEST(querygraph_queries, template_subtags_resolve_type_and_value_bindings)
     ASSERT_TRUE(quxlang::typeis< quxlang::subtag_type >(parsed_tag));
     quxlang::subtag_type const& parsed_subtag = quxlang::as< quxlang::subtag_type >(parsed_tag);
     ASSERT_EQ(parsed_subtag.name, "x");
-    ASSERT_TRUE(quxlang::typeis< quxlang::initialization_reference >(parsed_subtag.of));
+    ASSERT_TRUE(quxlang::typeis< quxlang::initialization_expression >(parsed_subtag.of));
 
     std::string const printed_tag = quxlang::to_string(parsed_tag);
     ASSERT_NE(printed_tag.find("$x"), std::string::npos);
@@ -2756,7 +2768,7 @@ TEST(querygraph_queries, bound_virtual_member_calls_use_slots_and_qualified_call
         quxlang::type_symbol const function = quxlang::subsymbol{main, name};
         std::optional< quxlang::instanciation_reference > const instantiation = graph.make_request< quxlang::instanciation_query >(quxlang::initialization_reference{
             .initializee = function,
-            .parameters = quxlang::instatype{
+            .arguments = quxlang::instatype{
                 .named = {{"object", quxlang::make_type_instantiation(quxlang::make_mref(quxlang::subsymbol{main, "root"}))}},
             },
         });
@@ -3184,7 +3196,7 @@ TEST(querygraph_queries, interface_symbols_slots_and_implementation_map)
     auto get_impl = quxlang::type_symbol(quxlang::subsymbol{impl, "GET_INTERFACE_IMPL"});
     auto get_impl_inst = graph.make_request< quxlang::instanciation_query >(quxlang::initialization_reference{
         .initializee = get_impl,
-        .parameters = {},
+        .arguments = {},
         .adaptations = quxlang::allowed_adaptations::destination_rebinding,
     });
     ASSERT_TRUE(get_impl_inst.has_value());
@@ -3525,7 +3537,7 @@ TEST(querygraph_queries, global_get_reference_omits_initguard_for_trivial_global
         quxlang::type_symbol const global = quxlang::subsymbol{main, name};
         auto inst = graph.make_request< quxlang::instanciation_query >(quxlang::initialization_reference{
             .initializee = quxlang::submember{global, "GET_REFERENCE"},
-            .parameters = {},
+            .arguments = {},
             .adaptations = quxlang::allowed_adaptations::destination_rebinding,
         });
         EXPECT_TRUE(inst.has_value());
@@ -3565,7 +3577,7 @@ TEST(querygraph_queries, global_get_reference_uses_thread_access_for_per_thread_
         quxlang::type_symbol const global = quxlang::subsymbol{main, name};
         auto inst = graph.make_request< quxlang::instanciation_query >(quxlang::initialization_reference{
             .initializee = quxlang::submember{global, "GET_REFERENCE"},
-            .parameters = {},
+            .arguments = {},
             .adaptations = quxlang::allowed_adaptations::destination_rebinding,
         });
         EXPECT_TRUE(inst.has_value());

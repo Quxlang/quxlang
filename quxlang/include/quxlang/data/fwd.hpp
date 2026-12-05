@@ -11,6 +11,7 @@ namespace quxlang
     struct subsymbol;
     struct submember;
     struct subtag_type;
+    struct initialization_expression;
     struct initialization_reference;
     struct instanciation_reference;
     struct value_expression_reference;
@@ -67,7 +68,7 @@ namespace quxlang
     struct composite_field_type_ref;
     struct public_field_type_ref;
 
-    using type_symbol = rpnx::variant< void_type, null_type, byte_type, initguard_type, initguard_lock_type, constexpr_proxy, freebound_identifier, builtin_symbol, context_reference, auto_temploidic, auto_float_temploidic, float_type_ref, decay_temploidic, type_temploidic, absolute_module_reference, subsymbol, subtag_type, int_type, float_type, bool_type, initialization_reference, instanciation_reference, temploid_reference, value_expression_reference, submember, thistype, procedure_type, ptrref_type, attached_type_reference, numeric_literal_type, numeric_literal_any_temploidic, string_literal_type, string_literal_any_temploidic, nvalue_slot, dvalue_slot, array_type, size_type, address_type, type_index_type, readonly_constant, storage, aligned_storage, virtual_storage, array_initializer_type, static_local_ref, static_snapshot_ref, pack_arg_type_ref, decltype_type_ref, typeof_type_ref, composite_type, composite_field_type_ref, public_field_type_ref >;
+    using type_symbol = rpnx::variant< void_type, null_type, byte_type, initguard_type, initguard_lock_type, constexpr_proxy, freebound_identifier, builtin_symbol, context_reference, auto_temploidic, auto_float_temploidic, float_type_ref, decay_temploidic, type_temploidic, absolute_module_reference, subsymbol, subtag_type, int_type, float_type, bool_type, initialization_expression, initialization_reference, instanciation_reference, temploid_reference, value_expression_reference, submember, thistype, procedure_type, ptrref_type, attached_type_reference, numeric_literal_type, numeric_literal_any_temploidic, string_literal_type, string_literal_any_temploidic, nvalue_slot, dvalue_slot, array_type, size_type, address_type, type_index_type, readonly_constant, storage, aligned_storage, virtual_storage, array_initializer_type, static_local_ref, static_snapshot_ref, pack_arg_type_ref, decltype_type_ref, typeof_type_ref, composite_type, composite_field_type_ref, public_field_type_ref >;
 
     struct expression_composite_literal;
     struct expression_composite_operation;

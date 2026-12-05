@@ -782,6 +782,8 @@ namespace quxlang
         std::string operator()(context_reference const& ref) const;
         std::string operator()(subsymbol const& ref) const;
         std::string operator()(subtag_type const& ref) const;
+        /** Formats source-level initialization arguments. */
+        std::string operator()(initialization_expression const& ref) const;
         std::string operator()(initialization_reference const& ref) const;
         std::string operator()(absolute_module_reference const& ref) const;
         std::string operator()(attached_type_reference const& ref) const;
@@ -1181,20 +1183,26 @@ namespace quxlang
             return is_template(ref.target);
         }
 
+        /** Tests the initializee of a source-level specialization for template dependence. */
+        bool operator()(initialization_expression const& ref) const
+        {
+            return is_template(ref.initializee);
+        }
+
         bool operator()(initialization_reference const& ref) const
         {
             if (is_template(ref.initializee))
             {
                 return true;
             }
-            for (auto& p : ref.parameters.positional)
+            for (auto& p : ref.arguments.positional)
             {
                 if (is_template(parameter_instantiation_type(p)))
                 {
                     return true;
                 }
             }
-            for (auto const& [_, param] : ref.parameters.named)
+            for (auto const& [_, param] : ref.arguments.named)
             {
                 if (is_template(parameter_instantiation_type(param)))
                 {
@@ -1330,6 +1338,10 @@ namespace quxlang
         {
             return as< ptrref_type >(input).target;
         }
+        else if (input.template type_is< initialization_expression >())
+        {
+            return as< initialization_expression >(input).initializee;
+        }
         else if (input.template type_is< initialization_reference >())
         {
             return as< initialization_reference >(input).initializee;
@@ -1406,15 +1418,17 @@ namespace quxlang
             }
             return copy;
         }
+        else if (ref.template type_is< initialization_expression >())
+        {
+            initialization_expression output = as< initialization_expression >(ref);
+            output.initializee = with_context(output.initializee, context);
+            return output;
+        }
         else if (ref.template type_is< initialization_reference >())
         {
             initialization_reference output = as< initialization_reference >(ref);
             output.initializee = with_context(output.initializee, context);
-            if (!output.context.has_value())
-            {
-                output.context = context;
-            }
-            for (auto& p : output.parameters.positional)
+            for (auto& p : output.arguments.positional)
             {
                 if (p.template type_is< parameter_type_instantiation >())
                 {
@@ -1425,7 +1439,7 @@ namespace quxlang
                     p.template get_as< parameter_value_instantiation >().type = with_context(p.template get_as< parameter_value_instantiation >().type, context);
                 }
             }
-            for (auto& [_, p] : output.parameters.named)
+            for (auto& [_, p] : output.arguments.named)
             {
                 if (p.template type_is< parameter_type_instantiation >())
                 {
@@ -1609,72 +1623,74 @@ namespace quxlang
         output += ")";
         return output;
     }
+    std::string type_symbol_stringifier::operator()(initialization_expression const& ref) const
+    {
+        std::string output = to_string_as_postfix_receiver(ref.initializee);
+        output += " #(";
+        bool first = true;
+        for (std::size_t argument_index = 0; argument_index < ref.arguments.size();)
+        {
+            if (!first)
+            {
+                output += ", ";
+            }
+            first = false;
+            expression_arg const& arg = ref.arguments.at(argument_index);
+            if (arg.name.has_value())
+            {
+                output += "@" + *arg.name + " ";
+                output += to_string(arg.value);
+                argument_index++;
+                continue;
+            }
+
+            output += "% [";
+            bool first_positional = true;
+            while (argument_index < ref.arguments.size() && !ref.arguments.at(argument_index).name.has_value())
+            {
+                if (!first_positional)
+                {
+                    output += ", ";
+                }
+                first_positional = false;
+                output += to_string(ref.arguments.at(argument_index).value);
+                argument_index++;
+            }
+            output += "]";
+        }
+        output += ")";
+        return output;
+    }
+
     std::string type_symbol_stringifier::operator()(initialization_reference const& ref) const
     {
         std::string output = to_string_as_postfix_receiver(ref.initializee);
         output += " #(";
         bool first = true;
-        if (!ref.arguments.empty())
+        named_argument_printer::append(output, first, ref.arguments.named,
+            [&](std::pair< std::string const, parameter_instantiation > const& entry)
         {
-            for (std::size_t argument_index = 0; argument_index < ref.arguments.size();)
+            output += "@" + entry.first + " " + to_string(entry.second);
+        });
+        if (!ref.arguments.positional.empty())
+        {
+            if (!first)
             {
-                if (!first)
+                output += ", ";
+            }
+            first = false;
+            output += "% [";
+            bool first_positional = true;
+            for (parameter_instantiation const& param : ref.arguments.positional)
+            {
+                if (!first_positional)
                 {
                     output += ", ";
                 }
-                first = false;
-                expression_arg const& arg = ref.arguments.at(argument_index);
-                if (arg.name.has_value())
-                {
-                    output += "@" + *arg.name + " ";
-                    output += to_string(arg.value);
-                    argument_index++;
-                    continue;
-                }
-
-                output += "% [";
-                bool first_positional = true;
-                while (argument_index < ref.arguments.size() && !ref.arguments.at(argument_index).name.has_value())
-                {
-                    if (!first_positional)
-                    {
-                        output += ", ";
-                    }
-                    first_positional = false;
-                    output += to_string(ref.arguments.at(argument_index).value);
-                    argument_index++;
-                }
-                output += "]";
+                first_positional = false;
+                output += to_string(param);
             }
-        }
-        else
-        {
-            named_argument_printer::append(output, first, ref.parameters.named,
-                                           [&](auto const& entry)
-                                           {
-                auto const& [name, param] = entry;
-                output += "@" + name + " " + to_string(param);
-            });
-            if (!ref.parameters.positional.empty())
-            {
-                if (!first)
-                {
-                    output += ", ";
-                }
-                first = false;
-                output += "% [";
-                bool first_positional = true;
-                for (parameter_instantiation const& param : ref.parameters.positional)
-                {
-                    if (!first_positional)
-                    {
-                        output += ", ";
-                    }
-                    first_positional = false;
-                    output += to_string(param);
-                }
-                output += "]";
-            }
+            output += "]";
         }
         output += ")";
         return output;
@@ -2754,18 +2770,18 @@ quxlang::type_symbol quxlang::strip_source_locations(type_symbol ref)
             {
                 value.target = strip_source_locations(std::move(value.target));
             }
+            else if constexpr (std::is_same_v< value_type, initialization_expression >)
+            {
+                value.initializee = strip_source_locations(std::move(value.initializee));
+                for (expression_arg& argument : value.arguments)
+                {
+                    argument.value = strip_source_locations(std::move(argument.value));
+                }
+            }
             else if constexpr (std::is_same_v< value_type, initialization_reference >)
             {
                 value.initializee = strip_source_locations(std::move(value.initializee));
-                if (value.context.has_value())
-                {
-                    value.context = strip_source_locations(std::move(*value.context));
-                }
-                for (auto& arg : value.arguments)
-                {
-                    arg.value = strip_source_locations(std::move(arg.value));
-                }
-                value.parameters = detail::strip_instatype_locations(std::move(value.parameters));
+                value.arguments = detail::strip_instatype_locations(std::move(value.arguments));
             }
             else if constexpr (std::is_same_v< value_type, temploid_reference >)
             {

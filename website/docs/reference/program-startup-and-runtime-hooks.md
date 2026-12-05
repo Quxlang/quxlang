@@ -81,8 +81,15 @@ A `unit_test_suite` output also exposes:
 - `UNIT_TEST_PROC`, their procedure table, grouped by stepping.
 
 `::UNIT_TEST_MAIN` can iterate those objects and invoke the entry at
-`ACTIVE_STEPPING * UNIT_TEST_COUNT + test_index`. These symbols belong to the
-runtime test harness; ordinary tests are still declared with `UNIT_TEST`,
+`ACTIVE_STEPPING * UNIT_TEST_COUNT + test_index`. Each procedure returns
+`MODULE(RUNTIME)::UNIT_TEST_RESULT`. The runtime supplies this struct with a
+`skipped` field of type `BOOL`, a `reason` field of type `STRING_CONSTANT`, a
+default constructor for a completed body, and a constructor accepting named
+`@SKIPPED BOOL` and `@REASON STRING_CONSTANT` arguments. A generated entry whose
+`SKIP_TEST_IF` condition is true returns a skipped result before entering the
+body. The runner reports and counts that result separately from passed tests.
+
+These symbols belong to the runtime test harness; ordinary tests are declared with `UNIT_TEST`,
 `STATIC_TEST`, or `DUAL_TEST`.
 
 See [CPU capabilities and steppings](cpu-capabilities-and-steppings.md),

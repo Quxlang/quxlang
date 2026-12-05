@@ -1,6 +1,22 @@
 LANGUAGE QUXLANG EN 0.0;
 
 ::active_test VAR STRING_CONSTANT;
+DOC <$ Returns the execution decision and declared reason from one runtime test entry. $>
+::UNIT_TEST_RESULT STRUCT
+{
+  .skipped VAR BOOL;
+  .reason VAR STRING_CONSTANT;
+
+  DOC <$ Constructs the result of a test whose body completed. $>
+  .CONSTRUCTOR FUNCTION() {}
+
+  DOC <$ Constructs the result of a test whose skip condition was true. $>
+  .CONSTRUCTOR FUNCTION(@SKIPPED:skipped BOOL, @REASON:reason STRING_CONSTANT)
+  {
+    .skipped := skipped;
+    .reason := reason;
+  }
+}
 
 DOC <$ Lists or executes selected tests, with compiled known failures requiring an explicit opt-in. $>
 ::UNIT_TEST_MAIN FUNCTION(): I32
@@ -38,6 +54,7 @@ DOC <$ Lists or executes selected tests, with compiled known failures requiring 
   VAR i SZ := 0;
   VAR passed SZ := 0;
   VAR failed SZ := 0;
+  VAR skipped SZ := 0;
   VAR selected SZ := 0;
   VAR known_broken SZ := 0;
   VAR known_failing SZ := 0;
@@ -82,16 +99,22 @@ DOC <$ Lists or executes selected tests, with compiled known failures requiring 
     write(@fd stdout, @msg active_test);
     write(@fd stdout, @msg "\n");
     VAR succeeded BOOL := TRUE;
+    VAR result UNIT_TEST_RESULT;
     STATIC_IF(ARCH_IS_JVM)
     {
-      UNIT_TEST_PROC[proc_offset + i]();
+      result := UNIT_TEST_PROC[proc_offset + i]();
     }
     STATIC_ELSE
     {
-      TRY { UNIT_TEST_PROC[proc_offset + i](); }
+      TRY { result := UNIT_TEST_PROC[proc_offset + i](); }
       CATCH DEFAULT { succeeded := FALSE; }
     }
-    IF (succeeded)
+    IF (succeeded && result.skipped)
+    {
+      skipped ++;
+      write(@fd stdout, @msg "SKIPPED: ");
+    }
+    ELSE IF (succeeded)
     {
       passed ++;
       write(@fd stdout, @msg "PASSED: ");
@@ -102,6 +125,11 @@ DOC <$ Lists or executes selected tests, with compiled known failures requiring 
       write(@fd stdout, @msg "FAILED: ");
     }
     write(@fd stdout, @msg UNIT_TEST_NAMES[i]);
+    IF (succeeded && result.skipped)
+    {
+      write(@fd stdout, @msg " - ");
+      write(@fd stdout, @msg result.reason);
+    }
     write(@fd stdout, @msg "\n");
     i ++;
   }
@@ -120,14 +148,10 @@ DOC <$ Lists or executes selected tests, with compiled known failures requiring 
   write(@fd stdout, @msg " unit tests passed, ");
   write_decimal(@fd stdout, @value failed);
   write(@fd stdout, @msg " failed");
-  IF (known_broken != 0) {
-    write(@fd stdout, @msg ", test");
-    IF (known_broken != 1) {
-      write(@fd stdout, @msg "s");
-    }
-
-    write(@fd stdout, @msg " disabled with KNOWN_BROKEN, ");
-  }
+  write(@fd stdout, @msg ", ");
+  write_decimal(@fd stdout, @value skipped);
+  write(@fd stdout, @msg " skipped, ");
+  write_decimal(@fd stdout, @value known_broken);
   write(@fd stdout, @msg " disabled with KNOWN_BROKEN, ");
   write_decimal(@fd stdout, @value known_failing);
   write(@fd stdout, @msg " KNOWN_FAILING\n");

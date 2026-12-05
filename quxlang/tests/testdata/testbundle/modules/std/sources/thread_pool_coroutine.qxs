@@ -393,6 +393,15 @@ DOC <$
     .parking.unlock();
   }
 
+  DOC <$ Publishes native completions at a dispatch boundary. The worker can take a ready continuation from its own invocation without reserving another worker. $>
+  .publish_local_completions FUNCTION(@collect AUTO& AUTO) MUT
+  {
+    VAR worker := cort_current_worker;
+    worker->.publishing := TRUE;
+    DEFER { worker->.publishing := FALSE; }
+    collect();
+  }
+
   DOC <$ Takes one ready invocation for the calling worker, or returns an activation that does not exist. The scheduler requests another worker when further invocations remain. $>
   .take FUNCTION() MUT: cort_activation
   {
@@ -488,7 +497,8 @@ DOC <$
     VAR worker := cort_current_worker;
     .parking.lock();
     DEFER { .parking.unlock(); }
-    IF (worker->.available && .stopping == FALSE && .has_work() == FALSE) { RETURN TRUE; }
+    IF (worker->.available && .stopping == FALSE && worker->.next_activation!? && .has_work() == FALSE)
+    { RETURN TRUE; }
     .withdraw(@worker worker);
     .pass_poll();
     RETURN FALSE;

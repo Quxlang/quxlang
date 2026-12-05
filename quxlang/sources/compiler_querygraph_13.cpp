@@ -10,6 +10,7 @@
 #include <quxlang/queries/specs/list_unit_tests_spec.hpp>
 #include <quxlang/queries/specs/list_user_functum_formal_paratypes_spec.hpp>
 #include <quxlang/queries/specs/declaration_is_accessible_spec.hpp>
+#include <quxlang/queries/specs/declaration_is_public_spec.hpp>
 #include <quxlang/queries/specs/declaration_privacy_spec.hpp>
 #include <quxlang/queries/specs/lookup_spec.hpp>
 #include <quxlang/queries/specs/module_ast_spec.hpp>
@@ -30,6 +31,7 @@ auto quxlang::detail::register_compiler_querygraph_handlers_11(compiler_querygra
     graph.register_handler_function< list_unit_tests_spec >(list_unit_tests_impl);
     graph.register_handler_function< list_user_functum_formal_paratypes_spec >(list_user_functum_formal_paratypes_impl);
     graph.register_handler_function< declaration_is_accessible_spec >(declaration_is_accessible_impl);
+    graph.register_handler_function< declaration_is_public_spec >(declaration_is_public_impl);
     graph.register_handler_function< declaration_privacy_spec >(declaration_privacy_impl);
     graph.register_handler_function< lookup_spec >(lookup_impl);
     graph.register_handler_function< module_ast_spec >(module_ast_impl);
