@@ -44,6 +44,7 @@ PRIVATE(MODULE)
     PRIVATE(MODULE)
     {
       .descriptor VAR I32;
+      .supports_current_position VAR BOOL;
       .ring VAR ADDRESS;
       .ring_size VAR SZ;
       .submission_entries VAR IBC MUT=>>syscall::linux::io_uring_submission_entry;
@@ -99,6 +100,7 @@ PRIVATE(MODULE)
       IF (.descriptor < 0) { THROW io_uring_error::initialization_failed; }
       // IORING_FEAT_SINGLE_MMAP and IORING_FEAT_NODROP define the required ring layout and retention contract.
       IF ((parameters.features #&& 3) != 3) { THROW io_uring_error::initialization_failed; }
+      .supports_current_position := (parameters.features #&& 8) != 0; // IORING_FEAT_RW_CUR_POS
 
       .ring_size := (parameters.completion_offsets.completions AS SZ)
         + (parameters.completion_entries AS SZ) * SIZEOF(syscall::linux::io_uring_completion_entry);

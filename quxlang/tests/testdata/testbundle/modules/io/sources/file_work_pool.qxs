@@ -4,7 +4,7 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Carries one blocking file operation through a worker pool. An operation embeds its node at a stable address and supplies the procedure that a worker runs with context. The procedure completes the operation, which may release the node. $>
+  DOC <$ Carries one file operation through a worker pool. An operation embeds its node at a stable address and supplies the procedure that a worker runs with context. The procedure can complete the operation or register a readiness wait. $>
   ::file_work STRUCT ROOTED
   {
     .next VAR MUT->file_work;
@@ -12,7 +12,7 @@ PRIVATE(MODULE)
     .run VAR CONST->PROCEDURE(@context MUT->VOID);
   }
 
-  DOC <$ Workers take blocking file operations in submission order. The pool starts workers as the number of queued and running operations grows, up to its configured capacity. Each operation completes on the worker that ran it. $>
+  DOC <$ Workers take file operations in submission order. The pool starts workers as the number of queued and running operations grows, up to its configured capacity. A worker can take another operation as soon as the submitted procedure returns. $>
   ::file_work_pool STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .capacity VAR SZ;

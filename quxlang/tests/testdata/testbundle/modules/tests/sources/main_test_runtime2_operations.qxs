@@ -94,12 +94,12 @@ IMPORT syscall;
     VAR data [3]BYTE;
     data[0] := 19; data[1] := 73; data[2] := 52;
     VAR output io::buffer_ref :(@data data[&0], @size data.SIZE());
-    VAR written SZ := file.write_bytes(@buffer_ref output, @offset 2);
+    VAR written SZ := file.write_bytes(@buffer_ref output, @position 2);
     TEST_ASSERT(written == 3);
     VAR bytes [8]BYTE;
     VAR input io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
     VAR received SZ;
-    file.read_bytes(@buffer_ref input, @offset 0, @read_count received);
+    file.read_bytes(@buffer_ref input, @position 0, @read_count received);
     TEST_ASSERT(received == 5);
     TEST_ASSERT(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 19 && bytes[3] == 73 && bytes[4] == 52);
     VAR empty SZ;
@@ -146,7 +146,7 @@ IMPORT syscall;
     TRY { invalid_future.get(); }
     CATCH failure CONST& io::transfer_failure { invalid_caught := failure.code == 9; }
     TEST_ASSERT(invalid_caught);
-    VAR beyond_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer, @offset (0 AS U64) #!!);
+    VAR beyond_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer, @position (0 AS U64) #!!);
     VAR beyond_caught BOOL;
     TRY { beyond_future.get(); }
     CATCH failure CONST& io::transfer_failure { beyond_caught := failure.code == 22; }
@@ -204,7 +204,7 @@ IMPORT syscall;
     TEST_ASSERT(byte[0] == 83);
   }
 
-  DOC <$ More positioned reads than Darwin queues for one process complete with their own bytes. $>
+  DOC <$ Concurrent reads at distinct positions return their own bytes and preserve the shared cursor. $>
   ::many_concurrent_reads UNIT_TEST
   {
     VAR file io::file := temporary_file();
@@ -213,22 +213,26 @@ IMPORT syscall;
     VAR source [96]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(source.SIZE()) DO { source[index] := ((index + 1) AS ASSUME U8) AS BYTE; };
     VAR output io::buffer_ref :(@data source[&0], @size source.SIZE());
-    VAR written_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref output, @offset 0);
+    VAR written_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref output, @position 0);
     VAR written SZ := written_future.get();
     TEST_ASSERT(written == source.SIZE());
+    VAR first := file.read_bytes(@exact_bytes 1);
+    TEST_ASSERT(first[0] == source[0]);
 
     VAR bytes [96]BYTE;
     VAR reads [96]std::future#VOID;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(bytes.SIZE()) DO
     {
       VAR buffer io::buffer_ref :(@data bytes[&index], @size 1);
-      reads[index] := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset index AS U64);
+      reads[index] := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @position index AS U64);
     };
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(bytes.SIZE()) DO
     {
       reads[index].get();
       TEST_ASSERT(bytes[index] == source[index]);
     };
+    VAR next := runtime.submit_read_bytes(@descriptor descriptor, @exact_bytes 1);
+    TEST_ASSERT(next.get()[0] == source[1]);
     runtime.drain();
   }
 
@@ -306,6 +310,30 @@ IMPORT syscall;
 
 ::runtime2_operation_tests INCLUDE_IF(OS_LINUX) NAMESPACE
 {
+  DOC <$ The io_uring runtime performs typed cursor operations and positioned byte submissions with zero file workers. $>
+  ::ring_file_transfers INCLUDE_IF(io::linux_use_io_uring) UNIT_TEST
+    SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 0);
+    TEST_ASSERT(runtime.uses_io_uring());
+    VAR file := temporary_file();
+    VAR descriptor := file.reference().descriptor;
+    VAR data [3]BYTE :[10, 20, 30];
+    VAR bytes io::buffer_ref :(@data data[&0], @size data.SIZE());
+    TEST_ASSERT(file.write_bytes(@buffer_ref bytes, @position 0) == 3);
+
+    VAR first := io::submit_operation#io::file_stream_read(@runtime runtime, @descriptor descriptor,
+      @buffer bytes.subrange(@offset 2, @size 1));
+    TEST_ASSERT(first.get().size == 1 && data[2] == 10);
+    VAR rewrite := io::submit_operation#io::file_stream_write(@runtime runtime, @descriptor descriptor,
+      @buffer bytes.subrange(@offset 2, @size 1));
+    TEST_ASSERT(rewrite.get().size == 1);
+    VAR positioned := runtime.submit_read_bytes_partial(@descriptor descriptor, @position 1, @max_bytes 1);
+    TEST_ASSERT(positioned.get()[0] == 10);
+    VAR next := runtime.submit_read_bytes(@descriptor descriptor, @exact_bytes 1);
+    TEST_ASSERT(next.get()[0] == 30);
+  }
+
   DOC <$ Closes its descriptor during its notification and asks for another notification, so the processor cannot continue the registration. $>
   ::closing_waiter STRUCT
   {

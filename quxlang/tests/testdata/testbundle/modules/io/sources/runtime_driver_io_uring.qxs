@@ -26,6 +26,7 @@ PRIVATE(MODULE)
     .CONSTRUCTOR FUNCTION(@driver MUT& io_uring_driver, @entries U32)
       :> .processor:(@submission_entries entries, @completion_entries entries, @single_issuer FALSE)
     {
+      IF (.processor.ring.supports_current_position == FALSE) { THROW io_uring_error::initialization_failed; }
       .driver := driver<-;
       .activation.STORE#ATOMIC_RELAXED(uring_parked);
     }

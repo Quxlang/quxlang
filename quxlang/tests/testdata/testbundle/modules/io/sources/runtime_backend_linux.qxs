@@ -7,9 +7,9 @@ PRIVATE(MODULE)
 {
   DOC <$
     Supplies the Linux mechanisms of an async_runtime2. Construction creates an
-    io_uring_driver when the running kernel provides io_uring. Otherwise the
-    backend creates an epoll_driver for socket readiness and uses a worker pool
-    for positioned file transfers. Exactly one of the two drivers exists.
+    io_uring_driver when the kernel provides rings with current-position support.
+    The epoll_driver handles socket readiness and owns the cursor and positioned
+    file worker pools when the rings are unavailable.
     $>
   ::runtime_backend INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
@@ -26,7 +26,7 @@ PRIVATE(MODULE)
         TRY { .uring := NEW io_uring_driver :(@entries entries, @workers workers); }
         CATCH failure CONST& io_uring_error {}
       }
-      IF (.uring!?) { .epoll := NEW epoll_driver; }
+      IF (.uring!?) { .epoll := NEW epoll_driver :(@file_workers file_workers); }
     }
 
     .DESTRUCTOR FUNCTION()

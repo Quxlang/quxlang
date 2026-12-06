@@ -22,7 +22,7 @@ DOC <$ Repeatedly transfers one private page at a fixed offset in the shared fil
     bytes[page_size - 1] := marker;
     LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
     {
-      VAR result SZ := file.write_bytes(@buffer_ref buffer, @offset offset);
+      VAR result SZ := file.write_bytes(@buffer_ref buffer, @position offset);
       IF (result != page_size)
       {
         std::printfln#("Positioned write at offset {} returned {} bytes.")(% [offset, result]);
@@ -35,7 +35,7 @@ DOC <$ Repeatedly transfers one private page at a fixed offset in the shared fil
     LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
     {
       VAR result SZ;
-      file.read_bytes(@buffer_ref buffer, @offset offset, @read_count result);
+      file.read_bytes(@buffer_ref buffer, @position offset, @read_count result);
       IF (result != page_size)
       {
         std::printfln#("Positioned read at offset {} returned {} bytes.")(% [offset, result]);

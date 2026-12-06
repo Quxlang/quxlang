@@ -1,131 +1,155 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
+IMPORT syscall;
 
-DOC <$
-  Reads from a blocking descriptor at its cursor on a file worker of an
-  async_runtime2. The descriptor and the buffer outlive completion. The
-  operation occupies a stable address until its result has been taken.
-  $>
-::file_stream_read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+DOC <$ Reads at the descriptor's current position. The descriptor and destination outlive completion. $>
+::file_stream_read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
+
+DOC <$ Writes at the descriptor's current position. The descriptor and source outlive completion. $>
+::file_stream_write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) ALIAS file_stream_transfer#(@writing TRUE);
+
+PRIVATE(MODULE)
 {
-  DOC <$ Names the result type. $>
-  ::value_type ALIAS transfer_result;
-
-  PRIVATE(MODULE)
+  DOC <$ One cursor transfer occupies a stable address from submission through completion. $>
+  ::file_stream_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    TEMPLATE(@writing VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
-    .completion VAR operation_completion;
-    .work VAR file_work;
-    .descriptor VAR io_descriptor_ref;
-    .buffer VAR buffer_ref;
-    .outcome VAR transfer_result;
+    ::value_type ALIAS transfer_result;
 
-    DOC <$ Performs the transfer on a file worker. $>
-    ::run FUNCTION(@context MUT->VOID)
+    PRIVATE(MODULE)
     {
-      VAR operation := context AS REINTERPRET MUT->file_stream_read;
-      VAR reference file_ref :(@descriptor operation->.descriptor);
-      operation->.outcome := reference.native_read(@buffer operation->.buffer);
-      operation->.completion.finish();
+      ::buffer_type INCLUDE_IF(writing) ALIAS buffer_const_ref;
+      ::buffer_type INCLUDE_IF(writing == FALSE) ALIAS buffer_ref;
+      .completion VAR operation_completion;
+      .work VAR file_work;
+      .reference VAR file_ref;
+      .buffer VAR buffer_type;
+      .poll INCLUDE_IF(OS_LINUX) VAR uring_stream_poll;
+      .target INCLUDE_IF(OS_MACOS) VAR kqueue_target;
+      .outcome VAR transfer_result;
+
+      DOC <$ A nonblocking descriptor can require another readiness notification before the transfer makes progress. $>
+      .attempt FUNCTION() MUT: BOOL
+      {
+        STATIC_IF(writing) { .outcome := .reference.native_write(@buffer .buffer); }
+        STATIC_ELSE { .outcome := .reference.native_read(@buffer .buffer); }
+        STATIC_IF(OS_LINUX) { RETURN .outcome.error != 11; } // EAGAIN
+        STATIC_ELSE STATIC_IF(OS_MACOS) { RETURN .outcome.error != 35; } // EAGAIN
+        STATIC_ELSE { RETURN TRUE; }
+      }
+
+      DOC <$ The initial attempt runs on a file worker. A would-block result transfers the wait to the backend's readiness queue. $>
+      ::run FUNCTION(@context MUT->VOID)
+      {
+        VAR operation := context AS REINTERPRET MUT->file_stream_transfer#(@writing writing);
+        IF (operation->.attempt() == FALSE)
+        {
+          VAR runtime MUT& async_runtime2 := operation->.completion.runtime();
+          STATIC_IF(OS_LINUX)
+          {
+            TRY { runtime.watch_epoll(operation->); RETURN; }
+            CATCH DEFAULT { operation->.outcome.error := 5; } // EIO
+          }
+          STATIC_ELSE STATIC_IF(OS_MACOS)
+          {
+            TRY
+            {
+              STATIC_IF(writing) { runtime.watch_writable(@descriptor operation->.reference.descriptor, @target operation->.target); }
+              STATIC_ELSE { runtime.watch_readable(@descriptor operation->.reference.descriptor, @target operation->.target); }
+              RETURN;
+            }
+            CATCH failure CONST& kqueue_error { operation->.outcome.error := failure.code AS ASSUME U32; }
+          }
+        }
+        operation->.completion.finish();
+      }
+
+      ::on_ready INCLUDE_IF(OS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+      {
+        VAR code := kqueue_readiness_error(@event event->);
+        IF (code == 0) { run(@context context); RETURN; }
+        VAR operation := context AS REINTERPRET MUT->file_stream_transfer#(@writing writing);
+        operation->.outcome.error := code;
+        operation->.completion.finish();
+      }
     }
-  }
 
-  DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref)
-    :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
-  {
-    .descriptor := descriptor;
-    .work.context := THIS<- AS REINTERPRET MUT->VOID;
-    .work.run := run<-;
-  }
-
-  DOC <$ Queues the transfer once. The result is never available without waiting. $>
-  .start FUNCTION() MUT: BOOL
-  {
-    .completion.begin();
-    TRY { .completion.runtime().stream_work.submit(@work .work<-); }
-    CATCH DEFAULT { .completion.abandon(); RETHROW; }
-    RETURN FALSE;
-  }
-
-  DOC <$ Registers the continuation that completion notifies. FALSE reports that the transfer completed first. $>
-  .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
-  { RETURN .completion.suspend(@continuation continuation); }
-
-  DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
-
-  DOC <$ Starts the transfer. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
-  DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
-  DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
-  DOC <$ A started transfer runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
-}
-
-DOC <$
-  Writes to a blocking descriptor at its cursor on a file worker of an
-  async_runtime2. The descriptor and the buffer outlive completion. The
-  operation occupies a stable address until its result has been taken.
-  $>
-::file_stream_write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
-{
-  DOC <$ Names the result type. $>
-  ::value_type ALIAS transfer_result;
-
-  PRIVATE(MODULE)
-  {
-    .completion VAR operation_completion;
-    .work VAR file_work;
-    .descriptor VAR io_descriptor_ref;
-    .buffer VAR buffer_const_ref;
-    .outcome VAR transfer_result;
-
-    DOC <$ Performs the transfer on a file worker. $>
-    ::run FUNCTION(@context MUT->VOID)
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_type)
+      :> .completion:(@runtime runtime), .reference:(@descriptor descriptor), .buffer:(@OTHER buffer)
     {
-      VAR operation := context AS REINTERPRET MUT->file_stream_write;
-      VAR reference file_ref :(@descriptor operation->.descriptor);
-      operation->.outcome := reference.native_write(@buffer operation->.buffer);
-      operation->.completion.finish();
+      STATIC_IF(OS_MACOS)
+      {
+        .target.context := THIS<- AS REINTERPRET MUT->VOID;
+        .target.deliver := on_ready<-;
+      }
     }
+
+    .descriptor INCLUDE_IF(OS_LINUX) FUNCTION() CONST NOEXCEPT: io_descriptor_ref { RETURN .reference.descriptor; }
+    .interest INCLUDE_IF(OS_LINUX) FUNCTION() CONST NOEXCEPT: epoll_events
+    { STATIC_IF(writing) { RETURN epoll_events::writable; } STATIC_ELSE { RETURN epoll_events::readable; } }
+
+    .notify INCLUDE_IF(OS_LINUX) FUNCTION(@events epoll_events) MUT NOEXCEPT: operation_status
+    {
+      IF (.attempt() == FALSE) { RETURN operation_status::pending; }
+      .completion.finish();
+      RETURN operation_status::finished;
+    }
+
+    .rearm_failed INCLUDE_IF(OS_LINUX) FUNCTION() MUT NOEXCEPT
+    { .outcome.error := 5; .completion.finish(); } // EIO
+
+    .prepare INCLUDE_IF(OS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      prepare_uring_file_transfer#(@writing writing)(@entry entry, @descriptor .reference.descriptor,
+        @buffer .buffer, @offset uring_current_file_position, @polling .poll.waiting);
+    }
+
+    .on_notify INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      IF (.poll.retry(@completion completion, @at_cursor TRUE))
+      {
+        TRY { .completion.runtime().submit_uring(@operation THIS); RETURN; }
+        CATCH DEFAULT { .outcome.error := 11; } // EAGAIN
+      }
+      ELSE { .outcome := uring_file_result(@completion completion); }
+      .completion.finish();
+    }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      VAR runtime MUT& async_runtime2 := .completion.runtime();
+      .completion.begin();
+      TRY
+      {
+        STATIC_IF(OS_LINUX)
+        {
+          IF (runtime.uses_io_uring())
+          {
+            TRY { runtime.submit_uring(@operation THIS); }
+            CATCH failure CONST& io_uring_error
+            { .completion.abandon(); .outcome.error := 11; RETURN TRUE; } // EAGAIN
+            RETURN FALSE;
+          }
+        }
+        .work.context := THIS<- AS REINTERPRET MUT->VOID;
+        .work.run := run<-;
+        STATIC_IF(OS_LINUX) { runtime.backend.epoll->.stream_work.submit(@work .work<-); }
+        STATIC_ELSE { runtime.backend.stream_work.submit(@work .work<-); }
+      }
+      CATCH DEFAULT { .completion.abandon(); RETHROW; }
+      RETURN FALSE;
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    { RETURN .completion.suspend(@continuation continuation); }
+
+    .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
+
+    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+    .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
+    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
   }
-
-  DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref)
-    :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
-  {
-    .descriptor := descriptor;
-    .work.context := THIS<- AS REINTERPRET MUT->VOID;
-    .work.run := run<-;
-  }
-
-  DOC <$ Queues the transfer once. The result is never available without waiting. $>
-  .start FUNCTION() MUT: BOOL
-  {
-    .completion.begin();
-    TRY { .completion.runtime().stream_work.submit(@work .work<-); }
-    CATCH DEFAULT { .completion.abandon(); RETHROW; }
-    RETURN FALSE;
-  }
-
-  DOC <$ Registers the continuation that completion notifies. FALSE reports that the transfer completed first. $>
-  .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
-  { RETURN .completion.suspend(@continuation continuation); }
-
-  DOC <$ Returns the outcome of the completed transfer. $>
-  .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
-
-  DOC <$ Starts the transfer. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
-  DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
-  DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
-  DOC <$ A started transfer runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

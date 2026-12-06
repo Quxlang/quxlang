@@ -8,11 +8,12 @@ PRIVATE(MODULE)
   ::runtime_backend INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .processor VAR overlapped_processor;
+    .stream_work VAR file_work_pool;
     .wake_request VAR overlapped_request;
     .wake_pending VAR ATOMIC#BOOL;
 
     .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ)
-      :> .processor:(@concurrency workers AS CHECKED U32), .wake_request:(@operation THIS) {}
+      :> .processor:(@concurrency workers AS CHECKED U32), .stream_work:(@workers file_workers), .wake_request:(@operation THIS) {}
 
     .on_notify FUNCTION(@completion overlapped_completion_result) MUT NOEXCEPT
     { .wake_pending.EXCHANGE#ATOMIC_ACQREL(FALSE); }

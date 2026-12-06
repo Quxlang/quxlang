@@ -3,6 +3,59 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT std;
 IMPORT syscall;
 
+PRIVATE(MODULE)
+{
+  DOC <$ The kernel interprets this SQE offset as the descriptor's current position. $>
+  ::uring_current_file_position STATIC U64 := (0 AS U64) #!!;
+
+  DOC <$ A cursor request that completes with EAGAIN waits for readiness on the same ring. A successful poll retries the original range. $>
+  ::uring_stream_poll INCLUDE_IF(OS_LINUX) STRUCT
+  {
+    .waiting VAR BOOL;
+
+    .retry FUNCTION(@completion io_uring_completion_result, @at_cursor BOOL) MUT: BOOL
+    {
+      IF (.waiting) { .waiting := FALSE; RETURN completion.result >= 0; }
+      .waiting := completion.result == -11 && at_cursor;
+      RETURN .waiting;
+    }
+  }
+
+  DOC <$ Encodes one file transfer or its one-shot readiness wait. $>
+  ::prepare_uring_file_transfer INCLUDE_IF(OS_LINUX) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@entry MUT& io_uring_submission_entry, @descriptor io_descriptor_ref, @buffer CONST& AUTO,
+      @offset U64, @polling BOOL DEFAULT(FALSE))
+  {
+    entry.descriptor := descriptor.native_handle();
+    IF (polling)
+    {
+      entry.opcode := 6; // IORING_OP_POLL_ADD
+      STATIC_IF(writing) { entry.operation_flags := 4; } // POLLOUT
+      STATIC_ELSE { entry.operation_flags := 1; } // POLLIN
+      STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+      RETURN;
+    }
+    STATIC_IF(writing) { entry.opcode := 23; } // IORING_OP_WRITE
+    STATIC_ELSE { entry.opcode := 22; } // IORING_OP_READ
+    entry.address.value := IBC_GETADDR(@PTR buffer.data);
+    entry.length := async_transfer_size(@size buffer.size);
+    entry.offset := offset;
+  }
+
+  DOC <$ Decodes the kernel's byte count or negative errno. $>
+  ::uring_file_result INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result): transfer_result
+  {
+    VAR outcome transfer_result;
+    IF (completion.result >= 0)
+    {
+      outcome.succeeded := TRUE;
+      outcome.size := completion.result AS ASSUME SZ;
+    }
+    ELSE { outcome.error := (0 - completion.result) AS ASSUME U32; }
+    RETURN outcome;
+  }
+}
+
 DOC <$
   Reads from a file at a byte offset through the io_uring of an async_runtime2. The
   runtime uses io_uring. The descriptor and the buffer outlive completion. A
@@ -34,22 +87,13 @@ DOC <$
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
   {
-    entry.opcode := 22; // IORING_OP_READ
-    entry.descriptor := .descriptor.native_handle();
-    entry.address.value := IBC_GETADDR(@PTR .buffer.data);
-    entry.length := async_transfer_size(@size .buffer.size);
-    entry.offset := .offset;
+    prepare_uring_file_transfer#(@writing FALSE)(@entry entry, @descriptor .descriptor, @buffer .buffer, @offset .offset);
   }
 
   DOC <$ Records the result on the worker draining the ring and publishes completion. $>
   .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
   {
-    IF (completion.result >= 0)
-    {
-      .outcome.succeeded := TRUE;
-      .outcome.size := completion.result AS ASSUME SZ;
-    }
-    ELSE { .outcome.error := (0 - completion.result) AS ASSUME U32; }
+    .outcome := uring_file_result(@completion completion);
     .completion.finish();
   }
 
@@ -119,22 +163,13 @@ DOC <$
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
   {
-    entry.opcode := 23; // IORING_OP_WRITE
-    entry.descriptor := .descriptor.native_handle();
-    entry.address.value := IBC_GETADDR(@PTR .buffer.data);
-    entry.length := async_transfer_size(@size .buffer.size);
-    entry.offset := .offset;
+    prepare_uring_file_transfer#(@writing TRUE)(@entry entry, @descriptor .descriptor, @buffer .buffer, @offset .offset);
   }
 
   DOC <$ Records the result on the worker draining the ring and publishes completion. $>
   .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
   {
-    IF (completion.result >= 0)
-    {
-      .outcome.succeeded := TRUE;
-      .outcome.size := completion.result AS ASSUME SZ;
-    }
-    ELSE { .outcome.error := (0 - completion.result) AS ASSUME U32; }
+    .outcome := uring_file_result(@completion completion);
     .completion.finish();
   }
 

@@ -47,13 +47,15 @@ PRIVATE(MODULE)
     .wake_target VAR kqueue_target;
     .retired VAR ATOMIC#(MUT->kqueue_read_watch);
     .file_work VAR file_work_pool;
+    .stream_work VAR file_work_pool;
     DOC <$ Records whether the running kernel delivers file completions through the kqueue. $>
     .native_aio VAR BOOL;
 
     DOC <$ The wake event carries no work. Its delivery returns a worker from its wait. $>
     ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event) {}
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count())) :> .file_work:(@workers file_workers)
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+      :> .file_work:(@workers file_workers), .stream_work:(@workers file_workers)
     {
       .native_aio := kqueue_native_aio_available();
       .wake_target.deliver := ignore_event<-;

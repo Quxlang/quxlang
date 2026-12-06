@@ -149,7 +149,7 @@ its existing completion-port association.
 
 ### Asynchronous execution
 
-Within an I/O coroutine, `file.read_bytes(@offset 0, @exact_bytes 16)` produces an `io::buffer` after completion. `GO file.read_bytes(...)` returns a future. An external caller uses the runtime's explicitly named submission functions or launches a coroutine through `ON(runtime) RUN`.
+Within an I/O coroutine, `file.read_bytes(@position 0, @exact_bytes 16)` produces an `io::buffer` after completion. `GO file.read_bytes(...)` returns a future. An external caller uses the runtime's explicitly named submission functions or launches a coroutine through `ON(runtime) RUN`.
 
 The owner must retain the open file until the operation completes. Borrowed buffer storage must also remain valid. [File call interception](async-runtime2.md#file-call-interception)
 

@@ -78,7 +78,7 @@ Reads require a mutable `buffer_ref`. Writes accept `buffer_const_ref`, includin
 
 The `@buffer_ref` parameter is passed by value. The referenced bytes remain caller-owned, and changes to the internal range do not change the caller's view. Borrowed storage remains valid through completion. Passing an owned buffer to a write copies or moves it according to the argument expression; the operation retains that buffer through completion.
 
-On native targets, `@offset U64` selects a positioned transfer. The supported offset range is zero through `2⁶³ − 1`; successive transfers advance from that position. Omitting `@offset` uses the shared file cursor. POSIX positioned transfers preserve the cursor. Windows positioned calls require an overlapped handle to preserve the cursor; synchronous native handles follow the operating system's file-position semantics. Cursor calls on Windows require synchronous handles.
+On native targets, `@position U64` selects an absolute byte position in a seekable file. The supported range is zero through `2⁶³ − 1`. Each successive transfer requests the specified position plus the completed byte count. The equivalent `@offset` spelling remains available. A call accepts at most one of these arguments. Omitting both uses the shared file cursor. POSIX positioned transfers preserve the cursor. Linux writes to a descriptor opened with `O_APPEND` append to the file even when a position is supplied. Windows positioned calls require an overlapped handle to preserve the cursor. Synchronous Windows handles follow the operating system's file-position semantics. Cursor calls on Windows require synchronous handles.
 
 A complete write that makes no progress throws `io::incomplete_write`. An exact read larger than a borrowed destination throws `io::invalid_transfer_size` before I/O. A zero-length request completes without issuing a transfer.
 
@@ -91,7 +91,7 @@ An ordinary call executes synchronously and returns its completed result. Within
 ```quxlang
 ::read_header COROUTINE(@file io::file_ref): io::buffer
 {
-  RETURN file.read_bytes(@offset 0, @exact_bytes 16);
+  RETURN file.read_bytes(@position 0, @exact_bytes 16);
 }
 ```
 
@@ -109,7 +109,7 @@ The member closes the referenced resource and returns the native success indicat
 
 ## JVM targets
 
-The JVM declaration stores `.random_access_file VAR ~> java_random_access_file` and accepts that object in its constructor. Byte transfers use the same ownership and result contracts as native targets. JVM transfers operate at the shared cursor; `@offset` and asynchronous runtime adaptation are unavailable.
+The JVM declaration stores `.random_access_file VAR ~> java_random_access_file` and accepts that object in its constructor. Byte transfers use the same ownership and result contracts as native targets. JVM transfers operate at the shared cursor. Positioned arguments and asynchronous runtime adaptation are available only on native targets.
 
 `size(): SZ` returns the file length with a checked conversion. `truncate()` sets the length to zero. `close(): BOOL` calls Java's `close` method and returns `TRUE` unless Java throws.
 

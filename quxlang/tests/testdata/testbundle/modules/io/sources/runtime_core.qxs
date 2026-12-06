@@ -49,7 +49,6 @@ DOC <$
     // The scheduler outlives the file workers that retire the last operation.
     .scheduler VAR std::cort_scheduler;
     .backend VAR runtime_backend;
-    .stream_work VAR file_work_pool;
     .workers VAR std::dynarr#std::thread;
 
     DOC <$ Interrupts the worker polling the runtime's processor. The scheduler invokes this callback while the backend is running. $>
@@ -71,14 +70,15 @@ DOC <$
   DOC <$
     Starts workers that run coroutines and service the selected kernel processor.
     The entries argument selects the Linux ring capacity. The file_workers argument
-    sets the capacity for cursor transfers and for macOS positioned transfers
-    that use workers.
+    sets the capacity for worker-backed cursor transfers and macOS positioned
+    transfer fallbacks. The io_uring backend performs both cursor and positioned
+    transfers on its rings and ignores file_workers.
     Linux epoll positioned transfers use one worker slot per online physical core.
-    Both configurable worker counts are positive.
+    Each pool that the selected backend creates requires a positive worker count.
     $>
   .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
     :> .scheduler:(@workers runtime_worker_count(@workers workers), @wake_context THIS<- AS REINTERPRET MUT->VOID, @wake wake_worker<-),
-       .backend:(@entries entries, @file_workers file_workers, @workers workers), .stream_work:(@workers file_workers)
+       .backend:(@entries entries, @file_workers file_workers, @workers workers)
   {
     .workers.reserve(workers);
     .backend.attach(@scheduler .scheduler);
@@ -151,27 +151,19 @@ DOC <$
   PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#overlapped_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
-  DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
+  DOC <$ Submits a positioned read on the Linux future-based path, which uses epoll and file workers. $>
   PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
-  {
-    IF (.uses_io_uring())
-    { RETURN submit_operation#io_uring_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
-    RETURN submit_operation#epoll_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset);
-  }
+  { RETURN submit_operation#epoll_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
-  DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
+  DOC <$ Submits a positioned write on the Linux future-based path, which uses epoll and file workers. $>
   PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) MUT: std::future#transfer_result
-  {
-    IF (.uses_io_uring())
-    { RETURN submit_operation#io_uring_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
-    RETURN submit_operation#epoll_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset);
-  }
+  { RETURN submit_operation#epoll_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
-  DOC <$ Reads at the cursor of a blocking descriptor on a file worker and returns the future of the result. $>
+  DOC <$ Reads at the shared cursor and returns a future for the transfer. $>
   PRIVATE(MODULE) .submit_read_transfer FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result
   { RETURN submit_operation#file_stream_read(@runtime THIS, @descriptor descriptor, @buffer buffer); }
 
-  DOC <$ Writes at the cursor of a blocking descriptor on a file worker and returns the future of the result. $>
+  DOC <$ Writes at the shared cursor and returns a future for the transfer. $>
   PRIVATE(MODULE) .submit_write_transfer FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref) MUT: std::future#transfer_result
   { RETURN submit_operation#file_stream_write(@runtime THIS, @descriptor descriptor, @buffer buffer); }
 

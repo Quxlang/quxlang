@@ -20,7 +20,9 @@ The runtime exposes explicitly named submission functions. Borrowed ranges pass 
 
 `submit_write_bytes` completes the entire source range or throws on result retrieval. `submit_write_bytes_partial` performs one transfer and returns the completed prefix size. Both accept `buffer_const_ref` for borrowed sources, including converted mutable views, or an owned buffer. Neither accepts an additional byte count. Subranges select shorter sources.
 
-An allocating read accepts no input buffer and requires a maximum or exact byte count. `submit_read_bytes` continues until the selected range is filled. An early EOF throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. With that output, EOF permits a short result and the count receives the total number of bytes read. The output storage remains valid through completion and is read only after the future becomes ready. `submit_read_bytes_partial` performs one native transfer and applies the same zero-byte EOF rule. An optional `@offset U64` selects positioned I/O and preserves the shared cursor; omission selects cursor I/O on a file worker. Successive positioned transfers advance the offset for each completed prefix. The [file reference contract](file-ref.md#read_bytes-and-write_bytes) defines size limits, partial results and exceptions.
+On POSIX, a read from an empty nonblocking pipe stays pending until data arrives or the last writer closes. A write to a full nonblocking pipe stays pending until space becomes available or the pipe reports a terminal error. A partial transfer can complete with the first successful prefix. A complete transfer continues with the remaining range. These rules also apply to file calls intercepted inside a coroutine.
+
+An allocating read accepts no input buffer and requires a maximum or exact byte count. `submit_read_bytes` continues until the selected range is filled. An early EOF throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. With that output, EOF permits a short result and the count receives the total number of bytes read. The output storage remains valid through completion and is read only after the future becomes ready. `submit_read_bytes_partial` performs one native transfer and applies the same zero-byte EOF rule. An optional `@position U64` selects an absolute byte position for a read or write. Each short transfer continues at that position plus the completed byte count. Omitting the position uses the descriptor's shared cursor. The `@offset` spelling is also accepted. [File transfer contract](file-ref.md#read_bytes-and-write_bytes)
 
 ## File call interception
 
@@ -29,13 +31,13 @@ The runtime's `async_controller2::CO_FUNCTUM_CALL` intercepts ordinary call expr
 ```quxlang
 ::read_header COROUTINE(@file io::file_ref, @destination io::buffer_ref): VOID
 {
-  file.read_bytes(@buffer_ref destination, @offset 0, @exact_bytes 16);
+  file.read_bytes(@buffer_ref destination, @position 0, @exact_bytes 16);
 }
 ```
 
 The call expression preserves the synchronous result type: `VOID` for a borrowed read and `io::buffer` for an allocating read. The runtime's awaitable is internal to interception. Ordinary functions that return futures retain those futures as their values; interception does not implicitly unwrap them.
 
-Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@offset 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and borrowed storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
+Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@position 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and borrowed storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
 
 The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous helper does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
 
@@ -47,9 +49,11 @@ TCP listeners, TCP connections and UDP sessions expose asynchronous member opera
 
 ## Scheduling and shutdown
 
-`async_runtime2(@entries, @file_workers, @workers)` defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The `@file_workers` argument defaults to two and sets the capacity of the cursor transfer pool and the macOS positioned transfer fallback pool. Both configurable worker counts must be positive.
+`async_runtime2(@entries, @file_workers, @workers)` defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, macOS and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the macOS positioned transfer fallback capacity. Its default is two.
 
-A blocking file pool starts threads on demand. Queued and running operations both count toward demand. For example, a pending pipe read can occupy one file worker while another worker handles a write to an unrelated file. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
+A blocking file pool starts threads on demand. Queued and running operations both count toward demand. A blocking pipe read can occupy one file worker. When a nonblocking descriptor reports that a cursor transfer would block, epoll or kqueue waits for readiness and releases the file worker for other operations. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
+
+The Linux runtime selects epoll if ring setup fails or the kernel lacks `IORING_FEAT_RW_CUR_POS`. On the io_uring backend, a byte operation issues `IORING_OP_READ` or `IORING_OP_WRITE` and receives the byte count or native error from the completion queue. A cursor request uses the kernel's current-position offset. A positioned request puts its absolute byte position in the submission entry. A completion that requires another transfer submits the remaining range on the same ring. Concurrent transfers to independent ranges of one file can each specify their own position. Cursor transfers on the same file description require serialization when their ordering matters.
 
 On Linux with io_uring, `@entries` requests the capacity of the submission queue and the completion queue on each worker’s ring. The default is 256 entries per queue. The kernel can reuse a submission slot as soon as it consumes the entry, while the I/O itself can remain pending. The number of outstanding operations can therefore exceed the number of slots.
 
