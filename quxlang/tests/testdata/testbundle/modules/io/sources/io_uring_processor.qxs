@@ -157,29 +157,24 @@ DOC <$
   DOC <$ Returns the number of queued or submitted registrations that have not finished terminal notification. $>
   .pending_count INCLUDE_IF(count_registrations) FUNCTION() CONST: SZ { RETURN .outstanding.LOAD#ATOMIC_ACQUIRE(); }
 
-  DOC <$
-    Dispatches at most maximum completion records on the calling thread. Each terminal
-    notification releases its registration. Intermediate notifications retain the registration. Foreign CQEs are
-    prohibited. The caller serializes this method with other completion consumers.
-    $>
-  .process_completions FUNCTION(@maximum SZ) MUT: SZ
+  PRIVATE(MODULE) .notify_operation FUNCTION(@identity ADDRESS, @completion io_uring_completion_result) MUT
   {
-    VAR outstanding MUT->ATOMIC#SZ := .outstanding<-;
-    AUTO notify := -< [=outstanding] (@identity ADDRESS, @completion io_uring_completion_result)
+    VAR registration MUT->uring_registration := IBC_PUN#(MUT->uring_registration)(@ADDR identity);
+    DEFER
     {
-      VAR registration MUT->uring_registration := IBC_PUN#(MUT->uring_registration)(@ADDR identity);
-      DEFER
+      IF (completion.is_final)
       {
-        IF (completion.is_final)
-        {
-          VAR target MUT->uring_registration := registration->.cancellation_target;
-          IF (target??) { release_uring_registration(@registration target); }
-          release_uring_registration(@registration registration);
-          STATIC_IF(count_registrations) { outstanding->.SUBTRACT#ATOMIC_ACQREL(1); }
-        }
+        VAR target MUT->uring_registration := registration->.cancellation_target;
+        IF (target??) { release_uring_registration(@registration target); }
+        release_uring_registration(@registration registration);
+        STATIC_IF(count_registrations) { .outstanding.SUBTRACT#ATOMIC_ACQREL(1); }
       }
-      registration->.operation.on_notify(@completion completion);
-    };
+    }
+    registration->.operation.on_notify(@completion completion);
+  }
+
+  PRIVATE(MODULE) .dispatch_completions FUNCTION(@maximum SZ, @notify AUTO& AUTO) MUT: SZ
+  {
     VAR processed SZ;
     LOOP WHILE(processed < maximum) DO
     {
@@ -188,6 +183,19 @@ DOC <$
       processed := processed + count;
     };
     RETURN processed;
+  }
+
+  DOC <$
+    Dispatches at most maximum completion records on the calling thread. Each terminal
+    notification releases its registration. Intermediate notifications retain the registration. Foreign CQEs are
+    prohibited. The caller serializes this method with other completion consumers.
+    $>
+  .process_completions FUNCTION(@maximum SZ) MUT: SZ
+  {
+    VAR processor := THIS<-;
+    VAR notify := -< [=processor] (@identity ADDRESS, @completion io_uring_completion_result)
+    { processor->.notify_operation(@identity identity, @completion completion); };
+    RETURN .dispatch_completions(@maximum maximum, @notify notify);
   }
 
   DOC <$ Waits for minimum completions without submitting entries or dispatching callbacks. A negative timeout_nanoseconds waits indefinitely. FALSE denotes timeout or signal interruption. The caller serializes waits with completion processing. $>

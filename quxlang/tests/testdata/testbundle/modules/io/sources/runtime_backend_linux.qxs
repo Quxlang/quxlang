@@ -45,7 +45,7 @@ PRIVATE(MODULE)
     DOC <$ Records the scheduler before the first worker starts. $>
     .attach FUNCTION(@scheduler MUT& std::cort_scheduler) MUT
     {
-      IF (.uring??) { .uring->.scheduler := scheduler<-; }
+      IF (.uring??) { .uring->.attach(@scheduler scheduler); }
     }
 
     DOC <$ Runs one worker with the driver of the running kernel until stop. $>

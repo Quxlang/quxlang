@@ -123,6 +123,14 @@ DOC <$
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
   .uses_io_uring INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL { RETURN .backend.uring??; }
 
+  DOC <$ Returns a coherent snapshot of the live io_uring worker roles. The optional is empty on the epoll backend. $>
+  .io_uring_worker_counts INCLUDE_IF(OS_LINUX) FUNCTION() CONST: std::optional#runtime_worker_counts
+  {
+    VAR result std::optional#runtime_worker_counts;
+    IF (.backend.uring??) { result.emplace(@OTHER .backend.uring->.worker_counts()); }
+    RETURN result;
+  }
+
   DOC <$ Submits one native request on a runtime using io_uring. Its owner counts the operation through operation_completion.begin before submission, abandon on rejection and finish on terminal completion. The operation receives one completion for each accepted request. $>
   .submit_uring INCLUDE_IF(OS_LINUX) FUNCTION(@operation io_uring_operation_ref) MUT
   { .backend.uring->.submit(@operation operation); }

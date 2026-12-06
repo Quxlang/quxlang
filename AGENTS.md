@@ -21,3 +21,14 @@ Both sections use the same formal technical voice. The sections differ by covera
 15. As a final step *after all other work is done*, the test bundle must always check ok with `qxc check` on all supported targets. If you make changes to the LLVM backend, ensure `qxc build` works instead of only using `qxc check`.
 16. Optimize for readability, not for consistency with common practice. In particular, avoid unprouncable abbreviations like "file_mode::rusr" and instead prefer e.g. "file_mode::read_user" when porting APIs to Quxlang. Certain very common abbreviations may be allowed, like VTable, Ptr, etc. Ask if unsure. Existing usage of any particular abbreviation in the codebase doesn't establish that it should be used in new context, as much code predates this guideline.
 17. Optimize keywords and function names etc. for readability not density and writability. Avoid short abbreviations. With AI, most code is no longer human written, so short abbreviations that make code harder to read and review are problematic, and long keywords do not pose issues for AI.
+18. All new uses of PANIC must be manually approved by a human.
+19. Style blocks:
+
+```quxlang
+::function FUNCTION(...)
+{ // brace on own line for functions/etc
+  IF (condition) { // open brace on same line for condition
+    code();
+  } // Closing brace on own line, even if only 1 statement
+}
+```

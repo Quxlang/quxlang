@@ -316,6 +316,7 @@ IMPORT syscall;
   {
     VAR runtime io::async_runtime2 :(@workers 1, @file_workers 0);
     TEST_ASSERT(runtime.uses_io_uring());
+    TEST_ASSERT(runtime.io_uring_worker_counts().has_value());
     VAR file := temporary_file();
     VAR descriptor := file.reference().descriptor;
     VAR data [3]BYTE :[10, 20, 30];
@@ -371,6 +372,7 @@ IMPORT syscall;
   {
     VAR runtime io::async_runtime2;
     IF (runtime.uses_io_uring()) { RETURN; }
+    TEST_ASSERT(runtime.io_uring_worker_counts().has_value() == FALSE);
     // EFD_NONBLOCK | EFD_CLOEXEC. A nonzero counter is readable at once.
     VAR closing closing_waiter;
     closing.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags 526336));

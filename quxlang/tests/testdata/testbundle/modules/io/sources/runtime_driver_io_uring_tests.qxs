@@ -29,13 +29,6 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ Interrupts the standalone ring driver's wait when its scheduler publishes work. $>
-  ::wake_ring_driver INCLUDE_IF(OS_LINUX) FUNCTION(@context MUT->VOID) NOEXCEPT
-  {
-    VAR driver := context AS REINTERPRET MUT->io_uring_driver;
-    driver->.wake();
-  }
-
   ::ring_during_notification INCLUDE_IF(OS_LINUX) STRUCT ROOTED
   {
     .driver VAR MUT->io_uring_driver;
@@ -48,7 +41,7 @@ PRIVATE(MODULE)
     {
       IF (completion.result != 0) { PANIC "A ring test no-op failed."; }
       .deliveries++;
-      .recursive_deliveries := .driver->.collect_ring(@ring .ring, @activation uring_parked);
+      .recursive_deliveries := .driver->.collect_ring(@ring .ring, @activation uring_unowned);
     }
   }
 
@@ -58,15 +51,15 @@ PRIVATE(MODULE)
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8);
     DEFER { DELETE driver; }
-    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
-    driver->.scheduler := scheduler<-;
+    VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
+    driver->.attach(@scheduler scheduler);
     VAR operation ring_during_notification;
     operation.driver := driver;
     VAR ring := driver->.workers[0];
     operation.ring := ring;
     ring->.processor.submit(@operation operation);
     TEST_ASSERT(ring->.processor.wait(@minimum 1, @timeout_nanoseconds 5000000000));
-    TEST_ASSERT(driver->.collect_ring(@ring ring, @activation uring_parked) == 1);
+    TEST_ASSERT(driver->.collect_ring(@ring ring, @activation uring_unowned) == 1);
     TEST_ASSERT(operation.deliveries == 1 && operation.recursive_deliveries == 0);
     TEST_ASSERT(ring->.processor.has_completions() == FALSE);
   }
@@ -90,8 +83,8 @@ PRIVATE(MODULE)
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8, @workers 2);
     DEFER { DELETE driver; }
-    VAR scheduler std::cort_scheduler :(@workers 2, @wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
-    driver->.scheduler := scheduler<-;
+    VAR scheduler std::cort_scheduler :(@workers 2, @wake_context NULL, @wake NULL);
+    driver->.attach(@scheduler scheduler);
     VAR operation reaped_noop;
     VAR request := operation<-;
     VAR delivered_during_activation BOOL;
@@ -169,8 +162,8 @@ PRIVATE(MODULE)
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8);
     DEFER { DELETE driver; }
-    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
-    driver->.scheduler := scheduler<-;
+    VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
+    driver->.attach(@scheduler scheduler);
     VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 524288);
     TEST_ASSERT(descriptor >= 0);
     DEFER { syscall::linux::close(@fd descriptor); }
@@ -222,8 +215,8 @@ PRIVATE(MODULE)
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 256);
     DEFER { DELETE driver; }
-    VAR scheduler std::cort_scheduler :(@wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
-    driver->.scheduler := scheduler<-;
+    VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
+    driver->.attach(@scheduler scheduler);
     VAR total SZ;
     VAR backlog ring_delivery_order;
     VAR later ring_delivery_order;
@@ -251,7 +244,7 @@ PRIVATE(MODULE)
     VAR rings MUT->io_uring_driver;
     rings := NEW io_uring_driver :(@entries 128);
     DEFER { DELETE rings; }
-    VAR scheduler std::cort_scheduler :(@wake_context rings AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
     VAR first ring_observer;
     VAR second ring_observer;
     first.scheduler := scheduler<-; second.scheduler := scheduler<-;
@@ -261,7 +254,7 @@ PRIVATE(MODULE)
     second.ring->.processor.submit(@operation second);
     TEST_ASSERT(first.ring->.processor.wait(@minimum 65, @timeout_nanoseconds 5000000000));
     TEST_ASSERT(second.ring->.processor.wait(@minimum 1, @timeout_nanoseconds 5000000000));
-    rings->.scheduler := scheduler<-;
+    rings->.attach(@scheduler scheduler);
     VAR workers std::dynarr#std::thread;
     DEFER
     {
@@ -283,4 +276,96 @@ PRIVATE(MODULE)
     TEST_ASSERT(first.delivered.LOAD#ATOMIC_ACQUIRE() && second.delivered.LOAD#ATOMIC_ACQUIRE());
     TEST_ASSERT(first.completed.LOAD#ATOMIC_ACQUIRE() == 66 && second.completed.LOAD#ATOMIC_ACQUIRE() == 2);
   }
+
+  ::pending_worker_poll INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .descriptor VAR I32;
+    .completed VAR std::semaphore;
+    .result VAR I32;
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      entry.opcode := 6; // IORING_OP_POLL_ADD
+      entry.descriptor := .descriptor;
+      entry.operation_flags := 1; // POLLIN
+      STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+    }
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    { .result := completion.result; .completed.release(); }
+  }
+
+  DOC <$ Each parked role must accept CPU work while the external producer keeps a poll pending. A sole worker exercises an indefinite I/O wait without a reaper. $>
+  ::check_worker_wake INCLUDE_IF(OS_LINUX) FUNCTION(@count SZ, @allow_futex BOOL)
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers count, @allow_futex allow_futex);
+    VAR scheduler std::cort_scheduler :(@workers count, @wake_context NULL, @wake NULL);
+    driver.attach(@scheduler scheduler);
+    IF (allow_futex == FALSE) { TEST_ASSERT(driver.futex_wait == FALSE); }
+
+    VAR operation pending_worker_poll;
+    operation.descriptor := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    TEST_ASSERT(operation.descriptor >= 0);
+    DEFER { syscall::linux::close(@fd operation.descriptor); }
+    VAR threads std::dynarr#std::thread;
+    DEFER
+    {
+      scheduler.stop();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(threads.size()) DO { threads[index].join(); };
+      VAR stopped := driver.worker_counts();
+      TEST_ASSERT(stopped.idle + stopped.reaper + stopped.io_wait + stopped.cpu_busy == 0);
+    }
+    VAR runtime := driver<-;
+    VAR origin := uring_producer_index % count;
+    // Start the reaper on a different ring from the external producer.
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+    {
+      VAR worker := (origin + index + 1) % count;
+      threads.push_back(std::thread(@ARG -< [=runtime, =worker] { runtime->.work(@worker worker); }));
+      IF (count > 1 && index == 0)
+      {
+        VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+        LOOP WHILE(driver.worker_counts().reaper == 0) DO
+        { TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline); RUNTIME_MODULE::yield_thread_execution(); };
+      }
+    };
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP DO
+    {
+      VAR state := driver.worker_counts();
+      IF (state.idle + state.reaper == count) { BREAK; }
+      TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+      RUNTIME_MODULE::yield_thread_execution();
+    };
+
+    VAR release std::semaphore;
+    VAR entered ATOMIC#U32;
+    driver.submit(@operation operation);
+    DEFER
+    {
+      release.release(@count count);
+      VAR one U64 := 1;
+      syscall::linux::write(@fd operation.descriptor, @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR one<-)), @count 8);
+      operation.completed.acquire();
+      scheduler.drain();
+      TEST_ASSERT(operation.result > 0);
+    }
+    VAR before := driver.worker_counts();
+    TEST_ASSERT(before.io_wait == 1 && before.cpu_busy == 0 && before.idle + before.reaper + before.io_wait == count);
+    IF (count == 1) { TEST_ASSERT(before.reaper == 0); }
+    ELSE { TEST_ASSERT(before.reaper == 1); }
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+    {
+      scheduler.post(@operation -< [entered, release] { entered.ADD#ATOMIC_RELEASE(1); release.acquire(); });
+    };
+    deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP WHILE(entered.LOAD#ATOMIC_ACQUIRE() != count) DO
+    { TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline); RUNTIME_MODULE::yield_thread_execution(); };
+    VAR running := driver.worker_counts();
+    TEST_ASSERT(running.cpu_busy == count && running.idle == 0 && running.reaper == 0 && running.io_wait == 0);
+  }
+
+  ::global_work_wakes_ring_waiters INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  { check_worker_wake(@count 1, @allow_futex TRUE); check_worker_wake(@count 3, @allow_futex TRUE); }
+
+  ::global_work_wakes_eventfd_waiters INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  { check_worker_wake(@count 1, @allow_futex FALSE); check_worker_wake(@count 3, @allow_futex FALSE); }
 }

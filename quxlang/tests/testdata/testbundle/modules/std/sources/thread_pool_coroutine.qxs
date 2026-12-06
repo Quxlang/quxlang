@@ -232,13 +232,22 @@ DOC <$
     .drain_wait VAR ATOMIC#U32;
     .wake_context VAR MUT->VOID;
     .wake VAR CONST->PROCEDURE NOEXCEPT(@context MUT->VOID);
+    .wake_waiters VAR CONST->PROCEDURE NOEXCEPT(@context MUT->VOID, @count SZ, @all BOOL);
 
-    DOC <$ Publishes a ready group and wakes an idle worker. $>
+    DOC <$ Checks all CPU work sources after the worker has advertised its wait. $>
+    .ready_to_wait FUNCTION(@worker MUT->cort_worker, @pending AUTO& AUTO) MUT: BOOL
+    {
+      IF (worker->.queue.has_work() || .global_queue.has_work() || pending()) { RETURN FALSE; }
+      worker->.next_activation := .steal(@worker worker);
+      RETURN worker->.next_activation!? && .global_queue.has_work() == FALSE && .stopping.LOAD#ATOMIC_SEQCST() == FALSE;
+    }
+
+    DOC <$ Publishes a ready group and requests available workers for it. $>
     .publish_group FUNCTION(@group CONST& cort_work_group) MUT
     {
       IF (group.first!?) { RETURN; }
       .global_queue.push_group(@group group);
-      .request_worker();
+      .request_worker(@count group.size);
     }
 
     DOC <$ Keeps ready work local to the publishing worker and shares surplus work in FIFO order. An external publication enters the global queue. $>
@@ -403,6 +412,10 @@ DOC <$
   DOC <$ Returns the number of workers. $>
   .worker_count FUNCTION() CONST: SZ { RETURN .workers.size(); }
 
+  DOC <$ Installs a driver that can interrupt each worker's own wait. The driver configures the scheduler before starting its workers. $>
+  .use_worker_waits FUNCTION(@context MUT->VOID, @notify CONST->PROCEDURE NOEXCEPT(@context MUT->VOID, @count SZ, @all BOOL)) MUT
+  { .wake_context := context; .wake_waiters := notify; }
+
   DOC <$ Binds the calling thread to one worker. Each worker has one thread, which calls enter before any other worker operation. $>
   .enter FUNCTION(@worker SZ) MUT { cort_current_worker := .workers[worker]; }
 
@@ -414,9 +427,10 @@ DOC <$
   }
 
   DOC <$ Signals that a worker can make progress. Prefer a worker waiting on the work generation when the processor already has a poller. $>
-  .request_worker FUNCTION() MUT
+  .request_worker FUNCTION(@count SZ DEFAULT(1)) MUT
   {
     IF (.idle.LOAD#ATOMIC_SEQCST() == 0) { RETURN; }
+    IF (.wake_waiters??) { .wake_waiters(@context .wake_context, @count count, @all FALSE); RETURN; }
     .work_generation.ADD#ATOMIC_SEQCST(1);
     VAR poller := .poller.LOAD#ATOMIC_SEQCST();
     IF (poller?? && .idle.LOAD#ATOMIC_SEQCST() == 1)
@@ -450,6 +464,15 @@ DOC <$
     collect();
   }
 
+  DOC <$ Takes the oldest shared activation. A driver can dispatch a global publication immediately after its worker receives a wake reservation. $>
+  .take_global FUNCTION() MUT: cort_activation
+  {
+    VAR activation cort_activation;
+    activation.entry := .global_queue.pop();
+    IF (activation.entry?? && .wake_waiters!? && .global_queue.has_work()) { .request_worker(); }
+    RETURN activation;
+  }
+
   DOC <$ Takes the worker's next continuation, its newest local item, or the oldest item in the global queue. $>
   .take FUNCTION() MUT: cort_activation
   {
@@ -463,9 +486,7 @@ DOC <$
     }
     activation.entry := worker->.queue.pop_newest();
     IF (activation.entry??) { RETURN activation; }
-    activation.entry := .global_queue.pop();
-    IF (activation.entry?? && .global_queue.has_work()) { .request_worker(); }
-    RETURN activation;
+    RETURN .take_global();
   }
 
   DOC <$ Drives one activation of an invocation that take supplied to the calling worker. $>
@@ -498,28 +519,34 @@ DOC <$
       .idle.SUBTRACT#ATOMIC_SEQCST(1);
       RETURN cort_wait::stop;
     }
-    IF (worker->.queue.has_work() == FALSE && .global_queue.has_work() == FALSE && pending() == FALSE)
+    IF (.ready_to_wait(@worker worker, @pending pending))
     {
-      worker->.next_activation := .steal(@worker worker);
-      IF (worker->.next_activation!?)
+      VAR unclaimed MUT->cort_worker;
+      IF (.wake?? && .poller.LOAD#ATOMIC_SEQCST()!? &&
+        .poller.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_SEQCST, @FAILURE ATOMIC_SEQCST)(@EXPECTED unclaimed, @DESIRED worker))
       {
-        VAR unclaimed MUT->cort_worker;
-        IF (.wake?? && .poller.LOAD#ATOMIC_SEQCST()!? &&
-          .poller.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_SEQCST, @FAILURE ATOMIC_SEQCST)(@EXPECTED unclaimed, @DESIRED worker))
-        {
-          // A producer may have seen no poller before the claim. Recheck work before committing to the processor wait.
-          IF (.continue_polling()) { RETURN cort_wait::poll; }
-          IF (.stopping.LOAD#ATOMIC_ACQUIRE()) { RETURN cort_wait::stop; }
-          RETURN cort_wait::retry;
-        }
-        IF (.global_queue.has_work() == FALSE && .stopping.LOAD#ATOMIC_SEQCST() == FALSE)
-        {
-          RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .work_generation<-), @expected observed);
-        }
+        // A producer may have seen no poller before the claim. Recheck work before committing to the processor wait.
+        IF (.continue_polling()) { RETURN cort_wait::poll; }
+        IF (.stopping.LOAD#ATOMIC_ACQUIRE()) { RETURN cort_wait::stop; }
+        RETURN cort_wait::retry;
+      }
+      IF (.global_queue.has_work() == FALSE && .stopping.LOAD#ATOMIC_SEQCST() == FALSE)
+      {
+        RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .work_generation<-), @expected observed);
       }
     }
     .idle.SUBTRACT#ATOMIC_SEQCST(1);
     IF (.stopping.LOAD#ATOMIC_ACQUIRE()) { RETURN cort_wait::stop; }
+    RETURN cort_wait::retry;
+  }
+
+  DOC <$ Parks a worker on its driver's interruptible wait. The driver registers the waiter before this call and retains early notifications through the final queue check. $>
+  .park_worker FUNCTION(@pending AUTO& AUTO, @wait AUTO& AUTO) MUT: cort_wait
+  {
+    .idle.ADD#ATOMIC_SEQCST(1);
+    DEFER { .idle.SUBTRACT#ATOMIC_SEQCST(1); }
+    IF (.stopping.LOAD#ATOMIC_SEQCST() == FALSE && .ready_to_wait(@worker cort_current_worker, @pending pending)) { wait(); }
+    IF (.stopping.LOAD#ATOMIC_SEQCST()) { RETURN cort_wait::stop; }
     RETURN cort_wait::retry;
   }
 
@@ -537,6 +564,7 @@ DOC <$
   .stop FUNCTION() MUT
   {
     .stopping.STORE#ATOMIC_SEQCST(TRUE);
+    IF (.wake_waiters??) { .wake_waiters(@context .wake_context, @count .workers.size(), @all TRUE); RETURN; }
     .work_generation.ADD#ATOMIC_SEQCST(1);
     RUNTIME_MODULE::notify_all_at_address(@address IBC_GETADDR(@PTR .work_generation<-), @size SIZEOF(U32));
     VAR poller := .poller.LOAD#ATOMIC_SEQCST();

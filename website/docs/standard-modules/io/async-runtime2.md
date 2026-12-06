@@ -59,7 +59,11 @@ On Linux with io_uring, `@entries` requests the capacity of the submission queue
 
 Each nested coroutine has a heap-owned invocation. A worker can take a child directly from its current invocation after returning to the dispatch loop. Independent launches can be stolen by another worker.
 
-An idle scheduler worker polls for kernel events. It can collect successive batches and transfers polling responsibility before running a user activation. When every worker is busy, pending kernel completions can wait until a worker becomes available.
+On Linux with io_uring, each parked worker waits for completions on its own ring and for CPU work on the shared FIFO. A producer that publishes CPU work can interrupt any available worker, including a worker waiting for I/O. On kernels that accept `IORING_OP_FUTEX_WAIT`, the worker submits a wait on its own 32-bit generation. The producer advances that generation and calls `FUTEX_WAKE`. A kernel without the operation uses a per-worker eventfd alongside the ring descriptor. Both paths retain a wake that arrives before the worker enters its wait.
+
+On Linux, `io_uring_worker_counts()` returns an optional snapshot of the live scheduler workers. The four counts are mutually exclusive. `idle` counts parked workers without application I/O, `io_wait` counts parked workers with outstanding application I/O, `reaper` counts the elected worker that also services other rings, and `cpu_busy` counts workers in the dispatch loop or a user activation. A pool with multiple workers can elect one reaper. A single-worker pool waits directly on its ring. The optional is empty when the runtime selects epoll.
+
+On the shared-processor backends, an idle scheduler worker polls for kernel events and transfers polling responsibility before running a user activation. When every worker is busy, pending kernel completions can wait until a worker becomes available.
 
 A worker coroutine uses `AWAIT(future)` to suspend until a future is ready. The worker can then service I/O and run other coroutines. Calling `future.get()` on a pending result blocks the native thread. If every worker blocks waiting for I/O that the same runtime must deliver, the runtime can deadlock.
 
@@ -69,7 +73,7 @@ On Linux a custom native operation using `submit_uring(@operation)` participates
 
 | Backend | Operation delivery |
 | --- | --- |
-| Linux with io_uring | A worker submits to its own ring and drains a bounded batch of completions before taking another activation. One idle worker waits on ring descriptors through epoll and can drain ready rings whose owners are parked. If another worker remains in the same activation for 5 ms after the poller observes ready completions on its ring, the poller can drain a batch and publish the ready continuations to the shared FIFO. This takeover requires an idle worker. At most one worker drains a ring at a time. The scheduler uses an eventfd to interrupt the idle wait for new scheduler work and shutdown. |
+| Linux with io_uring | A worker reserved for newly published CPU work takes an activation from the shared FIFO first. At other dispatch boundaries it drains up to 64 completions on its ring. An elected reaper also waits for readiness on rings whose owners have yet to enter their dispatch loops. At 5 ms intervals it can collect completions from a peer that remained in the same activation across consecutive samples. The reaper publishes those continuations to the shared FIFO. A ring has one completion consumer at a time. |
 | Linux with epoll | Nonblocking sockets use one-shot readiness. Positioned transfers use a dedicated file worker pool with a fixed capacity of one worker per online physical core. Cursor transfers use the pool sized by `@file_workers`. |
 | macOS | Socket operations retry after kqueue readiness. On macOS 26 (Darwin 25) and later, positioned reads and writes use `aio_read` and `aio_write` with `SIGEV_KEVENT`. A scheduler worker receives the transfer result through kqueue. File workers perform cursor transfers and handle positioned transfers on older kernels or when AIO submission returns `EAGAIN`. |
 | Windows | Positioned file and socket operations use overlapped requests. Accepted operations complete through the port, including immediate native successes. |
