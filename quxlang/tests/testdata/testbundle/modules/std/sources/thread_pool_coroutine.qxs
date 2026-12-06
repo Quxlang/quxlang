@@ -186,6 +186,13 @@ DOC <$
     .wake_context VAR MUT->VOID;
     .wake VAR CONST->PROCEDURE NOEXCEPT(@context MUT->VOID);
 
+    DOC <$ Acquires the mutex for worker availability and poller election. $>
+    .lock_parking FUNCTION() MUT
+    {
+      STATIC_IF(OS_LINUX && ARCH_IS_X64) { .parking.lock_with_brief_spin(); }
+      STATIC_ELSE { .parking.lock(); }
+    }
+
     DOC <$ Finds an available worker other than the excluded worker. The caller holds the parking mutex. $>
     .available_worker FUNCTION(@excluding MUT->cort_worker DEFAULT(NULL)) MUT: MUT->cort_worker
     {
@@ -238,7 +245,7 @@ DOC <$
       VAR home := entry->.home;
       IF (.idle.LOAD#ATOMIC_SEQCST() != 0)
       {
-        .parking.lock();
+        .lock_parking();
         VAR worker := home;
         IF (worker!? || worker->.available == FALSE) { worker := .available_worker(); }
         IF (worker??)
@@ -387,7 +394,7 @@ DOC <$
   .request_worker FUNCTION() MUT
   {
     IF (.idle.LOAD#ATOMIC_SEQCST() == 0) { RETURN; }
-    .parking.lock();
+    .lock_parking();
     VAR worker := .available_worker(@excluding cort_current_worker);
     IF (worker??) { .signal_worker(@worker worker); }
     .parking.unlock();
@@ -456,7 +463,7 @@ DOC <$
   .park FUNCTION(@pending AUTO& AUTO) MUT: cort_wait
   {
     VAR worker := cort_current_worker;
-    .parking.lock();
+    .lock_parking();
     IF (.stopping) { .parking.unlock(); RETURN cort_wait::stop; }
     worker->.idle_index := .idle.LOAD#ATOMIC_RELAXED();
     .idle_workers[worker->.idle_index] := worker;
@@ -477,7 +484,7 @@ DOC <$
     VAR observed := worker->.generation.LOAD#ATOMIC_ACQUIRE();
     .parking.unlock();
     RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR worker->.generation<-), @expected observed);
-    .parking.lock();
+    .lock_parking();
     IF (.poller == worker && worker->.available && .stopping == FALSE)
     {
       .parking.unlock();
@@ -495,7 +502,7 @@ DOC <$
   .continue_polling FUNCTION() MUT: BOOL
   {
     VAR worker := cort_current_worker;
-    .parking.lock();
+    .lock_parking();
     DEFER { .parking.unlock(); }
     IF (worker->.available && .stopping == FALSE && worker->.next_activation!? && .has_work() == FALSE)
     { RETURN TRUE; }
@@ -507,7 +514,7 @@ DOC <$
   DOC <$ Releases every parked worker after drain and prevents further parking. $>
   .stop FUNCTION() MUT
   {
-    .parking.lock();
+    .lock_parking();
     .stopping := TRUE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
     {

@@ -319,11 +319,17 @@ DOC <$
     .completion.finish();
   }
 
-  DOC <$ Submits the request once. TRUE reports that the result is available without waiting. $>
+  DOC <$ Sends an available prefix immediately. A would-block or interrupted send submits the request to io_uring. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
     IF (.size == 0) { RETURN TRUE; }
+    VAR data := IBC_PUN#(CONST=>>BYTE)(@ADDR .data);
+    VAR transferred := syscall::linux::send_to(@socket .socket, @buffer data, @count .size AS SZ,
+      @flags 16448, @address NULL, @length 0); // MSG_DONTWAIT | MSG_NOSIGNAL
+    IF (transferred >= 0) { .size := transferred AS ASSUME U32; RETURN TRUE; }
+    IF (transferred != -11 && transferred != -4) // EAGAIN or EINTR
+    { .failure := (0 - transferred) AS ASSUME U32; RETURN TRUE; }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error

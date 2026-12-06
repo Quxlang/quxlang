@@ -58,6 +58,13 @@ PRIVATE(MODULE) ::layer5_mapping_size FUNCTION(@size SZ): SZ
   RETURN size + padding;
 }
 
+PRIVATE(MODULE) ::pause_for_mutex INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
+  ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@hint U32)
+{
+  PAUSE
+  RET
+}
+
 DOC <$
   A process-private, non-recursive unfair mutex used to serialize allocator
   cache roots and shared queues. The mutex remains at a stable address until
@@ -74,6 +81,18 @@ DOC <$
     RETURN .state.COMPARE_EXCHANGE#(
       @SUCCESS ATOMIC_ACQUIRE, @FAILURE ATOMIC_RELAXED
     )(@EXPECTED expected, @DESIRED 1);
+  }
+
+  DOC <$ Spins briefly for a short critical section before falling back to the blocking lock. $>
+  .lock_with_brief_spin INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION()
+  {
+    IF (.try_lock()) { RETURN; }
+    LOOP VALUE(attempt) FROM(0 AS SZ) UNTIL(48) DO
+    {
+      IF (.state.LOAD#ATOMIC_RELAXED() == 0 && .try_lock()) { RETURN; }
+      pause_for_mutex(@hint 0);
+    }
+    .lock();
   }
 
   DOC <$ Acquires the mutex, blocking or yielding while another thread owns it. $>
