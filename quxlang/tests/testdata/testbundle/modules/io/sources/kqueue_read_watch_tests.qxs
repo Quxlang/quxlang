@@ -4,10 +4,6 @@ IMPORT syscall;
 
 PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_MACOS) NAMESPACE
 {
-  ::open_pipe EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pipe"]
-    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32; RETURN I32);
-  ::replace_descriptor EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"dup2"]
-    CALLABLE CALLCONV CCALL(@source I32, @destination I32; RETURN I32);
 
   ::record FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
   {
@@ -19,10 +15,10 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_MACOS) NAMESPACE
   ::retired_descriptor_reuse UNIT_TEST
   {
     VAR original [2]I32;
-    TEST_ASSERT(open_pipe(@descriptors original[&0]) == 0);
+    TEST_ASSERT(syscall::macos::pipe(@descriptors original[&0]) == 0);
     DEFER { syscall::macos::close(@fd original[0]); syscall::macos::close(@fd original[1]); }
     VAR replacement [2]I32;
-    TEST_ASSERT(open_pipe(@descriptors replacement[&0]) == 0);
+    TEST_ASSERT(syscall::macos::pipe(@descriptors replacement[&0]) == 0);
     DEFER { syscall::macos::close(@fd replacement[0]); syscall::macos::close(@fd replacement[1]); }
     VAR backend runtime_backend :(@entries 8);
     DEFER { backend.quiesce(); }
@@ -39,7 +35,7 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_MACOS) NAMESPACE
     VAR saved syscall::macos::kernel_event;
     saved.user_data := IBC_GETADDR(@PTR old->.target<-);
     backend.retire_readable(@watch old);
-    TEST_ASSERT(replace_descriptor(@source replacement[0], @destination original[0]) == original[0]);
+    TEST_ASSERT(syscall::macos::duplicate_descriptor(@source replacement[0], @destination original[0]) == original[0]);
     VAR fresh := backend.persistent_readable(@descriptor descriptor, @receiver current);
     DEFER { backend.retire_readable(@watch fresh); }
     VAR stale := IBC_PUN#(MUT->kqueue_target)(@ADDR saved.user_data);

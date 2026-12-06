@@ -12,9 +12,9 @@ IMPORT syscall;
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
-    VAR native I32 := io_runtime_tests::temporary_file(@path path[&0]);
+    VAR native I32 := syscall::macos::create_temporary_file(@path path[&0]);
     TEST_ASSERT(native >= 0);
-    TEST_ASSERT(io_runtime_tests::unlink_file(@path path[&0]) == 0);
+    TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0);
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
 
@@ -154,8 +154,6 @@ IMPORT syscall;
     runtime.drain();
   }
 
-  ::reap_read INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"aio_return"]
-    CALLABLE CALLCONV CCALL(@control MUT->syscall::macos::async_control_block; RETURN I64);
 
   DOC <$ Positioned I/O completes through the runtime while a separate AIO caller holds the process's available request slots. $>
   ::external_aio_saturation INCLUDE_IF(OS_MACOS) UNIT_TEST
@@ -178,7 +176,7 @@ IMPORT syscall;
     {
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(accepted) DO
       {
-        LOOP WHILE(reap_read(@control held[index]<-) < 0 && syscall::macos::errno_location()-> == 36) DO
+        LOOP WHILE(syscall::macos::aio_return(@control held[index]<-) < 0 && syscall::macos::errno_location()-> == 36) DO
         { RUNTIME_MODULE::yield_thread_execution(); };
       };
     }

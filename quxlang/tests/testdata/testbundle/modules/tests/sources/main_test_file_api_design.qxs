@@ -171,18 +171,6 @@ IMPORT syscall;
 
   ::ready COROUTINE(): BOOL { RETURN TRUE; }
 
-  PRIVATE(MODULE)
-  {
-    DOC <$ Creates a Linux pipe with the requested status flags. $>
-    ::make_pipe INCLUDE_IF(OS_LINUX && ARCH_IS_X64) ASM_PROCEDURE X64
-      CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32, @flags I32; RETURN I32)
-    {
-      MOV RAX, 293
-      SYSCALL
-      RET
-    }
-  }
-
   ::write_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
     COROUTINE(@file io::file_ref, @source io::buffer_const_ref, @partial BOOL): SZ
   {
@@ -194,7 +182,7 @@ IMPORT syscall;
   ::nonblocking_pipe_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
@@ -220,7 +208,7 @@ IMPORT syscall;
   ::short_write_contract INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ; // F_GETPIPE_SZ
@@ -384,7 +372,7 @@ IMPORT syscall;
       LOOP VALUE(scenario) FROM(0 AS SZ) UNTIL(3) DO
       {
         VAR descriptors [2]I32;
-        TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 0) == 0);
+        TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 0) == 0);
         VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
         VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
         VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ;
@@ -447,7 +435,7 @@ IMPORT syscall;
   ::buffered_partial_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);
+    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR bytes [3]BYTE :[65, 66, 10];

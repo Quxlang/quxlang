@@ -3,6 +3,15 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::linux INCLUDE_IF(OS_LINUX) NAMESPACE
 {
+  DOC <$ Creates a Linux pipe with the requested status flags. $>
+  ::make_pipe INCLUDE_IF(OS_LINUX && ARCH_IS_X64) ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32, @flags I32; RETURN I32)
+  {
+    MOV RAX, 293
+    SYSCALL
+    RET
+  }
+
   ::open_flags FLAGSET BITS(32) [
     wronly = 1,
     rdwr = 2,

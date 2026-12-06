@@ -10,10 +10,6 @@ IMPORT syscall;
   {
     ::page_size STATIC SZ := 4096;
     ::window_size STATIC SZ := 16;
-    ::temporary_file INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"mkstemp"]
-      CALLABLE CALLCONV CCALL(@path MUT=>>BYTE; RETURN I32);
-    ::unlink_file INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"unlink"]
-      CALLABLE CALLCONV CCALL(@path MUT=>>BYTE; RETURN I32);
 
     DOC <$ Populates sixteen distinct pages in a private file before any timed read. $>
     ::cached_file FUNCTION(): io::file
@@ -25,9 +21,9 @@ IMPORT syscall;
         VAR path [32]BYTE;
         VAR length SZ := (name.END() - name.BEGIN()) AS ASSUME SZ;
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO { path[index] := name.BEGIN()[index]; };
-        native := temporary_file(@path path[&0]);
+        native := syscall::macos::create_temporary_file(@path path[&0]);
         IF (native < 0) { THROW (1 AS I32); }
-        IF (unlink_file(@path path[&0]) != 0) { syscall::macos::close(@fd native); THROW (2 AS I32); }
+        IF (syscall::macos::unlink(@path path[&0]) != 0) { syscall::macos::close(@fd native); THROW (2 AS I32); }
       }
       STATIC_ELSE
       {

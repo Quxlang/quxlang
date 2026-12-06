@@ -4,15 +4,6 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
-  ::windows_create_transfer_event INCLUDE_IF(OS_WINDOWS)
-    EXTERN_PROCEDURE["kernel32":"CreateEventW"]
-    CALLABLE CALLCONV CCALL(@attributes ADDRESS, @manual_reset I32, @initial_state I32, @name ADDRESS; RETURN ADDRESS);
-
-  ::windows_wait_for_transfer INCLUDE_IF(OS_WINDOWS)
-    EXTERN_PROCEDURE["kernel32":"GetOverlappedResult"]
-    CALLABLE CALLCONV CCALL(@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped,
-      @transferred MUT->U32, @wait I32; RETURN I32);
-
   DOC <$ Performs a positioned transfer without associating the resource with a runtime. $>
   ::positioned_file_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
     FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& AUTO, @offset U64): transfer_result
@@ -30,7 +21,7 @@ PRIVATE(MODULE)
     STATIC_ELSE
     {
       VAR outcome transfer_result;
-      VAR event ADDRESS := windows_create_transfer_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
+      VAR event ADDRESS := syscall::windows::create_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
       IF (event == NULL) { outcome.error := syscall::windows::get_last_error(); RETURN outcome; }
       DEFER { syscall::windows::close_handle(@handle event); }
       VAR request syscall::windows::overlapped;
@@ -56,7 +47,7 @@ PRIVATE(MODULE)
         code := syscall::windows::get_last_error();
         IF (code == 997)
         {
-          accepted := windows_wait_for_transfer(@handle descriptor.native_handle(), @overlapped request<-,
+          accepted := syscall::windows::get_overlapped_result(@handle descriptor.native_handle(), @overlapped request<-,
             @transferred transferred<-, @wait 1);
           IF (accepted != 0) { code := 0; }
           ELSE { code := syscall::windows::get_last_error(); }

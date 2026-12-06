@@ -5,8 +5,6 @@ IMPORT syscall;
 
 ::kqueue_processor_tests INCLUDE_IF(OS_MACOS) NAMESPACE
 {
-  ::open_pipe EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pipe"]
-    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32; RETURN I32);
 
   DOC <$ Records the events that the processor delivers to one target. $>
   ::recorder STRUCT ROOTED
@@ -79,7 +77,7 @@ IMPORT syscall;
   ::multiple_readers UNIT_TEST
   {
     VAR handles [2]I32;
-    TEST_ASSERT(open_pipe(@descriptors handles[&0]) == 0);
+    TEST_ASSERT(syscall::macos::pipe(@descriptors handles[&0]) == 0);
     DEFER { syscall::macos::close(@fd handles[1]); syscall::macos::close(@fd handles[0]); }
     VAR descriptor io::io_descriptor_ref :(@native_handle handles[0]);
     VAR processor io::kqueue_processor;
@@ -119,10 +117,10 @@ IMPORT syscall;
     VAR pattern STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(path.SIZE() - 1) DO { path[index] := pattern.BEGIN()[index]; };
-    VAR handle I32 := io_runtime_tests::temporary_file(@path path[&0]);
+    VAR handle I32 := syscall::macos::create_temporary_file(@path path[&0]);
     TEST_ASSERT(handle >= 0);
     DEFER { syscall::macos::close(@fd handle); }
-    TEST_ASSERT(io_runtime_tests::unlink_file(@path path[&0]) == 0);
+    TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0);
     VAR descriptor io::io_descriptor_ref :(@native_handle handle);
     VAR processor io::kqueue_processor;
     VAR data [2]BYTE;

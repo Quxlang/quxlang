@@ -3,6 +3,18 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::macos INCLUDE_IF(OS_MACOS) NAMESPACE
 {
+  ::create_temporary_file EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"mkstemp"]
+    CALLABLE CALLCONV CCALL(@path MUT=>>BYTE; RETURN I32);
+
+  ::unlink EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"unlink"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
+
+  ::pipe EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pipe"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32; RETURN I32);
+
+  ::duplicate_descriptor EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"dup2"]
+    CALLABLE CALLCONV CCALL(@source I32, @destination I32; RETURN I32);
+
   ::open_flags FLAGSET BITS(32) [
     wronly = 1,
     rdwr = 2,

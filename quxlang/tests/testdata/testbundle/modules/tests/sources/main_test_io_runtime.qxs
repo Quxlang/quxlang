@@ -83,12 +83,6 @@ IMPORT syscall;
     runtime.drain();
   }
 
-  ::temporary_file INCLUDE_IF(OS_MACOS)
-    EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"mkstemp"]
-    CALLABLE CALLCONV CCALL(@path MUT=>>BYTE; RETURN I32);
-  ::unlink_file INCLUDE_IF(OS_MACOS)
-    EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"unlink"]
-    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
 
   ::grouped_write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): SZ
   {
@@ -108,11 +102,11 @@ IMPORT syscall;
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
     VAR native I32;
-    STATIC_IF(OS_MACOS) { native := temporary_file(@path path[&0]); }
+    STATIC_IF(OS_MACOS) { native := syscall::macos::create_temporary_file(@path path[&0]); }
     STATIC_ELSE { native := syscall::linux::memfd_create(@name path[&0], @flags 1); }
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
-    STATIC_IF(OS_MACOS) { TEST_ASSERT(unlink_file(@path path[&0]) == 0); }
+    STATIC_IF(OS_MACOS) { TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0); }
     VAR bytes [4]BYTE;
     bytes[0] := 17;
     bytes[1] := 29;

@@ -51,7 +51,7 @@ IMPORT syscall;
       VAR flags U32 := 67108864; // FILE_FLAG_DELETE_ON_CLOSE
       IF (positioned) { flags := flags #|| 1073741824; } // FILE_FLAG_OVERLAPPED
       VAR name std::string := std::fmt#("quxlang-runtime-{process}-{mode}.tmp")(
-        @process windows_test_process_id(), @mode flags);
+        @process syscall::windows::get_current_process_id(), @mode flags);
       VAR path [64]BYTE;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(name.size()) DO { path[index] := name[index]; };
       VAR handle ADDRESS := syscall::windows::create_file_a(@path path[&0],
@@ -68,9 +68,9 @@ IMPORT syscall;
       VAR native I32;
       STATIC_IF(OS_MACOS)
       {
-        native := io_runtime_tests::temporary_file(@path path[&0]);
+        native := syscall::macos::create_temporary_file(@path path[&0]);
         TEST_ASSERT(native >= 0);
-        TEST_ASSERT(io_runtime_tests::unlink_file(@path path[&0]) == 0);
+        TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0);
       }
       STATIC_ELSE { native := syscall::linux::memfd_create(@name path[&0], @flags 1); }
       descriptor := io::io_descriptor_ref(@native_handle native);

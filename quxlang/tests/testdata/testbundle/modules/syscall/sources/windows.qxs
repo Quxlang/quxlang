@@ -56,6 +56,15 @@ LANGUAGE QUXLANG EN 0.0;
   ::virtual_free EXTERN_PROCEDURE["kernel32":"VirtualFree"]
     CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @free_type U32; RETURN I32);
 
+  ::create_event EXTERN_PROCEDURE["kernel32":"CreateEventW"]
+    CALLABLE CALLCONV CCALL(@attributes ADDRESS, @manual_reset I32, @initial_state I32, @name ADDRESS; RETURN ADDRESS);
+
+  ::get_overlapped_result EXTERN_PROCEDURE["kernel32":"GetOverlappedResult"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @overlapped MUT->overlapped, @transferred MUT->U32, @wait I32; RETURN I32);
+
+  ::get_current_process_id EXTERN_PROCEDURE["kernel32":"GetCurrentProcessId"]
+    CALLABLE CALLCONV CCALL(; RETURN U32);
+
   ::get_std_handle EXTERN_PROCEDURE["kernel32":"GetStdHandle"]
     CALLABLE CALLCONV CCALL(@kind I32; RETURN ADDRESS);
 
