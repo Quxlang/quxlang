@@ -95,16 +95,16 @@ PRIVATE(MODULE)
   ::write_operation INCLUDE_IF(OS_MACOS || (OS_LINUX && io::linux_use_io_uring == FALSE)) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS SZ;
-    .data VAR MUT=>>BYTE;
+    .data VAR CONST=>>BYTE;
     .socket VAR socket_operation_handle;
     .size VAR U32;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
       :> .data:(@OTHER buffer.data), .socket:(@OTHER socket), .size:(@OTHER socket_transfer_size(@size buffer.size)) {}
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
     {
-      VAR buffer io::buffer_ref :(@data .data, @size .size AS SZ);
+      VAR buffer io::buffer_const_ref :(@data .data, @size .size AS SZ);
       VAR transferred SZ;
       IF (transfer_socket#(@writing TRUE)(@handle .socket, @buffer buffer, @result transferred))
       { .size := transferred AS CHECKED U32; RETURN TRUE; }
@@ -122,11 +122,11 @@ PRIVATE(MODULE)
   ::send_operation INCLUDE_IF(OS_MACOS || (OS_LINUX && io::linux_use_io_uring == FALSE)) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS SZ;
-    .buffer VAR io::buffer_ref;
+    .buffer VAR io::buffer_const_ref;
     .destination VAR endpoint;
     .socket VAR socket_operation_handle;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref, @destination CONST& endpoint)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
       :> .buffer:(@OTHER buffer), .destination:(@OTHER destination), .socket:(@OTHER socket) {}
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL

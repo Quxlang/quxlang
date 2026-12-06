@@ -32,11 +32,11 @@ DOC <$ Loads input_data from a file and delegates other argument types to the de
       VAR buffer io::buffer_ref := io::buffer_ref(@data bytes[&0], @size 256);
       LOOP DO
       {
-        VAR transfer io::transfer_result;
-        file.read(@buffer buffer, @result transfer);
-        TEST_ASSERT(transfer.succeeded);
-        IF (transfer.size == 0) { BREAK; }
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(transfer.size) DO
+        VAR transfer SZ;
+        file.read_bytes(@buffer_ref buffer, @read_count transfer);
+
+        IF (transfer == 0) { BREAK; }
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(transfer) DO
         {
           result.bytes.push_back(bytes[index]);
         }
@@ -81,10 +81,9 @@ ONESHOT
       LOOP INIT { VAR written SZ := 0; } WHILE (written < size) DO
       {
         VAR buffer io::buffer_ref := io::buffer_ref(@data bytes[&written], @size size - written);
-        VAR transfer io::transfer_result;
-        file.write(@buffer buffer, @result transfer);
-        TEST_ASSERT(transfer.succeeded && transfer.size != 0);
-        written += transfer.size;
+        VAR transfer SZ := file.write_bytes(@buffer_ref buffer);
+        TEST_ASSERT(transfer != 0);
+        written += transfer;
       }
     }
   }

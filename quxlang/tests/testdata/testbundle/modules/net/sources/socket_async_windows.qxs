@@ -15,7 +15,7 @@ PRIVATE(MODULE)
 
   DOC <$ Builds the WSABUF that Winsock captures during initiation of an overlapped transfer. $>
   ::windows_transfer_buffer INCLUDE_IF(OS_WINDOWS)
-    FUNCTION(@buffer CONST& io::buffer_ref): syscall::windows::socket_buffer
+    FUNCTION(@buffer CONST& AUTO): syscall::windows::socket_buffer
   {
     VAR native syscall::windows::socket_buffer;
     native.data := IBC_GETADDR(@PTR buffer.data);
@@ -184,9 +184,9 @@ PRIVATE(MODULE)
   {
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
-    .buffer VAR io::buffer_ref;
+    .buffer VAR io::buffer_const_ref;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
       :> .handle:(@OTHER socket), .buffer:(@OTHER buffer) {}
 
     .start FUNCTION(@submission AUTO& AUTO) MUT: BOOL
@@ -221,11 +221,11 @@ PRIVATE(MODULE)
   {
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
-    .buffer VAR io::buffer_ref;
+    .buffer VAR io::buffer_const_ref;
     .destination VAR internet_address_storage;
     .destination_length VAR U32;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref, @destination CONST& endpoint)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
       :> .handle:(@OTHER socket), .buffer:(@OTHER buffer)
     { .destination_length := encode_socket_address(@address .destination, @endpoint destination); }
 

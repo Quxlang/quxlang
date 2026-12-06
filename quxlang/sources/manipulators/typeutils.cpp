@@ -1797,7 +1797,9 @@ namespace quxlang
     }
     std::string type_symbol_stringifier::operator()(attached_type_reference const& ref) const
     {
-        return "BINDING(" + to_string(ref.carrying_type) + ", " + to_string(ref.attached_symbol) + ")";
+        std::string result = "BINDING(" + to_string(ref.carrying_type) + ", " + to_string(ref.attached_symbol);
+        if (ref.access_context.has_value()) result += ", ACCESS_CONTEXT(" + to_string(*ref.access_context) + ")";
+        return result + ")";
     }
     std::string type_symbol_stringifier::operator()(int_type const& ref) const
     {

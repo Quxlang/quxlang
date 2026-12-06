@@ -20,8 +20,7 @@ positioned transfers on an [`io::async_context`](async-context.md).
 a `PRIVATE(CLASS)` field. The declaration carries no
 [`INCLUDE_IF`](../../reference/availability-and-targets.md) condition; the
 structure is usable on every target that declares `io::file_ref` (Linux, macOS,
-Windows, and JVM targets). The coroutine overloads exist on Linux, macOS, and
-Windows only.
+Windows, and JVM targets). Asynchronous runtime adaptation is available on Linux, macOS, and Windows.
 
 An owner is either *open* (the stored reference is valid) or *closed* (the
 stored reference is empty).
@@ -49,11 +48,10 @@ stored reference is empty).
 
 | Member | Description |
 | --- | --- |
-| [`read`](#read) | Reads at the current file position on the calling thread. |
-| [`write`](#write) | Writes at the current file position on the calling thread. |
-| [`read_bytes`, `write_bytes`](file-ref.md#read_bytes-and-write_bytes) | Transfer bytes at the current position using an owned buffer or a borrowed range. Both members support bounded and exact transfers. |
-| [`read` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based read completes. |
-| [`write` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based write completes. |
+| [`read_bytes`](file-ref.md#read_bytes-and-write_bytes) | Reads into borrowed storage with a `VOID` result, or allocates and returns a buffer. |
+| [`read_bytes_partial`](file-ref.md#read_bytes-and-write_bytes) | Reads one available prefix with the same EOF and output-count contract. |
+| [`write_bytes`](file-ref.md#read_bytes-and-write_bytes) | Writes the complete borrowed or owned source range. |
+| [`write_bytes_partial`](file-ref.md#read_bytes-and-write_bytes) | Writes one prefix of the source range and returns its size. |
 
 ## Member functions
 
@@ -128,21 +126,9 @@ becomes responsible for closing the native file.
 **Return value**: the previously owned reference, or an empty reference when the
 owner is closed.
 
-### `read`
+### `read_bytes` and `write_bytes`
 
-```quxlang
-.read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-```
-
-Forwards the read to the owned reference. On native targets a closed owner throws `io::transfer_failure` with the platform’s invalid-descriptor or invalid-handle code. [File reference read](file-ref.md#read)
-
-### `write`
-
-```quxlang
-.write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-```
-
-Forwards the write to the owned reference. On native targets a closed owner throws `io::transfer_failure` with the platform’s invalid-descriptor or invalid-handle code. [File reference write](file-ref.md#write)
+The byte-transfer members provide the [file reference byte-transfer contract](file-ref.md#read_bytes-and-write_bytes). Reads accept either a borrowed destination or a requested allocation size. `read_bytes` fills that range or throws `io::unexpected_eof` at early EOF. Borrowed reads return `VOID`. Supplying `@read_count WRITE& SZ` permits a short EOF result and reports the count. `read_bytes_partial` performs one transfer; a zero-byte EOF result requires the same output argument. Writes accept borrowed constant views or owned source storage. `write_bytes` completes the supplied range, while `write_bytes_partial` permits a short transfer. Writes take their size from the source range. Synchronous calls return completed values. The I/O controller intercepts calls in its coroutines and supplies asynchronous execution with the same result types.
 
 ### `close`
 
@@ -161,29 +147,11 @@ stored native values and must be discarded when the file is closed. On
 Windows, moving the owner or calling `release()` transfers the open file with
 its existing completion-port association.
 
-### `read` and `write` coroutines
+### Asynchronous execution
 
-The following member calls are available on Linux, macOS and Windows inside
-coroutines that run on `io::async_runtime` or `io::async_runtime2`.
+Within an I/O coroutine, `file.read_bytes(@offset 0, @exact_bytes 16)` produces an `io::buffer` after completion. `GO file.read_bytes(...)` returns a future. An external caller uses the runtime's explicitly named submission functions or launches a coroutine through `ON(runtime) RUN`.
 
-```quxlang
-file.read(@buffer buffer, @offset offset, @result result);
-file.write(@buffer buffer, @offset offset, @result result);
-file.read(@buffer buffer, @result result);
-file.write(@buffer buffer, @result result);
-```
-
-The owner forwards each call through its borrowed file reference. Here
-`buffer` is an `io::buffer_ref`, `offset` is a `U64` byte position, and
-`result` is a writable `io::transfer_result`. The controller supplies the
-runtime. On `async_runtime2`, a positioned call awaits the native operation
-on macOS and Windows or its future on Linux. The cursor forms await a file worker operating on the shared file
-position. [File member coroutines](async-runtime2.md#file-member-coroutines)
-
-The owner must stay alive and retain the open file until the calling
-coroutine resumes. The buffer storage must also outlive the transfer.
-Windows positioned transfers require an overlapped handle and cursor
-transfers require a synchronous handle. [File reference transfer contract](file-ref.md#read-and-write-coroutines)
+The owner must retain the open file until the operation completes. Borrowed buffer storage must also remain valid. [File call interception](async-runtime2.md#file-call-interception)
 
 ## Example
 

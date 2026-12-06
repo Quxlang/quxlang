@@ -157,12 +157,11 @@ IMPORT std;
   {
     VAR data MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-));
     VAR buffer io::buffer_ref :(@data data + length, @size 65536);
-    VAR transfer io::transfer_result;
-    input.read(@buffer buffer, @result transfer);
-    IF (transfer.succeeded == FALSE) { THROW (1 AS I32); }
-    IF (transfer.size == 0) { BREAK; }
+    VAR transfer SZ;
+    input.read_bytes(@buffer_ref buffer, @read_count transfer);
+    IF (transfer == 0) { BREAK; }
     VAR position SZ := length;
-    length += transfer.size;
+    length += transfer;
     LOOP WHILE (position < length) DO
     {
       IF (data[position] == 62 && position != 0)

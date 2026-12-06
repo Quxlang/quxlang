@@ -10,7 +10,7 @@ and rejects a context other than the context given at construction. The
 callback-free owner for synchronous transfers is [`io::file`](file.md).
 Coroutines on `io::async_runtime` and `io::async_runtime2` can issue positioned
 or cursor-based transfers through `io::file` or `io::file_ref`.
-[File coroutine overloads](file-ref.md#read-and-write-coroutines)
+[Controller-adapted file calls](file-ref.md#asynchronous-execution)
 
 ## Declaration
 
@@ -142,7 +142,7 @@ returns. The callable does not throw.
 ```quxlang
 .write FUNCTION(
     @context MUT& async_context,
-    @buffer CONST& buffer_ref,
+    @buffer CONST& buffer_const_ref,
     @offset U64,
     @callback AUTO& AUTO(callback_type)
   )

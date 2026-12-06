@@ -131,7 +131,7 @@ PRIVATE(MODULE)
     .size VAR U32;
     .data VAR ADDRESS;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
     {
       .socket := socket;
       .size := socket_transfer_size(@size buffer.size);
@@ -182,7 +182,7 @@ PRIVATE(MODULE)
     .vector VAR syscall::datagram_vector;
     .message VAR syscall::datagram_message;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref, @destination CONST& endpoint)
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
     {
       .socket := socket;
       .vector.address := IBC_GETADDR(@PTR buffer.data);

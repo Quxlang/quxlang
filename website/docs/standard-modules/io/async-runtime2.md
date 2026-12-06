@@ -2,34 +2,44 @@
 
 `async_runtime2` schedules coroutines and performs asynchronous file and socket I/O on Linux, macOS and Windows. A caller can start an operation from any thread. Its descriptor and borrowed storage must outlive completion.
 
-## Positioned file transfers
+## Byte transfers
 
-`read(@descriptor, @buffer, @offset)` and `write(@descriptor, @buffer, @offset)` return a `std::future#io::transfer_result`. The offset is an unsigned byte position through `2⁶³ − 1`. Positioned transfers preserve the shared file cursor. Omitting the offset selects a cursor transfer on a blocking file worker. Windows cursor transfers require a synchronous handle.
+The runtime exposes explicitly named submission functions. Borrowed ranges pass by value; their backing storage and the descriptor remain valid through completion.
 
-## File member coroutines
+| Submission | Result |
+| --- | --- |
+| `submit_read_bytes(@descriptor, @buffer_ref, ...)` | `std::future#VOID` |
+| `submit_read_bytes(@descriptor, @max_bytes, ...)` | `std::future#io::buffer` |
+| `submit_read_bytes(@descriptor, @exact_bytes, ...)` | `std::future#io::buffer` |
+| `submit_read_bytes_partial(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_read_bytes_partial(@descriptor, @max_bytes, ...)` | `std::future#io::buffer` |
+| `submit_write_bytes(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_write_bytes(@descriptor, @buffer, ...)` | `std::future#SZ` |
+| `submit_write_bytes_partial(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_write_bytes_partial(@descriptor, @buffer, ...)` | `std::future#SZ` |
 
-The `@result` overload retains the destination reference until a successful transfer resumes the caller and initializes the result. For positioned transfers on macOS and Windows, the calling frame holds the concrete operation. On Linux it awaits the future of the selected backend's operation.
+`submit_write_bytes` completes the entire source range or throws on result retrieval. `submit_write_bytes_partial` performs one transfer and returns the completed prefix size. Both accept `buffer_const_ref` for borrowed sources, including converted mutable views, or an owned buffer. Neither accepts an additional byte count. Subranges select shorter sources.
 
-A direct launch such as `ON(runtime) RUN file.read(@buffer bytes, @offset 0, @result received)` uses the same transfer operation. The file, buffer storage and output destination must outlive the launch. Successful completion of the launch future makes the transferred byte count available in `received.size`.
+An allocating read accepts no input buffer and requires a maximum or exact byte count. `submit_read_bytes` continues until the selected range is filled. An early EOF throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. With that output, EOF permits a short result and the count receives the total number of bytes read. The output storage remains valid through completion and is read only after the future becomes ready. `submit_read_bytes_partial` performs one native transfer and applies the same zero-byte EOF rule. An optional `@offset U64` selects positioned I/O and preserves the shared cursor; omission selects cursor I/O on a file worker. Successive positioned transfers advance the offset for each completed prefix. The [file reference contract](file-ref.md#read_bytes-and-write_bytes) defines size limits, partial results and exceptions.
+
+## File call interception
+
+The runtime's `async_controller2::CO_FUNCTUM_CALL` intercepts ordinary call expressions before overload resolution. The controller normalizes bound receivers through the coroutine-call protocol, identifies supported file operations by callable identity, and constructs the runtime-owned adaptation. `file` and `file_ref` retain ordinary synchronous declarations and contain no runtime-specific awaitable factories.
 
 ```quxlang
-::read_header COROUTINE(@file io::file_ref, @buffer io::buffer_ref): SZ
+::read_header COROUTINE(@file io::file_ref, @destination io::buffer_ref): VOID
 {
-  VAR received io::transfer_result;
-  file.read(@buffer buffer, @offset 0, @result received);
-  RETURN received.size;
+  file.read_bytes(@buffer_ref destination, @offset 0, @exact_bytes 16);
 }
 ```
 
-A successful read can return fewer bytes than requested. A nonempty read at end of file returns zero bytes. Failed transfers throw on result retrieval, including retrieval through `AWAIT`, the file member, or `future.get()`. Cancellation reported by the operating system throws `io::operation_cancelled`. The awaiting coroutine can catch the exception, perform cleanup and rethrow it. A cancellation request racing with a successful completion can yield a normal result.
+The call expression preserves the synchronous result type: `VOID` for a borrowed read and `io::buffer` for an allocating read. The runtime's awaitable is internal to interception. Ordinary functions that return futures retain those futures as their values; interception does not implicitly unwrap them.
 
-## Byte transfers
+Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@offset 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and borrowed storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
 
-Files and TCP connections provide `read_bytes` and `write_bytes`. An owning `@buffer` argument passes an `io::buffer` by value. An owned read returns a buffer sized to the bytes received. A borrowed `@buffer_ref` argument passes an `io::buffer_ref` by value. A borrowed read writes into the referenced bytes and returns the count. The backing storage must stay valid through completion. Writes return the count for either argument form.
+The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous helper does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
 
-`read_bytes(@max_bytes 4096)` returns up to 4096 bytes and returns an empty buffer at end-of-data. `read_bytes(@exact_bytes 16)` continues through short reads and throws `io::unexpected_end_of_data` if the stream ends early. Both counts are in bytes. An exact request larger than a supplied borrowed range throws `io::invalid_transfer_size` before issuing I/O.
-
-If an exact read into `@buffer_ref` reaches end-of-data after reading a prefix, that prefix is present in the caller's storage when the exception is delivered. An exact write continues after a short write and throws `io::incomplete_write` if a nonempty transfer makes zero progress.
+The EOF rule also applies to allocating reads and to `@exact_bytes` requests. Empty requests complete immediately and initialize an optional output count to zero. Native failures and cancellation are delivered through call resumption or future retrieval. Cancellation throws `io::operation_cancelled`; other native failures throw `io::transfer_failure`. An exception does not roll back a previously completed prefix.
 
 ## Socket operations
 

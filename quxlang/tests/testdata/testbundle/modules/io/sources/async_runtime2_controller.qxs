@@ -34,25 +34,51 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
   DOC <$ Borrows the owning runtime for a native request embedded in the coroutine frame. $>
   .io_runtime FUNCTION() CONST: MUT& async_runtime2 { RETURN .runtime->; }
 
-  DOC <$ Schedules a coroutine with the I/O controller. Synchronous GO calls use the pool's ordinary function adapter. $>
+  DOC <$ Launches the call through the same I/O adaptation used by ordinary coroutine calls. $>
   .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)): AUTO
-  {
-    STATIC_IF(STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
-      IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
-        ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
-      IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, ...PACK_TYPES(arguments))))
-    { RETURN .runtime->.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
-    STATIC_ELSE { RETURN .scheduling.launch_function(@child child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
-  }
+  { RETURN .runtime->.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
 
   .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& std::task_group): AUTO
   { RETURN .CO_GO(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group<-); }
+
+  DOC <$ Intercepts ordinary calls before overload selection. Forwarding through the coroutine-call protocol separates a bound receiver from the callable. $>
+  .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:child AUTO, @ARGUMENTS:arguments ...): AUTO
+  { RETURN .CO_COROUTINE_CALL(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments)); }
 
   DOC <$ Supplies the current runtime to an implicit I/O operation. Other calls use the controller's coroutine or synchronous call protocol. $>
   .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
   {
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
+      STATIC_IF(IS_FUNCTUM_CALLABLE_WITH(file_read_functum, @receiver PACK_FIELD_TYPE(arguments, "RECEIVER")))
+      {
+        VAR read := file_read_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        VAR partial_read := file_partial_read_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        VAR write := file_write_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        VAR partial_write := file_write_partial_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        STATIC_IF(SAME_TYPES(child::FUNCTUM, read::FUNCTUM))
+        {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN make_file_read_operation(@runtime .runtime->, @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, partial_read::FUNCTUM))
+        {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN make_file_partial_read_operation(@runtime .runtime->, @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, write::FUNCTUM))
+        {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN make_file_write_operation(@complete TRUE, @runtime .runtime->, @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, partial_write::FUNCTUM))
+        {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN make_file_write_operation(@complete FALSE, @runtime .runtime->, @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE { RETURN .scheduling.call_function(@child child, @ARGUMENTS FORWARD PACK(arguments)); }
+      }
+      STATIC_ELSE
       STATIC_IF(STATIC_CHOOSE(TYPE_HAS_MEMBER(PACK_FIELD_TYPE(arguments, "RECEIVER"), "io_operation") && PACK_CONTAINS(arguments, "io_runtime") == FALSE,
         IS_FUNCTUM_CALLABLE_WITH(child, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"), @io_runtime MUT& async_runtime2,
           ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")), FALSE))
@@ -60,8 +86,8 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
         VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
         RETURN receiver.io_operation(@callee child, @runtime .runtime->, ...FORWARD PACK(arguments));
       }
-      STATIC_ELSE STATIC_IF(IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
-        ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")))
+      STATIC_ELSE STATIC_IF(STATIC_CHOOSE(HAS_COROUTINE_OVERLOAD(child), IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
+        ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")), FALSE))
       {
         VAR descriptor := child#(@CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
           ...PACK_TYPES_EXCEPT(arguments, "RECEIVER"));
@@ -75,7 +101,7 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
     }
     STATIC_ELSE
     {
-      STATIC_IF(IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, ...PACK_TYPES(arguments)))
+      STATIC_IF(STATIC_CHOOSE(HAS_COROUTINE_OVERLOAD(child), IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, ...PACK_TYPES(arguments)), FALSE))
       {
         VAR descriptor := child#(@CONTROLLER async_controller2#VOID, ...PACK_TYPES(arguments));
         VAR result := call_io_coroutine2#descriptor(@runtime .runtime->, @ARGUMENTS FORWARD PACK(arguments));

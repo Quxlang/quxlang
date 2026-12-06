@@ -111,10 +111,9 @@ IMPORT syscall;
     {
       TEST_ASSERT(count < received.SIZE());
       VAR buffer io::buffer_ref :(@data received[&count], @size received.SIZE() - count);
-      VAR transfer io::transfer_result;
-      reader.read(@buffer buffer, @result transfer);
-      TEST_ASSERT(transfer.succeeded && transfer.size > 0);
-      count += transfer.size;
+      VAR transfer SZ := reader.read_bytes_partial(@buffer_ref buffer);
+      TEST_ASSERT(transfer > 0);
+      count += transfer;
       TRY { writer.flush(); flushed := TRUE; }
       CATCH failure CONST& io::transfer_failure { TEST_ASSERT(failure.code == 35); }
       IF (flushed) { BREAK; }
@@ -124,10 +123,9 @@ IMPORT syscall;
     LOOP WHILE (count < received.SIZE()) DO
     {
       VAR buffer io::buffer_ref :(@data received[&count], @size received.SIZE() - count);
-      VAR transfer io::transfer_result;
-      reader.read(@buffer buffer, @result transfer);
-      TEST_ASSERT(transfer.succeeded && transfer.size > 0);
-      count += transfer.size;
+      VAR transfer SZ := reader.read_bytes_partial(@buffer_ref buffer);
+      TEST_ASSERT(transfer > 0);
+      count += transfer;
     }
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(received.SIZE()) DO
     {
@@ -138,8 +136,7 @@ IMPORT syscall;
     writer.flush();
     VAR last [1]BYTE;
     VAR buffer io::buffer_ref :(@data last[&0], @size 1);
-    VAR transfer io::transfer_result;
-    reader.read(@buffer buffer, @result transfer);
-    TEST_ASSERT(transfer.succeeded && transfer.size == 1 && last[0] == (255 AS BYTE));
+    VAR transfer SZ := reader.read_bytes_partial(@buffer_ref buffer);
+    TEST_ASSERT(transfer == 1 && last[0] == (255 AS BYTE));
   }
 }

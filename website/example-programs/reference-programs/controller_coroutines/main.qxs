@@ -15,9 +15,9 @@ IMPORT std;
 
 ::fill COROUTINE(@source io::file_ref, @buffer io::buffer_ref): SZ
 {
-  VAR result io::transfer_result;
-  source.read(@buffer buffer, @result result);
-  RETURN result.size;
+  VAR result SZ;
+  source.read_bytes(@buffer_ref buffer, @read_count result);
+  RETURN result;
 }
 
 ::fill_both COROUTINE(@source io::file_ref, @first io::buffer_ref, @second io::buffer_ref): SZ

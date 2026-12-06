@@ -111,7 +111,7 @@ PRIVATE(MODULE)
     FUNCTION(
       @request MUT->async_request,
       @descriptor CONST& io_descriptor_ref,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& buffer_const_ref,
       @offset U64
     ): BOOL
   {
@@ -169,7 +169,7 @@ PRIVATE(MODULE)
     IF (succeeded == FALSE) { failure := syscall::windows::get_last_error(); }
     IF (succeeded)
     {
-      ASSERT((transferred AS SZ) <= request->.buffer.size,
+      ASSERT((transferred AS SZ) <= request->.buffer_size,
         "Overlapped completion exceeded the submitted byte count.");
       result_size := transferred AS SZ;
     }

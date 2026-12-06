@@ -2,13 +2,7 @@
 
 Module `io` · source file `filesystem.qxs`
 
-`io::file_ref` is a non-owning reference to an open native file. The type
-provides synchronous cursor-based transfers, an explicit `close` operation, and
-coroutine overloads on `io::async_runtime` and `io::async_runtime2`. Copies
-refer to the same native file, and destruction performs no native operation.
-[`io::file`](file.md) is the corresponding owner that closes the file
-automatically, and [`io::io_descriptor_ref`](io-descriptor-ref.md) is the
-underlying descriptor reference without transfer operations.
+`io::file_ref` borrows an open file. Copies refer to the same resource, and destruction does not close it. [`io::file`](file.md) supplies automatic ownership. The reference stores a native descriptor on Linux, macOS and Windows, or a Java `RandomAccessFile` object on JVM targets. Neither native file type stores an asynchronous runtime.
 
 ## Declaration
 
@@ -17,45 +11,19 @@ underlying descriptor reference without transfer operations.
 ::file_ref INCLUDE_IF(ARCH_IS_JVM) STRUCT
 ```
 
-Linux, macOS, and Windows share the native declaration. The JVM declaration
-wraps a `java.io.RandomAccessFile` object. Both structures are copyable.
-[JVM targets](#jvm-targets)
-
 ## Member summary
 
-The following members exist on Linux, macOS, and Windows.
-
-**Data members**
-
-| Member | Description |
+| Member | Contract |
 | --- | --- |
-| [`descriptor`](#descriptor) | The borrowed native descriptor or handle. |
-
-**Construction and observation**
-
-| Member | Description |
-| --- | --- |
-| [`CONSTRUCTOR`](#constructor) | Creates an empty reference or borrows a descriptor. |
-| [`is_valid`](#is_valid) | Reports whether the stored descriptor is valid. |
-
-**Synchronous operations**
-
-| Member | Description |
-| --- | --- |
-| [`read`](#read) | Reads at the current file position on the calling thread. |
-| [`write`](#write) | Writes at the current file position on the calling thread. |
-| [`read_bytes`, `write_bytes`](#read_bytes-and-write_bytes) | Transfer bytes using an owned buffer or a borrowed range. |
-| [`close`](#close) | Closes the referenced native file. |
-
-**Coroutine operations**
-
-| Member | Description |
-| --- | --- |
-| [`read` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based read completes. |
-| [`write` (coroutine)](#read-and-write-coroutines) | Suspends until a positioned or cursor-based write completes. |
-| [`read_bytes`, `write_bytes`](#read_bytes-and-write_bytes) | Suspend on pending transfers through an I/O runtime. |
-
-## Data members
+| `descriptor` | Borrows the native descriptor on native targets. |
+| `CONSTRUCTOR()` | Creates an empty reference. |
+| `CONSTRUCTOR(@descriptor io_descriptor_ref)` | Borrows a native descriptor. |
+| `is_valid() CONST: BOOL` | Reports whether the stored reference is nonempty. |
+| `read_bytes` | Completes the requested destination or reports EOF according to the output-count contract. |
+| `read_bytes_partial` | Reads one available prefix into borrowed or newly allocated storage. |
+| `write_bytes` | Writes the complete borrowed or owned source range. |
+| `write_bytes_partial` | Writes one prefix of a borrowed or owned source range. |
+| `close(): BOOL` | Closes the referenced resource. |
 
 ### `descriptor`
 
@@ -63,80 +31,73 @@ The following members exist on Linux, macOS, and Windows.
 .descriptor VAR io_descriptor_ref;
 ```
 
-The public field holds the borrowed [`io::io_descriptor_ref`](io-descriptor-ref.md).
-The native value is available as `descriptor.native_handle()`.
-
-## Member functions
-
-### `CONSTRUCTOR`
-
-```quxlang
-.CONSTRUCTOR FUNCTION()                                      // (1)
-.CONSTRUCTOR FUNCTION(@descriptor io_descriptor_ref)         // (2)
-```
-
-1. Creates an empty reference whose `descriptor` is invalid.
-2. Borrows `descriptor` without acquiring ownership.
-
-### `is_valid`
-
-```quxlang
-.is_valid FUNCTION() CONST: BOOL
-```
-
-Returns `descriptor.is_valid()`, which checks the stored native value. A
-borrowed copy retains that value after the owner closes the file, so the caller
-must know that the file is open before using the copy for I/O.
-[Descriptor validity](io-descriptor-ref.md#is_valid)
-
-### `read`
-
-```quxlang
-.read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-```
-
-Performs one native read of at most `buffer.size` bytes at the current file
-position of the descriptor and stores the outcome in `result`. The operating
-system advances the file position by the number of bytes read.
-
-**Parameters**: `buffer` designates the destination bytes. `result` receives the
-[`io::transfer_result`](buffer-ref.md#iotransfer_result).
-
-On success, `result.succeeded` is `TRUE` and `result.size` is the number of bytes transferred. A zero-byte read into a nonempty buffer indicates end of file.
-
-Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure` with the native diagnostic in `code`. The member assigns `result` only on success.
-
-**Preconditions**: the storage that `buffer` designates is alive and contains
-`buffer.size` bytes.
-
-**Target restrictions**: on Linux and macOS the function makes one `read` call. On Windows the function calls `ReadFile`
-without an `OVERLAPPED` structure, requests at most 4,294,967,295 bytes per
-call, and stores the byte count that the call reports. A Windows handle opened
-with `FILE_FLAG_OVERLAPPED` is not suitable for this synchronous function.
-
-### `write`
-
-```quxlang
-.write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-```
-
-Performs one native write of at most `buffer.size` bytes at the current file
-position of the descriptor and stores the outcome in `result`. The referenced
-bytes are not modified.
-
-On success, `result.succeeded` is `TRUE` and `result.size` is the number of bytes transferred. A short write commits the reported prefix.
-
-Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure` with the native diagnostic in `code`. The member assigns `result` only on success.
-
-**Target restrictions**: the Linux and macOS implementations call `write`. The
-Windows implementation calls `WriteFile` under the same conditions as
-[`read`](#read).
+The native value is available through `descriptor.native_handle()`. A copied reference retains its value after another reference closes the resource. Validity checks inspect the stored value; they do not prove that the operating system still considers the resource open.
 
 ### `read_bytes` and `write_bytes`
 
-`read_bytes(@buffer_ref view)` reads into the borrowed range and returns its byte count. An owned read, such as `read_bytes(@exact_bytes 8)`, returns an `io::buffer`. An explicit `@buffer` argument supplies that buffer by value. An owned write similarly accepts its buffer by value. A borrowed write accepts a view by value and requires the backing storage to outlive completion.
+The following declarations show the parameter forms. Read options accept an optional size and an optional `@read_count WRITE& SZ` output. All forms accept an optional position on native targets. Write sizes are determined by the supplied range.
 
-`@max_bytes` bounds one transfer. `@exact_bytes` repeats short transfers until the specified count is reached. An exact read throws `io::unexpected_end_of_data` on premature end-of-data. A nonempty exact write that makes zero progress throws `io::incomplete_write`. A borrowed range that cannot hold an exact transfer throws `io::invalid_transfer_size` before I/O. [Byte transfers](async-runtime2.md#byte-transfers)
+```quxlang
+.read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST: VOID
+.read_bytes FUNCTION(@KWARGS:options ...) CONST: buffer
+.read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @read_count WRITE& SZ, @KWARGS:options ...) CONST: VOID
+.read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST: buffer
+.read_bytes_partial FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST: SZ
+.read_bytes_partial FUNCTION(@KWARGS:options ...) CONST: buffer
+.write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST: SZ
+.write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST: SZ
+.write_bytes_partial FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST: SZ
+.write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST: SZ
+```
+
+| Form | Storage ownership | Result |
+| --- | --- | --- |
+| `read_bytes(@buffer_ref view, ...)` | Borrows the destination. | `VOID`; the optional `@read_count` receives the transferred count. |
+| `read_bytes(@max_bytes size, ...)` | Allocates a new destination. | Buffer containing at most `size` bytes. |
+| `read_bytes(@exact_bytes size, ...)` | Allocates a new destination. | Buffer containing the completed prefix, subject to the EOF contract. |
+| `write_bytes(@buffer_ref view, ...)` | Borrows a constant source range. | The source range size after complete transfer. |
+| `write_bytes(@buffer bytes, ...)` | Accepts the source by value. | The buffer size after complete transfer. |
+| `write_bytes_partial(@buffer_ref view, ...)` | Borrows a constant source range. | Byte count from one transfer. |
+| `write_bytes_partial(@buffer bytes, ...)` | Accepts the source by value. | Byte count from one transfer. |
+
+A read never accepts an owned `@buffer` argument. An allocating read requires either `@max_bytes` or `@exact_bytes`. Both count arguments together are invalid. A borrowed read without a size uses the full destination range. `@max_bytes` selects the smaller of the specified size and the available storage. `@exact_bytes` requires sufficient storage for the specified size. Every `read_bytes` form repeats successful short transfers until the selected destination is filled or EOF is reached.
+
+Without `@read_count`, EOF before completion throws `io::unexpected_eof`. With `@read_count WRITE& SZ`, EOF permits a successful short result, and the output receives the total number of bytes read. A borrowed `read_bytes` returns `VOID` whether or not the output is present. The output is assigned on successful completion, including complete reads and zero-length requests. Its value is unspecified after any other failure. Supplying `@read_count` changes EOF handling for both size forms, including `@exact_bytes`; it does not permit completion after a short transfer while more input may arrive.
+
+`read_bytes_partial` provides the same borrowed and allocating parameter forms, with and without `@read_count`, but completes after one native transfer. Its borrowed form returns `SZ`; its allocating form returns `buffer`. A successful short prefix is permitted. A zero-byte transfer on a nonempty destination indicates EOF and throws `io::unexpected_eof` unless `@read_count` is present. Buffered input uses this family to return available data without waiting to fill its read-ahead storage.
+
+```quxlang
+VAR count SZ;
+VAR bytes := file.read_bytes(@max_bytes 4096, @read_count count);
+// EOF may produce fewer than 4096 bytes. count equals bytes.size().
+```
+
+`write_bytes` repeats short transfers until every byte of the source range has been written or an exception terminates the operation. `write_bytes_partial` performs one transfer and can return a count smaller than the source size. Neither write family accepts `@max_bytes` or `@exact_bytes`. A shorter source is expressed with `view.subrange(@offset, @size)`.
+
+Reads require a mutable `buffer_ref`. Writes accept `buffer_const_ref`, including references to constant storage. A mutable `buffer_ref` implicitly converts to a constant reference to the same range.
+
+The `@buffer_ref` parameter is passed by value. The referenced bytes remain caller-owned, and changes to the internal range do not change the caller's view. Borrowed storage remains valid through completion. Passing an owned buffer to a write copies or moves it according to the argument expression; the operation retains that buffer through completion.
+
+On native targets, `@offset U64` selects a positioned transfer. The supported offset range is zero through `2⁶³ − 1`; successive transfers advance from that position. Omitting `@offset` uses the shared file cursor. POSIX positioned transfers preserve the cursor. Windows positioned calls require an overlapped handle to preserve the cursor; synchronous native handles follow the operating system's file-position semantics. Cursor calls on Windows require synchronous handles.
+
+A complete write that makes no progress throws `io::incomplete_write`. An exact read larger than a borrowed destination throws `io::invalid_transfer_size` before I/O. A zero-length request completes without issuing a transfer.
+
+Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure`, whose `code` contains the platform diagnostic. A failed complete transfer can leave a completed prefix in the destination or file. The exception does not roll back that prefix. JVM I/O exceptions propagate from Java.
+
+### Asynchronous execution
+
+An ordinary call executes synchronously and returns its completed result. Within a coroutine controlled by `io::async_controller2`, `CO_FUNCTUM_CALL` intercepts the file operation and selects the runtime's adaptation. The controller identifies the callable and preserves the same logical result type. Bound methods and explicitly specialized methods use that adaptation. `GO` captures an ordinary file call and executes it in the same I/O context. An external caller uses `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, or `submit_write_bytes_partial`, or launches a coroutine through `ON(runtime) RUN`. The legacy `io::async_controller` preserves the same file contract.
+
+```quxlang
+::read_header COROUTINE(@file io::file_ref): io::buffer
+{
+  RETURN file.read_bytes(@offset 0, @exact_bytes 16);
+}
+```
+
+The runtime owns backend selection and awaitable construction. File members have no runtime-taking factory overloads or controller-specific coroutine declarations. An ordinary synchronous helper's body is not recursively intercepted. Composite asynchronous algorithms must execute as coroutines or have an explicit runtime adaptation.
+
+The resource, borrowed storage, and any `@read_count` destination remain valid through completion. The output count may be accessed after the call resumes or its future becomes ready; concurrent access while the read is pending is invalid. Windows asynchronous positioned transfers require a handle opened with `FILE_FLAG_OVERLAPPED` and compatible completion-port association. [Runtime contract](async-runtime2.md#scheduling-and-shutdown)
 
 ### `close`
 
@@ -144,97 +105,13 @@ Windows implementation calls `WriteFile` under the same conditions as
 .close FUNCTION(): BOOL
 ```
 
-Closes the referenced descriptor or handle with one native call.
-
-**Return value**: `TRUE` when the native close call reports success. Closing an
-empty reference or a descriptor that is already closed returns `FALSE` on Linux
-and macOS.
-
-The caller finishes all operations before closing the file and discards every borrowed copy afterwards. The operating system can reuse the stored native value. [Descriptor lifetime](io-descriptor-ref.md)
-
-### `read` and `write` coroutines
-
-`ON(runtime) RUN` selects the file coroutine overloads when `runtime` is
-an `io::async_runtime` or an `io::async_runtime2`. Nested calls use the same
-runtime. Each member takes a `buffer_ref` by constant reference and stores
-its outcome in a writable `transfer_result`.
-
-| Call | Operation |
-| --- | --- |
-| `file.read(@buffer buffer, @offset offset, @result result)` | Reads at byte offset `offset` and preserves the file cursor. |
-| `file.write(@buffer buffer, @offset offset, @result result)` | Writes at byte offset `offset` and preserves the file cursor. |
-| `file.read(@buffer buffer, @result result)` | Reads at the shared cursor on a file worker. |
-| `file.write(@buffer buffer, @result result)` | Writes at the shared cursor on a file worker. |
-
-On `async_runtime2` a positioned call awaits the native operation on macOS and
-Windows or its future on Linux. A cursor call runs the transfer on a blocking
-file worker. The scheduler worker can run other coroutines while a transfer is pending.
-[File member coroutines](async-runtime2.md#file-member-coroutines)
-
-On `async_runtime2`, a successful positioned or cursor transfer initializes the output argument. A nonempty read at end of file reports zero bytes. An invalid descriptor, an offset greater than `2⁶³ − 1`, or a native failure throws `io::transfer_failure`. A cancelled operation throws `io::operation_cancelled` during resumption. The legacy `async_runtime` reports an unsuccessful positioned transfer through `succeeded` and delivers native cancellation through an exception.
-
-The file descriptor and the storage designated by `buffer` must stay valid
-through resumption. Concurrent operations that use overlapping buffer
-storage require external synchronization. On Windows, positioned calls
-require a handle opened with `FILE_FLAG_OVERLAPPED`. The handle becomes
-associated with one runtime's completion port and subsequent positioned
-calls on it must use that runtime. With `async_runtime2`, synchronous
-success must generate a completion packet. A cursor call requires a
-synchronous handle. Platform details appear in the two runtime references.
-[Platform implementations](async-context.md#platform-implementations) and
-[runtime2 dispatch](async-runtime2.md#scheduling-and-shutdown).
-
-In an ordinary function, the call forms without an offset perform the
-synchronous cursor operations on the calling thread. [Read](#read) and [write](#write).
+The member closes the referenced resource and returns the native success indication. Every outstanding operation must complete before closure. Other borrowed references become unusable even though their stored native values remain unchanged.
 
 ## JVM targets
 
-On targets for which `ARCH_IS_JVM` holds, `file_ref` refers to a
-`java.io.RandomAccessFile` object.
+The JVM declaration stores `.random_access_file VAR ~> java_random_access_file` and accepts that object in its constructor. Byte transfers use the same ownership and result contracts as native targets. JVM transfers operate at the shared cursor; `@offset` and asynchronous runtime adaptation are unavailable.
 
-```quxlang
-.random_access_file VAR ~> java_random_access_file;
-
-.CONSTRUCTOR FUNCTION()                                                              // (1)
-.CONSTRUCTOR FUNCTION(@random_access_file ~> java_random_access_file)               // (2)
-.is_valid FUNCTION() CONST: BOOL                                                     // (3)
-.read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)            // (4)
-.write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)           // (5)
-.size FUNCTION(): SZ                                                                 // (6)
-.truncate FUNCTION()                                                                 // (7)
-.close FUNCTION(): BOOL                                                              // (8)
-```
-
-1. Creates an empty reference.
-2. Creates a non-owning reference to `random_access_file`.
-3. Returns `TRUE` when the reference contains a Java file object.
-4. Reads one byte at a time until `buffer.size` bytes are stored or the Java
-   `read` method reports end of file. The result always has `succeeded` equal to
-   `TRUE`; `size` is the number of bytes stored.
-5. Writes all `buffer.size` bytes, one byte at a time. The result has
-   `succeeded` equal to `TRUE` and `size` equal to `buffer.size`.
-6. Returns the current file length in bytes. The conversion to `SZ` is checked.
-7. Sets the file length to zero.
-8. Calls the Java `close` method and returns `TRUE`.
-
-Java I/O exceptions are not converted to a `transfer_result`; they propagate out
-of the generated JVM program. The JVM structure has no `descriptor` field and no
-coroutine overloads.
-
-The source file also declares the external types `io::java_file` and
-`io::java_random_access_file` and external procedures whose names begin with
-`jvm_`. These declarations bind the Java methods that the JVM structure calls
-and exist only when `ARCH_IS_JVM` holds.
-
-## Implementation functions
-
-```quxlang
-::windows_transfer_size INCLUDE_IF(OS_WINDOWS) FUNCTION(@size SZ): U32
-```
-
-`io::windows_transfer_size` returns `size` limited to the largest `U32` value,
-which is the largest byte count that `ReadFile` and `WriteFile` accept. The
-Windows `read` and `write` functions use the result as the requested count.
+`size(): SZ` returns the file length with a checked conversion. `truncate()` sets the length to zero. `close(): BOOL` calls Java's `close` method and returns `TRUE` unless Java throws.
 
 ## Example
 
@@ -258,5 +135,5 @@ Output on macOS ARM64:
 - [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md)
 - [Path-based file opening](filesystem.md)
 - [`io::async_runtime`](async-runtime.md)
-- [`io::async_runtime2`](async-runtime2.md#file-member-coroutines)
+- [`io::async_runtime2`](async-runtime2.md#file-call-interception)
 - [`std::buffered_writer` and `std::buffered_reader`](../std/buffered-io.md)

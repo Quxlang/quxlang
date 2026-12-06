@@ -295,6 +295,37 @@ LANGUAGE QUXLANG EN 0.0;
     .CO_FUNCTUM_CALL FUNCTION() {}
   }
 
+  ::private_receiver STRUCT
+  {
+    PRIVATE(CLASS) .value FUNCTION() CONST: I32 { RETURN 42; }
+    .read COROUTINE(@result MUT& I32) CONST { result := .value(); }
+  }
+
+  DOC <$ An intercepted private member call retains its originating lexical access through capture and suspension. $>
+  ::private_member_access DUAL_TEST
+  {
+    VAR driver deferred_controller;
+    driver.suspend := TRUE;
+    VAR source private_receiver;
+    VAR result I32;
+    VAR frame private_receiver::.read#(@THIS CONST& private_receiver,
+      @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
+    frame.INITIALIZE(@RECEIVER source, @result result);
+    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(result == 42);
+  }
+
+  ::private_outside_call COROUTINE(@source CONST& private_receiver, @result MUT& I32)
+  { result := source.value(); }
+
+  DOC <$ Interception grants no access to a private member that the original caller cannot invoke. $>
+  ::private_outside_access STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    TEST_ASSERT(SIZEOF(private_outside_call#(@source CONST& private_receiver,
+      @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE) > 0);
+  }
+
   DOC <$ An incompatible functum hook rejects the invocation. $>
   ::invalid_hook STATIC_TEST EXPECT_COMPILATION_FAILURE
   {

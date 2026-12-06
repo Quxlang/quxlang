@@ -75,6 +75,8 @@ A synchronous function that accepts a `CONTROLLER` argument therefore produces
 
 ## Function overload reflection
 
+`F::FUNCTUM` identifies the containing functum of a callable binding, selected function declaration or function specialization. The result preserves the overload family's identity independently of the selected argument types, bound receiver and caller access context. For a functum binding, the result identifies that functum. This metadata permits a controller to recognize explicitly specialized operations without identifying them by name or signature.
+
 `FUNCTUM_OVERLOAD_COUNT(F)` returns a compile-time numeric literal containing the
 number of function declarations in functum `F`. The count includes coroutine,
 ordinary, disabled, private, and compiler-provided overloads. Function templates

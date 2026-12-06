@@ -40,7 +40,7 @@ PRIVATE(MODULE)
     FUNCTION(
       @request MUT->async_request,
       @descriptor io_descriptor_ref,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& AUTO,
       @offset U64
     ): BOOL
   {
@@ -51,7 +51,8 @@ PRIVATE(MODULE)
     VAR control MUT& syscall::macos::async_control_block := request->.macos_control;
     control.descriptor := descriptor.native_handle();
     control.offset := offset AS ASSUME I64;
-    control.buffer := buffer.data;
+    // Darwin aiocb uses one mutable pointer field for both transfer directions.
+    control.buffer := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR buffer.data));
     control.byte_count := async_transfer_size(@size buffer.size) AS SZ;
     control.request_priority := 0;
     control.signal_event.notification := 4;
@@ -95,7 +96,7 @@ PRIVATE(MODULE)
     FUNCTION(
       @request MUT->async_request,
       @descriptor io_descriptor_ref,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& buffer_const_ref,
       @offset U64
     ): BOOL
   {
@@ -179,7 +180,7 @@ PRIVATE(MODULE)
     }
     ELSE
     {
-      ASSERT(transferred <= request->.buffer.size,
+      ASSERT(transferred <= request->.buffer_size,
         "macOS AIO completion exceeded the submitted byte count.");
       complete_async_request(
         @request request,

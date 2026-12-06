@@ -16,13 +16,12 @@ IMPORT std;
 
   // Descriptor 1 is the standard output of a POSIX process. The reference does not own it.
   VAR output io::file_ref :(@descriptor io::io_descriptor_ref(@native_handle 1));
-  VAR result io::transfer_result;
-  output.write(@buffer buffer, @result result);
-  std::printf#("valid: {valid}, succeeded: {succeeded}, size: {size}\n")(
-    @valid output.is_valid(), @succeeded result.succeeded, @size result.size);
+  VAR result SZ := output.write_bytes(@buffer_ref buffer);
+  std::printf#("valid: {valid}, size: {size}\n")(
+    @valid output.is_valid(), @size result);
 
   VAR empty io::file_ref;
-  TRY { empty.write(@buffer buffer, @result result); }
+  TRY { result := empty.write_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure
   {
     std::printf#("valid: {valid}, write failed with code {code}\n")(@valid empty.is_valid(), @code failure.code);

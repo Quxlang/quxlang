@@ -28,7 +28,7 @@ declarations with the prefix `io::`.
 
 | Page | Contents |
 | --- | --- |
-| [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md) | Non-owning byte range and the outcome of one transfer. |
+| [`io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`](buffer-ref.md) | Mutable and constant byte ranges and the outcome of one transfer. |
 | [`io::io_descriptor_ref`](io-descriptor-ref.md) | Borrowed native descriptor or handle. |
 | [`io::file_ref`](file-ref.md) | Non-owning file reference with read, write, and close operations. |
 | [`io::file`](file.md) | Move-only owner that closes its file. |
@@ -119,10 +119,10 @@ Each declaration exists only on the targets for which its
 
 | Declaration | Linux | macOS | Windows | JVM |
 | --- | --- | --- | --- | --- |
-| `buffer`, `buffer_ref`, `transfer_result`, `operation_cancelled` | Yes | Yes | Yes | Yes |
+| `buffer`, `buffer_ref`, `buffer_const_ref`, `transfer_result`, `operation_cancelled` | Yes | Yes | Yes | Yes |
 | `io_descriptor_ref` | Yes | Yes | Yes | No |
 | `file_ref` | Yes | Yes | Yes | Yes, with a different member set |
-| `file` | Yes | Yes | Yes | Yes, without coroutine overloads |
+| `file` | Yes | Yes | Yes | Yes, synchronous cursor transfers |
 | `open_read`, `open_read_write`, `open_replace` | Yes | Yes | No | Yes |
 | `create_temporary_path` | No | No | No | Yes |
 | `windows_transfer_size` | No | No | Yes | No |
@@ -154,7 +154,7 @@ declared.
   same native resource, and destruction performs no native operation.
 - An owner (`file`, `async_file`) is move-only and closes its resource in its
   destructor.
-- Synchronous file transfers and `async_runtime2` report native cancellation through `io::operation_cancelled` and other native transfer failures through `io::transfer_failure`. The legacy runtime also exposes status-returning operations. [File transfers](file-ref.md#read) and [legacy runtime results](async-runtime.md).
+- Synchronous file transfers and `async_runtime2` report native cancellation through `io::operation_cancelled` and other native transfer failures through `io::transfer_failure`. Low-level callback APIs also expose native status records. [File transfers](file-ref.md#read_bytes-and-write_bytes) and [legacy runtime results](async-runtime.md).
 - Requirements that the source states with `ASSERT` are evaluated only when the
   `ASSERT_ENABLED` policy is enabled.
   [Compilation Policies](../../reference/compilation-policies.md) specifies the

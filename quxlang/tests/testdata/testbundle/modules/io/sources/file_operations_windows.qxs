@@ -75,12 +75,12 @@ DOC <$ Issues a positioned write on an overlapped file. The descriptor and buffe
     .completion VAR operation_completion;
     .request VAR overlapped_request;
     .descriptor VAR io_descriptor_ref;
-    .buffer VAR buffer_ref;
+    .buffer VAR buffer_const_ref;
     .offset VAR U64;
     .outcome VAR transfer_result;
   }
 
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer:bytes buffer_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer:bytes buffer_const_ref, @offset U64)
     :> .completion:(@runtime runtime), .request:(@operation THIS), .buffer:(@OTHER bytes)
   { .descriptor := descriptor; .offset := offset; }
 

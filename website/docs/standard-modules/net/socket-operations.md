@@ -98,6 +98,11 @@ the socket coroutine submits the operation and awaits its future.
 
 ## Lifetime and concurrency contract
 
+Buffer references pass by value. A launched operation retains its range
+description, including when the argument is a temporary subrange or a mutable
+view converted to a constant view. The referenced byte storage remains
+caller-owned and must outlive completion.
+
 - The socket remains open until every operation on it has completed. Closing a
   socket, destroying its owner, or assigning to its owner while an operation is
   pending violates the contract.
@@ -118,7 +123,7 @@ the socket coroutine submits the operation and awaits its future.
 
 ## TCP byte transfers
 
-TCP connections and connection references provide `read_bytes` and `write_bytes` with the same byte-count and ownership conventions as files. A bounded read can return a short prefix or zero bytes at orderly shutdown. An exact read consumes successive prefixes and throws `io::unexpected_end_of_data` if the peer shuts down early. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime2.md#byte-transfers)
+TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A borrowed `read_bytes` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime2.md#byte-transfers)
 
 ## Socket creation
 

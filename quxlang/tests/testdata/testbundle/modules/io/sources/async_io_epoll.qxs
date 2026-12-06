@@ -68,6 +68,8 @@ PRIVATE(MODULE)
     .request VAR MUT->async_request;
     .descriptor VAR io_descriptor_ref;
     .offset VAR U64;
+    .buffer INCLUDE_IF(writing) VAR buffer_const_ref;
+    .buffer INCLUDE_IF(writing == FALSE) VAR buffer_ref;
 
     DOC <$ Executes the selected transfer, retrying signal interruptions. $>
     .OPERATOR() FUNCTION() MUT
@@ -78,16 +80,16 @@ PRIVATE(MODULE)
         STATIC_IF(writing)
         {
           size := syscall::linux::pwrite64(@descriptor .descriptor.native_handle(),
-            @buffer .request->.buffer.data, @count async_transfer_size(@size .request->.buffer.size), @offset .offset);
+            @buffer .buffer.data, @count async_transfer_size(@size .buffer.size), @offset .offset);
         }
         STATIC_ELSE
         {
           size := syscall::linux::pread64(@descriptor .descriptor.native_handle(),
-            @buffer .request->.buffer.data, @count async_transfer_size(@size .request->.buffer.size), @offset .offset);
+            @buffer .buffer.data, @count async_transfer_size(@size .buffer.size), @offset .offset);
         }
         IF ((size #&& (4294967295 AS SZ)) != 4294967292) { BREAK; }
       };
-      .request->.completion_result.succeeded := size <= async_transfer_size(@size .request->.buffer.size);
+      .request->.completion_result.succeeded := size <= async_transfer_size(@size .buffer.size);
       IF (.request->.completion_result.succeeded) { .request->.completion_result.size := size; }
       ELSE { .request->.completion_result.error := posix_transfer_error(@size size); }
       .request->.context_control->.linux.publish(@request .request);
@@ -102,6 +104,7 @@ PRIVATE(MODULE)
     operation.request := request;
     operation.descriptor := descriptor;
     operation.offset := offset;
+    operation.buffer := buffer;
     TRY { request->.context_control->.linux.workers.post(@operation MOVE(operation)); }
     CATCH DEFAULT { RETURN FALSE; }
     RETURN TRUE;
@@ -109,12 +112,13 @@ PRIVATE(MODULE)
 
   DOC <$ Queues a positioned file write for worker execution and epoll completion delivery. $>
   ::submit_async_write INCLUDE_IF(OS_LINUX && linux_use_io_uring == FALSE)
-    FUNCTION(@request MUT->async_request, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64): BOOL
+    FUNCTION(@request MUT->async_request, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64): BOOL
   {
     VAR operation linux_positioned_transfer#(@writing TRUE);
     operation.request := request;
     operation.descriptor := descriptor;
     operation.offset := offset;
+    operation.buffer := buffer;
     TRY { request->.context_control->.linux.workers.post(@operation MOVE(operation)); }
     CATCH DEFAULT { RETURN FALSE; }
     RETURN TRUE;

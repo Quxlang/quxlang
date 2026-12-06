@@ -168,7 +168,7 @@ Output on macOS ARM64:
 
 ## Scoped TCP reads on macOS
 
-`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime2` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. Each `AWAIT(reader.read_bytes(@buffer_ref bytes))` reads one prefix and returns its byte count. For a nonempty destination, zero indicates end of stream. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
+`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime2` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
 
 A completed buffer can pass to another runtime under its usual ownership rules. To transfer a long-lived read loop, finish the pending read, destroy the source reader, then construct a reader for the same open connection on the destination runtime. Its first read observes data already buffered on the socket.
 

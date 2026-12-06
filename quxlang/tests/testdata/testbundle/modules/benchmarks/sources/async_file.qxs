@@ -41,9 +41,8 @@ IMPORT syscall;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(window_size) DO
       {
         bytes[0] := (index + 1) AS ASSUME U8 AS BYTE;
-        VAR result io::transfer_result;
-        file.write(@buffer buffer, @result result);
-        IF (result.succeeded == FALSE || result.size != page_size) { THROW (3 AS I32); }
+        VAR result SZ := file.write_bytes(@buffer_ref buffer);
+        IF (result != page_size) { THROW (3 AS I32); }
       };
       RETURN MOVE(file);
     }
@@ -59,16 +58,20 @@ IMPORT syscall;
     ::read_window STRUCT ROOTED
     {
       .slots VAR [window_size]page_slot;
-      .futures VAR [window_size]std::future#io::transfer_result;
+      .futures VAR [window_size]std::future#VOID;
 
       .read_futures FUNCTION(@runtime MUT& AUTO(runtime_type), @file AUTO, @depth SZ) MUT
       {
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
         {
           VAR offset U64 := (index * page_size) AS U64;
-          .futures[index] := runtime.read(@descriptor file, @buffer .slots[index].buffer(), @offset offset);
+          .futures[index] := runtime.submit_read_bytes(@descriptor file, @buffer_ref .slots[index].buffer(), @offset offset, @read_count .slots[index].result.size);
         };
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO { .slots[index].result := .futures[index].get(); };
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
+        {
+          .futures[index].get();
+          .slots[index].result.succeeded := TRUE;
+        };
       }
 
       .read_callbacks FUNCTION(@runtime MUT& AUTO(runtime_type), @file AUTO, @depth SZ) MUT
@@ -108,7 +111,7 @@ IMPORT syscall;
       VAR offset U64 := (index * page_size) AS U64;
       VAR result io::transfer_result;
       STATIC_IF(SAME_TYPES(request_type, VOID))
-      { result := AWAIT(runtime.read(@descriptor descriptor, @buffer buffer, @offset offset)); }
+      { AWAIT(runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset offset, @read_count result.size)); result.succeeded := TRUE; }
       STATIC_ELSE
       {
         VAR request request_type :(@runtime runtime, @descriptor descriptor, @buffer buffer, @offset offset);

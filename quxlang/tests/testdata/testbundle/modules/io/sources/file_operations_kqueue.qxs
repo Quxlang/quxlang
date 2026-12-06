@@ -3,59 +3,6 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT std;
 IMPORT syscall;
 
-PRIVATE(MODULE)
-{
-  DOC <$ Performs one positioned Darwin read, repeating it across signal interruption. $>
-  ::darwin_positioned_read INCLUDE_IF(OS_MACOS)
-    FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
-  {
-    VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
-    LOOP WHILE(TRUE) DO
-    {
-      VAR count I64 := syscall::macos::pread(@descriptor descriptor, @buffer buffer.data, @count length,
-        @offset offset AS ASSUME I64);
-      IF (count >= 0)
-      {
-        outcome.succeeded := TRUE;
-        outcome.size := count AS ASSUME SZ;
-        RETURN outcome;
-      }
-      VAR code I32 := syscall::macos::errno_location()->;
-      IF (code != 4) // EINTR
-      {
-        outcome.error := code AS ASSUME U32;
-        RETURN outcome;
-      }
-    };
-  }
-
-  DOC <$ Performs one positioned Darwin write, repeating it across signal interruption. $>
-  ::darwin_positioned_write INCLUDE_IF(OS_MACOS)
-    FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
-  {
-    VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
-    LOOP WHILE(TRUE) DO
-    {
-      VAR count I64 := syscall::macos::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
-        @offset offset AS ASSUME I64);
-      IF (count >= 0)
-      {
-        outcome.succeeded := TRUE;
-        outcome.size := count AS ASSUME SZ;
-        RETURN outcome;
-      }
-      VAR code I32 := syscall::macos::errno_location()->;
-      IF (code != 4) // EINTR
-      {
-        outcome.error := code AS ASSUME U32;
-        RETURN outcome;
-      }
-    };
-  }
-}
-
 DOC <$
   Reads from a file at a byte offset through an async_runtime2 on macOS. A kernel
   that delivers file completions through kqueue performs the transfer; other
@@ -175,7 +122,7 @@ DOC <$
     .request VAR kqueue_transfer_request;
     .work VAR file_work;
     .descriptor VAR io_descriptor_ref;
-    .buffer VAR buffer_ref;
+    .buffer VAR buffer_const_ref;
     .offset VAR U64;
     .outcome VAR transfer_result;
 
@@ -200,7 +147,7 @@ DOC <$
   }
 
   DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .descriptor := descriptor;

@@ -405,7 +405,7 @@ PRIVATE(MODULE)
       @opcode U8,
       @request MUT->async_request,
       @descriptor io_descriptor_ref,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& AUTO,
       @offset U64
     ): BOOL
   {
@@ -448,7 +448,7 @@ PRIVATE(MODULE)
     FUNCTION(
       @request MUT->async_request,
       @descriptor io_descriptor_ref,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& buffer_const_ref,
       @offset U64
     ): BOOL
   {
@@ -522,7 +522,7 @@ PRIVATE(MODULE)
     }
     ELSE
     {
-      ASSERT((completion.result AS ASSUME SZ) <= request->.buffer.size,
+      ASSERT((completion.result AS ASSUME SZ) <= request->.buffer_size,
         "io_uring completion exceeded the submitted byte count.");
       complete_async_request(
         @request request,

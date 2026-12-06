@@ -290,6 +290,10 @@ namespace quxlang
             {
                 attached_type_reference const& pseudotype = as< attached_type_reference >(pseudotype_symbol);
                 attached_type_reference const& candidate = as< attached_type_reference >(candidate_symbol);
+                if (pseudotype.access_context != candidate.access_context)
+                {
+                    return false;
+                }
                 if (!self(self, pseudotype.carrying_type, candidate.carrying_type))
                 {
                     return false;

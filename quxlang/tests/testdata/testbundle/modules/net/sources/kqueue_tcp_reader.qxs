@@ -56,9 +56,44 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
   .DESTRUCTOR FUNCTION()
   { .runtime->.retire_readable(@watch .watch); }
 
-  DOC <$ Returns an awaitable for one read into borrowed storage. A zero count indicates end-of-stream for a nonempty buffer. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref) MUT: kqueue_reader_operation
-  { RETURN kqueue_reader_operation(@reader THIS, @buffer_ref bytes); }
+  DOC <$ The awaitable fills the destination or throws io::unexpected_eof. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref) MUT: kqueue_complete_read_operation
+  { RETURN kqueue_complete_read_operation(@reader THIS, @buffer_ref bytes); }
+
+  DOC <$ The awaitable fills the destination or stops at EOF and initializes read_count with the transferred count. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref, @read_count WRITE& SZ) MUT: kqueue_complete_read_operation
+  { RETURN kqueue_complete_read_operation(@reader THIS, @buffer_ref bytes, @request io::transfer_count(@read_count read_count)); }
+
+  DOC <$ The awaitable reads one available prefix or throws io::unexpected_eof. $>
+  .read_bytes_partial FUNCTION(@buffer_ref:bytes io::buffer_ref) MUT: kqueue_reader_operation
+  { RETURN kqueue_reader_operation(@reader THIS, @buffer_ref bytes, @partial TRUE); }
+
+  DOC <$ The awaitable reads one available prefix and initializes read_count, including zero at EOF. $>
+  .read_bytes_partial FUNCTION(@buffer_ref:bytes io::buffer_ref, @read_count WRITE& SZ) MUT: kqueue_reader_operation
+  { RETURN kqueue_reader_operation(@reader THIS, @buffer_ref bytes, @request io::transfer_count(@read_count read_count), @partial TRUE); }
+}
+
+DOC <$ The complete borrowed read resumes with VOID after applying the optional output-count contract. $>
+::kqueue_complete_read_operation INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(MODULE)
+  {
+    .operation VAR kqueue_reader_operation;
+
+    .CONSTRUCTOR FUNCTION(@reader MUT& kqueue_tcp_reader, @buffer_ref:bytes io::buffer_ref,
+      @request io::byte_count DEFAULT(io::transfer_count()))
+      :> .operation:(@reader reader, @buffer_ref bytes, @request request)
+    {}
+  }
+
+  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .operation.AWAIT_READY(); }
+
+  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+  { RETURN .operation.AWAIT_SUSPEND(@CONTROLLER CONTROLLER, @FRAME FRAME); }
+
+  .AWAIT_RESUME FUNCTION() MUT: VOID { .operation.AWAIT_RESUME(); }
+
+  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$ Retains the destination and the completion of one read on a scoped TCP reader. $>
@@ -70,14 +105,29 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
     .bytes VAR io::buffer_ref;
     .completion VAR io::operation_completion;
     .size VAR SZ;
+    .request VAR io::byte_count;
+    .partial VAR BOOL;
     .failure VAR EXCEPTION_PTR;
 
-    .CONSTRUCTOR FUNCTION(@reader MUT& kqueue_tcp_reader, @buffer_ref:bytes io::buffer_ref)
+    .CONSTRUCTOR FUNCTION(@reader MUT& kqueue_tcp_reader, @buffer_ref:bytes io::buffer_ref,
+      @request io::byte_count DEFAULT(io::transfer_count()), @partial BOOL DEFAULT(FALSE))
       :> .bytes:(@OTHER bytes), .completion:(@runtime reader.runtime->)
-    { .reader := reader<-; }
+    { .reader := reader<-; .request := request; .partial := partial; }
 
     .attempt FUNCTION() MUT: BOOL
-    { RETURN transfer_socket#(@writing FALSE)(@handle .reader->.socket.native_socket(), @buffer .bytes, @result .size); }
+    {
+      LOOP WHILE (.bytes.size != 0) DO
+      {
+        VAR transferred SZ;
+        IF (transfer_socket#(@writing FALSE)(@handle .reader->.socket.native_socket(), @buffer .bytes, @result transferred) == FALSE)
+        { RETURN FALSE; }
+        .size += transferred;
+        IF (transferred == 0) { .request.require_eof_allowed(); RETURN TRUE; }
+        .bytes := .bytes.subrange(@offset transferred);
+        IF (.partial) { RETURN TRUE; }
+      };
+      RETURN TRUE;
+    }
 
     DOC <$ Publishes a blocked read or completes it from readiness recorded since the preceding receive attempt. $>
     .publish_blocked_read FUNCTION() MUT: BOOL
@@ -110,6 +160,7 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
   .AWAIT_RESUME FUNCTION() MUT: SZ
   {
     IF (.failure??) { THROW_EXCEPTION_PTR(.failure); }
+    .request.finish_read(@transferred .size);
     RETURN .size;
   }
 

@@ -126,23 +126,3 @@ DOC <$
   IF (pending == FALSE) { owner->.publish(); }
   RETURN MOVE(result);
 }
-
-PRIVATE(MODULE)
-{
-  DOC <$ Retains a file operation and its output reference until the await resumes. A failed transfer throws before assigning the output. $>
-  ::file_transfer_output INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    TEMPLATE(@T:request_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
-  {
-    .request VAR request_type;
-    .destination VAR MUT->transfer_result;
-
-    .CONSTRUCTOR FUNCTION(@result WRITE& transfer_result, @KWARGS ...)
-      :> .request:(...FORWARD PACK(KWARGS)) { .destination := result<-; }
-
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .request.AWAIT_READY(); }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-    { RETURN .request.AWAIT_SUSPEND(@CONTROLLER CONTROLLER, @FRAME FRAME); }
-    .AWAIT_RESUME FUNCTION() MUT { .destination-> := .request.AWAIT_RESUME(); }
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
-  }
-}

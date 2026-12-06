@@ -390,6 +390,15 @@ namespace quxlang::detail
             type_symbol attached_symbol = parent_canonical.get_as< attached_type_reference >().attached_symbol;
             parent_canonical = std::move(attached_symbol);
         }
+        if (sub.name == "FUNCTUM")
+        {
+            symbol_kind const kind = co_await rpnx::querygraph::request< symbol_type_query >(parent_canonical);
+            if (kind == symbol_kind::functum) co_return parent_canonical;
+            if (kind == symbol_kind::function && parent_canonical.type_is< temploid_reference >())
+                co_return parent_canonical.get_as< temploid_reference >().templexoid;
+            if (kind == symbol_kind::funtanoid && parent_canonical.type_is< instanciation_reference >())
+                co_return parent_canonical.get_as< instanciation_reference >().temploid.templexoid;
+        }
         if (parent_canonical.type_is< instanciation_reference >() &&
             (sub.name == "FRAME_TYPE" || sub.name == "CONTROLLER_TYPE" || sub.name == "RETURN_TYPE" || sub.name == "CANCELLATION_MODE"))
         {
@@ -477,15 +486,17 @@ namespace quxlang::detail
         }
 
         output.initializee = callee_canonical.value();
+        std::optional< type_symbol > access_context;
         if (output.initializee.type_is< attached_type_reference >() &&
             output.initializee.get_as< attached_type_reference >().carrying_type.type_is< void_type >())
         {
+            access_context = output.initializee.get_as< attached_type_reference >().access_context;
             type_symbol attached_symbol = output.initializee.get_as< attached_type_reference >().attached_symbol;
             output.initializee = std::move(attached_symbol);
         }
 
         co_return co_await rpnx::querygraph::request< resolved_initialization_query >(
-            resolved_initialization_input{.initialization = std::move(output), .context = input.context});
+            resolved_initialization_input{.initialization = std::move(output), .context = input.context, .access_context = std::move(access_context)});
     }
 
     auto lookup_impl_overloads(contextual_type_reference const& input, initialization_reference const& param_set) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
@@ -502,9 +513,11 @@ namespace quxlang::detail
         }
 
         output.initializee = callee_canonical.value();
+        std::optional< type_symbol > access_context;
         if (output.initializee.type_is< attached_type_reference >() &&
             output.initializee.get_as< attached_type_reference >().carrying_type.type_is< void_type >())
         {
+            access_context = output.initializee.get_as< attached_type_reference >().access_context;
             type_symbol attached_symbol = output.initializee.get_as< attached_type_reference >().attached_symbol;
             output.initializee = std::move(attached_symbol);
         }
@@ -517,7 +530,7 @@ namespace quxlang::detail
         }
         std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(std::move(output));
         if (!selected.has_value()) co_return std::nullopt;
-        co_await require_accessible_declaration(input, *selected);
+        co_await require_accessible_declaration(contextual_type_reference{.context = access_context.value_or(input.context), .type = input.type}, *selected);
         if (kind == symbol_kind::templex || kind == symbol_kind::template_)
             co_return co_await expand_alias(input, *selected);
         co_return *selected;

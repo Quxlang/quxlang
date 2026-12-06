@@ -65,11 +65,10 @@ IMPORT std;
   {
     VAR data MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[length]<-));
     VAR buffer io::buffer_ref :(@data data, @size capacity - 256 - length);
-    VAR transfer io::transfer_result;
-    input.read(@buffer buffer, @result transfer);
-    IF (transfer.succeeded == FALSE) { THROW (1 AS I32); }
-    IF (transfer.size == 0) { BREAK; }
-    length += transfer.size;
+    VAR transfer SZ;
+    input.read_bytes(@buffer_ref buffer, @read_count transfer);
+    IF (transfer == 0) { BREAK; }
+    length += transfer;
     IF (length >= capacity - 256)
     {
       IF (capacity >= 1048576) { capacity += 1048576; } ELSE { capacity *= 2; }

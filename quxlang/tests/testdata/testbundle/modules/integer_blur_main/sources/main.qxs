@@ -258,7 +258,7 @@ DOC <$ Reads exactly count bytes and rejects an error or early end of file. $>
   VAR bytes io::buffer_ref :(@data buffer, @size count);
   TRY { file.read_bytes(@buffer_ref bytes, @exact_bytes count); }
   CATCH failure CONST& io::transfer_failure { RETURN FALSE; }
-  CATCH short_transfer CONST& io::unexpected_end_of_data { RETURN FALSE; }
+  CATCH short_transfer CONST& io::unexpected_eof { RETURN FALSE; }
   RETURN TRUE;
 }
 
@@ -266,7 +266,7 @@ DOC <$ Writes exactly count bytes and rejects an error or stalled write. $>
 ::write_complete FUNCTION(@file MUT& io::file, @buffer MUT=>>BYTE, @count SZ): BOOL
 {
   VAR bytes io::buffer_ref :(@data buffer, @size count);
-  TRY { file.write_bytes(@buffer_ref bytes, @exact_bytes count); }
+  TRY { file.write_bytes(@buffer_ref bytes); }
   CATCH failure CONST& io::transfer_failure { RETURN FALSE; }
   CATCH short_transfer CONST& io::incomplete_write { RETURN FALSE; }
   RETURN TRUE;

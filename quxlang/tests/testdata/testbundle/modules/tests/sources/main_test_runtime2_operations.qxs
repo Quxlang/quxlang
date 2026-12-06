@@ -36,35 +36,38 @@ IMPORT syscall;
     payload.push_back(21 AS BYTE);
     payload.push_back(34 AS BYTE);
     VAR data io::buffer_ref := io::borrow_buffer(@buffer payload);
-    VAR write := runtime.write(@descriptor file.reference().descriptor, @buffer data, @offset 0);
-    TEST_ASSERT(write.get().size == 2);
+    VAR write := runtime.submit_write_bytes(@descriptor file.reference().descriptor, @buffer_ref data, @offset 0);
+    TEST_ASSERT(write.get() == 2);
     payload[0] := 99;
-    VAR copy io::buffer := file.read_bytes(@buffer payload, @max_bytes 8);
+    VAR read_count SZ := 99;
+    VAR copy io::buffer := file.read_bytes(@max_bytes 8, @read_count read_count);
+    TEST_ASSERT(read_count == 2);
     TEST_ASSERT(copy.size() == 2 && copy[0] == 21 && copy[1] == 34);
     TEST_ASSERT(payload.size() == 2 && payload[0] == 99);
-    VAR empty := file.read_bytes(@max_bytes 3);
+    VAR empty := file.read_bytes(@max_bytes 3, @read_count read_count);
+    TEST_ASSERT(read_count == 0);
     TEST_ASSERT(empty.size() == 0);
     VAR caught BOOL;
     TRY { file.read_bytes(@buffer_ref data, @exact_bytes 1); }
-    CATCH failure CONST& io::unexpected_end_of_data { caught := TRUE; }
+    CATCH failure CONST& io::unexpected_eof { caught := TRUE; }
     TEST_ASSERT(caught && data.size == 2 && payload[0] == 99);
 
     VAR reference := file.reference();
-    VAR read := ON(runtime) RUN reference.read_bytes(@buffer_ref data, @exact_bytes 1);
+    VAR read := runtime.submit_read_bytes(@descriptor reference.descriptor, @buffer_ref data, @exact_bytes 1);
     caught := FALSE;
     TRY { read.get(); }
-    CATCH failure CONST& io::unexpected_end_of_data { caught := TRUE; }
+    CATCH failure CONST& io::unexpected_eof { caught := TRUE; }
     TEST_ASSERT(caught && data.size == 2 && payload[0] == 99);
-    TEST_ASSERT(file.write_bytes(@buffer_ref data, @exact_bytes 0) == 0);
-    TEST_ASSERT(file.write_bytes(@buffer MOVE(payload), @exact_bytes 2) == 2);
-    VAR appended := ON(runtime) RUN file.write_bytes(@buffer MOVE(copy), @exact_bytes 2);
+    TEST_ASSERT(file.write_bytes(@buffer_ref data.subrange(@offset 0, @size 0)) == 0);
+    TEST_ASSERT(file.write_bytes(@buffer MOVE(payload)) == 2);
+    VAR appended := runtime.submit_write_bytes(@descriptor file.reference().descriptor, @buffer MOVE(copy));
     TEST_ASSERT(appended.get() == 2);
   }
 
   DOC <$ Starts a positioned write whose future can outlive the coroutine that submitted it. $>
-  ::start_write COROUTINE(@runtime MUT& io::async_runtime2, @file io::file_ref, @bytes io::buffer_ref): std::future#io::transfer_result
+  ::start_write COROUTINE(@runtime MUT& io::async_runtime2, @file io::file_ref, @bytes io::buffer_ref): std::future#SZ
   {
-    RETURN runtime.write(@descriptor file.descriptor, @buffer bytes, @offset 0);
+    RETURN runtime.submit_write_bytes(@descriptor file.descriptor, @buffer_ref bytes, @offset 0);
   }
 
   DOC <$ Draining the runtime completes both the submitting coroutine and its independent file transfer. $>
@@ -79,9 +82,10 @@ IMPORT syscall;
     runtime.drain();
     TEST_ASSERT(submitted.is_ready());
     VAR written := submitted.get();
-    TEST_ASSERT(written.is_ready() && written.get().size == 1);
+    TEST_ASSERT(written.is_ready() && written.get() == 1);
     data[0] := 0;
-    TEST_ASSERT(file.read_bytes(@buffer_ref bytes, @exact_bytes 1) == 1 && data[0] == 73);
+    file.read_bytes(@buffer_ref bytes, @exact_bytes 1);
+    TEST_ASSERT(data[0] == 73);
   }
 
   DOC <$ Awaits positioned transfers through the file members in a coroutine: a write past a hole, a read that spans the hole, and a read at end of file. $>
@@ -90,18 +94,17 @@ IMPORT syscall;
     VAR data [3]BYTE;
     data[0] := 19; data[1] := 73; data[2] := 52;
     VAR output io::buffer_ref :(@data data[&0], @size data.SIZE());
-    VAR written io::transfer_result;
-    file.write(@buffer output, @offset 2, @result written);
-    TEST_ASSERT(written.succeeded && written.size == 3 && written.error == 0);
+    VAR written SZ := file.write_bytes(@buffer_ref output, @offset 2);
+    TEST_ASSERT(written == 3);
     VAR bytes [8]BYTE;
     VAR input io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
-    VAR received io::transfer_result;
-    file.read(@buffer input, @offset 0, @result received);
-    TEST_ASSERT(received.succeeded && received.size == 5);
+    VAR received SZ;
+    file.read_bytes(@buffer_ref input, @offset 0, @read_count received);
+    TEST_ASSERT(received == 5);
     TEST_ASSERT(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 19 && bytes[3] == 73 && bytes[4] == 52);
-    VAR empty io::transfer_result;
-    file.read(@buffer input, @offset 5, @result empty);
-    TEST_ASSERT(empty.succeeded && empty.size == 0 && empty.error == 0);
+    VAR empty SZ;
+    file.read_bytes(@buffer_ref input, @offset 5, @read_count empty);
+    TEST_ASSERT(empty == 0);
     RETURN TRUE;
   }
 
@@ -116,34 +119,34 @@ IMPORT syscall;
 
     VAR data [2]BYTE;
     VAR buffer io::buffer_ref :(@data data[&0], @size data.SIZE());
-    VAR suffix_future := runtime.read(@descriptor descriptor, @buffer buffer, @offset 3);
-    VAR suffix io::transfer_result := suffix_future.get();
-    TEST_ASSERT(suffix.succeeded && suffix.size == 2 && data[0] == 73 && data[1] == 52);
+    VAR suffix_future := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset 3);
+    suffix_future.get();
+    TEST_ASSERT(data[0] == 73 && data[1] == 52);
     data[0] := 7;
-    VAR rewritten_future := runtime.write(@descriptor descriptor, @buffer buffer, @offset 0);
-    VAR rewritten io::transfer_result := rewritten_future.get();
-    TEST_ASSERT(rewritten.succeeded && rewritten.size == 2);
-    VAR prefix_future := runtime.read(@descriptor descriptor, @buffer buffer, @offset 0);
-    VAR prefix io::transfer_result := prefix_future.get();
-    TEST_ASSERT(prefix.succeeded && prefix.size == 2 && data[0] == 7 && data[1] == 52);
+    VAR rewritten_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer, @offset 0);
+    VAR rewritten SZ := rewritten_future.get();
+    TEST_ASSERT(rewritten == 2);
+    VAR prefix_future := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset 0);
+    prefix_future.get();
+    TEST_ASSERT(data[0] == 7 && data[1] == 52);
 
     VAR reference := file.reference();
-    VAR member_result io::transfer_result;
-    VAR member_write := ON(runtime) RUN file.write(@buffer buffer, @offset 5, @result member_result);
-    member_write.get();
-    TEST_ASSERT(member_result.succeeded && member_result.size == 2);
+    VAR member_result SZ;
+    VAR member_write := runtime.submit_write_bytes(@descriptor file.reference().descriptor, @buffer_ref buffer, @offset 5);
+    member_result := member_write.get();
+    TEST_ASSERT(member_result == 2);
     data[0] := 0; data[1] := 0;
-    VAR member_read := ON(runtime) RUN reference.read(@buffer buffer, @offset 5, @result member_result);
+    VAR member_read := runtime.submit_read_bytes(@descriptor reference.descriptor, @buffer_ref buffer, @offset 5);
     member_read.get();
-    TEST_ASSERT(member_result.succeeded && member_result.size == 2 && data[0] == 7 && data[1] == 52);
+    TEST_ASSERT(data[0] == 7 && data[1] == 52);
 
     VAR closed io::io_descriptor_ref;
-    VAR invalid_future := runtime.read(@descriptor closed, @buffer buffer, @offset 0);
+    VAR invalid_future := runtime.submit_read_bytes(@descriptor closed, @buffer_ref buffer, @offset 0);
     VAR invalid_caught BOOL;
     TRY { invalid_future.get(); }
     CATCH failure CONST& io::transfer_failure { invalid_caught := failure.code == 9; }
     TEST_ASSERT(invalid_caught);
-    VAR beyond_future := runtime.write(@descriptor descriptor, @buffer buffer, @offset (0 AS U64) #!!);
+    VAR beyond_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer, @offset (0 AS U64) #!!);
     VAR beyond_caught BOOL;
     TRY { beyond_future.get(); }
     CATCH failure CONST& io::transfer_failure { beyond_caught := failure.code == 22; }
@@ -193,11 +196,12 @@ IMPORT syscall;
     TEST_ASSERT(accepted < held.size());
     VAR byte [1]BYTE; byte[0] := 83;
     VAR buffer io::buffer_ref :(@data byte[&0], @size 1);
-    VAR written := runtime.write(@descriptor descriptor, @buffer buffer, @offset 0);
-    TEST_ASSERT(written.get().size == 1);
+    VAR written := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer, @offset 0);
+    TEST_ASSERT(written.get() == 1);
     byte[0] := 0;
-    VAR read := runtime.read(@descriptor descriptor, @buffer buffer, @offset 0);
-    TEST_ASSERT(read.get().size == 1 && byte[0] == 83);
+    VAR read := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset 0);
+    read.get();
+    TEST_ASSERT(byte[0] == 83);
   }
 
   DOC <$ More positioned reads than Darwin queues for one process complete with their own bytes. $>
@@ -209,21 +213,20 @@ IMPORT syscall;
     VAR source [96]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(source.SIZE()) DO { source[index] := ((index + 1) AS ASSUME U8) AS BYTE; };
     VAR output io::buffer_ref :(@data source[&0], @size source.SIZE());
-    VAR written_future := runtime.write(@descriptor descriptor, @buffer output, @offset 0);
-    VAR written io::transfer_result := written_future.get();
-    TEST_ASSERT(written.succeeded && written.size == source.SIZE());
+    VAR written_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref output, @offset 0);
+    VAR written SZ := written_future.get();
+    TEST_ASSERT(written == source.SIZE());
 
     VAR bytes [96]BYTE;
-    VAR reads [96]std::future#io::transfer_result;
+    VAR reads [96]std::future#VOID;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(bytes.SIZE()) DO
     {
       VAR buffer io::buffer_ref :(@data bytes[&index], @size 1);
-      reads[index] := runtime.read(@descriptor descriptor, @buffer buffer, @offset index AS U64);
+      reads[index] := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @offset index AS U64);
     };
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(bytes.SIZE()) DO
     {
-      VAR result io::transfer_result := reads[index].get();
-      TEST_ASSERT(result.succeeded && result.size == 1);
+      reads[index].get();
       TEST_ASSERT(bytes[index] == source[index]);
     };
     runtime.drain();
@@ -238,20 +241,21 @@ IMPORT syscall;
     VAR data [2]BYTE;
     data[0] := 3; data[1] := 11;
     VAR buffer io::buffer_ref :(@data data[&0], @size data.SIZE());
-    VAR written_future := runtime.write(@descriptor descriptor, @buffer buffer);
-    VAR written io::transfer_result := written_future.get();
-    TEST_ASSERT(written.succeeded && written.size == 2);
-    VAR empty_future := runtime.read(@descriptor descriptor, @buffer buffer);
-    VAR empty io::transfer_result := empty_future.get();
-    TEST_ASSERT(empty.succeeded && empty.size == 0);
+    VAR written_future := runtime.submit_write_bytes(@descriptor descriptor, @buffer_ref buffer);
+    VAR written SZ := written_future.get();
+    TEST_ASSERT(written == 2);
+    VAR read_count SZ;
+    VAR empty_future := runtime.submit_read_bytes(@descriptor descriptor, @buffer_ref buffer, @read_count read_count);
+    empty_future.get();
+    TEST_ASSERT(read_count == 0);
     VAR reference := file.reference();
-    VAR member_result io::transfer_result;
-    VAR member_write := ON(runtime) RUN reference.write(@buffer buffer, @result member_result);
-    member_write.get();
-    TEST_ASSERT(member_result.succeeded && member_result.size == 2);
-    VAR member_read := ON(runtime) RUN file.read(@buffer buffer, @result member_result);
+    VAR member_result SZ;
+    VAR member_write := runtime.submit_write_bytes(@descriptor reference.descriptor, @buffer_ref buffer);
+    member_result := member_write.get();
+    TEST_ASSERT(member_result == 2);
+    VAR member_read := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @buffer_ref buffer, @read_count read_count);
     member_read.get();
-    TEST_ASSERT(member_result.succeeded && member_result.size == 0);
+    TEST_ASSERT(read_count == 0);
   }
 
   DOC <$ Exercises the controller-selected file members on owners and borrowed references. The positioned read begins before the written bytes and stops at the end of the file. $>
@@ -264,26 +268,26 @@ IMPORT syscall;
     VAR received [4]BYTE;
     received[0] := 255;
     VAR input io::buffer_ref :(@data received[&0], @size received.SIZE());
-    VAR result io::transfer_result;
+    VAR result SZ;
 
-    positioned.write(@buffer output, @offset 2, @result result);
-    TEST_ASSERT(result.succeeded && result.size == 2);
+    result := positioned.write_bytes(@buffer_ref output, @offset 2);
+    TEST_ASSERT(result == 2);
     VAR positioned_ref io::file_ref := positioned.reference();
-    positioned_ref.read(@buffer input, @offset 1, @result result);
-    TEST_ASSERT(result.succeeded && result.size == 3);
+    positioned_ref.read_bytes(@buffer_ref input, @offset 1, @read_count result);
+    TEST_ASSERT(result == 3);
     TEST_ASSERT(received[0] == 0 && received[1] == 29 && received[2] == 83);
-    positioned.read(@buffer input, @offset 4, @result result);
-    TEST_ASSERT(result.succeeded && result.size == 0);
+    positioned.read_bytes(@buffer_ref input, @offset 4, @read_count result);
+    TEST_ASSERT(result == 0);
 
     VAR stream_ref io::file_ref := stream.reference();
-    stream_ref.write(@buffer output, @result result);
-    TEST_ASSERT(result.succeeded && result.size == 2);
-    stream.read(@buffer input, @result result);
-    TEST_ASSERT(result.succeeded && result.size == 0);
+    result := stream_ref.write_bytes(@buffer_ref output);
+    TEST_ASSERT(result == 2);
+    stream.read_bytes(@buffer_ref input, @read_count result);
+    TEST_ASSERT(result == 0);
 
     VAR closed io::file_ref;
     VAR caught BOOL;
-    TRY { closed.read(@buffer input, @offset 0, @result result); }
+    TRY { closed.read_bytes(@buffer_ref input, @offset 0); }
     CATCH failure CONST& io::transfer_failure { caught := failure.code == 9; }
     TEST_ASSERT(caught);
   }

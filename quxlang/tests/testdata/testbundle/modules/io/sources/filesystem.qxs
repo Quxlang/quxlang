@@ -7,8 +7,8 @@ IMPORT syscall;
 DOC <$ An I/O operation completed as cancelled. $>
 ::operation_cancelled STRUCT {}
 
-DOC <$ An exact read reached end-of-data before receiving the requested prefix. $>
-::unexpected_end_of_data STRUCT {}
+DOC <$ A read reached EOF before completion without an output byte count. $>
+::unexpected_eof STRUCT {}
 
 DOC <$ A byte transfer failed. The native code identifies the failure on the issuing platform. $>
 ::transfer_failure STRUCT
@@ -56,8 +56,10 @@ PRIVATE(MODULE)
 }
 
 DOC <$
-  A non-owning reference to a mutable byte range. The referenced storage must
-  remain alive for every operation that uses the reference.
+  The buffer_ref type is a non-owning reference to a mutable byte range. The referenced storage must
+  remain alive for every operation that uses the reference. The range semantics
+  are similar to std::span#BYTE, but the representation may use a platform-specific
+  layout optimized for I/O operations. Portable code does not depend on its layout.
   $>
 ::buffer_ref STRUCT
 {
@@ -69,6 +71,68 @@ DOC <$
   {
     .data := data;
     .size := size;
+  }
+
+  DOC <$
+    The function returns a reference to size bytes at offset within this range.
+    The offset must not exceed the range size, and size must not exceed the
+    remaining bytes. These preconditions are unchecked. The returned reference
+    borrows the same storage without allocating or copying any bytes.
+    $>
+  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_ref
+  {
+    VAR first := .data;
+    IF (offset != 0) { first := .data[&offset]; }
+    RETURN buffer_ref(@data first, @size size);
+  }
+
+  DOC <$
+    The function returns a reference to the remaining bytes at offset within this
+    range. The offset must not exceed the range size. This precondition is
+    unchecked. An offset equal to the range size returns an empty reference.
+    $>
+  .subrange FUNCTION(@offset SZ) CONST: buffer_ref
+  {
+    RETURN .subrange(@offset offset, @size .size - offset);
+  }
+}
+
+DOC <$
+  The buffer_const_ref type is a non-owning reference that permits reading bytes. The
+  representation may use a platform-specific layout optimized for I/O operations.
+  The referenced storage remains alive for every operation using the reference.
+  $>
+::buffer_const_ref STRUCT
+{
+  .data VAR CONST=>>BYTE;
+  .size VAR SZ;
+
+  DOC <$ The constructor references data[0..size) without requiring mutable storage. $>
+  .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
+  {
+    .data := data;
+    .size := size;
+  }
+
+  DOC <$ The constructor converts a mutable reference into a constant reference to the same range. $>
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& buffer_ref)
+  {
+    .data := OTHER.data;
+    .size := OTHER.size;
+  }
+
+  DOC <$ The function returns a reference to size bytes at offset. The offset and size remain within this range; these preconditions are unchecked. $>
+  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_const_ref
+  {
+    VAR first := .data;
+    IF (offset != 0) { first := .data[&offset]; }
+    RETURN buffer_const_ref(@data first, @size size);
+  }
+
+  DOC <$ The function returns a reference to the remaining bytes at offset. The offset does not exceed the range size; this precondition is unchecked. $>
+  .subrange FUNCTION(@offset SZ) CONST: buffer_const_ref
+  {
+    RETURN .subrange(@offset offset, @size .size - offset);
   }
 }
 
@@ -137,17 +201,6 @@ DOC <$
   EXTERN_PROCEDURE["java/io/RandomAccessFile":"close"]
   CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_random_access_file);
 
-PRIVATE(MODULE)
-{
-  DOC <$ Borrows the runtime selected by the file coroutine's controller. $>
-  ::file_transfer_runtime INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@controller MUT& async_controller#AUTO(result_type)): MUT& async_runtime { RETURN controller.runtime->; }
-  ::file_transfer_runtime INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@controller MUT& async_controller2#AUTO(result_type)): MUT& async_runtime2 { RETURN controller.io_runtime(); }
-
-
-}
-
 DOC <$ Borrows an open native file descriptor or Windows file handle. The caller owns its lifetime. $>
 ::file_ref INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT
 {
@@ -162,8 +215,8 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   DOC <$ Reports whether the stored descriptor is valid. $>
   .is_valid FUNCTION() CONST: BOOL { RETURN .descriptor.is_valid(); }
 
-  DOC <$ Reads at most buffer.size bytes into buffer and stores the outcome in result. $>
-  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_ref): transfer_result
+  DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
+  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::read(
@@ -180,8 +233,8 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     RETURN outcome;
   }
 
-  DOC <$ Writes at most buffer.size bytes from buffer and stores the outcome in result. $>
-  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_ref): transfer_result
+  DOC <$ Writes at most buffer.size bytes from buffer and returns the native outcome. $>
+  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::write(
@@ -207,8 +260,8 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     RETURN posix_filesystem::close(@fd .descriptor.native_handle()) == 0;
   }
 
-  DOC <$ Reads at most buffer.size bytes into buffer and stores the outcome in result. $>
-  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_ref): transfer_result
+  DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
+  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
@@ -230,8 +283,8 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     RETURN outcome;
   }
 
-  DOC <$ Writes at most buffer.size bytes from buffer and stores the outcome in result. $>
-  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_ref): transfer_result
+  DOC <$ Writes at most buffer.size bytes from buffer and returns the native outcome. $>
+  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
@@ -256,235 +309,115 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     RETURN syscall::windows::close_handle(@handle .descriptor.native_handle()) != 0;
   }
 
-  DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-  .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& async_runtime2, @KWARGS:arguments ...) CONST: AUTO
-  { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
-
-  DOC <$ Stores the completed read result. A native failure raises its transfer exception before assignment. $>
-  .read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
-    VAR outcome := .native_read(@buffer buffer);
-    outcome.require_success();
-    result := outcome;
+    transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
-  DOC <$ Stores the completed write result. A native failure raises its transfer exception before assignment. $>
-  .write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
-    VAR outcome := .native_write(@buffer buffer);
-    outcome.require_success();
-    result := outcome;
+    transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
   }
 
-  DOC <$ Constructs the write awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result) CONST: AUTO
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): SZ
   {
-    RETURN file_transfer_output#(file_stream_write)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer);
+    RETURN transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_partial_transfer(...FORWARD PACK(options)));
   }
 
-  DOC <$ Constructs the write awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result, @offset U64) CONST: AUTO
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): SZ
   {
-    STATIC_IF(OS_MACOS)
-    { RETURN file_transfer_output#(kqueue_file_write)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer, @offset offset); }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
-    { RETURN file_transfer_output#(overlapped_file_write)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer, @offset offset); }
-    STATIC_ELSE
-    { RETURN file_transfer_output#(std::future#transfer_result)(@result FORWARD(result), @OTHER runtime.write(@descriptor .descriptor, @buffer buffer, @offset offset)); }
+    RETURN transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)));
   }
 
-  DOC <$ Constructs the read awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result) CONST: AUTO
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
-    RETURN file_transfer_output#(file_stream_read)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer);
-  }
-
-  DOC <$ Constructs the read awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result, @offset U64) CONST: AUTO
-  {
-    STATIC_IF(OS_MACOS)
-    { RETURN file_transfer_output#(kqueue_file_read)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer, @offset offset); }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
-    { RETURN file_transfer_output#(overlapped_file_read)(@result FORWARD(result), @runtime runtime, @descriptor .descriptor, @buffer buffer, @offset offset); }
-    STATIC_ELSE
-    { RETURN file_transfer_output#(std::future#transfer_result)(@result FORWARD(result), @OTHER runtime.read(@descriptor .descriptor, @buffer buffer, @offset offset)); }
-  }
-
-  DOC <$ Awaits a positioned read on the async_runtime of the calling coroutine and stores the completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
-  {
-    result := AWAIT(CONTROLLER.runtime->.read(@descriptor .descriptor, @buffer buffer, @offset offset));
-  }
-
-  DOC <$ Awaits a positioned write on the async_runtime of the calling coroutine and stores the completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
-  {
-    result := AWAIT(CONTROLLER.runtime->.write(@descriptor .descriptor, @buffer buffer, @offset offset));
-  }
-
-  DOC <$ A directly launched positioned read stores its completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
-  {
-    AWAIT(.read(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @offset offset, @result FORWARD(result)));
-  }
-
-  DOC <$ A directly launched positioned write stores its completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
-  {
-    AWAIT(.write(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @offset offset, @result FORWARD(result)));
-  }
-
-  DOC <$ Awaits a cursor read through the legacy runtime. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    result := AWAIT(CONTROLLER.runtime->.read(@descriptor .descriptor, @buffer buffer));
-  }
-
-  DOC <$ A directly launched cursor read stores its completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    AWAIT(.read(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @result FORWARD(result)));
-  }
-
-  DOC <$ Awaits a cursor write through the legacy runtime. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    result := AWAIT(CONTROLLER.runtime->.write(@descriptor .descriptor, @buffer buffer));
-  }
-
-  DOC <$ A directly launched cursor write stores its completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    AWAIT(.write(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @result FORWARD(result)));
-  }
-
-  DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .read(@buffer bytes, @result outcome);
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW unexpected_end_of_data(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
-  }
-
-  DOC <$ Returns an owned buffer containing the bytes read. $>
-  .read_bytes FUNCTION(@buffer:bytes buffer DEFAULT(buffer()), @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): buffer
-  {
-    VAR request := transfer_count(...limits);
-    bytes.resize(request.allocation_size(@available bytes.size()));
-    VAR transferred := .read_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+    VAR request := file_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
 
-  DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .write(@buffer bytes, @result outcome);
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW incomplete_write(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
-  }
-
-  DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
-  .read_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .read(@buffer bytes, @result outcome);
-      outcome.require_success();
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW unexpected_end_of_data(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
-  }
-
-  DOC <$ Returns an owned buffer containing the bytes read. $>
-  .read_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes buffer DEFAULT(buffer()), @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): buffer
-  {
-    VAR request := transfer_count(...limits);
-    bytes.resize(request.allocation_size(@available bytes.size()));
-    VAR transferred := .read_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+    VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
 
-  DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
-  .write_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .write(@buffer bytes, @result outcome);
-      outcome.require_success();
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW incomplete_write(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
+    VAR request := file_partial_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
-  .write_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes buffer, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+    VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
+      @request file_write_transfer(@complete TRUE, ...FORWARD PACK(options)));
+  }
 
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+  }
+
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
+      @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)));
+  }
+
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+  }
 }
 
 DOC <$
@@ -508,8 +441,8 @@ DOC <$
     .random_access_file := random_access_file;
   }
 
-  DOC <$ Reads at most buffer.size bytes into buffer and stores the outcome in result. $>
-  .read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
+  PRIVATE(MODULE) .native_read FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.succeeded := TRUE;
@@ -518,17 +451,16 @@ DOC <$
       VAR value I32 := jvm_random_access_file_read(@THIS .random_access_file);
       IF (value < 0)
       {
-        result := outcome;
-        RETURN;
+        RETURN outcome;
       }
       buffer.data[outcome.size] := (value AS CHECKED U8) AS BYTE;
       outcome.size++;
     }
-    result := outcome;
+    RETURN outcome;
   }
 
   DOC <$ Writes buffer.size bytes from buffer and stores the outcome in result. $>
-  .write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  PRIVATE(MODULE) .native_write FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     LOOP WHILE (outcome.size < buffer.size) DO
@@ -541,7 +473,7 @@ DOC <$
       outcome.size++;
     }
     outcome.succeeded := TRUE;
-    result := outcome;
+    RETURN outcome;
   }
 
   DOC <$ Returns the current file length in bytes. $>
@@ -569,63 +501,115 @@ DOC <$
     RETURN TRUE;
   }
 
-  DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .read(@buffer bytes, @result outcome);
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW unexpected_end_of_data(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
+    transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
-  DOC <$ Returns an owned buffer containing the bytes read. $>
-  .read_bytes FUNCTION(@buffer:bytes buffer DEFAULT(buffer()), @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): buffer
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
-    VAR request := transfer_count(...limits);
-    bytes.resize(request.allocation_size(@available bytes.size()));
-    VAR transferred := .read_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+    transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_partial_transfer(...FORWARD PACK(options)));
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)));
+  }
+
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
+  {
+    VAR request := file_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
 
-  DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
-    VAR request := transfer_count(...FORWARD PACK(limits));
-    bytes.size := request.prefix(@available bytes.size);
-    VAR total SZ;
-    LOOP WHILE(bytes.size != 0) DO
-    {
-      VAR outcome transfer_result;
-      .write(@buffer bytes, @result outcome);
-      VAR transferred SZ := outcome.size;
-      total += transferred;
-      IF (request.exact == FALSE || transferred == bytes.size) { BREAK; }
-      IF (transferred == 0) { THROW incomplete_write(); }
-      bytes.data := bytes.data[&transferred];
-      bytes.size -= transferred;
-    };
-    RETURN total;
+    VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+    VAR request := file_partial_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
+  {
+    VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
+  }
 
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
+      @request file_write_transfer(@complete TRUE, ...FORWARD PACK(options)));
+  }
+
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+  }
+
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
+      @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)));
+  }
+
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
+  {
+    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+  }
 }
 
 DOC <$
@@ -699,18 +683,6 @@ DOC <$
     RETURN previous;
   }
 
-  DOC <$ Reads into buffer through the owned reference. The reference reports transfer failures by exception. $>
-  .read FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    .native_ref.read(@buffer buffer, @result FORWARD(result));
-  }
-
-  DOC <$ Writes buffer through the owned reference. The reference reports transfer failures by exception. $>
-  .write FUNCTION(@buffer CONST& buffer_ref, @result WRITE& transfer_result)
-  {
-    .native_ref.write(@buffer buffer, @result FORWARD(result));
-  }
-
   DOC <$ Relinquishes ownership before closing the native reference. Closed owners succeed without a native call; failed closes are not retried. $>
   .close FUNCTION(): BOOL
   {
@@ -719,130 +691,115 @@ DOC <$
     RETURN previous.close();
   }
 
-  DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-  .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& async_runtime2, @KWARGS:arguments ...) CONST: AUTO
-  { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
-
-  DOC <$ Constructs the write awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result, @KWARGS:position ...) CONST: AUTO
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
-    RETURN .native_ref.write(@io_runtime runtime, @buffer buffer, @result FORWARD(result), ...FORWARD PACK(position));
+    transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
-  DOC <$ Constructs the read awaitable for the calling I/O controller and retains the output reference through completion. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    FUNCTION(@io_runtime:runtime MUT& async_runtime2, @buffer CONST& buffer_ref, @result WRITE& transfer_result, @KWARGS:position ...) CONST: AUTO
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
-    RETURN .native_ref.read(@io_runtime runtime, @buffer buffer, @result FORWARD(result), ...FORWARD PACK(position));
+    transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
   }
 
-  DOC <$ Awaits a positioned read on the async_runtime of the calling coroutine and stores the completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): SZ
   {
-    result := AWAIT(CONTROLLER.runtime->.read(@descriptor .native_ref.descriptor, @buffer buffer, @offset offset));
+    RETURN transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_partial_transfer(...FORWARD PACK(options)));
   }
 
-  DOC <$ Awaits a positioned write on the async_runtime of the calling coroutine and stores the completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): SZ
   {
-    result := AWAIT(CONTROLLER.runtime->.write(@descriptor .native_ref.descriptor, @buffer buffer, @offset offset));
+    RETURN transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)));
   }
 
-  DOC <$ A directly launched positioned read stores its completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
+  DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
-    .native_ref.read(@buffer buffer, @offset offset, @result FORWARD(result));
+    VAR request := file_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ A directly launched positioned write stores its completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
+  DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
-    .native_ref.write(@buffer buffer, @offset offset, @result FORWARD(result));
+    VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ Awaits a cursor read through the legacy runtime. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@KWARGS:options ...) CONST
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
-    result := AWAIT(CONTROLLER.runtime->.read(@descriptor .native_ref.descriptor, @buffer buffer));
+    VAR request := file_partial_transfer(...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ A directly launched cursor read stores its completed transfer result. $>
-  .read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .read_bytes_partial FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
-    .native_ref.read(@buffer buffer, @result FORWARD(result));
+    VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
+    VAR bytes buffer;
+    bytes.resize(request.count.allocation_size(@available 0));
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
   }
 
-  DOC <$ Awaits a cursor write through the legacy runtime. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    result := AWAIT(CONTROLLER.runtime->.write(@descriptor .native_ref.descriptor, @buffer buffer));
+    RETURN transfer_file_bytes#(@writing TRUE)(@file .native_ref, @buffer_ref bytes,
+      @request file_write_transfer(@complete TRUE, ...FORWARD PACK(options)));
   }
 
-  DOC <$ A directly launched cursor write stores its completed transfer result. $>
-  .write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
-    COROUTINE(@CONTROLLER async_controller2#AUTO(result_type), @buffer CONST& buffer_ref, @result WRITE& transfer_result)
+  DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    .native_ref.write(@buffer buffer, @result FORWARD(result));
+    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
   }
 
-
-  DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .native_ref.read_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
+    RETURN transfer_file_bytes#(@writing TRUE)(@file .native_ref, @buffer_ref bytes,
+      @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)));
   }
 
-  DOC <$ Returns an owned buffer containing the bytes read. $>
-  .read_bytes FUNCTION(@buffer:bytes buffer DEFAULT(buffer()), @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): buffer
+  DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
+  .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .native_ref.read_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
+    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
   }
-
-  DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .native_ref.write_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .native_ref.write_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Reads into the supplied storage and returns the transferred byte count. $>
-  .read_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .native_ref.read_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Returns an owned buffer containing the bytes read. $>
-  .read_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes buffer DEFAULT(buffer()), @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): buffer
-  {
-    RETURN .native_ref.read_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Writes from the supplied storage and returns the transferred byte count. $>
-  .write_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes buffer_ref, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .native_ref.write_bytes(@buffer_ref bytes, ...FORWARD PACK(limits));
-  }
-
-  DOC <$ Writes from an owned buffer and returns the transferred byte count. $>
-  .write_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes buffer, @KWARGS:limits ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer_runtime, @controller MUT& controller_type) && IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): SZ
-  {
-    RETURN .native_ref.write_bytes(@buffer MOVE(bytes), ...FORWARD PACK(limits));
-  }
-
-
 }
 
 PRIVATE(MODULE)

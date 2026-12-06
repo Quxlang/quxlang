@@ -26,12 +26,15 @@ namespace quxlang
         /** Field bindings retired after a consuming pack invocation. */
         std::vector< value_index > consumed_fields;
 
+        /** Lexical access carried by an intercepted callable binding. */
+        std::optional< type_symbol > access_context;
+
         auto size() const -> std::size_t
         {
             return positional.size() + named.size();
         }
 
-        RPNX_MEMBER_METADATA(codegen_invocation_args, named, positional, consumed_fields);
+        RPNX_MEMBER_METADATA(codegen_invocation_args, named, positional, consumed_fields, access_context);
     };
 
 } // namespace quxlang

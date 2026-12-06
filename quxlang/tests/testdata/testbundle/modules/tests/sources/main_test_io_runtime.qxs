@@ -7,32 +7,29 @@ IMPORT syscall;
 ::io_runtime_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
 {
   DOC <$ Reads through the controller-selected file interface in a nested invocation. $>
-  ::read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): io::transfer_result
+  ::read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): VOID
   {
-    VAR result io::transfer_result;
-    file.read(@buffer buffer, @offset 0, @result result);
-    RETURN result;
+    file.read_bytes(@buffer_ref buffer, @offset 0);
   }
 
   DOC <$ Reads through the ordinary cursor-based interface selected by the I/O controller. $>
-  ::stream_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): io::transfer_result
+  ::stream_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): SZ
   {
-    VAR result io::transfer_result;
-    file.read(@buffer buffer, @result result);
+    VAR result SZ;
+    file.read_bytes(@buffer_ref buffer, @read_count result);
     RETURN result;
   }
 
   DOC <$ Preserves the I/O controller across a recursive call. $>
-  ::nested_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): io::transfer_result
+  ::nested_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): VOID
   {
     RETURN read(@file file, @buffer buffer);
   }
 
   DOC <$ Writes through the controller-selected owning file interface. $>
-  ::write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): io::transfer_result
+  ::write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): SZ
   {
-    VAR result io::transfer_result;
-    file.write(@buffer buffer, @offset 0, @result result);
+    VAR result SZ := file.write_bytes(@buffer_ref buffer, @offset 0);
     RETURN result;
   }
 
@@ -71,15 +68,17 @@ IMPORT syscall;
     VAR file io::file_ref;
     VAR bytes [4]BYTE;
     VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
-    VAR results std::dynarr#std::future#io::transfer_result;
+    VAR results std::dynarr#std::future#VOID;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(16) DO
     {
       results.push_back(ON(runtime) RUN nested_read(@file file, @buffer buffer));
     };
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(results.size()) DO
     {
-      VAR transfer io::transfer_result := results[index].get();
-      TEST_ASSERT(transfer.succeeded == FALSE && transfer.size == 0);
+      VAR failed BOOL;
+      TRY { results[index].get(); }
+      CATCH failure CONST& io::transfer_failure { failed := TRUE; }
+      TEST_ASSERT(failed);
     };
     runtime.drain();
   }
@@ -91,9 +90,9 @@ IMPORT syscall;
     EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"unlink"]
     CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
 
-  ::grouped_write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): io::transfer_result
+  ::grouped_write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): SZ
   {
-    VAR result std::future#io::transfer_result;
+    VAR result std::future#SZ;
     {
       VAR group std::task_group;
       result := GO write(@file file, @buffer buffer) USING(group);
@@ -122,22 +121,21 @@ IMPORT syscall;
     VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
     VAR runtime io::async_runtime;
     VAR written := ON(runtime) RUN grouped_write(@file file, @buffer buffer);
-    VAR write_result io::transfer_result := written.get();
-    TEST_ASSERT(write_result.succeeded && write_result.size == 4);
+    VAR write_result SZ := written.get();
+    TEST_ASSERT(write_result == 4);
     bytes[0] := 0;
     bytes[1] := 0;
     bytes[2] := 0;
     bytes[3] := 0;
     VAR read_result := ON(runtime) RUN nested_read(@file file.reference(), @buffer buffer);
-    VAR transfer io::transfer_result := read_result.get();
-    TEST_ASSERT(transfer.succeeded && transfer.size == 4);
+    read_result.get();
     TEST_ASSERT(bytes[0] == 17 && bytes[1] == 29 && bytes[2] == 43 && bytes[3] == 71);
     VAR stream_result := ON(runtime) RUN stream_read(@file file.reference(), @buffer buffer);
-    VAR stream_transfer io::transfer_result := stream_result.get();
-    TEST_ASSERT(stream_transfer.succeeded && stream_transfer.size == 4);
+    VAR stream_transfer SZ := stream_result.get();
+    TEST_ASSERT(stream_transfer == 4);
     VAR end_result := ON(runtime) RUN stream_read(@file file.reference(), @buffer buffer);
-    VAR end_transfer io::transfer_result := end_result.get();
-    TEST_ASSERT(end_transfer.succeeded && end_transfer.size == 0);
+    VAR end_transfer SZ := end_result.get();
+    TEST_ASSERT(end_transfer == 0);
     runtime.drain();
     TEST_ASSERT(file.is_open());
   }

@@ -196,7 +196,7 @@ PRIVATE(MODULE)
 
   DOC <$ Transfers one TCP prefix and returns FALSE when the socket would block. Empty requests complete with zero bytes. A zero-byte read of a nonempty request denotes orderly EOF. $>
   ::transfer_socket INCLUDE_IF(OS_MACOS) TEMPLATE(@writing VALUE BOOL)
-    FUNCTION(@handle native_socket_ref, @buffer CONST& io::buffer_ref, @result MUT& SZ): BOOL
+    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO, @result MUT& SZ): BOOL
   {
     IF (buffer.size == 0)
     {
@@ -232,7 +232,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Sends one complete UDP message and returns FALSE when the socket would block. Oversized messages fail before transmission. $>
-  ::send_datagram INCLUDE_IF(OS_MACOS) FUNCTION(@handle native_socket_ref, @buffer CONST& io::buffer_ref,
+  ::send_datagram INCLUDE_IF(OS_MACOS) FUNCTION(@handle native_socket_ref, @buffer CONST& io::buffer_const_ref,
     @destination CONST& endpoint, @result MUT& SZ): BOOL
   {
     IF (buffer.size > 2147483647)

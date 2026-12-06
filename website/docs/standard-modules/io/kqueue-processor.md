@@ -103,7 +103,7 @@ lifetime for a connection. [Socket references](../net/socket-references.md)
 .read FUNCTION(@request MUT& kqueue_transfer_request, @descriptor io_descriptor_ref,
   @buffer CONST& buffer_ref, @offset U64, @target MUT& kqueue_target) CONST: I32
 .write FUNCTION(@request MUT& kqueue_transfer_request, @descriptor io_descriptor_ref,
-  @buffer CONST& buffer_ref, @offset U64, @target MUT& kqueue_target) CONST: I32
+  @buffer CONST& buffer_const_ref, @offset U64, @target MUT& kqueue_target) CONST: I32
 ```
 
 A request contains the native Darwin `aiocb`. `read` and `write` issue one

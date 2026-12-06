@@ -55,39 +55,16 @@ per invocation inside [`async_runtime::launch`](async-runtime.md#launch).
 | [`CO_RETURN`](#co_return) | `RETURN` | Stages the result. |
 | [`CO_EXCEPTION`](#co_exception) | An unhandled exception | Stages the exception. |
 | [`CO_GO`](#co_go) | `GO callable(arguments...)` | Schedules a coroutine on the runtime or a function on its scheduler. |
+| [`CO_FUNCTUM_CALL`](#co_functum_call) | An ordinary call expression | Selects I/O adaptation or ordinary function/coroutine dispatch. |
 | [`CO_COROUTINE_CALL`](#co_coroutine_call) | A coroutine call | Schedules the child and returns a task that the caller awaits. |
 | [`CO_CALL_CTOR`](#co_call_ctor) | A coroutine constructor | Schedules the constructor against the destination object. |
 | [`CO_CALL_DTOR`](#co_call_dtor) | A coroutine destructor | Schedules the destructor. |
 
-## Coroutine overloads selected by the controller
+## File call interception
 
-A coroutine declaration can name its controller type explicitly:
+`CO_FUNCTUM_CALL` intercepts ordinary calls before overload selection. The controller identifies standard file byte-transfer callables and constructs their runtime adaptation. `file` and `file_ref` expose synchronous `read_bytes`, `read_bytes_partial`, `write_bytes`, and `write_bytes_partial` declarations with no controller dependency. Borrowed complete reads resume with `VOID`; allocating reads resume with a new buffer. Writes and borrowed partial reads resume with byte counts. [File transfer contract](file-ref.md#read_bytes-and-write_bytes)
 
-```quxlang
-.read COROUTINE(@CONTROLLER async_controller#AUTO(result_type), @buffer CONST& buffer_ref, @offset U64, @result WRITE& transfer_result)
-```
-
-The parameter `@CONTROLLER async_controller#AUTO(result_type)` restricts the
-coroutine to invocations whose controller is a specialization of
-`io::async_controller`, and deduces the template argument. Inside the body, the
-name `CONTROLLER` designates the controller of the calling invocation.
-
-A type can therefore declare a function and a coroutine with the same name and
-the same remaining parameters. A call from a coroutine that runs under
-`io::async_controller` selects the coroutine, and the caller suspends until the
-callee completes. A call from an ordinary function selects the function.
-The file and socket types use this overload selection for I/O.
-[File references](file-ref.md#read-and-write-coroutines),
-[owning files](file.md#read-and-write-coroutines) and
-[socket operations](../net/socket-operations.md).
-
-File reads and writes also support `io::async_controller2` when a coroutine
-runs on `io::async_runtime2`. [File member coroutines](async-runtime2.md#file-member-coroutines)
-
-A coroutine that declares no `CONTROLLER` parameter accepts every controller.
-When `ON(runtime) RUN` launches such a coroutine on an `io::async_runtime`, the
-coroutine runs under `io::async_controller`, and the calls in its body select
-the suspending overloads.
+Other coroutine declarations can restrict their controller through an explicit `CONTROLLER` parameter. A coroutine without that parameter accepts every compatible controller. Nested invocations preserve the current I/O runtime.
 
 ## Member functions
 
@@ -172,6 +149,14 @@ runtime. The optional `USING(group)` clause registers the invocation with a
 
 **Return value**: a `std::future` for the return type of the callable. `GO`
 does not wait for the child; the parent obtains the result with `AWAIT`.
+
+### `CO_FUNCTUM_CALL`
+
+```quxlang
+.CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:child AUTO, @ARGUMENTS:arguments ...): AUTO
+```
+
+The hook forwards through the coroutine-call protocol to normalize a bound receiver into the argument pack. File byte transfers use runtime-owned adapters. Ordinary functions produce an immediate wrapper containing their declared result, and coroutine calls suspend on the selected invocation.
 
 ### `CO_COROUTINE_CALL`
 

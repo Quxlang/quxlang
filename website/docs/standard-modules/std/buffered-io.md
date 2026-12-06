@@ -134,7 +134,7 @@ flush that follows storage fails, `value` remains in the buffer.
 ```quxlang
 .write FUNCTION(@ARG:text STRING_CONSTANT) MUT           // (1)
 .write FUNCTION(@ARG:text CONST& dynarr#BYTE) MUT        // (2)
-.write FUNCTION(@ARG:bytes CONST& io::buffer_ref) MUT    // (3)
+.write FUNCTION(@ARG:bytes CONST& io::buffer_const_ref) MUT    // (3)
 ```
 
 1. Appends every byte of a string constant with [`write_byte`](#write_byte).
@@ -145,7 +145,7 @@ flush that follows storage fails, `value` remains in the buffer.
    Partial transfers are continued until the complete range is written.
 
 **Parameters**: For (3), `bytes` is an
-[`io::buffer_ref`](../io/buffer-ref.md) whose storage remains alive during the
+[`io::buffer_const_ref`](../io/buffer-ref.md) whose storage remains alive during the
 call.
 
 All three overloads propagate exceptions from `flush`. Overload (3) also propagates exceptions from writing the supplied range.
@@ -293,3 +293,5 @@ Output:
 - [`io::io_descriptor_ref`](../io/io-descriptor-ref.md)
 - [Target Availability](../../reference/availability-and-targets.md)
 - [Exception Handling](../../reference/exceptions.md)
+
+The reader fills its read-ahead storage through `read_bytes_partial` with an explicit output count. A short available prefix is sufficient to continue parsing. EOF remains a normal false result from `read_byte` and from an empty `read_line`.

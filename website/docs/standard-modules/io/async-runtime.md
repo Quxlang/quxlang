@@ -57,8 +57,10 @@ worker.
 
 | Member | Description |
 | --- | --- |
-| [`read`](#read) | Submits a cursor-based or positioned read and returns its future. |
-| [`write`](#write) | Submits a cursor-based or positioned write and returns its future. |
+| [`submit_read_bytes_partial`](#submit_read_bytes) | Submits one native read transfer and returns its future. |
+| [`submit_read_bytes`](#submit_read_bytes) | Submits a cursor-based or positioned read and returns its future. |
+| [`submit_write_bytes`](#submit_write_bytes) | Submits a complete write of the source range and returns its future. |
+| [`submit_write_bytes_partial`](#submit_write_bytes_partial) | Submits one write and returns its future. |
 | [`submit`](#submit) | Submits a native operation and returns its future. |
 
 ## Member functions
@@ -171,55 +173,21 @@ coroutine specialization that those callers have already selected.
 **Exceptions**: an exception thrown while the invocation is allocated or
 scheduled propagates, and the invocation is deallocated.
 
-### `read`
+### `submit_read_bytes`
 
-```quxlang
-.read FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result                 // (1)
-.read FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result    // (2)
-```
+The submission returns `std::future#VOID` when `@buffer_ref` supplies caller-owned storage, with or without `@read_count`. An allocating submission accepts `@max_bytes` or `@exact_bytes` without an input buffer and returns `std::future#io::buffer`. Every form accepts `@descriptor io_descriptor_ref`, an optional `@offset U64`, and an optional `@read_count WRITE& SZ`. Reads continue until the selected range is filled. An early EOF throws `io::unexpected_eof` unless the output count is supplied. With that output, a short EOF result is successful and the count receives the bytes read. The output storage remains valid through completion and is accessed after the future becomes ready.
 
-1. Queues a cursor-based read on a file worker. The file worker performs the
-   synchronous [`file_ref::read`](file-ref.md#read) at the current file
-   position of the descriptor; the operating system manages that position,
-   which every user of the descriptor shares.
-2. Submits a positioned read at byte offset `offset` to the native completion
-   queue through [`async_context::read`](async-context.md#read). The file
-   position of the descriptor is not used.
+`submit_read_bytes_partial` exposes the same parameter forms for one native transfer. Its borrowed form returns `std::future#SZ`; its allocating form returns `std::future#io::buffer`. A short successful prefix is permitted. A zero-byte transfer on a nonempty destination follows the same EOF rule.
 
-**Parameters**: `descriptor` is the borrowed
-[`io::io_descriptor_ref`](io-descriptor-ref.md). `buffer` designates the
-destination bytes. `offset` is the byte offset in the file.
+### `submit_write_bytes`
 
-**Return value**: a single-consumer future for the
-[`io::transfer_result`](buffer-ref.md#iotransfer_result). Ordinary code obtains
-the result with `get`, which blocks the calling thread. A coroutine obtains the
-result with `AWAIT`. For overload (2), a submission that the native queue
-rejects produces a ready future whose result has `succeeded` equal to `FALSE`
-and `size` equal to zero. Native cancellation throws `io::operation_cancelled` from `get()` or `AWAIT`. Other native failures are reported through the transfer result.
+The submission accepts `@buffer_ref io::buffer_const_ref` or an owned `@buffer io::buffer` and returns `std::future#SZ`. A mutable view converts to a constant view. Success means that the complete source range has been written. The future yields the source size. An optional offset selects positioned I/O; an additional byte count is not accepted.
 
-**Preconditions**: the descriptor and the storage that `buffer` designates
-remain valid until the future is ready.
+### `submit_write_bytes_partial`
 
-**Target restrictions**: the Windows requirements of
-[`async_context::read`](async-context.md#read) apply to overload (2), and the
-Windows restriction of [`file_ref::read`](file-ref.md#read) applies to
-overload (1).
+The submission accepts the same arguments as `submit_write_bytes` and returns `std::future#SZ`. It performs one transfer. The future yields the transferred prefix size, which can be smaller than the source range.
 
-### `write`
-
-```quxlang
-.write FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result                 // (1)
-.write FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result    // (2)
-```
-
-1. Queues a cursor-based write on a file worker, which performs the synchronous
-   [`file_ref::write`](file-ref.md#write).
-2. Submits a positioned write at byte offset `offset` to the native completion
-   queue through [`async_context::write`](async-context.md#write).
-
-The parameters, return value, preconditions, and target restrictions are those
-of [`read`](#read). The referenced bytes are not modified. A successful result
-can report fewer bytes than `buffer.size`.
+All submission functions preserve the [standard file byte-transfer contract](file-ref.md#read_bytes-and-write_bytes). Native failures and cancellation are delivered as exceptions on result retrieval. Low-level callback APIs retain their native status records.
 
 ### `submit`
 
@@ -241,13 +209,14 @@ completion of the operation.
 
 ## Coroutine operations
 
-The following operations select a suspending overload when a coroutine that
-runs on an `io::async_runtime` calls them, and the corresponding synchronous
-function in every other context:
+The following operations suspend when a coroutine controlled by
+`io::async_controller` calls them. File operations use controller interception;
+socket operations select their coroutine overloads. Calls from ordinary
+functions execute synchronously.
 
 | Type | Operations |
 | --- | --- |
-| [`io::file_ref`](file-ref.md#read-and-write-coroutines), [`io::file`](file.md#read-and-write-coroutines) | `read`, `write` (cursor-based and positioned) |
+| [`io::file_ref`](file-ref.md#asynchronous-execution), [`io::file`](file.md#asynchronous-execution) | `read_bytes`, `read_bytes_partial`, `write_bytes`, `write_bytes_partial` (intercepted cursor and positioned calls) |
 | [`net::tcp_connection`, `net::tcp_connection_ref`](../net/tcp-connection.md) | `connect`, `read`, `write` |
 | [`net::tcp_listener`, `net::tcp_listener_ref`](../net/tcp-listener.md) | `accept` |
 | [`net::udp_session`, `net::udp_session_ref`](../net/udp-session.md) | `send`, `receive` |

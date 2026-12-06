@@ -36,15 +36,14 @@ IMPORT io;
     @native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptor))
   );
 
-  VAR write_result io::transfer_result;
-  owned_file.write(@buffer buffer, @result write_result);
-  TEST_ASSERT(write_result.succeeded);
-  TEST_ASSERT(write_result.size == 4);
+  VAR write_result SZ := owned_file.write_bytes(@buffer_ref buffer);
 
-  VAR read_result io::transfer_result;
-  owned_file.read(@buffer buffer, @result read_result);
-  TEST_ASSERT(read_result.succeeded);
-  TEST_ASSERT(read_result.size == 4);
+  TEST_ASSERT(write_result == 4);
+
+  VAR read_result SZ;
+  owned_file.read_bytes(@buffer_ref buffer, @read_count read_result);
+
+  TEST_ASSERT(read_result == 4);
   TEST_ASSERT(bytes[0] == 0);
   TEST_ASSERT(bytes[1] == 0);
   TEST_ASSERT(bytes[2] == 0);
@@ -82,14 +81,14 @@ IMPORT io;
   TEST_ASSERT(reference.descriptor.native_handle() == handle);
   TEST_ASSERT(owned_file.is_open() == FALSE);
 
-  VAR read_result io::transfer_result;
+  VAR read_result SZ;
   VAR read_failed BOOL;
-  TRY { owned_file.read(@buffer buffer, @result read_result); }
+  TRY { owned_file.read_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure { read_failed := failure.code == 6; }
   TEST_ASSERT(read_failed);
-  VAR write_result io::transfer_result;
+  VAR write_result SZ;
   VAR write_failed BOOL;
-  TRY { owned_file.write(@buffer buffer, @result write_result); }
+  TRY { write_result := owned_file.write_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure { write_failed := failure.code == 6; }
   TEST_ASSERT(write_failed);
   TEST_ASSERT(owned_file.close());
@@ -111,10 +110,9 @@ IMPORT io;
 
   {
     VAR output_file io::file := io::open_read_write(@path path);
-    VAR write_result io::transfer_result;
-    output_file.write(@buffer buffer, @result write_result);
-    TEST_ASSERT(write_result.succeeded);
-    TEST_ASSERT(write_result.size == 4);
+    VAR write_result SZ := output_file.write_bytes(@buffer_ref buffer);
+
+    TEST_ASSERT(write_result == 4);
     TEST_ASSERT(output_file.close());
     TEST_ASSERT(output_file.is_open() == FALSE);
   }
@@ -125,10 +123,10 @@ IMPORT io;
   bytes[3] := 0;
   {
     VAR input_file io::file := io::open_read_write(@path path);
-    VAR read_result io::transfer_result;
-    input_file.read(@buffer buffer, @result read_result);
-    TEST_ASSERT(read_result.succeeded);
-    TEST_ASSERT(read_result.size == 4);
+    VAR read_result SZ;
+    input_file.read_bytes(@buffer_ref buffer, @read_count read_result);
+
+    TEST_ASSERT(read_result == 4);
     TEST_ASSERT(bytes[0] == 113);
     TEST_ASSERT(bytes[1] == 117);
     TEST_ASSERT(bytes[2] == 120);
@@ -141,16 +139,16 @@ IMPORT io;
   VAR path std::string := "/dev/null";
   VAR bytes [1]BYTE;
   VAR buffer io::buffer_ref := io::buffer_ref(@data bytes[&0], @size 1);
-  VAR transfer io::transfer_result;
+  VAR transfer SZ;
   VAR writable io::file := io::open_read_write(@path path);
-  writable.write(@buffer buffer, @result transfer);
-  TEST_ASSERT(transfer.succeeded && transfer.size == 1);
+  transfer := writable.write_bytes(@buffer_ref buffer);
+  TEST_ASSERT(transfer == 1);
   TEST_ASSERT(writable.close());
   VAR readable io::file := io::open_read(@path path);
-  readable.read(@buffer buffer, @result transfer);
-  TEST_ASSERT(transfer.succeeded && transfer.size == 0);
+  readable.read_bytes(@buffer_ref buffer, @read_count transfer);
+  TEST_ASSERT(transfer == 0);
   VAR rejected BOOL;
-  TRY { readable.write(@buffer buffer, @result transfer); }
+  TRY { transfer := readable.write_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure { rejected := failure.code == 9; }
   TEST_ASSERT(rejected);
   TEST_ASSERT(readable.close());

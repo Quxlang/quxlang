@@ -125,7 +125,7 @@ IMPORT std;
     member_connect.get();
     VAR member_server := member_accept.get();
     received[0] := 0;
-    VAR member_read := ON(runtime) RUN reference_client.read(@buffer input);
+    VAR member_read := ON(runtime) RUN reference_client.read(@buffer input.subrange(@offset 0));
     VAR reference_server := member_server.reference();
     VAR member_write := ON(runtime) RUN reference_server.write(@buffer output);
     TEST_ASSERT(member_write.get() == 4);
@@ -133,23 +133,29 @@ IMPORT std;
     VAR payload io::buffer;
     payload.push_back(83 AS BYTE);
     payload.push_back(97 AS BYTE);
-    VAR owned_write := ON(runtime) RUN member_server.write_bytes(@buffer payload, @exact_bytes 2);
+    VAR owned_write := ON(runtime) RUN member_server.write_bytes(@buffer payload);
     payload[0] := 0;
     TEST_ASSERT(owned_write.get() == 2);
     VAR owned_read := ON(runtime) RUN reference_client.read_bytes(@buffer payload, @exact_bytes 2);
     VAR copy io::buffer := owned_read.get();
     TEST_ASSERT(copy.size() == 2 && copy[0] == 83 && copy[1] == 97 && payload[0] == 0);
 
-    VAR prefix := reference_server.write_bytes(@buffer_ref output, @exact_bytes 2);
+    VAR prefix := reference_server.write_bytes(@buffer_ref output.subrange(@offset 0, @size 2));
     TEST_ASSERT(prefix == 2);
     member_server.shutdown(@direction net::shutdown_direction::send);
     received[0] := 0; received[1] := 0; received[2] := 255;
-    VAR short_read := ON(runtime) RUN member_client.read_bytes(@buffer_ref input, @exact_bytes 3);
+    VAR read_count SZ := 99;
+    VAR accepted := ON(runtime) RUN reference_client.read_bytes(@buffer_ref input, @max_bytes 4, @read_count read_count);
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(accepted)::value_type, VOID));
+    accepted.get();
+    TEST_ASSERT(read_count == 2);
+    VAR short_read := ON(runtime) RUN member_client.read_bytes(@buffer_ref input);
     VAR caught BOOL;
-    TRY { short_read.get(); } CATCH ended CONST& io::unexpected_end_of_data { caught := TRUE; }
+    TRY { short_read.get(); } CATCH ended CONST& io::unexpected_eof { caught := TRUE; }
     TEST_ASSERT(caught && input.size == 4 && received[0] == bytes[0] && received[1] == bytes[1] && received[2] == 255);
-    VAR at_end := ON(runtime) RUN reference_client.read_bytes(@max_bytes 3);
-    TEST_ASSERT(at_end.get().size() == 0);
+    read_count := 99;
+    VAR at_end := ON(runtime) RUN reference_client.read_bytes(@max_bytes 3, @read_count read_count);
+    TEST_ASSERT(at_end.get().size() == 0 && read_count == 0);
     runtime.drain();
   }
 
@@ -160,7 +166,7 @@ IMPORT std;
   }
 
   ::read_scoped INCLUDE_IF(OS_MACOS) COROUTINE(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref): SZ
-  { RETURN AWAIT(reader.read_bytes(@buffer_ref buffer)); }
+  { VAR count SZ; AWAIT(reader.read_bytes(@buffer_ref buffer, @read_count count)); RETURN count; }
 
   DOC <$ A completed read loop can move to another runtime. The destination receives buffered bytes, bytes sent in the handoff interval, and then EOF. $>
   ::persistent_reader_handoff INCLUDE_IF(OS_MACOS) UNIT_TEST

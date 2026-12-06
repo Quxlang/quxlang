@@ -18,8 +18,21 @@ DOC <$ Describes the requested byte count for one stream transfer. $>
   {
     .specified VAR BOOL;
     .count VAR SZ;
+    .read_count VAR MUT->SZ;
   }
   .exact VAR BOOL;
+
+  DOC <$ An early end of stream is permitted only when an output byte count was supplied. $>
+  .require_eof_allowed FUNCTION() CONST
+  {
+    IF (.read_count!?) { THROW unexpected_eof(); }
+  }
+
+  DOC <$ The function initializes the optional output count after a successful read. $>
+  .finish_read FUNCTION(@transferred SZ) CONST
+  {
+    IF (.read_count??) { .read_count-> := transferred; }
+  }
 
   DOC <$ Selects the size of an owned destination before reading. $>
   .allocation_size FUNCTION(@available SZ) CONST: SZ
@@ -41,7 +54,7 @@ DOC <$ Describes the requested byte count for one stream transfer. $>
 DOC <$ Uses the full extent of the supplied storage. $>
 ::transfer_count FUNCTION(): byte_count { RETURN byte_count(); }
 
-DOC <$ Selects a single transfer of at most max_bytes. $>
+DOC <$ Selects a destination prefix of at most max_bytes. $>
 ::transfer_count FUNCTION(@max_bytes SZ): byte_count
 {
   VAR result byte_count;
@@ -50,7 +63,7 @@ DOC <$ Selects a single transfer of at most max_bytes. $>
   RETURN result;
 }
 
-DOC <$ Selects a transfer that completes after exactly exact_bytes. $>
+DOC <$ Selects an exact destination size and rejects insufficient borrowed storage. $>
 ::transfer_count FUNCTION(@exact_bytes SZ): byte_count
 {
   VAR result byte_count;
@@ -60,10 +73,27 @@ DOC <$ Selects a transfer that completes after exactly exact_bytes. $>
   RETURN result;
 }
 
+DOC <$ The output count permits early EOF and reports the bytes read on successful completion. The destination remains valid through completion. $>
+::transfer_count FUNCTION(@read_count WRITE& SZ, @KWARGS:limits ...)
+  ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): byte_count
+{
+  VAR result := transfer_count(...FORWARD PACK(limits));
+  result.read_count := read_count<-;
+  RETURN result;
+}
+
 DOC <$ Borrows the mutable storage of an owned buffer until the buffer is resized, moved or destroyed. $>
 ::borrow_buffer FUNCTION(@buffer:bytes MUT& buffer): buffer_ref
 {
   VAR data MUT=>>BYTE;
   IF (bytes.size() != 0) { data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-)); }
   RETURN buffer_ref(@data data, @size bytes.size());
+}
+
+DOC <$ The function borrows constant access to the owned storage until the buffer is resized, moved or destroyed. $>
+::borrow_buffer FUNCTION(@buffer:bytes CONST& buffer): buffer_const_ref
+{
+  VAR data CONST=>>BYTE;
+  IF (bytes.size() != 0) { data := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-)); }
+  RETURN buffer_const_ref(@data data, @size bytes.size());
 }

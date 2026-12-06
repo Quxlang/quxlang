@@ -144,7 +144,7 @@ rpnx::querygraph::coroutine< quxlang::resolved_initialization_spec > quxlang::re
     if (!selected.has_value()) co_return std::nullopt;
     bool accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(*selected)) ||
         (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-            .accessor_context = request.context,
+            .accessor_context = request.access_context.value_or(request.context),
             .selected_declaration = *selected,
         }));
     if (!accessible)

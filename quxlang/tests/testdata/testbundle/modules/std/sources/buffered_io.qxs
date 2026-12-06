@@ -57,8 +57,8 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
     LOOP WHILE (.flushed < .used) DO
     {
       VAR offset SZ := .flushed;
-      VAR buffer io::buffer_ref :(@data .bytes[&offset], @size .used - offset);
-      VAR count := .file.write_bytes(@buffer_ref buffer);
+      VAR buffer io::buffer_const_ref :(@data .bytes[&offset], @size .used - offset);
+      VAR count := .file.write_bytes_partial(@buffer_ref buffer);
       IF (count == 0) { THROW io::incomplete_write(); }
       .flushed += count;
     }
@@ -90,10 +90,10 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
   }
 
   DOC <$ Flushes pending bytes and writes a byte range, completing partial transfers or throwing on failure. $>
-  .write FUNCTION(@ARG:bytes CONST& io::buffer_ref) MUT
+  .write FUNCTION(@ARG:bytes CONST& io::buffer_const_ref) MUT
   {
     .flush();
-    .file.write_bytes(@buffer_ref bytes, @exact_bytes bytes.size);
+    .file.write_bytes(@buffer_ref bytes);
   }
 
   DOC <$ Appends the decimal representation of an unsigned integer. $>
@@ -181,7 +181,7 @@ DOC <$ Reads bytes and lines from a borrowed file using bounded read-ahead stora
     IF (.position == .available)
     {
       VAR buffer io::buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
-      .available := .file.read_bytes(@buffer_ref buffer);
+      .file.read_bytes_partial(@buffer_ref buffer, @read_count .available);
       .position := 0;
       IF (.available == 0) { value := 0; RETURN FALSE; }
     }

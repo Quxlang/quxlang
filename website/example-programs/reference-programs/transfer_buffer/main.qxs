@@ -14,16 +14,16 @@ IMPORT std;
   VAR source io::file := io::open_read(@path path);
 
   // The reference covers the first two bytes of the array.
-  VAR prefix io::buffer_ref :(@data bytes[&0], @size 2);
-  VAR result io::transfer_result;
-  source.read(@buffer prefix, @result result);
-  std::printf#("succeeded: {succeeded}\n")(@succeeded result.succeeded);
-  std::printf#("size: {size}\n")(@size result.size);
+  VAR whole io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+  VAR prefix := whole.subrange(@offset 0, @size 2);
+  VAR result SZ;
+  source.read_bytes(@buffer_ref prefix, @read_count result);
+  std::printf#("size: {size}\n")(@size result);
   std::printf#("bytes: {first} {second} {third} {fourth}\n")(
     @first bytes[0] AS U8, @second bytes[1] AS U8, @third bytes[2] AS U8, @fourth bytes[3] AS U8);
 
   VAR closed io::file;
-  TRY { closed.read(@buffer prefix, @result result); }
+  TRY { closed.read_bytes(@buffer_ref prefix); }
   CATCH failure CONST& io::transfer_failure
   {
     std::printf#("closed owner read failed with code {code}\n")(@code failure.code);

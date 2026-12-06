@@ -22,11 +22,10 @@ DOC <$ Repeatedly transfers one private page at a fixed offset in the shared fil
     bytes[page_size - 1] := marker;
     LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
     {
-      VAR result io::transfer_result;
-      file.write(@buffer buffer, @offset offset, @result result);
-      IF (result.succeeded == FALSE || result.size != page_size)
+      VAR result SZ := file.write_bytes(@buffer_ref buffer, @offset offset);
+      IF (result != page_size)
       {
-        std::printfln#("Positioned write at offset {} returned {} bytes, error {}.")(% [offset, result.size, result.error]);
+        std::printfln#("Positioned write at offset {} returned {} bytes.")(% [offset, result]);
         PANIC "Positioned write failed.";
       }
     };
@@ -35,11 +34,11 @@ DOC <$ Repeatedly transfers one private page at a fixed offset in the shared fil
   {
     LOOP VALUE(iteration) FROM(0 AS SZ) UNTIL(iterations) DO
     {
-      VAR result io::transfer_result;
-      file.read(@buffer buffer, @offset offset, @result result);
-      IF (result.succeeded == FALSE || result.size != page_size)
+      VAR result SZ;
+      file.read_bytes(@buffer_ref buffer, @offset offset, @read_count result);
+      IF (result != page_size)
       {
-        std::printfln#("Positioned read at offset {} returned {} bytes, error {}.")(% [offset, result.size, result.error]);
+        std::printfln#("Positioned read at offset {} returned {} bytes.")(% [offset, result]);
         PANIC "Positioned read failed.";
       }
       IF (bytes[0] != marker || bytes[page_size - 1] != marker)
@@ -85,7 +84,7 @@ DOC <$ Echoes one byte per request on an established connection. $>
       VAR received SZ;
       STATIC_IF(SAME_TYPES(DECLTYPE(reader), net::tcp_connection_ref))
       { received := reader.read(@buffer buffer); }
-      STATIC_ELSE { received := AWAIT(reader->.read_bytes(@buffer_ref buffer)); }
+      STATIC_ELSE { received := AWAIT(reader->.read_bytes_partial(@buffer_ref buffer, @read_count received)); }
       IF (received != 1 || socket.write(@buffer buffer) != 1)
       { PANIC "TCP server transfer failed."; }
     };
@@ -113,7 +112,7 @@ DOC <$ Sends a one-byte request and verifies the echoed byte before sending the 
       VAR received SZ;
       STATIC_IF(SAME_TYPES(DECLTYPE(reader), net::tcp_connection_ref))
       { received := reader.read(@buffer buffer); }
-      STATIC_ELSE { received := AWAIT(reader->.read_bytes(@buffer_ref buffer)); }
+      STATIC_ELSE { received := AWAIT(reader->.read_bytes_partial(@buffer_ref buffer, @read_count received)); }
       IF (received != 1 || bytes[0] != marker)
       { PANIC "TCP echo failed verification."; }
     };

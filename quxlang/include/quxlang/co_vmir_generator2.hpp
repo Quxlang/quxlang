@@ -278,7 +278,10 @@ namespace quxlang
             /** Reference category of a storage-free symbol argument. */
             std::optional< ptrref_type > static_reference;
 
-            RPNX_MEMBER_METADATA(codegen_binding, attached_symbol, bound_value, static_reference);
+            /** Lexical access retained by an intercepted callable. */
+            std::optional< type_symbol > access_context;
+
+            RPNX_MEMBER_METADATA(codegen_binding, attached_symbol, bound_value, static_reference, access_context);
         };
 
         struct codegen_local
@@ -2375,7 +2378,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error(co_await this->co_invalid_call_message(func, calltype, call_parameters, overloads, adaptations));
             }
-            co_await co_require_accessible_declaration(*instanciation, body_context());
+            co_await co_require_accessible_declaration(*instanciation, args.access_context.value_or(body_context()));
 
             if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
             {
@@ -2416,7 +2419,8 @@ namespace quxlang
                 auto attached_symbol = slot.template get_as< codegen_binding >().attached_symbol;
                 assert(!type_is_contextual(attached_symbol));
                 auto bound_type = this->current_type(bidx, bound_value);
-                return attached_type_reference{.carrying_type = bound_type, .attached_symbol = attached_symbol};
+                return attached_type_reference{.carrying_type = bound_type, .attached_symbol = attached_symbol,
+                    .access_context = slot.template get_as< codegen_binding >().access_context};
             }
 
             auto local_idx = get_local_index(idx);
@@ -2425,7 +2429,8 @@ namespace quxlang
             if (slot.template type_is< codegen_binding >())
             {
                 auto& binding = slot.template get_as< codegen_binding >();
-                return attached_type_reference{.carrying_type = current_type(bidx, binding.bound_value), .attached_symbol = binding.attached_symbol};
+                return attached_type_reference{.carrying_type = current_type(bidx, binding.bound_value), .attached_symbol = binding.attached_symbol,
+                    .access_context = binding.access_context};
             }
 
             auto type = state.locals.at(slot.template get_as< codegen_local >().local_index).type;
@@ -3144,13 +3149,14 @@ namespace quxlang
             return snapshot_symbol;
         }
 
-        auto create_binding(value_index bindval, type_symbol bind_type)
+        auto create_binding(value_index bindval, type_symbol bind_type, std::optional< type_symbol > access_context = std::nullopt)
         {
             assert(!type_is_contextual(bind_type));
             validate_codegen_type(bind_type, "Codegen binding type");
             codegen_binding binding;
             binding.attached_symbol = bind_type;
             binding.bound_value = bindval;
+            binding.access_context = std::move(access_context);
             this->state.genvalues.push_back(binding);
             return value_index(this->state.genvalues.size() - 1);
         }
@@ -3241,7 +3247,8 @@ namespace quxlang
             }
             if (binding_type.type_is< attached_type_reference >())
             {
-                value_index binding = create_binding(value_index(0), binding_type.get_as< attached_type_reference >().attached_symbol);
+                value_index binding = create_binding(value_index(0), binding_type.get_as< attached_type_reference >().attached_symbol,
+                    binding_type.get_as< attached_type_reference >().access_context);
                 return is_ref(type) ? copy_static_binding(binding, type) : binding;
             }
             throw compiler_bug("Expected a storage-free value type: " + to_string(type));
@@ -3288,7 +3295,7 @@ namespace quxlang
             codegen_binding binding = this->state.genvalues.at(binding_value).template get_as< codegen_binding >();
             if (binding.bound_value == value_index(0))
             {
-                return this->create_binding(value_index(0), binding.attached_symbol);
+                return this->create_binding(value_index(0), binding.attached_symbol, binding.access_context);
             }
 
             type_symbol carrier_type = this->current_type(current_block, binding.bound_value);
@@ -3298,7 +3305,7 @@ namespace quxlang
                 carrier_copy = this->copy_ref_value(current_block, binding.bound_value);
             }
 
-            return this->create_binding(carrier_copy, binding.attached_symbol);
+            return this->create_binding(carrier_copy, binding.attached_symbol, binding.access_context);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_copy_attached_binding(block_index& current_block, value_index binding_value, type_symbol expected_type) -> co_type< value_index >
@@ -4200,7 +4207,7 @@ namespace quxlang
                 throw semantic_compilation_error("CO_COROUTINE_CALL cannot accept both a bound receiver and a RECEIVER argument");
             }
             pack.fields.named.emplace("RECEIVER", binding.bound_value);
-            callable->second = create_binding(value_index(0), std::move(binding.attached_symbol));
+            callable->second = create_binding(value_index(0), std::move(binding.attached_symbol), std::move(binding.access_context));
             packed->second = create_field_pack(block, std::move(pack.schema), std::move(pack.fields));
         }
 
@@ -4616,7 +4623,13 @@ namespace quxlang
                     throw semantic_compilation_error("Type could not be resolved");
                 co_return create_bool_value(block, false);
             }
-            if (function->template type_is< attached_type_reference >()) function = function->template get_as< attached_type_reference >().attached_symbol;
+            std::optional< type_symbol > access_context;
+            if (function->template type_is< attached_type_reference >())
+            {
+                attached_type_reference binding = function->template get_as< attached_type_reference >();
+                access_context = std::move(binding.access_context);
+                function = std::move(binding.attached_symbol);
+            }
             if (expr.operation == callable_test_operation::function_instantiable &&
                 (co_await rpnx::querygraph::request< symbol_type_query >(*function)) != symbol_kind::function)
                 throw semantic_compilation_error("FUNCTION_CAN_INSTANTIATE_WITH requires a selected function declaration");
@@ -4625,6 +4638,7 @@ namespace quxlang
                 .initialization = std::move(request),
                 .context = body_context(),
                 .lookup_kind = expr.operation == callable_test_operation::function_instantiable ? function_lookup_kind::specialization : function_lookup_kind::invocation,
+                .access_context = access_context,
             });
             bool callable = selected.has_value() && selected->template type_is< instanciation_reference >() &&
                 (co_await rpnx::querygraph::request< symbol_type_query >(*selected)) == symbol_kind::funtanoid;
@@ -4641,13 +4655,15 @@ namespace quxlang
         auto co_generate(block_index& block, expression_functum_overload const& expr) -> co_type< value_index >
         {
             std::optional< type_symbol > local_callable;
+            std::optional< type_symbol > access_context;
             if (expr.callable.template type_is< freebound_identifier >())
             {
                 std::optional< value_index > local = local_value_direct_lookup(block, expr.callable.template get_as< freebound_identifier >().name);
                 if (local.has_value() && state.genvalues.at(*local).template type_is< codegen_binding >())
                 {
                     codegen_binding const& binding = state.genvalues.at(*local).template get_as< codegen_binding >();
-                    if (binding.bound_value != value_index(0)) local_callable = binding.attached_symbol;
+                    local_callable = binding.attached_symbol;
+                    access_context = binding.access_context;
                 }
             }
             type_symbol callable = local_callable.has_value() ? std::move(*local_callable) : co_await co_resolve_type_symbol(block, expr.callable);
@@ -4663,9 +4679,9 @@ namespace quxlang
             temploid_reference selected{.templexoid = std::move(callable), .overload_id = index};
             if (!(co_await rpnx::querygraph::request< declaration_is_public_query >(selected)) &&
                 !(co_await rpnx::querygraph::request< declaration_is_accessible_query >(
-                    declaration_access_request{.accessor_context = body_context(), .selected_declaration = selected})))
+                    declaration_access_request{.accessor_context = access_context.value_or(body_context()), .selected_declaration = selected})))
                 throw semantic_compilation_error("Selected function overload is private in this context");
-            co_return create_binding(value_index(0), std::move(selected));
+            co_return create_binding(value_index(0), std::move(selected), access_context);
         }
 
         /** Reports coroutine execution for one function declaration or specialization. */
@@ -4906,6 +4922,7 @@ namespace quxlang
             symbol_kind attached_symbol_kind = co_await rpnx::querygraph::request< symbol_type_query >(attached_symbol);
 
             codegen_invocation_args args;
+            args.access_context = as< attached_type_reference >(callee_type).access_context;
             std::string callee_type_string2 = to_string(as< attached_type_reference >(callee_type));
 
             // co_yield rpnx::querygraph::debug_message("requesting generate call to bindval={} bindsym={}", to_string(carrying_type), to_string(attached_symbol));
@@ -5421,7 +5438,7 @@ namespace quxlang
                     else capture_argument(argument.first, argument.second);
                 }
                 value_index captured = co_await co_construct_composite(bidx, std::move(captured_type), std::move(captured_values));
-                value_index callable = create_binding(bound_receiver, what);
+                value_index callable = create_binding(bound_receiver, what, expression_args.access_context);
                 composite_type result_type{.fields = {{"CALLEE", current_type(bidx, callable)}, {"ARGUMENTS", current_type(bidx, captured)}}};
                 value_index arguments = create_reference(bidx, captured, make_tref(current_type(bidx, captured)));
                 co_return co_await co_construct_composite(bidx, std::move(result_type), codegen_invocation_args{.named = {{"CALLEE", callable}, {"ARGUMENTS", arguments}}});
@@ -14010,7 +14027,7 @@ namespace quxlang
                                 {
                                     type_symbol const binding_type = remove_ref(inherited_field->type);
                                     attached_type_reference const& attached = binding_type.template get_as< attached_type_reference >();
-                                    value_index binding = create_binding(value_index(0), attached.attached_symbol);
+                                    value_index binding = create_binding(value_index(0), attached.attached_symbol, attached.access_context);
                                     co_return copy_static_binding(binding, inherited_field->type);
                                 }
                                 if (typeis< attached_type_reference >(inherited_field->type))
@@ -14018,7 +14035,7 @@ namespace quxlang
                                     attached_type_reference const& attached = as< attached_type_reference >(inherited_field->type);
                                     if (typeis< void_type >(attached.carrying_type))
                                     {
-                                        co_return this->create_binding(value_index(0), attached.attached_symbol);
+                                        co_return this->create_binding(value_index(0), attached.attached_symbol, attached.access_context);
                                     }
                                     type_symbol carrier_reference_type = recast_reference(receiver_reference_type.get_as< ptrref_type >(), attached.carrying_type);
                                     value_index carrier = create_local_value(carrier_reference_type);
@@ -14027,7 +14044,7 @@ namespace quxlang
                                                          .store_index = get_local_index(carrier),
                                                          .field_name = field_name,
                                                      });
-                                    co_return this->create_binding(carrier, attached.attached_symbol);
+                                    co_return this->create_binding(carrier, attached.attached_symbol, attached.access_context);
                                 }
                                 type_symbol result_reference_type = recast_reference(receiver_reference_type.get_as< ptrref_type >(), inherited_field->type);
                                 value_index result = create_local_value(result_reference_type);
@@ -14075,7 +14092,7 @@ namespace quxlang
                     {
                         type_symbol const binding_type = remove_ref(candidate_type);
                         attached_type_reference const& attached = binding_type.template get_as< attached_type_reference >();
-                        value_index binding = create_binding(value_index(0), attached.attached_symbol);
+                        value_index binding = create_binding(value_index(0), attached.attached_symbol, attached.access_context);
                         return copy_static_binding(binding, candidate_type);
                     }
                     if (typeis< attached_type_reference >(candidate_type))
@@ -14083,7 +14100,7 @@ namespace quxlang
                         attached_type_reference const& attached = as< attached_type_reference >(candidate_type);
                             if (typeis< void_type >(attached.carrying_type))
                             {
-                            return this->create_binding(value_index(0), attached.attached_symbol);
+                            return this->create_binding(value_index(0), attached.attached_symbol, attached.access_context);
                             }
 
                             vmir2::access_field access;
@@ -14093,7 +14110,7 @@ namespace quxlang
                         value_index carrier_idx = create_local_value(carrier_ref_type);
                             access.store_index = get_local_index(carrier_idx);
                             this->emit(bidx, access);
-                        return this->create_binding(carrier_idx, attached.attached_symbol);
+                        return this->create_binding(carrier_idx, attached.attached_symbol, attached.access_context);
                         }
 
                         vmir2::access_field access;
@@ -18194,7 +18211,7 @@ namespace quxlang
             std::optional< block_index > lifecycle_complete;
             if (lifecycle) lifecycle_complete = generate_subblock(block, "coroutine_lifecycle_operation_complete");
             codegen_invocation_args hook_arguments{.named = {
-                {call_hook == "CO_FUNCTUM_CALL" ? "FUNCTUM" : call_hook == "CO_FUNCTION_CALL" ? "FUNCTION" : "COROUTINE", create_binding(bound_receiver, std::move(callable))},
+                {call_hook == "CO_FUNCTUM_CALL" ? "FUNCTUM" : call_hook == "CO_FUNCTION_CALL" ? "FUNCTION" : "COROUTINE", create_binding(bound_receiver, std::move(callable), arguments.access_context.value_or(body_context()))},
                 {"ARGUMENTS", packed},
             }};
             if (destination.has_value()) hook_arguments.named["DESTINATION"] = coroutine_borrow(block, *destination);
@@ -18968,7 +18985,7 @@ namespace quxlang
                     validate_codegen_type(runtime_type, "Attached runtime parameter carrier type");
                     value_index carrier_idx = this->create_local_value(parameter_local_type(runtime_type));
                     publish_runtime_parameter(std::move(runtime_type), carrier_idx);
-                    return this->create_binding(carrier_idx, attached.attached_symbol);
+                    return this->create_binding(carrier_idx, attached.attached_symbol, attached.access_context);
                 }
 
                 type_symbol runtime_type = param_type;

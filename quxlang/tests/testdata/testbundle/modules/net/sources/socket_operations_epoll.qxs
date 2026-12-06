@@ -309,7 +309,7 @@ DOC <$
     .completion VAR io::operation_completion;
     .socket VAR native_socket_ref;
     .failure VAR EXCEPTION_PTR;
-    .buffer VAR io::buffer_ref;
+    .buffer VAR io::buffer_const_ref;
     .size VAR SZ;
 
     DOC <$ Writes the bytes that the socket accepts. FALSE reports that the socket is not ready. $>
@@ -320,7 +320,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
@@ -405,7 +405,7 @@ DOC <$
     .completion VAR io::operation_completion;
     .socket VAR native_socket_ref;
     .failure VAR EXCEPTION_PTR;
-    .buffer VAR io::buffer_ref;
+    .buffer VAR io::buffer_const_ref;
     .destination VAR endpoint;
     .size VAR SZ;
 
@@ -417,7 +417,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref, @destination CONST& endpoint)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer), .destination:(@OTHER destination)
   {
     .socket := socket;

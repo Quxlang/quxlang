@@ -820,7 +820,9 @@ namespace quxlang
     {
         type_symbol carrying_type;
         type_symbol attached_symbol;
-        RPNX_MEMBER_METADATA(attached_type_reference, carrying_type, attached_symbol);
+        /// Lexical access retained when a controller receives an intercepted callable.
+        std::optional< type_symbol > access_context;
+        RPNX_MEMBER_METADATA(attached_type_reference, carrying_type, attached_symbol, access_context);
     };
 
     struct array_initializer_type

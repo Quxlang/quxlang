@@ -38,7 +38,7 @@ call expressions before overload resolution. The hook takes precedence over
 binding and the evaluated argument pack. The binding retains a bound receiver
 and its virtual dispatch behavior. A receiver supplied separately from the
 callable binding appears as `RECEIVER` in the pack. An explicitly specialized
-callable retains its specialization.
+callable retains its specialization. The binding retains the original caller's lexical access for overload selection, capture and invocation. A hook cannot use that binding to access a declaration that the original caller could not access.
 The hook can inspect and select overloads, change arguments, select a child
 controller, or replace the invocation. The original arguments do not need to
 match an overload. The hook supplies any implicit controller argument required

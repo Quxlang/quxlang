@@ -38,8 +38,8 @@ PRIVATE(MODULE)
 DOC <$
   Runs asynchronous file and socket operations and schedules the coroutines that
   await them. Each operation is an object of its own type, such as file_read. A
-  coroutine awaits an operation in its own frame. The read and write members
-  return a future for callers outside a coroutine. The scheduler workers deliver kernel
+  coroutine awaits an operation in its own frame. Explicit byte-transfer submission
+  returns a future for callers outside a coroutine. The scheduler workers deliver kernel
   events and drive ready coroutines. Any thread may start an operation.
   $>
 ::async_runtime2 INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
@@ -136,23 +136,23 @@ DOC <$
   { RETURN .backend.processor.associate(@descriptor descriptor); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .read INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .read INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#overlapped_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .write INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .write INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) MUT: std::future#transfer_result
   { RETURN submit_operation#overlapped_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .read INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
   {
     IF (.uses_io_uring())
     { RETURN submit_operation#io_uring_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
@@ -160,7 +160,7 @@ DOC <$
   }
 
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  .write INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) MUT: std::future#transfer_result
   {
     IF (.uses_io_uring())
     { RETURN submit_operation#io_uring_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
@@ -168,16 +168,122 @@ DOC <$
   }
 
   DOC <$ Reads at the cursor of a blocking descriptor on a file worker and returns the future of the result. $>
-  .read FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_read_transfer FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result
   { RETURN submit_operation#file_stream_read(@runtime THIS, @descriptor descriptor, @buffer buffer); }
 
   DOC <$ Writes at the cursor of a blocking descriptor on a file worker and returns the future of the result. $>
-  .write FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref) MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_write_transfer FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref) MUT: std::future#transfer_result
   { RETURN submit_operation#file_stream_write(@runtime THIS, @descriptor descriptor, @buffer buffer); }
+
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  .submit_read_bytes FUNCTION(@descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): std::future#VOID
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count FALSE))(
+      @runtime THIS, @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  .submit_read_bytes FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#VOID
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count FALSE))(
+      @runtime THIS, @descriptor descriptor, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .submit_read_bytes_partial FUNCTION(@descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_partial_transfer(...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .submit_read_bytes_partial FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  .submit_read_bytes FUNCTION(@descriptor io_descriptor_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): std::future#buffer
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  .submit_read_bytes FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @KWARGS:options ...) MUT
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#buffer
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .submit_read_bytes_partial FUNCTION(@descriptor io_descriptor_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): std::future#buffer
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_partial_transfer(...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
+  .submit_read_bytes_partial FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @KWARGS:options ...) MUT
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#buffer
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ The submit_write_bytes function submits a complete write and returns a future of the source size. The source remains valid through completion. $>
+  .submit_write_bytes FUNCTION(@descriptor io_descriptor_ref, @buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing TRUE, @storage_type buffer_const_ref, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_write_transfer(@complete TRUE, ...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The submit_write_bytes function submits a complete write and returns a future of the source size. The source remains valid through completion. $>
+  .submit_write_bytes FUNCTION(@descriptor io_descriptor_ref, @buffer:bytes buffer, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing TRUE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_write_transfer(@complete TRUE, ...FORWARD PACK(options)), @storage MOVE(bytes));
+  }
+
+  DOC <$ The submit_write_bytes_partial function submits one transfer and returns a future of its byte count. The source remains valid through completion. $>
+  .submit_write_bytes_partial FUNCTION(@descriptor io_descriptor_ref, @buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing TRUE, @storage_type buffer_const_ref, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ The submit_write_bytes_partial function submits one transfer and returns a future of its byte count. The source remains valid through completion. $>
+  .submit_write_bytes_partial FUNCTION(@descriptor io_descriptor_ref, @buffer:bytes buffer, @KWARGS:options ...) MUT
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): std::future#SZ
+  {
+    RETURN submit_operation#(file_byte_operation#(@writing TRUE, @storage_type buffer, @return_count TRUE))(
+      @runtime THIS, @descriptor descriptor, @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)), @storage MOVE(bytes));
+  }
 
   DOC <$ Selects the coroutine with the runtime's I/O controller and schedules it on the runtime's worker pool. $>
   .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)) MUT: AUTO
   {
+    STATIC_IF(STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
+      STATIC_CHOOSE(HAS_COROUTINE_OVERLOAD(child), IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
+        ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")), FALSE),
+      STATIC_CHOOSE(HAS_COROUTINE_OVERLOAD(child), IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER async_controller2#VOID, ...PACK_TYPES(arguments)), FALSE)) == FALSE)
+    { RETURN launch_io_function(@runtime THIS, @callee child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
+    STATIC_ELSE
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
       VAR descriptor := child#(@CONTROLLER async_controller2#VOID, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),

@@ -65,7 +65,7 @@ PRIVATE(MODULE)
     .callback VAR MUT->async_completion;
     .file_control VAR MUT->async_file_control;
     .context_control VAR MUT->async_context_control;
-    .buffer VAR buffer_ref;
+    .buffer_size VAR SZ;
     .completion_next INCLUDE_IF(OS_LINUX && linux_use_io_uring == FALSE) VAR MUT->async_request;
     .completion_result INCLUDE_IF(OS_LINUX && linux_use_io_uring == FALSE) VAR transfer_result;
     .macos_control INCLUDE_IF(OS_MACOS) VAR syscall::macos::async_control_block;
@@ -323,7 +323,7 @@ DOC <$
     VAR file_control MUT->async_file_control;
     VAR request MUT->async_request := allocate_async_request(
       @file_control file_control, @context_control .control, @callback FORWARD(callback));
-    request->.buffer := buffer;
+    request->.buffer_size := buffer.size;
     STATIC_IF(OS_WINDOWS)
     {
       IF (associate_windows_async_file(@state .control->.windows, @descriptor descriptor) == FALSE)
@@ -339,13 +339,13 @@ DOC <$
   }
 
   DOC <$ Submits a positioned write on a borrowed descriptor. The descriptor and buffer remain valid until callback returns. Windows descriptors must support overlapped I/O and belong to this completion port. $>
-  .write FUNCTION(@descriptor CONST& io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64, @callback AUTO& AUTO(callback_type))
+  .write FUNCTION(@descriptor CONST& io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64, @callback AUTO& AUTO(callback_type))
   {
     ASSERT(.valid(), "Cannot submit to an unavailable async context.");
     VAR file_control MUT->async_file_control;
     VAR request MUT->async_request := allocate_async_request(
       @file_control file_control, @context_control .control, @callback FORWARD(callback));
-    request->.buffer := buffer;
+    request->.buffer_size := buffer.size;
     STATIC_IF(OS_WINDOWS)
     {
       IF (associate_windows_async_file(@state .control->.windows, @descriptor descriptor) == FALSE)
@@ -485,7 +485,7 @@ DOC <$
       @context_control context.control,
       @callback FORWARD(callback)
     );
-    request->.buffer := buffer;
+    request->.buffer_size := buffer.size;
     IF (submit_async_read(
       @request request,
       @descriptor .control->.owned_file.reference().descriptor,
@@ -503,7 +503,7 @@ DOC <$
     $>
   .write FUNCTION(
       @context MUT& async_context,
-      @buffer CONST& buffer_ref,
+      @buffer CONST& buffer_const_ref,
       @offset U64,
       @callback AUTO& AUTO(callback_type)
     )
@@ -515,7 +515,7 @@ DOC <$
       @context_control context.control,
       @callback FORWARD(callback)
     );
-    request->.buffer := buffer;
+    request->.buffer_size := buffer.size;
     IF (submit_async_write(
       @request request,
       @descriptor .control->.owned_file.reference().descriptor,

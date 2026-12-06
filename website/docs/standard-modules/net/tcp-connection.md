@@ -49,7 +49,7 @@ only in these two types.
 | Member | Description |
 | --- | --- |
 | [`connect`](#connect) | Establishes a connection to a remote endpoint. |
-| [`read_bytes`, `write_bytes`](socket-operations.md#tcp-byte-transfers) | Transfer up to a limit or exactly the requested count using an owned buffer or borrowed storage. |
+| [`read_bytes`, `write_bytes`, `write_bytes_partial`](socket-operations.md#tcp-byte-transfers) | Fill a selected read range with explicit EOF handling, write a complete source range, or write one prefix. |
 | [`read`](#read) | Receives a prefix of the requested bytes. |
 | [`write`](#write) | Sends a prefix of the given bytes. |
 | [`shutdown`](#shutdown) | Disables receiving, sending, or both. |
@@ -121,12 +121,12 @@ preserved.
 ### `read`
 
 ```quxlang
-.read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer CONST& io::buffer_ref) CONST: SZ                         // (1)
+.read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_ref) CONST: SZ                         // (1)
 .async_read INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST
+  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_ref) CONST
   ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
 .read INCLUDE_IF(kind == socket_kind::connection)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST
+  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
 ```
 
@@ -160,12 +160,12 @@ connection.
 ### `write`
 
 ```quxlang
-.write INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer CONST& io::buffer_ref) CONST: SZ                        // (1)
+.write INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_const_ref) CONST: SZ                        // (1)
 .async_write INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST
+  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_const_ref) CONST
   ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
 .write INCLUDE_IF(kind == socket_kind::connection)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST
+  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
 ```
 
@@ -174,7 +174,7 @@ The referenced bytes are not modified.
 
 **Return value**: the number of bytes that the operating system accepted for
 transmission, which can be less than `buffer.size`. A caller that requires the
-complete range repeats the operation with a `buffer_ref` that covers the bytes
+complete range repeats the operation with a `buffer_const_ref` that covers the bytes
 not yet accepted. An empty buffer returns zero immediately without a native
 call.
 

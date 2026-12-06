@@ -171,7 +171,7 @@ unsuccessful completion.
 ### `write`
 
 ```quxlang
-.write FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64, @callback AUTO& AUTO(callback_type))
+.write FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64, @callback AUTO& AUTO(callback_type))
 ```
 
 Submits a positioned write of at most `buffer.size` bytes at byte offset

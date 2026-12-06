@@ -15,8 +15,10 @@ namespace quxlang
         type_symbol context;
         /** Selects specialization or invocation matching after argument expression evaluation. */
         function_lookup_kind lookup_kind = function_lookup_kind::specialization;
+        /** Overrides declaration access without changing argument-expression lookup. */
+        std::optional< type_symbol > access_context;
 
-        RPNX_MEMBER_METADATA(resolved_initialization_input, initialization, context, lookup_kind);
+        RPNX_MEMBER_METADATA(resolved_initialization_input, initialization, context, lookup_kind, access_context);
     };
 
     /** Evaluates specialization arguments and checks access to the selected declaration of a resolved symbol. */

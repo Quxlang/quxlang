@@ -74,12 +74,12 @@ operation on macOS and Windows or its future on Linux. [Socket operations](socke
 ### `send`
 
 ```quxlang
-.send INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST: SZ      // (1)
+.send INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: SZ      // (1)
 .async_send INCLUDE_IF(kind == socket_kind::datagram)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST
+  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST
   ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
 .send INCLUDE_IF(kind == socket_kind::datagram)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref, @destination CONST& endpoint) CONST
+  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
 ```
 
@@ -91,7 +91,7 @@ message. The referenced bytes are not modified.
 2. Submits the operation to `runtime` and returns a future for the byte count.
 3. Suspends the calling coroutine.
 
-**Parameters**: `buffer` is the [`io::buffer_ref`](../io/buffer-ref.md) that
+**Parameters**: `buffer` is the [`io::buffer_const_ref`](../io/buffer-ref.md) that
 designates the message. An empty buffer sends a message of size zero.
 `destination` is the address and port of the receiver; the operation copies
 the endpoint when it starts.
@@ -112,12 +112,12 @@ operation completes. No other sending operation is in progress on the socket.
 ### `receive`
 
 ```quxlang
-.receive INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer CONST& io::buffer_ref) CONST: datagram_result                  // (1)
+.receive INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer io::buffer_ref) CONST: datagram_result                  // (1)
 .async_receive INCLUDE_IF(kind == socket_kind::datagram)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer CONST& io::buffer_ref) CONST
+  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_ref) CONST
   ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#datagram_result  // (2)
 .receive INCLUDE_IF(kind == socket_kind::datagram)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer CONST& io::buffer_ref) CONST
+  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): datagram_result  // (3)
 ```
 
