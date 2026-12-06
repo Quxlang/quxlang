@@ -216,14 +216,13 @@ controller as the `CONTROLLER` argument of `AWAIT_SUSPEND`.
 [`std::async_continuation`](future.md#stdasync_continuation) of the current
 invocation. The object is stored in the invocation and keeps its address until
 the invocation is deleted. Its notification procedure records the notification
-with the pool. A suspended invocation gets a reservation on its last worker
-when that worker is available. Another idle worker can take the reservation
-when the home worker is busy. Otherwise the invocation enters a stealable
-queue. The scheduler keeps an index of available workers so that selecting and
-reserving one takes constant time under the parking mutex. Workers check a
-count of nonempty queues before searching for a stealable invocation or going
-to sleep. A notification during
-an activation takes effect after the drive returns.
+with the pool. A worker that makes a suspended invocation runnable can retain it
+locally. When the local queue grows, the worker transfers an oldest-first group
+to the shared FIFO. Notifications from outside the pool enter the shared FIFO.
+A worker checks its local queue and then the shared FIFO before attempting to
+steal from another worker. Idle workers wait on a work generation that advances
+when published work requires a wake. A notification during an activation takes
+effect after the drive returns.
 
 ### `thread_pool_cort_controller::CO_AWAIT`
 

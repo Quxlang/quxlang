@@ -1,0 +1,119 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Identifies the byte-transfer functums independently of receiver qualification. $>
+  ::file_read_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.read_bytes; }
+  ::file_read_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.read_bytes; }
+  ::file_partial_read_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.read_bytes_partial; }
+  ::file_partial_read_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.read_bytes_partial; }
+  ::file_write_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.write_bytes; }
+  ::file_write_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.write_bytes; }
+  ::file_write_partial_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.write_bytes_partial; }
+  ::file_write_partial_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.write_bytes_partial; }
+
+  DOC <$ Borrows the native descriptor without transferring resource ownership. $>
+  ::file_descriptor INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@receiver CONST& file_ref): io_descriptor_ref
+  { RETURN receiver.descriptor; }
+  ::file_descriptor INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@receiver CONST& file): io_descriptor_ref
+  { RETURN receiver.reference().descriptor; }
+
+  DOC <$ Constructs the runtime's adaptation of a read into caller-owned storage. $>
+  ::make_file_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count FALSE)(@runtime runtime,
+      @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ Constructs the runtime's adaptation of a read into caller-owned storage. $>
+  ::make_file_partial_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing FALSE, @storage_type buffer_ref, @return_count TRUE)(@runtime runtime,
+      @descriptor descriptor, @request file_partial_transfer(...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ Constructs the runtime's adaptation of an allocating read. $>
+  ::make_file_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @KWARGS:options ...)
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE)(@runtime runtime,
+      @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ Constructs the runtime's adaptation of an allocating read. $>
+  ::make_file_partial_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @KWARGS:options ...)
+    ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
+      && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing FALSE, @storage_type buffer, @return_count TRUE)(@runtime runtime,
+      @descriptor descriptor, @request file_partial_transfer(...FORWARD PACK(options)), @storage buffer());
+  }
+
+  DOC <$ Constructs the runtime's adaptation of a write from caller-owned storage. $>
+  ::make_file_write_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@complete BOOL, @runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_const_ref, @KWARGS:options ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing TRUE, @storage_type buffer_const_ref, @return_count TRUE)(@runtime runtime,
+      @descriptor descriptor, @request file_write_transfer(@complete complete, ...FORWARD PACK(options)), @storage bytes);
+  }
+
+  DOC <$ Constructs the runtime's adaptation of a write that retains an owned source. $>
+  ::make_file_write_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@complete BOOL, @runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer:bytes buffer, @KWARGS:options ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): AUTO
+  {
+    RETURN file_byte_operation#(@writing TRUE, @storage_type buffer, @return_count TRUE)(@runtime runtime,
+      @descriptor descriptor, @request file_write_transfer(@complete complete, ...FORWARD PACK(options)), @storage MOVE(bytes));
+  }
+
+  DOC <$ Invokes a captured function inside the I/O controller's interception context. $>
+  ::io_function_call INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:bound_type TYPE)
+    COROUTINE(@bound bound_type): COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE
+  {
+    RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound), "ARGUMENTS"))) TO COMPOSITE_FIELD_GET(bound, "CALLEE");
+  }
+
+  DOC <$ Transfers captured arguments into a coroutine before scheduling the adapted call. $>
+  ::launch_bound_io_function INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& AUTO(runtime_type), @bound TEMP& AUTO(bound_type), @group MUT->std::task_group): AUTO
+  {
+    VAR wrapper := io_function_call#bound_type;
+    STATIC_IF(SAME_TYPES(runtime_type, async_runtime2))
+    {
+      VAR descriptor := wrapper#(@CONTROLLER async_controller2#VOID, @bound bound_type);
+      RETURN launch_io_coroutine2#descriptor(@runtime runtime, @ARGUMENTS ...{ .bound = FORWARD(bound); }, @group group);
+    }
+    STATIC_ELSE
+    {
+      VAR descriptor := wrapper#(@CONTROLLER async_controller#VOID, @bound bound_type);
+      RETURN runtime.launch(@COROUTINE descriptor, @ARGUMENTS ...{ .bound = FORWARD(bound); }, @group group);
+    }
+  }
+
+  DOC <$ Captures an ordinary call while retaining its bound receiver and adapted value arguments. $>
+  ::launch_io_function INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& AUTO(runtime_type), @callee AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group): AUTO
+  {
+    STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
+    {
+      VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+      VAR bound := BIND_CALL callee(@THIS FORWARD(receiver), ...FORWARD PACK(arguments));
+      RETURN launch_bound_io_function(@runtime runtime, @bound MOVE(bound), @group group);
+    }
+    STATIC_ELSE
+    {
+      VAR bound := BIND_CALL callee(...FORWARD PACK(arguments));
+      RETURN launch_bound_io_function(@runtime runtime, @bound MOVE(bound), @group group);
+    }
+  }
+}

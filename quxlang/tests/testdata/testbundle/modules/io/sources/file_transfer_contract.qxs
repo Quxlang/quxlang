@@ -1,0 +1,122 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Describes a byte transfer independently of its execution mechanism. An absent position uses the descriptor's cursor. $>
+  ::file_byte_transfer STRUCT
+  {
+    .count VAR byte_count;
+    .position VAR std::optional#U64;
+    .partial VAR BOOL;
+
+    DOC <$ The function returns the position of the next native transfer. $>
+    .offset_after FUNCTION(@transferred SZ) CONST: U64
+    {
+      VAR offset U64 := .position.value();
+      IF (offset > 9223372036854775807 || (transferred AS U64) > 9223372036854775807 - offset)
+      {
+        STATIC_IF(OS_WINDOWS) { THROW transfer_failure(@code 87); }
+        STATIC_ELSE { THROW transfer_failure(@code 22); }
+      }
+      RETURN offset + (transferred AS U64);
+    }
+  }
+
+  DOC <$ Describes a cursor transfer with an optional maximum or exact byte count. $>
+  ::file_transfer FUNCTION(@KWARGS:limits ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): file_byte_transfer
+  {
+    VAR request file_byte_transfer;
+    request.count := transfer_count(...FORWARD PACK(limits));
+    RETURN request;
+  }
+
+  DOC <$ Describes a positioned transfer with an optional maximum or exact byte count. $>
+  ::file_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@position U64, @KWARGS:limits ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): file_byte_transfer
+  {
+    VAR request := file_transfer(...FORWARD PACK(limits));
+    request.position.emplace(@OTHER position);
+    RETURN request;
+  }
+
+  DOC <$ The offset spelling selects the same absolute byte position. $>
+  ::file_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@offset U64, @KWARGS:limits ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): file_byte_transfer
+  { RETURN file_transfer(@position offset, ...FORWARD PACK(limits)); }
+
+  DOC <$ The function selects completion of the entire source range or one partial write at the cursor. $>
+  ::file_write_transfer FUNCTION(@complete BOOL): file_byte_transfer
+  {
+    VAR request file_byte_transfer;
+    request.count.exact := complete;
+    RETURN request;
+  }
+
+  DOC <$ The function selects one read transfer with the standard EOF and output-count contract. $>
+  ::file_partial_transfer FUNCTION(@KWARGS:options ...)
+    ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options))): file_byte_transfer
+  {
+    VAR request := file_transfer(...FORWARD PACK(options));
+    request.partial := TRUE;
+    RETURN request;
+  }
+
+  DOC <$ The function selects completion of the entire source range or one partial write at a file position. $>
+  ::file_write_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@complete BOOL, @position U64): file_byte_transfer
+  {
+    VAR request := file_write_transfer(@complete complete);
+    request.position.emplace(@OTHER position);
+    RETURN request;
+  }
+
+  ::file_write_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@complete BOOL, @offset U64): file_byte_transfer
+  { RETURN file_write_transfer(@complete complete, @position offset); }
+
+  DOC <$ Performs a synchronous byte transfer and returns its normal byte count. Exceptional outcomes terminate the call. $>
+  ::transfer_file_bytes TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@file CONST& file_ref, @buffer_ref:bytes AUTO, @request CONST& file_byte_transfer): SZ
+  {
+    bytes.size := request.count.prefix(@available bytes.size);
+    VAR total SZ;
+    LOOP WHILE (bytes.size != 0) DO
+    {
+      VAR outcome transfer_result;
+      STATIC_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+      {
+        IF (request.position.has_value())
+        {
+          outcome := positioned_file_transfer#(@writing writing)(@descriptor file.descriptor, @buffer bytes,
+            @offset request.offset_after(@transferred total));
+        }
+        ELSE
+        {
+          STATIC_IF(writing) { outcome := file.native_write(@buffer bytes); }
+          STATIC_ELSE { outcome := file.native_read(@buffer bytes); }
+        }
+      }
+      STATIC_ELSE
+      {
+        STATIC_IF(writing) { outcome := file.native_write(@buffer bytes); }
+        STATIC_ELSE { outcome := file.native_read(@buffer bytes); }
+      }
+      outcome.require_success();
+      total += outcome.size;
+      IF (outcome.size == bytes.size) { BREAK; }
+      STATIC_IF(writing) { IF (request.count.exact == FALSE) { BREAK; } }
+      IF (outcome.size == 0)
+      {
+        STATIC_IF(writing) { THROW incomplete_write(); }
+        STATIC_ELSE { request.count.require_eof_allowed(); BREAK; }
+      }
+      IF (request.partial) { BREAK; }
+      bytes := bytes.subrange(@offset outcome.size);
+    };
+    STATIC_IF(writing == FALSE) { request.count.finish_read(@transferred total); }
+    RETURN total;
+  }
+}

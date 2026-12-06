@@ -84,27 +84,32 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ With the sole worker in one activation, the reaper completes its request before that activation returns. $>
+  DOC <$ An idle worker completes another worker's request while its owner remains in one activation. $>
   ::reaper_services_stalled_worker INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
-    driver := NEW io_uring_driver :(@entries 8, @workers 1);
+    driver := NEW io_uring_driver :(@entries 8, @workers 2);
     DEFER { DELETE driver; }
-    VAR scheduler std::cort_scheduler :(@workers 1, @wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
+    VAR scheduler std::cort_scheduler :(@workers 2, @wake_context driver AS REINTERPRET MUT->VOID, @wake wake_ring_driver<-);
     driver->.scheduler := scheduler<-;
     VAR operation reaped_noop;
     VAR request := operation<-;
     VAR delivered_during_activation BOOL;
     VAR observed := delivered_during_activation<-;
+    VAR started std::semaphore;
     VAR worker std::thread :(@ARG -< [=driver] { driver->.work(@worker 0); });
     DEFER { scheduler.stop(); worker.join(); }
-    scheduler.post(@operation -< [=driver, =request, =observed]
+    scheduler.post(@operation -< [=driver, =request, =observed, started]
     {
       driver->.submit(@operation request->);
+      started.release();
       VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 2000000000;
       LOOP WHILE(request->.delivered.LOAD#ATOMIC_ACQUIRE() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {};
       observed-> := request->.delivered.LOAD#ATOMIC_ACQUIRE();
     });
+    started.acquire();
+    VAR idle std::thread :(@ARG -< [=driver] { driver->.work(@worker 1); });
+    DEFER { scheduler.stop(); idle.join(); }
     scheduler.drain();
     TEST_ASSERT(delivered_during_activation);
   }

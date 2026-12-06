@@ -2,10 +2,9 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE)
 {
-  ::worker_after_notification COROUTINE(@signal future#VOID, @entered MUT& semaphore, @home MUT& SZ): SZ
+  ::worker_after_notification COROUTINE(@signal future#VOID, @entered MUT& semaphore): SZ
   {
     AWAIT(cort_yield());
-    home := cort_current_worker->.index;
     entered.release();
     AWAIT(signal);
     RETURN cort_current_worker->.index;
@@ -21,8 +20,8 @@ PRIVATE(MODULE)
     };
   }
 
-  DOC <$ An external completion reserves the idle initiating worker. When that worker is occupied, an available worker delivers the result. A sole busy worker delivers it after becoming available. $>
-  ::completion_affinity INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
+  DOC <$ An available worker resumes an externally notified invocation while a peer is occupied. A sole busy worker delivers it after becoming available. $>
+  ::completion_progress INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
   {
     VAR runtime thread_pool_cort_runtime;
     LOOP VALUE(round) FROM(0 AS SZ) UNTIL(2 AS SZ) DO
@@ -30,8 +29,7 @@ PRIVATE(MODULE)
       await_all_parked(@scheduler runtime.scheduler);
       VAR signal promise#VOID;
       VAR entered semaphore;
-      VAR home SZ;
-      VAR result := ON(runtime) RUN worker_after_notification(@signal signal.get_future(), @entered entered, @home home);
+      VAR result := ON(runtime) RUN worker_after_notification(@signal signal.get_future(), @entered entered);
       entered.acquire();
       await_all_parked(@scheduler runtime.scheduler);
       TEST_ASSERT(result.is_ready() == FALSE);
@@ -54,33 +52,34 @@ PRIVATE(MODULE)
         RUNTIME_MODULE::yield_thread_execution();
       };
       VAR resumed := result.get();
-      IF (round == 0 || occupied != home || runtime.scheduler.worker_count() == 1) { TEST_ASSERT(resumed == home); }
-      ELSE { TEST_ASSERT(resumed != home); }
+      IF (round == 1 && runtime.scheduler.worker_count() > 1) { TEST_ASSERT(resumed != occupied); }
     };
   }
 
-  DOC <$ A worker runs its newest locally posted operation first, then externally posted operations in arrival order. $>
+  DOC <$ A worker retains its newest locally posted operations and appends the oldest spill to the shared FIFO. $>
   ::local_and_external_backlog INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST
   {
     VAR scheduler cort_scheduler :(@wake_context NULL, @wake NULL);
-    VAR sequence U32;
+    VAR sequence [12]U32;
+    VAR position SZ;
     LOOP VALUE(index) FROM(1 AS U32) UNTIL(3 AS U32) DO
     {
-      scheduler.post(@operation -< [sequence, =index] { sequence := sequence * 10 + index; });
+      scheduler.post(@operation -< [sequence, position, =index] { sequence[position] := index; position++; });
     };
     scheduler.enter(@worker 0);
     DEFER { scheduler.leave(); }
-    LOOP VALUE(index) FROM(3 AS U32) UNTIL(5 AS U32) DO
+    LOOP VALUE(index) FROM(3 AS U32) UNTIL(13 AS U32) DO
     {
-      scheduler.post(@operation -< [sequence, =index] { sequence := sequence * 10 + index; });
+      scheduler.post(@operation -< [sequence, position, =index] { sequence[position] := index; position++; });
     };
-    LOOP VALUE(index) FROM(0 AS U32) UNTIL(4 AS U32) DO
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(12 AS SZ) DO
     {
       VAR activation := scheduler.take();
       TEST_ASSERT(activation.exists());
       scheduler.run(activation);
     };
-    TEST_ASSERT(sequence == 4312);
+    VAR expected [12]U32 :[12, 11, 10, 9, 8, 7, 1, 2, 3, 4, 5, 6];
+    TEST_ASSERT(position == 12 && sequence == expected);
     TEST_ASSERT(scheduler.take().exists() == FALSE);
     scheduler.drain();
   }

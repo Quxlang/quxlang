@@ -1,0 +1,469 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT syscall;
+
+::file_api_design NAMESPACE
+{
+  DOC <$ Subranges preserve shared storage, relative offsets, and empty ranges without modifying their parent references. $>
+  ::buffer_subranges DUAL_TEST
+  {
+    VAR bytes [6]BYTE :[10, 20, 30, 40, 50, 60];
+    VAR whole io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    VAR middle := whole.subrange(@offset 1, @size 4);
+    VAR nested := middle.subrange(@offset 1, @size 2);
+    nested.data[0] := 91;
+    nested.data[1] := 92;
+    TEST_ASSERT(bytes[0] == 10 && bytes[1] == 20 && bytes[2] == 91);
+    TEST_ASSERT(bytes[3] == 92 && bytes[4] == 50 && bytes[5] == 60);
+    TEST_ASSERT(whole.data == bytes[&0] && whole.size == 6);
+    TEST_ASSERT(middle.data == bytes[&1] && middle.size == 4);
+    TEST_ASSERT(nested.data == bytes[&2] && nested.size == 2);
+
+    VAR suffix := middle.subrange(@offset 3);
+    TEST_ASSERT(suffix.size == 1 && suffix.data[0] == 50);
+    VAR end := whole.subrange(@offset whole.size);
+    TEST_ASSERT(end.size == 0 && end.data == bytes[&6]);
+    VAR empty_middle := middle.subrange(@offset 2, @size 0);
+    TEST_ASSERT(empty_middle.size == 0 && empty_middle.data == bytes[&3]);
+    VAR empty io::buffer_ref;
+    VAR empty_suffix := empty.subrange(@offset 0);
+    VAR empty_prefix := empty.subrange(@offset 0, @size 0);
+    TEST_ASSERT(empty_suffix.size == 0 && empty_suffix.data == empty.data);
+    TEST_ASSERT(empty_prefix.size == 0 && empty_prefix.data == empty.data);
+    VAR constant io::buffer_const_ref := middle;
+    VAR constant_suffix := constant.subrange(@offset 1);
+    TEST_ASSERT(constant_suffix.size == 3 && constant_suffix.data[0] == 91);
+    VAR constant_empty io::buffer_const_ref;
+    TEST_ASSERT(constant_empty.subrange(@offset 0, @size 0).size == 0);
+  }
+
+  DOC <$ Writes accept constant source ranges and expose partial completion through a separate callable. $>
+  ::write_contract DUAL_TEST
+  {
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes, @THIS CONST& io::file, @buffer_ref io::buffer_const_ref));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes_partial, @THIS CONST& io::file, @buffer_ref io::buffer_ref));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes_partial, @THIS CONST& io::file, @buffer io::buffer));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @buffer_ref io::buffer_const_ref) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes, @THIS CONST& io::file,
+      @buffer_ref io::buffer_const_ref, @max_bytes SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes, @THIS CONST& io::file,
+      @buffer_ref io::buffer_const_ref, @exact_bytes SZ) == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::borrow_buffer#(@buffer CONST& io::buffer)::RETURN_TYPE, io::buffer_const_ref));
+    TEST_ASSERT(SAME_TYPES(io::borrow_buffer#(@buffer MUT& io::buffer)::RETURN_TYPE, io::buffer_ref));
+  }
+
+  DOC <$ File reads distinguish caller-owned destinations from allocating reads at overload selection. $>
+  ::read_contract DUAL_TEST
+  {
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @buffer_ref io::buffer_ref));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @buffer_ref io::buffer_ref, @read_count WRITE& SZ));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @buffer_ref io::buffer_ref, @read_count CONST& SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file_ref::.read_bytes, @THIS CONST& io::file_ref, @max_bytes SZ));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @exact_bytes SZ));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file, @buffer io::buffer, @max_bytes SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file_ref::.read_bytes, @THIS CONST& io::file_ref, @buffer io::buffer, @exact_bytes SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file,
+      @buffer_ref io::buffer_ref, @max_bytes SZ, @exact_bytes SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file_ref::.read_bytes, @THIS CONST& io::file_ref,
+      @buffer_ref io::buffer_ref, @position U64, @offset U64) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes, @THIS CONST& io::file,
+      @buffer io::buffer, @position U64, @offset U64) == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::file::.read_bytes#(@THIS CONST& io::file, @buffer_ref io::buffer_ref)::RETURN_TYPE, VOID));
+    TEST_ASSERT(SAME_TYPES(io::file::.read_bytes#(@THIS CONST& io::file, @buffer_ref io::buffer_ref, @read_count WRITE& SZ)::RETURN_TYPE, VOID));
+    TEST_ASSERT(SAME_TYPES(io::file_ref::.read_bytes#(@THIS CONST& io::file_ref, @buffer_ref io::buffer_ref)::RETURN_TYPE, VOID));
+    TEST_ASSERT(SAME_TYPES(io::file_ref::.read_bytes_partial#(@THIS CONST& io::file_ref, @buffer_ref io::buffer_ref)::RETURN_TYPE, SZ));
+    TEST_ASSERT(SAME_TYPES(io::file_ref::.read_bytes#(@THIS CONST& io::file_ref, @max_bytes SZ)::RETURN_TYPE, io::buffer));
+    TEST_ASSERT(SAME_TYPES(io::file::.write_bytes#(@THIS CONST& io::file, @buffer io::buffer)::RETURN_TYPE, SZ));
+    TEST_ASSERT(SAME_TYPES(io::file_ref::.write_bytes#(@THIS CONST& io::file_ref, @buffer_ref io::buffer_ref)::RETURN_TYPE, SZ));
+  }
+
+  DOC <$ File declarations remain independent of asynchronous runtimes and awaitable types. $>
+  ::resource_boundary INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) DUAL_TEST
+  {
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file::.read_bytes) == FALSE);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file_ref::.write_bytes) == FALSE);
+    TEST_ASSERT(TYPE_HAS_MEMBER(io::file, "io_operation") == FALSE);
+    TEST_ASSERT(TYPE_HAS_MEMBER(io::file_ref, "io_operation") == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file,
+      @io_runtime MUT& io::async_runtime2, @buffer_ref io::buffer_ref) == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::async_runtime2::.submit_read_bytes#(@THIS MUT& io::async_runtime2,
+      @descriptor io::io_descriptor_ref, @buffer_ref io::buffer_ref)::RETURN_TYPE, std::future#VOID));
+    TEST_ASSERT(SAME_TYPES(io::async_runtime::.submit_read_bytes#(@THIS MUT& io::async_runtime,
+      @descriptor io::io_descriptor_ref, @buffer_ref io::buffer_ref, @read_count WRITE& SZ)::RETURN_TYPE, std::future#VOID));
+    TEST_ASSERT(SAME_TYPES(io::async_runtime2::.submit_read_bytes#(@THIS MUT& io::async_runtime2,
+      @descriptor io::io_descriptor_ref, @exact_bytes SZ)::RETURN_TYPE, std::future#io::buffer));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::async_runtime2::.submit_read_bytes, @THIS MUT& io::async_runtime2,
+      @descriptor io::io_descriptor_ref, @buffer io::buffer, @exact_bytes SZ) == FALSE);
+  }
+
+  ::unrelated_reader STRUCT
+  {
+    .read_bytes FUNCTION(@max_bytes SZ) CONST: SZ { RETURN max_bytes + 7; }
+  }
+
+  PRIVATE(MODULE) ::private_value FUNCTION(): I32 { RETURN 42; }
+
+  DOC <$ Bound and explicitly specialized file calls use the controller adapter, while unrelated callables keep their own semantics. $>
+  ::bound_reads INCLUDE_IF(OS_LINUX || OS_MACOS) COROUTINE(@file io::file_ref): BOOL
+  {
+    VAR bound := file.read_bytes;
+    VAR bytes io::buffer := bound(@offset 0, @exact_bytes 2);
+    TEST_ASSERT(bytes.size() == 2 && bytes[0] == 21 && bytes[1] == 34);
+    bytes.resize(4);
+    bytes[3] := 99;
+    VAR view := io::borrow_buffer(@buffer bytes).subrange(@offset 1, @size 2);
+    VAR specialized := io::file_ref::.read_bytes#(@THIS CONST& io::file_ref,
+      @buffer_ref io::buffer_ref, @offset U64, @exact_bytes SZ);
+    specialized(@THIS file, @buffer_ref view, @offset 0, @exact_bytes 2);
+    TEST_ASSERT(bytes[0] == 21 && bytes[1] == 21 && bytes[2] == 34 && bytes[3] == 99);
+    VAR launched := GO file.read_bytes(@offset 0, @exact_bytes 2);
+    VAR copy := AWAIT(launched);
+    TEST_ASSERT(copy.size() == 2 && copy[0] == 21 && copy[1] == 34);
+    VAR unrelated unrelated_reader;
+    TEST_ASSERT(unrelated.read_bytes(@max_bytes 2) == 9);
+    TEST_ASSERT(private_value() == 42);
+    VAR independent := GO private_value();
+    TEST_ASSERT(AWAIT(independent) == 42);
+    RETURN TRUE;
+  }
+
+  ::intercepted_calls INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  {
+    VAR file := runtime2_operation_tests::temporary_file();
+    VAR literal STRING_CONSTANT := "readonly";
+    VAR constant_source io::buffer_const_ref :(@data literal.BEGIN(), @size 8);
+    TEST_ASSERT(file.write_bytes(@buffer_ref constant_source, @offset 0) == 8);
+    VAR payload io::buffer;
+    payload.push_back(13 AS BYTE);
+    payload.push_back(21 AS BYTE);
+    payload.push_back(34 AS BYTE);
+    payload.push_back(55 AS BYTE);
+    VAR readonly CONST& io::buffer := payload;
+    VAR source := io::borrow_buffer(@buffer readonly).subrange(@offset 1, @size 2);
+    TEST_ASSERT(file.write_bytes(@buffer_ref source, @offset 0) == 2);
+    VAR bytes [4]BYTE :[7, 7, 7, 7];
+    VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    file.read_bytes(@buffer_ref destination.subrange(@offset 1, @size 2), @offset 0);
+    TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 34 && bytes[3] == 7);
+    VAR runtime io::async_runtime2 :(@workers 1);
+    VAR result := ON(runtime) RUN bound_reads(@file file.reference());
+    TEST_ASSERT(result.get());
+    VAR submitted := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @offset 0, @exact_bytes 2);
+    VAR copy := submitted.get();
+    TEST_ASSERT(copy.size() == 2 && copy[0] == 21 && copy[1] == 34);
+    VAR borrowed := runtime.submit_read_bytes(@descriptor file.reference().descriptor,
+      @buffer_ref destination.subrange(@offset 2), @offset 0);
+    borrowed.get();
+    TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 21 && bytes[3] == 34);
+  }
+
+  ::pending_read INCLUDE_IF(OS_LINUX) COROUTINE(@file io::file_ref, @entered MUT& std::semaphore): VOID
+  {
+    VAR bytes [8]BYTE;
+    VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    entered.release();
+    file.read_bytes(@buffer_ref destination, @exact_bytes bytes.SIZE());
+    TEST_ASSERT(bytes[0] == 1);
+  }
+
+  ::ready COROUTINE(): BOOL { RETURN TRUE; }
+
+  PRIVATE(MODULE)
+  {
+    DOC <$ Creates a Linux pipe with the requested status flags. $>
+    ::make_pipe INCLUDE_IF(OS_LINUX && ARCH_IS_X64) ASM_PROCEDURE X64
+      CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32, @flags I32; RETURN I32)
+    {
+      MOV RAX, 293
+      SYSCALL
+      RET
+    }
+  }
+
+  ::write_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
+    COROUTINE(@file io::file_ref, @source io::buffer_const_ref, @partial BOOL): SZ
+  {
+    IF (partial) { RETURN file.write_bytes_partial(@buffer_ref source); }
+    RETURN file.write_bytes(@buffer_ref source);
+  }
+
+  DOC <$ An empty nonblocking pipe keeps a read pending until bytes arrive or the last writer closes. $>
+  ::nonblocking_pipe_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  {
+    VAR descriptors [2]I32;
+    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
+    VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
+    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR bytes [2]BYTE :[0, 0];
+    VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    VAR partial := runtime.submit_read_bytes_partial(@descriptor input.reference().descriptor, @buffer_ref destination);
+    VAR marker := ON(runtime) RUN ready();
+    TEST_ASSERT(marker.get() && partial.is_ready() == FALSE);
+    VAR payload [1]BYTE :[73];
+    TEST_ASSERT(output.write_bytes(@buffer_ref io::buffer_const_ref(@data payload[&0], @size payload.SIZE())) == 1);
+    TEST_ASSERT(partial.get() == 1 && bytes[0] == 73 && bytes[1] == 0);
+
+    VAR count SZ := 99;
+    VAR at_end := runtime.submit_read_bytes(@descriptor input.reference().descriptor, @buffer_ref destination, @read_count count);
+    marker := ON(runtime) RUN ready();
+    TEST_ASSERT(marker.get() && at_end.is_ready() == FALSE);
+    output.close();
+    at_end.get();
+    TEST_ASSERT(count == 0 && bytes[0] == 73 && bytes[1] == 0);
+  }
+
+  DOC <$ A full pipe keeps an asynchronous write pending. Draining the pipe releases the writer and preserves the unwritten suffix of a complete transfer. $>
+  ::short_write_contract INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  {
+    VAR descriptors [2]I32;
+    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
+    VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
+    VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ; // F_GETPIPE_SZ
+    TEST_ASSERT(capacity > 0);
+    VAR payload io::buffer;
+    payload.resize(capacity * 2);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(payload.size()) DO { payload[index] := (index % 251) AS CHECKED U8 AS BYTE; };
+    VAR source := io::borrow_buffer(@buffer payload);
+    VAR received io::buffer;
+    received.resize(payload.size());
+    VAR destination := io::borrow_buffer(@buffer received);
+    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+
+    LOOP VALUE(mode) FROM(0 AS SZ) UNTIL(4) DO
+    {
+      VAR partial BOOL := mode == 0 || mode == 2;
+      TEST_ASSERT(output.write_bytes_partial(@buffer_ref source) == capacity);
+      VAR pending std::future#SZ;
+      IF (mode == 0) { pending := runtime.submit_write_bytes_partial(@descriptor output.reference().descriptor, @buffer_ref source); }
+      ELSE IF (mode == 1) { pending := runtime.submit_write_bytes(@descriptor output.reference().descriptor, @buffer_ref source); }
+      ELSE { pending := ON(runtime) RUN write_selected(@file output.reference(), @source source, @partial partial); }
+
+      VAR marker := ON(runtime) RUN ready();
+      TEST_ASSERT(marker.get());
+      TEST_ASSERT(pending.is_ready() == FALSE);
+      input.read_bytes(@buffer_ref destination.subrange(@offset 0, @size capacity));
+      VAR count := capacity;
+      IF (partial == FALSE) { count := source.size; }
+      VAR read := runtime.submit_read_bytes(@descriptor input.reference().descriptor,
+        @buffer_ref destination.subrange(@offset 0, @size count));
+      read.get();
+      TEST_ASSERT(pending.get() == count);
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO { TEST_ASSERT(received[index] == payload[index]); };
+    };
+  }
+
+  DOC <$ An intercepted blocking file read releases the sole scheduler worker until its native transfer completes. $>
+  ::interception_preserves_scheduling INCLUDE_IF(OS_LINUX) UNIT_TEST
+  {
+    VAR native := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    TEST_ASSERT(native >= 0);
+    VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
+    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR entered std::semaphore;
+    VAR waiting := ON(runtime) RUN pending_read(@file file.reference(), @entered entered);
+    entered.acquire();
+    VAR marker := ON(runtime) RUN ready();
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP WHILE (marker.is_ready() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO
+    { RUNTIME_MODULE::yield_thread_execution(); };
+    VAR progressed BOOL := marker.is_ready();
+    VAR signal [8]BYTE;
+    signal[0] := 1;
+    TEST_ASSERT(file.write_bytes(@buffer_ref io::buffer_ref(@data signal[&0], @size signal.SIZE())) == 8);
+    waiting.get();
+    TEST_ASSERT(marker.get());
+    TEST_ASSERT(progressed);
+  }
+
+  DOC <$ EOF is exceptional unless a writable byte-count output is supplied. Empty requests perform no native transfer. $>
+  ::read_eof_contract INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  {
+    VAR file := runtime2_operation_tests::temporary_file();
+    VAR source [2]BYTE :[31, 47];
+    TEST_ASSERT(file.write_bytes(@buffer_ref io::buffer_ref(@data source[&0], @size 2), @offset 0) == 2);
+    VAR bytes [4]BYTE :[99, 99, 99, 99];
+    VAR view io::buffer_ref :(@data bytes[&0], @size 4);
+    VAR failed BOOL;
+    TRY { file.read_bytes(@buffer_ref view, @offset 0); }
+    CATCH end CONST& io::unexpected_eof { failed := TRUE; }
+    TEST_ASSERT(failed && bytes[0] == 31 && bytes[1] == 47 && bytes[2] == 99);
+    failed := FALSE;
+    TRY { file.read_bytes(@offset 0, @max_bytes 4); }
+    CATCH end CONST& io::unexpected_eof { failed := TRUE; }
+    TEST_ASSERT(failed);
+    VAR count SZ := 99;
+    file.read_bytes(@buffer_ref view, @offset 0, @read_count count);
+    TEST_ASSERT(count == 2);
+    VAR copy := file.read_bytes(@offset 0, @exact_bytes 4, @read_count count);
+    TEST_ASSERT(copy.size() == 2 && count == 2 && copy[0] == 31 && copy[1] == 47);
+    file.read_bytes(@buffer_ref view, @offset 2, @read_count count);
+    TEST_ASSERT(count == 0);
+    file.read_bytes(@buffer_ref view.subrange(@offset 0, @size 2), @offset 0, @read_count count);
+    TEST_ASSERT(count == 2);
+    VAR closed io::file_ref;
+    closed.read_bytes(@buffer_ref io::buffer_ref(), @read_count count);
+    TEST_ASSERT(count == 0);
+    TEST_ASSERT(closed.read_bytes(@max_bytes 0).size() == 0);
+    count := 99;
+    failed := FALSE;
+    TRY { closed.read_bytes(@buffer_ref view, @read_count count); }
+    CATCH error CONST& io::transfer_failure { failed := TRUE; }
+    TEST_ASSERT(failed && count == 99);
+  }
+
+  DOC <$ Bound, specialized, and scheduled calls preserve the output destination through asynchronous adaptation. $>
+  ::read_count_calls INCLUDE_IF(OS_LINUX || OS_MACOS) COROUTINE(@file io::file_ref): BOOL
+  {
+    VAR count SZ := 99;
+    VAR bound := file.read_bytes;
+    VAR bytes io::buffer := bound(@max_bytes 4, @offset 0, @read_count count);
+    TEST_ASSERT(bytes.size() == 2 && count == 2);
+    VAR specialized := io::file_ref::.read_bytes#(@THIS CONST& io::file_ref,
+      @max_bytes SZ, @offset U64, @read_count WRITE& SZ);
+    count := 99;
+    bytes := specialized(@THIS file, @max_bytes 4, @offset 0, @read_count count);
+    TEST_ASSERT(bytes.size() == 2 && count == 2);
+    count := 99;
+    VAR pending := GO file.read_bytes(@max_bytes 4, @position 0, @read_count count);
+    bytes := AWAIT(pending);
+    TEST_ASSERT(bytes.size() == 2 && count == 2);
+    VAR destination [4]BYTE;
+    VAR view io::buffer_ref :(@data destination[&0], @size destination.SIZE());
+    VAR borrowed := GO file.read_bytes(@buffer_ref view, @offset 0, @read_count count);
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(borrowed)::value_type, VOID));
+    AWAIT(borrowed);
+    TEST_ASSERT(count == 2 && destination[0] == 31 && destination[1] == 47);
+    count := 99;
+    VAR partial := GO file.read_bytes_partial(@max_bytes 4, @offset 0, @read_count count);
+    bytes := AWAIT(partial);
+    TEST_ASSERT(bytes.size() == 2 && count == 2);
+    RETURN TRUE;
+  }
+
+  ::runtime_read_counts INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@runtime MUT& AUTO)
+  {
+    VAR file := runtime2_operation_tests::temporary_file();
+    VAR source [2]BYTE :[31, 47];
+    file.write_bytes(@buffer_ref io::buffer_ref(@data source[&0], @size 2), @offset 0);
+    VAR count SZ := 99;
+    VAR pending := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @offset 0, @max_bytes 4, @read_count count);
+    VAR bytes := pending.get();
+    TEST_ASSERT(bytes.size() == 2 && count == 2 && bytes[0] == 31 && bytes[1] == 47);
+    VAR rejected := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @offset 0, @max_bytes 4);
+    VAR failed BOOL;
+    TRY { rejected.get(); }
+    CATCH end CONST& io::unexpected_eof { failed := TRUE; }
+    TEST_ASSERT(failed);
+    count := 99;
+    VAR partial := runtime.submit_read_bytes_partial(@descriptor file.reference().descriptor, @offset 2, @max_bytes 4, @read_count count);
+    TEST_ASSERT(partial.get().size() == 0 && count == 0);
+    VAR called := ON(runtime) RUN read_count_calls(@file file.reference());
+    TEST_ASSERT(called.get());
+  }
+
+  ::read_count_runtime2 INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  { VAR runtime io::async_runtime2 :(@workers 1); runtime_read_counts(@runtime runtime); }
+
+  ::read_count_legacy INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+    SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  { VAR runtime io::async_runtime :(@workers 1); runtime_read_counts(@runtime runtime); }
+
+  ::read_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64) COROUTINE(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL): VOID
+  {
+    IF (allow_eof) { RETURN file.read_bytes(@buffer_ref bytes, @read_count count); }
+    count := bytes.size;
+    RETURN file.read_bytes(@buffer_ref bytes);
+  }
+
+  DOC <$ A pipe smaller than the requested range forces continuation across successful short native reads. $>
+  ::fragmented_reads INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION(@runtime MUT& AUTO)
+  {
+    LOOP VALUE(mode) FROM(0 AS SZ) UNTIL(3) DO
+    {
+      LOOP VALUE(scenario) FROM(0 AS SZ) UNTIL(3) DO
+      {
+        VAR descriptors [2]I32;
+        TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 0) == 0);
+        VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
+        VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
+        VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ;
+        VAR requested := capacity * 2;
+        VAR sent := requested;
+        IF (scenario != 0) { sent -= 1; }
+        VAR source io::buffer;
+        source.resize(sent);
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(sent) DO { source[index] := (index % 251) AS CHECKED U8 AS BYTE; };
+        VAR destination io::buffer;
+        destination.resize(requested);
+        VAR view := io::borrow_buffer(@buffer destination);
+        VAR write := -< [output, source]
+        {
+          output.write_bytes(@buffer_ref io::borrow_buffer(@buffer source));
+          output.close();
+        };
+        VAR writer std::thread := std::thread(write);
+        VAR count SZ := 99;
+        VAR failed BOOL;
+        TRY
+        {
+          IF (mode == 0)
+          {
+            IF (scenario == 1) { input.read_bytes(@buffer_ref view, @read_count count); }
+            ELSE { input.read_bytes(@buffer_ref view); }
+          }
+          ELSE IF (mode == 1)
+          {
+            IF (scenario == 1)
+            {
+              VAR pending := runtime.submit_read_bytes(@descriptor input.reference().descriptor, @buffer_ref view, @read_count count);
+              pending.get();
+            }
+            ELSE
+            {
+              VAR pending := runtime.submit_read_bytes(@descriptor input.reference().descriptor, @buffer_ref view);
+              pending.get();
+            }
+          }
+          ELSE
+          {
+            VAR pending := ON(runtime) RUN read_selected(@file input.reference(), @bytes view, @count count, @allow_eof scenario == 1);
+            pending.get();
+          }
+        }
+        CATCH end CONST& io::unexpected_eof { failed := TRUE; }
+        writer.join();
+        TEST_ASSERT(failed == (scenario == 2));
+        IF (scenario == 1) { TEST_ASSERT(count == sent); }
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(sent) DO { TEST_ASSERT(destination[index] == source[index]); };
+      };
+    };
+  }
+
+  ::fragmented_reads_runtime2 INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  { VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1); fragmented_reads(@runtime runtime); }
+
+  ::fragmented_reads_legacy INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+    SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  { VAR runtime io::async_runtime :(@workers 1, @file_workers 1); fragmented_reads(@runtime runtime); }
+
+  DOC <$ Buffered line input returns an available line while its writer remains open. $>
+  ::buffered_partial_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  {
+    VAR descriptors [2]I32;
+    TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);
+    VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
+    VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
+    VAR bytes [3]BYTE :[65, 66, 10];
+    output.write_bytes(@buffer_ref io::buffer_ref(@data bytes[&0], @size 3));
+    VAR reader std::buffered_reader := input.reference() AS std::buffered_reader;
+    VAR line io::buffer;
+    TEST_ASSERT(reader.read_line(line) && line.size() == 2 && line[0] == 65 && line[1] == 66);
+    output.close();
+    TEST_ASSERT(reader.read_line(line) == FALSE);
+  }
+}

@@ -1,0 +1,190 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Supplies a continuation for the individual transfers of one byte operation. $>
+  ::file_byte_continuation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
+  {
+    .target VAR std::async_continuation;
+
+    .continuation FUNCTION() MUT: MUT->std::async_continuation { RETURN .target<-; }
+  }
+
+  DOC <$
+    Owns a byte transfer and its continuation through all short transfers.
+    The operation borrows the descriptor and retains either its owned buffer
+    or a view of caller-owned storage until the result is retrieved.
+    $>
+  ::file_byte_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    TEMPLATE(@writing VALUE BOOL, @storage_type TYPE, @return_count VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type INCLUDE_IF(writing || (return_count && SAME_TYPES(storage_type, buffer_ref))) ALIAS SZ;
+    ::value_type INCLUDE_IF(writing == FALSE && return_count == FALSE && SAME_TYPES(storage_type, buffer_ref)) ALIAS VOID;
+    ::value_type INCLUDE_IF(writing == FALSE && SAME_TYPES(storage_type, buffer)) ALIAS buffer;
+
+    PRIVATE(CLASS)
+    {
+      .completion VAR operation_completion;
+      .continuation VAR file_byte_continuation;
+      .descriptor VAR io_descriptor_ref;
+      .request VAR file_byte_transfer;
+      .storage VAR storage_type;
+      .remaining INCLUDE_IF(writing) VAR buffer_const_ref;
+      .remaining INCLUDE_IF(writing == FALSE) VAR buffer_ref;
+      .poll INCLUDE_IF(OS_LINUX) VAR uring_stream_poll;
+      .pending VAR std::future#transfer_result;
+      .transferred VAR SZ;
+      .error VAR EXCEPTION_PTR;
+
+      DOC <$ The operation accounts for the completed prefix and retains the suffix when another native transfer is required. $>
+      .accept_transfer FUNCTION(@outcome transfer_result) MUT
+      {
+        outcome.require_success();
+        .transferred += outcome.size;
+        IF (outcome.size == .remaining.size)
+        { .remaining.size := 0; RETURN; }
+        STATIC_IF(writing)
+        { IF (.request.count.exact == FALSE) { .remaining.size := 0; RETURN; } }
+
+        IF (outcome.size == 0)
+        {
+          STATIC_IF(writing) { THROW incomplete_write(); }
+          STATIC_ELSE { .request.count.require_eof_allowed(); .remaining.size := 0; RETURN; }
+        }
+
+        IF (.request.partial) { .remaining.size := 0; RETURN; }
+
+        .remaining := .remaining.subrange(@offset outcome.size);
+      }
+
+      DOC <$ Submits a single ring request. Its completion can continue the transfer on the same ring. $>
+      .submit_uring INCLUDE_IF(OS_LINUX) FUNCTION() MUT
+      {
+        TRY { .completion.runtime().submit_uring(@operation THIS); }
+        CATCH failure CONST& io_uring_error { THROW transfer_failure(@code 11); } // EAGAIN
+      }
+
+      DOC <$ On a future-based backend, submits transfers until one requires notification or the request completes. $>
+      .advance_with_futures FUNCTION() MUT: BOOL
+      {
+        VAR runtime MUT& async_runtime2 := .completion.runtime();
+        LOOP WHILE (.remaining.size != 0) DO
+        {
+          IF (.request.position.has_value())
+          {
+            VAR offset U64 := .request.offset_after(@transferred .transferred);
+            STATIC_IF(writing)
+            { .pending := runtime.submit_write_transfer(@descriptor .descriptor, @buffer .remaining, @offset offset); }
+            STATIC_ELSE
+            { .pending := runtime.submit_read_transfer(@descriptor .descriptor, @buffer .remaining, @offset offset); }
+          }
+          ELSE
+          {
+            STATIC_IF(writing) { .pending := runtime.submit_write_transfer(@descriptor .descriptor, @buffer .remaining); }
+            STATIC_ELSE { .pending := runtime.submit_read_transfer(@descriptor .descriptor, @buffer .remaining); }
+          }
+
+          // Publication after registration may resume and release this operation.
+          IF (.pending.AWAIT_SUSPEND(@CONTROLLER .continuation, @FRAME THIS)) { RETURN FALSE; }
+          .accept_transfer(@outcome .pending.get());
+        }
+        RETURN TRUE;
+      }
+
+      DOC <$ The callback continues the request after a completed prefix and publishes the terminal result once. $>
+      ::completed FUNCTION(@context MUT->VOID)
+      {
+        VAR operation := context AS REINTERPRET MUT->file_byte_operation#(@writing writing, @storage_type storage_type, @return_count return_count);
+        TRY
+        {
+          operation->.accept_transfer(@outcome operation->.pending.get());
+          IF (operation->.advance_with_futures() == FALSE) { RETURN; }
+        }
+        CATCH DEFAULT { operation->.error := CURRENT_EXCEPTION(); }
+        operation->.completion.finish();
+      }
+    }
+
+    .prepare INCLUDE_IF(OS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      VAR offset U64 := uring_current_file_position;
+      IF (.request.position.has_value()) { offset := .request.offset_after(@transferred .transferred); }
+      prepare_uring_file_transfer#(@writing writing)(@entry entry, @descriptor .descriptor,
+        @buffer .remaining, @offset offset, @polling .poll.waiting);
+    }
+
+    .on_notify INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      TRY
+      {
+        IF (.poll.retry(@completion completion, @at_cursor .request.position.has_value() == FALSE) == FALSE)
+        { .accept_transfer(@outcome uring_file_result(@completion completion)); }
+        IF (.remaining.size != 0) { .submit_uring(); RETURN; }
+      }
+      CATCH DEFAULT { .error := CURRENT_EXCEPTION(); }
+      .completion.finish();
+    }
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref,
+      @request CONST& file_byte_transfer, @storage AUTO& storage_type)
+      :> .completion:(@runtime runtime), .request:(@OTHER request), .storage:(@OTHER FORWARD(storage))
+    { .descriptor := descriptor; }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      STATIC_IF(SAME_TYPES(storage_type, buffer))
+      {
+        STATIC_IF(writing == FALSE) { .storage.resize(.request.count.allocation_size(@available .storage.size())); }
+        .remaining := borrow_buffer(@buffer .storage);
+      }
+      STATIC_ELSE { .remaining := .storage; }
+      .remaining.size := .request.count.prefix(@available .remaining.size);
+      IF (.remaining.size == 0) { RETURN TRUE; }
+      .completion.begin();
+      TRY
+      {
+        STATIC_IF(OS_LINUX)
+        {
+          IF (.completion.runtime().uses_io_uring())
+          {
+            .submit_uring();
+            RETURN FALSE;
+          }
+        }
+        .continuation.target.context := THIS<- AS REINTERPRET MUT->VOID;
+        .continuation.target.notify := completed<-;
+        IF (.advance_with_futures() == FALSE) { RETURN FALSE; }
+      }
+      CATCH DEFAULT { .completion.abandon(); RETHROW; }
+      .completion.abandon();
+      RETURN TRUE;
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+
+    .result FUNCTION() MUT: value_type
+    {
+      IF (.error??) { THROW_EXCEPTION_PTR(.error); }
+      STATIC_IF(writing == FALSE) { .request.count.finish_read(@transferred .transferred); }
+      STATIC_IF(SAME_TYPES(value_type, VOID)) { RETURN; }
+      STATIC_ELSE STATIC_IF(writing || SAME_TYPES(storage_type, buffer_ref)) { RETURN .transferred; }
+      STATIC_ELSE
+      {
+        .storage.resize(.transferred);
+        VAR bytes MUT& buffer := .storage;
+        RETURN MOVE(bytes);
+      }
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    { RETURN .completion.suspend(@continuation continuation); }
+
+    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+    .AWAIT_RESUME FUNCTION() MUT: value_type { RETURN .result(); }
+
+    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  }
+}

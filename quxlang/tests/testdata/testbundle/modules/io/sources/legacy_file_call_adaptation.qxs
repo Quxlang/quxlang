@@ -1,0 +1,84 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Preserves the standard byte-transfer contract when execution uses the legacy completion runtime. $>
+  ::legacy_file_bytes INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    TEMPLATE(@writing VALUE BOOL, @storage_type TYPE, @return_count VALUE BOOL)
+    COROUTINE(@runtime MUT& async_runtime, @descriptor io_descriptor_ref,
+      @request file_byte_transfer, @storage:bytes storage_type): AUTO
+  {
+    VAR remaining := STATIC_CHOOSE(writing, buffer_const_ref(), buffer_ref());
+    STATIC_IF(SAME_TYPES(storage_type, buffer))
+    {
+      STATIC_IF(writing == FALSE) { bytes.resize(request.count.allocation_size(@available 0)); }
+      remaining := borrow_buffer(@buffer bytes);
+    }
+    STATIC_ELSE { remaining := bytes; }
+    remaining.size := request.count.prefix(@available remaining.size);
+    VAR transferred SZ;
+    LOOP WHILE (remaining.size != 0) DO
+    {
+      VAR outcome transfer_result;
+      IF (request.position.has_value())
+      {
+        VAR offset U64 := request.offset_after(@transferred transferred);
+        STATIC_IF(writing)
+        { outcome := AWAIT(runtime.submit_write_transfer(@descriptor descriptor, @buffer remaining, @offset offset)); }
+        STATIC_ELSE
+        { outcome := AWAIT(runtime.submit_read_transfer(@descriptor descriptor, @buffer remaining, @offset offset)); }
+      }
+      ELSE
+      {
+        STATIC_IF(writing) { outcome := AWAIT(runtime.submit_write_transfer(@descriptor descriptor, @buffer remaining)); }
+        STATIC_ELSE { outcome := AWAIT(runtime.submit_read_transfer(@descriptor descriptor, @buffer remaining)); }
+      }
+      outcome.require_success();
+      transferred += outcome.size;
+      IF (outcome.size == remaining.size) { BREAK; }
+      STATIC_IF(writing) { IF (request.count.exact == FALSE) { BREAK; } }
+      IF (outcome.size == 0)
+      {
+        STATIC_IF(writing) { THROW incomplete_write(); }
+        STATIC_ELSE { request.count.require_eof_allowed(); BREAK; }
+      }
+      IF (request.partial) { BREAK; }
+      remaining := remaining.subrange(@offset outcome.size);
+    };
+    STATIC_IF(writing == FALSE) { request.count.finish_read(@transferred transferred); }
+    STATIC_IF(writing == FALSE && return_count == FALSE && SAME_TYPES(storage_type, buffer_ref)) { RETURN; }
+    STATIC_ELSE STATIC_IF(writing || SAME_TYPES(storage_type, buffer_ref)) { RETURN transferred; }
+    STATIC_ELSE { bytes.resize(transferred); RETURN MOVE(bytes); }
+  }
+
+  DOC <$ Adapts a standard file read to the legacy runtime's completion protocol. $>
+  ::make_file_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @KWARGS:arguments ...): AUTO
+  {
+    VAR future := runtime.submit_read_bytes(@descriptor descriptor, ...FORWARD PACK(arguments));
+    RETURN std::task#(DECLTYPE(future)::value_type)(@result MOVE(future));
+  }
+
+  DOC <$ Adapts a standard file read to the legacy runtime's completion protocol. $>
+  ::make_file_partial_read_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @KWARGS:arguments ...): AUTO
+  {
+    VAR future := runtime.submit_read_bytes_partial(@descriptor descriptor, ...FORWARD PACK(arguments));
+    RETURN std::task#(DECLTYPE(future)::value_type)(@result MOVE(future));
+  }
+
+  DOC <$ Adapts a standard file write to the legacy runtime's completion protocol. $>
+  ::make_file_write_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+    FUNCTION(@complete BOOL, @runtime MUT& async_runtime, @descriptor io_descriptor_ref, @KWARGS:arguments ...): AUTO
+  {
+    IF (complete)
+    {
+      VAR future := runtime.submit_write_bytes(@descriptor descriptor, ...FORWARD PACK(arguments));
+      RETURN std::task#SZ(@result MOVE(future));
+    }
+    VAR future := runtime.submit_write_bytes_partial(@descriptor descriptor, ...FORWARD PACK(arguments));
+    RETURN std::task#SZ(@result MOVE(future));
+  }
+}

@@ -25,60 +25,115 @@ PRIVATE(MODULE)
     .state VAR ATOMIC#U32;
   }
 
-  DOC <$ Holds ready invocations in arrival order. The owner takes the newest entry. Other workers take the oldest entry. $>
+  ::cort_local_queue_limit STATIC SZ := 8;
+  ::cort_spill_size STATIC SZ := 4;
+
+  DOC <$ Holds consecutive ready invocations in publication order. Its caller owns the links until it publishes the group. $>
+  ::cort_work_group STRUCT
+  {
+    .first VAR MUT->cort_work;
+    .last VAR MUT->cort_work;
+    .size VAR SZ;
+
+    .append FUNCTION(@entry MUT->cort_work) MUT
+    {
+      entry->.previous := .last;
+      entry->.next := NULL;
+      IF (.last??) { .last->.next := entry; }
+      ELSE { .first := entry; }
+      .last := entry;
+      .size++;
+    }
+  }
+
+  DOC <$ Holds ready invocations in arrival order. The owner of a local queue takes the newest entry. Shared consumers take the oldest entry. $>
   ::cort_queue STRUCT ROOTED
   {
     .mutex VAR unfair_mutex;
-    DOC <$ A worker may check the head before locking. The mutex protects access to the entries. $>
     .first VAR ATOMIC#(MUT->cort_work);
     .last VAR MUT->cort_work;
+    .size VAR SZ;
 
-    DOC <$ Appends one entry and publishes the first entry of a previously empty queue. $>
-    .push FUNCTION(@entry MUT->cort_work, @nonempty MUT& ATOMIC#SZ) MUT
+    .has_work FUNCTION() CONST: BOOL { RETURN .first.LOAD#ATOMIC_SEQCST()??; }
+
+    DOC <$ Appends a group under the queue lock. The head publishes empty-to-nonempty transitions to workers preparing to sleep. $>
+    PRIVATE(MODULE) .append_group FUNCTION(@group CONST& cort_work_group) MUT
     {
-      entry->.next := NULL;
+      group.first->.previous := .last;
+      IF (.last??) { .last->.next := group.first; }
+      ELSE { .first.STORE#ATOMIC_SEQCST(group.first); }
+      .last := group.last;
+      .size += group.size;
+    }
+
+    .push_group FUNCTION(@group CONST& cort_work_group) MUT
+    {
       .mutex.lock();
-      entry->.previous := .last;
-      IF (.last??) { .last->.next := entry; }
-      ELSE
-      {
-        .first.STORE#ATOMIC_RELAXED(entry);
-        nonempty.ADD#ATOMIC_SEQCST(1);
-      }
-      .last := entry;
+      .append_group(@group group);
       .mutex.unlock();
     }
 
+    DOC <$ Removes an oldest-first group under the queue lock. The queue contains at least count entries. $>
+    PRIVATE(MODULE) .detach FUNCTION(@count SZ) MUT: cort_work_group
+    {
+      VAR group cort_work_group;
+      group.first := .first.LOAD#ATOMIC_RELAXED();
+      group.last := group.first;
+      group.size := count;
+      LOOP VALUE(index) FROM(1 AS SZ) UNTIL(count) DO { group.last := group.last->.next; };
+      VAR remaining := group.last->.next;
+      .first.STORE#ATOMIC_SEQCST(remaining);
+      IF (remaining??) { remaining->.previous := NULL; }
+      ELSE { .last := NULL; }
+      group.last->.next := NULL;
+      .size -= count;
+      RETURN group;
+    }
+
+    DOC <$ Retains recent work on the owner and donates an oldest-first batch when the queue grows or another worker can run the surplus. $>
+    .push_local FUNCTION(@entry MUT->cort_work, @idle CONST& ATOMIC#SZ, @retain_with_waiters SZ) MUT: cort_work_group
+    {
+      VAR group cort_work_group;
+      group.append(@entry entry);
+      .mutex.lock();
+      DEFER { .mutex.unlock(); }
+      .append_group(@group group);
+      IF (.size > cort_local_queue_limit) { RETURN .detach(@count cort_spill_size); }
+      // Publish the queue head before reading idle. A preparing sleeper advertises itself before checking peer queues.
+      IF (.size > retain_with_waiters && idle.LOAD#ATOMIC_SEQCST() != 0)
+      {
+        VAR count := .size / 2;
+        IF (count == 0) { count := 1; }
+        RETURN .detach(@count count);
+      }
+      VAR empty cort_work_group;
+      RETURN empty;
+    }
+
     DOC <$ Removes the oldest entry, or returns null when the queue is empty. $>
-    .pop FUNCTION(@nonempty MUT& ATOMIC#SZ) MUT: MUT->cort_work
+    .pop FUNCTION() MUT: MUT->cort_work
     {
       VAR entry MUT->cort_work;
-      IF (.first.LOAD#ATOMIC_RELAXED()!?) { RETURN entry; }
+      IF (.has_work() == FALSE) { RETURN entry; }
       .mutex.lock();
-      entry := .first.LOAD#ATOMIC_RELAXED();
-      IF (entry??)
-      {
-        VAR next := entry->.next;
-        .first.STORE#ATOMIC_RELAXED(next);
-        IF (next??) { next->.previous := NULL; }
-        ELSE { .last := NULL; nonempty.SUBTRACT#ATOMIC_SEQCST(1); }
-      }
-      .mutex.unlock();
+      DEFER { .mutex.unlock(); }
+      IF (.size != 0) { entry := .detach(@count 1).first; }
       RETURN entry;
     }
 
     DOC <$ Removes the newest entry for the queue owner. $>
-    .pop_newest FUNCTION(@nonempty MUT& ATOMIC#SZ) MUT: MUT->cort_work
+    .pop_newest FUNCTION() MUT: MUT->cort_work
     {
       VAR entry MUT->cort_work;
-      IF (.first.LOAD#ATOMIC_RELAXED()!?) { RETURN entry; }
+      IF (.has_work() == FALSE) { RETURN entry; }
       .mutex.lock();
       entry := .last;
       IF (entry??)
       {
         .last := entry->.previous;
         IF (.last??) { .last->.next := NULL; }
-        ELSE { .first.STORE#ATOMIC_RELAXED(NULL); nonempty.SUBTRACT#ATOMIC_SEQCST(1); }
+        ELSE { .first.STORE#ATOMIC_SEQCST(NULL); }
+        .size--;
       }
       .mutex.unlock();
       RETURN entry;
@@ -100,12 +155,8 @@ PRIVATE(MODULE)
     .publishing VAR BOOL;
     DOC <$ Holds a child or continuation that this worker will drive after the current activation returns. Only the owning worker accesses this slot. $>
     .next_activation VAR MUT->cort_work;
-    .assigned VAR ATOMIC#(MUT->cort_work);
-    .generation VAR ATOMIC#U32;
-    DOC <$ The scheduler's parking mutex protects availability and poller election. $>
-    .available VAR BOOL;
-    DOC <$ Identifies this worker's slot in the scheduler's idle array while it is available. $>
-    .idle_index VAR SZ;
+    DOC <$ Points into the driver's stack while foreign completions are being collected for global publication. $>
+    .shared_completions VAR MUT->cort_work_group;
     .queue VAR cort_queue ALIGN(64);
   }
 
@@ -151,13 +202,13 @@ DOC <$
   Distributes coroutine invocations among a fixed number of workers. The
   scheduler owns no thread. A driver supplies one thread per worker, and each
   thread binds its worker with enter, then takes and runs invocations. A worker
-  takes its newest local entry first, then the oldest injected entry, then
-  the oldest available entry from another worker.
+  takes its newest local entry first and then takes work from the global FIFO.
+  It publishes older local entries in groups when its queue grows. A worker
+  searches peer queues only when its local queue and the global FIFO are empty.
 
-  An idle worker publishes its availability before sleeping on its generation.
-  A completion reserves its available home worker or another idle worker. A
-  runtime with a shared processor elects one idle worker to dequeue events.
-  The driver's wake procedure interrupts that worker's kernel wait.
+  Idle workers wait on a shared work generation. A driver with a shared
+  processor allows one idle worker to claim the processor wait. The driver's
+  wake procedure interrupts that worker's kernel wait.
 
   The scheduler provides no fairness among invocations. Each invocation has at
   most one active driver. Destruction requires that no invocation is
@@ -168,17 +219,13 @@ DOC <$
   PRIVATE(MODULE)
   {
     .workers VAR dynarr#(MUT->cort_worker);
-    DOC <$ Holds the invocations that threads other than the workers made ready. $>
-    .injected VAR cort_queue;
-    DOC <$ Counts nonempty stealable queues. Each queue publishes its empty-to-nonempty and nonempty-to-empty transitions while holding its own mutex. $>
-    .ready_queues VAR ATOMIC#SZ;
-    DOC <$ Counts the workers that are parked or that are completing prepare_park. $>
-    .idle VAR ATOMIC#SZ;
-    DOC <$ The first idle slots identify the available workers. The parking mutex protects their order. $>
-    .idle_workers VAR dynarr#(MUT->cort_worker);
-    .parking VAR unfair_mutex;
-    .poller VAR MUT->cort_worker;
-    .stopping VAR BOOL;
+    DOC <$ Holds donated work and work published from outside a worker of this scheduler. $>
+    .global_queue VAR cort_queue;
+    DOC <$ Counts workers preparing to wait or already waiting. The poller also counts as idle. $>
+    .idle VAR ATOMIC#SZ ALIGN(64);
+    .work_generation VAR ATOMIC#U32;
+    .poller VAR ATOMIC#(MUT->cort_worker);
+    .stopping VAR ATOMIC#BOOL;
     DOC <$ Counts accepted invocations and operations registered by the runtime. $>
     .active VAR ATOMIC#SZ;
     DOC <$ Is nonzero while a thread waits in drain. $>
@@ -186,79 +233,59 @@ DOC <$
     .wake_context VAR MUT->VOID;
     .wake VAR CONST->PROCEDURE NOEXCEPT(@context MUT->VOID);
 
-    DOC <$ Acquires the mutex for worker availability and poller election. $>
-    .lock_parking FUNCTION() MUT
+    DOC <$ Publishes a ready group and wakes an idle worker. $>
+    .publish_group FUNCTION(@group CONST& cort_work_group) MUT
     {
-      STATIC_IF(OS_LINUX && ARCH_IS_X64) { .parking.lock_with_brief_spin(); }
-      STATIC_ELSE { .parking.lock(); }
+      IF (group.first!?) { RETURN; }
+      .global_queue.push_group(@group group);
+      .request_worker();
     }
 
-    DOC <$ Finds an available worker other than the excluded worker. The caller holds the parking mutex. $>
-    .available_worker FUNCTION(@excluding MUT->cort_worker DEFAULT(NULL)) MUT: MUT->cort_worker
-    {
-      VAR count := .idle.LOAD#ATOMIC_RELAXED();
-      IF (count == 0) { RETURN NULL; }
-      VAR worker := .idle_workers[count - 1];
-      IF (worker != excluding) { RETURN worker; }
-      IF (count == 1) { RETURN NULL; }
-      RETURN .idle_workers[0];
-    }
-
-    .withdraw FUNCTION(@worker MUT->cort_worker) MUT
-    {
-      IF (worker->.available)
-      {
-        VAR last := .idle.LOAD#ATOMIC_RELAXED() - 1;
-        VAR replacement := .idle_workers[last];
-        .idle_workers[worker->.idle_index] := replacement;
-        replacement->.idle_index := worker->.idle_index;
-        worker->.available := FALSE;
-        .idle.STORE#ATOMIC_SEQCST(last);
-      }
-    }
-
-    .signal_worker FUNCTION(@worker MUT->cort_worker) MUT
-    {
-      .withdraw(@worker worker);
-      IF (worker == cort_current_worker) { RETURN; }
-      // Election already wakes a parked worker from its generation wait.
-      // Once elected, its next blocking wait is in the processor.
-      IF (.poller == worker) { .wake(@context .wake_context); RETURN; }
-      worker->.generation.ADD#ATOMIC_RELEASE(1);
-      RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR worker->.generation<-), @size SIZEOF(U32));
-    }
-
-    DOC <$ Transfers exclusive dequeue responsibility to an idle worker before the previous poller can execute user code. The caller holds the parking mutex. $>
-    .pass_poll FUNCTION() MUT
-    {
-      .poller := .available_worker();
-      IF (.poller??)
-      {
-        .poller->.generation.ADD#ATOMIC_RELEASE(1);
-        RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .poller->.generation<-), @size SIZEOF(U32));
-      }
-    }
-
-    DOC <$ Reserves an idle worker for one invocation. When every worker is busy the invocation can be stolen. $>
+    DOC <$ Keeps ready work local to the publishing worker and shares surplus work in FIFO order. An external publication enters the global queue. $>
     .schedule FUNCTION(@entry MUT->cort_work) MUT
     {
-      VAR home := entry->.home;
-      IF (.idle.LOAD#ATOMIC_SEQCST() != 0)
+      VAR worker := cort_current_worker;
+      IF (worker?? && worker->.scheduler == THIS<-)
       {
-        .lock_parking();
-        VAR worker := home;
-        IF (worker!? || worker->.available == FALSE) { worker := .available_worker(); }
-        IF (worker??)
+        IF (worker->.shared_completions??)
         {
-          worker->.assigned.STORE#ATOMIC_RELEASE(entry);
-          .signal_worker(@worker worker);
-          .parking.unlock();
+          worker->.shared_completions->.append(@entry entry);
           RETURN;
         }
-        .parking.unlock();
+        // The poller wakes a peer when it gives up its claim. An active owner may hold its next task for an entire activation.
+        VAR retain SZ := cort_local_queue_limit;
+        IF (worker->.driving || worker->.next_activation??) { retain := 0; }
+        ELSE IF (worker->.publishing) { retain := 1; }
+        VAR spill := worker->.queue.push_local(@entry entry, @idle .idle, @retain_with_waiters retain);
+        .publish_group(@group spill);
+        RETURN;
       }
-      IF (home??) { home->.queue.push(@entry entry, @nonempty .ready_queues); }
-      ELSE { .injected.push(@entry entry, @nonempty .ready_queues); }
+      VAR group cort_work_group;
+      group.append(@entry entry);
+      .publish_group(@group group);
+    }
+
+    DOC <$ Finds the oldest work of another worker after finding no work in the global queue. $>
+    .steal FUNCTION(@worker MUT->cort_worker) MUT: MUT->cort_work
+    {
+      VAR count := .workers.size();
+      VAR index := worker->.index;
+      LOOP VALUE(offset) FROM(1 AS SZ) UNTIL(count) DO
+      {
+        IF (.global_queue.has_work()) { RETURN NULL; }
+        index++;
+        IF (index == count) { index := 0; }
+        VAR entry := .workers[index]->.queue.pop();
+        IF (entry??) { RETURN entry; }
+      };
+      RETURN NULL;
+    }
+
+    DOC <$ Gives another worker the opportunity to claim the processor wait. $>
+    .release_poller FUNCTION() MUT
+    {
+      .idle.SUBTRACT#ATOMIC_SEQCST(1);
+      .poller.STORE#ATOMIC_SEQCST(NULL);
       .request_worker();
     }
 
@@ -279,7 +306,7 @@ DOC <$
           IF (entry->.state.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
             @EXPECTED state, @DESIRED cort_work_queued))
           {
-            IF (worker?? && worker == entry->.home && worker->.publishing && worker->.next_activation!?)
+            IF (worker?? && worker == entry->.home && worker->.publishing && worker->.shared_completions!? && worker->.next_activation!?)
             {
               worker->.next_activation := entry;
               RETURN;
@@ -304,7 +331,7 @@ DOC <$
       .begin_work();
       entry->.state.STORE#ATOMIC_RELEASE(cort_work_queued);
       VAR worker := cort_current_worker;
-      IF (worker?? && IBC_GETADDR(@PTR worker->.scheduler) == IBC_GETADDR(@PTR THIS<-))
+      IF (worker?? && worker->.scheduler == THIS<-)
       {
         IF (child && worker->.driving && worker->.next_activation!?)
         {
@@ -333,7 +360,7 @@ DOC <$
         @EXPECTED state, @DESIRED cort_work_suspended))
       { RETURN; }
       entry->.state.STORE#ATOMIC_RELEASE(cort_work_queued);
-      IF (worker->.next_activation!? && worker->.assigned.LOAD#ATOMIC_ACQUIRE()!? && .has_work() == FALSE)
+      IF (worker->.next_activation!? && .global_queue.has_work() == FALSE)
       {
         worker->.next_activation := entry;
         RETURN;
@@ -343,13 +370,12 @@ DOC <$
 
   }
 
-  DOC <$ Creates the worker queues. The worker count is positive. A driver with a shared processor supplies a nonthrowing wake procedure that interrupts the elected worker's wait. The scheduler calls it under its parking mutex. The context outlives the scheduler. $>
+  DOC <$ Creates the worker queues. The worker count is positive. A driver with a shared processor supplies a nonthrowing wake procedure that interrupts the polling worker's wait. The context outlives the scheduler. $>
   .CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @wake_context MUT->VOID, @wake CONST->PROCEDURE NOEXCEPT(@context MUT->VOID))
   {
     ASSERT(workers > 0, "A coroutine scheduler requires at least one worker.");
     .wake_context := wake_context;
     .wake := wake;
-    .idle_workers.resize(workers);
     .workers.reserve(workers);
     TRY
     {
@@ -387,20 +413,21 @@ DOC <$
     cort_current_worker := none;
   }
 
-  DOC <$ Reports whether any queue holds an invocation. The result is a snapshot. $>
-  .has_work FUNCTION() CONST: BOOL { RETURN .ready_queues.LOAD#ATOMIC_SEQCST() != 0; }
-
-  DOC <$ Wakes an idle worker to check published work. A worker making the request can continue its own dispatch or polling pass while another worker starts collecting. $>
+  DOC <$ Signals that a worker can make progress. Prefer a worker waiting on the work generation when the processor already has a poller. $>
   .request_worker FUNCTION() MUT
   {
     IF (.idle.LOAD#ATOMIC_SEQCST() == 0) { RETURN; }
-    .lock_parking();
-    VAR worker := .available_worker(@excluding cort_current_worker);
-    IF (worker??) { .signal_worker(@worker worker); }
-    .parking.unlock();
+    .work_generation.ADD#ATOMIC_SEQCST(1);
+    VAR poller := .poller.LOAD#ATOMIC_SEQCST();
+    IF (poller?? && .idle.LOAD#ATOMIC_SEQCST() == 1)
+    {
+      IF (poller != cort_current_worker) { .wake(@context .wake_context); }
+      RETURN;
+    }
+    RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .work_generation<-), @size SIZEOF(U32));
   }
 
-  DOC <$ Publishes native completions at a dispatch boundary. The worker can take a ready continuation from its own invocation without reserving another worker. $>
+  DOC <$ Publishes native completions at a dispatch boundary. The worker can take a ready continuation from its own invocation directly. $>
   .publish_local_completions FUNCTION(@collect AUTO& AUTO) MUT
   {
     VAR worker := cort_current_worker;
@@ -409,10 +436,24 @@ DOC <$
     collect();
   }
 
-  DOC <$ Takes one ready invocation for the calling worker, or returns an activation that does not exist. The scheduler requests another worker when further invocations remain. $>
+  DOC <$ Stages continuations from foreign completions and publishes them together after the collector releases its processor locks. $>
+  .publish_shared_completions FUNCTION(@collect AUTO& AUTO) MUT
+  {
+    VAR worker := cort_current_worker;
+    VAR group cort_work_group;
+    worker->.shared_completions := group<-;
+    DEFER
+    {
+      worker->.shared_completions := NULL;
+      .publish_group(@group group);
+    }
+    collect();
+  }
+
+  DOC <$ Takes the worker's next continuation, its newest local item, or the oldest item in the global queue. $>
   .take FUNCTION() MUT: cort_activation
   {
-    VAR worker MUT->cort_worker := cort_current_worker;
+    VAR worker := cort_current_worker;
     VAR activation cort_activation;
     IF (worker->.next_activation??)
     {
@@ -420,23 +461,10 @@ DOC <$
       worker->.next_activation := NULL;
       RETURN activation;
     }
-    IF (worker->.assigned.LOAD#ATOMIC_ACQUIRE()??)
-    { activation.entry := worker->.assigned.EXCHANGE#ATOMIC_ACQREL(NULL); RETURN activation; }
-    IF (.has_work() == FALSE) { RETURN activation; }
-    activation.entry := worker->.queue.pop_newest(@nonempty .ready_queues);
-    IF (activation.entry!?) { activation.entry := .injected.pop(@nonempty .ready_queues); }
-    IF (activation.entry!?)
-    {
-      VAR count SZ := .workers.size();
-      LOOP VALUE(offset) FROM(1 AS SZ) UNTIL(count) DO
-      {
-        VAR victim SZ := worker->.index + offset;
-        IF (victim >= count) { victim := victim - count; }
-        activation.entry := .workers[victim]->.queue.pop(@nonempty .ready_queues);
-        IF (activation.entry??) { BREAK; }
-      };
-    }
-    IF (activation.entry?? && .idle.LOAD#ATOMIC_SEQCST() != 0 && .has_work()) { .request_worker(); }
+    activation.entry := worker->.queue.pop_newest();
+    IF (activation.entry??) { RETURN activation; }
+    activation.entry := .global_queue.pop();
+    IF (activation.entry?? && .global_queue.has_work()) { .request_worker(); }
     RETURN activation;
   }
 
@@ -459,69 +487,60 @@ DOC <$
     .retire(@entry entry, @complete complete, @worker worker);
   }
 
-  DOC <$ Publishes worker availability and rechecks scheduler and backend work before sleeping. A shared processor elects one available worker to poll. Other workers wait on their own generation. $>
+  DOC <$ Registers an idle worker before its final work check. A shared processor lets one idle worker claim its polling role. $>
   .park FUNCTION(@pending AUTO& AUTO) MUT: cort_wait
   {
     VAR worker := cort_current_worker;
-    .lock_parking();
-    IF (.stopping) { .parking.unlock(); RETURN cort_wait::stop; }
-    worker->.idle_index := .idle.LOAD#ATOMIC_RELAXED();
-    .idle_workers[worker->.idle_index] := worker;
-    worker->.available := TRUE;
-    .idle.STORE#ATOMIC_SEQCST(worker->.idle_index + 1);
-    IF (worker->.assigned.LOAD#ATOMIC_ACQUIRE()?? || .has_work() || pending())
+    VAR observed := .work_generation.LOAD#ATOMIC_SEQCST();
+    .idle.ADD#ATOMIC_SEQCST(1);
+    IF (.stopping.LOAD#ATOMIC_SEQCST())
     {
-      .withdraw(@worker worker);
-      .parking.unlock();
-      RETURN cort_wait::retry;
+      .idle.SUBTRACT#ATOMIC_SEQCST(1);
+      RETURN cort_wait::stop;
     }
-    IF (.wake?? && .poller!?)
+    IF (worker->.queue.has_work() == FALSE && .global_queue.has_work() == FALSE && pending() == FALSE)
     {
-      .poller := worker;
-      .parking.unlock();
-      RETURN cort_wait::poll;
+      worker->.next_activation := .steal(@worker worker);
+      IF (worker->.next_activation!?)
+      {
+        VAR unclaimed MUT->cort_worker;
+        IF (.wake?? && .poller.LOAD#ATOMIC_SEQCST()!? &&
+          .poller.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_SEQCST, @FAILURE ATOMIC_SEQCST)(@EXPECTED unclaimed, @DESIRED worker))
+        {
+          // A producer may have seen no poller before the claim. Recheck work before committing to the processor wait.
+          IF (.continue_polling()) { RETURN cort_wait::poll; }
+          IF (.stopping.LOAD#ATOMIC_ACQUIRE()) { RETURN cort_wait::stop; }
+          RETURN cort_wait::retry;
+        }
+        IF (.global_queue.has_work() == FALSE && .stopping.LOAD#ATOMIC_SEQCST() == FALSE)
+        {
+          RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .work_generation<-), @expected observed);
+        }
+      }
     }
-    VAR observed := worker->.generation.LOAD#ATOMIC_ACQUIRE();
-    .parking.unlock();
-    RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR worker->.generation<-), @expected observed);
-    .lock_parking();
-    IF (.poller == worker && worker->.available && .stopping == FALSE)
-    {
-      .parking.unlock();
-      RETURN cort_wait::poll;
-    }
-    .withdraw(@worker worker);
-    IF (.poller == worker) { .pass_poll(); }
-    VAR stopping BOOL := .stopping;
-    .parking.unlock();
-    IF (stopping) { RETURN cort_wait::stop; }
+    .idle.SUBTRACT#ATOMIC_SEQCST(1);
+    IF (.stopping.LOAD#ATOMIC_ACQUIRE()) { RETURN cort_wait::stop; }
     RETURN cort_wait::retry;
   }
 
-  DOC <$ Keeps an available worker in the shared processor between batches. A reserved worker or a worker returning to the ready queues transfers the dequeue role before it runs an activation. $>
+  DOC <$ Keeps the processor claim while the worker has no runnable work. The worker releases the claim before driving an activation. $>
   .continue_polling FUNCTION() MUT: BOOL
   {
     VAR worker := cort_current_worker;
-    .lock_parking();
-    DEFER { .parking.unlock(); }
-    IF (worker->.available && .stopping == FALSE && worker->.next_activation!? && .has_work() == FALSE)
-    { RETURN TRUE; }
-    .withdraw(@worker worker);
-    .pass_poll();
+    IF (.stopping.LOAD#ATOMIC_SEQCST() == FALSE && worker->.next_activation!? &&
+      worker->.queue.has_work() == FALSE && .global_queue.has_work() == FALSE) { RETURN TRUE; }
+    .release_poller();
     RETURN FALSE;
   }
 
-  DOC <$ Releases every parked worker after drain and prevents further parking. $>
+  DOC <$ Releases the idle workers after drain and prevents further parking. $>
   .stop FUNCTION() MUT
   {
-    .lock_parking();
-    .stopping := TRUE;
-    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.workers.size()) DO
-    {
-      VAR worker := .workers[index];
-      IF (worker->.available) { .signal_worker(@worker worker); }
-    };
-    .parking.unlock();
+    .stopping.STORE#ATOMIC_SEQCST(TRUE);
+    .work_generation.ADD#ATOMIC_SEQCST(1);
+    RUNTIME_MODULE::notify_all_at_address(@address IBC_GETADDR(@PTR .work_generation<-), @size SIZEOF(U32));
+    VAR poller := .poller.LOAD#ATOMIC_SEQCST();
+    IF (poller?? && poller != cort_current_worker) { .wake(@context .wake_context); }
   }
 
   DOC <$ Registers work before publishing it to a worker or native processor. Each registration requires one finish_work call. $>

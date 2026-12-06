@@ -1,0 +1,177 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  ::windows_create_transfer_event INCLUDE_IF(OS_WINDOWS)
+    EXTERN_PROCEDURE["kernel32":"CreateEventW"]
+    CALLABLE CALLCONV CCALL(@attributes ADDRESS, @manual_reset I32, @initial_state I32, @name ADDRESS; RETURN ADDRESS);
+
+  ::windows_wait_for_transfer INCLUDE_IF(OS_WINDOWS)
+    EXTERN_PROCEDURE["kernel32":"GetOverlappedResult"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped,
+      @transferred MUT->U32, @wait I32; RETURN I32);
+
+  DOC <$ Performs a positioned transfer without associating the resource with a runtime. $>
+  ::positioned_file_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& AUTO, @offset U64): transfer_result
+  {
+    STATIC_IF(OS_LINUX)
+    {
+      STATIC_IF(writing) { RETURN linux_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+      STATIC_ELSE { RETURN linux_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+    }
+    STATIC_ELSE STATIC_IF(OS_MACOS)
+    {
+      STATIC_IF(writing) { RETURN darwin_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+      STATIC_ELSE { RETURN darwin_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+    }
+    STATIC_ELSE
+    {
+      VAR outcome transfer_result;
+      VAR event ADDRESS := windows_create_transfer_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
+      IF (event == NULL) { outcome.error := syscall::windows::get_last_error(); RETURN outcome; }
+      DEFER { syscall::windows::close_handle(@handle event); }
+      VAR request syscall::windows::overlapped;
+      request.offset := offset AS PARTIAL U32;
+      request.offset_high := (offset #-- 32) AS ASSUME U32;
+      // The low bit suppresses completion-port delivery for this synchronous call.
+      request.event := event + (1 AS SZ);
+      VAR transferred U32;
+      VAR accepted I32;
+      STATIC_IF(writing)
+      {
+        accepted := syscall::windows::write_file(@handle descriptor.native_handle(), @buffer buffer.data,
+          @count windows_transfer_size(@size buffer.size), @transferred transferred<-, @overlapped request<-);
+      }
+      STATIC_ELSE
+      {
+        accepted := syscall::windows::read_file(@handle descriptor.native_handle(), @buffer buffer.data,
+          @count windows_transfer_size(@size buffer.size), @transferred transferred<-, @overlapped request<-);
+      }
+      VAR code U32;
+      IF (accepted == 0)
+      {
+        code := syscall::windows::get_last_error();
+        IF (code == 997)
+        {
+          accepted := windows_wait_for_transfer(@handle descriptor.native_handle(), @overlapped request<-,
+            @transferred transferred<-, @wait 1);
+          IF (accepted != 0) { code := 0; }
+          ELSE { code := syscall::windows::get_last_error(); }
+        }
+      }
+      outcome.succeeded := code == 0;
+      STATIC_IF(writing == FALSE) { IF (code == 38 || code == 109) { outcome.succeeded := TRUE; } }
+      IF (outcome.succeeded) { outcome.size := transferred AS SZ; }
+      ELSE { outcome.error := code; }
+      RETURN outcome;
+    }
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Performs one positioned Linux read, repeating it across signal interruption. $>
+  ::linux_positioned_read INCLUDE_IF(OS_LINUX)
+    FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
+  {
+    VAR outcome transfer_result;
+    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    LOOP WHILE(TRUE) DO
+    {
+      VAR count I32 := syscall::linux::pread64(@descriptor descriptor, @buffer buffer.data, @count length,
+        @offset offset) AS PARTIAL I32;
+      IF (count >= 0)
+      {
+        outcome.succeeded := TRUE;
+        outcome.size := count AS ASSUME SZ;
+        RETURN outcome;
+      }
+      IF (count != -4) // EINTR
+      {
+        outcome.error := (0 - count) AS ASSUME U32;
+        RETURN outcome;
+      }
+    };
+  }
+
+  DOC <$ Performs one positioned Linux write, repeating it across signal interruption. $>
+  ::linux_positioned_write INCLUDE_IF(OS_LINUX)
+    FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
+  {
+    VAR outcome transfer_result;
+    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    LOOP WHILE(TRUE) DO
+    {
+      VAR count I32 := syscall::linux::pwrite64(@descriptor descriptor, @buffer buffer.data, @count length,
+        @offset offset) AS PARTIAL I32;
+      IF (count >= 0)
+      {
+        outcome.succeeded := TRUE;
+        outcome.size := count AS ASSUME SZ;
+        RETURN outcome;
+      }
+      IF (count != -4) // EINTR
+      {
+        outcome.error := (0 - count) AS ASSUME U32;
+        RETURN outcome;
+      }
+    };
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Performs one positioned Darwin read, repeating it across signal interruption. $>
+  ::darwin_positioned_read INCLUDE_IF(OS_MACOS)
+    FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
+  {
+    VAR outcome transfer_result;
+    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    LOOP WHILE(TRUE) DO
+    {
+      VAR count I64 := syscall::macos::pread(@descriptor descriptor, @buffer buffer.data, @count length,
+        @offset offset AS ASSUME I64);
+      IF (count >= 0)
+      {
+        outcome.succeeded := TRUE;
+        outcome.size := count AS ASSUME SZ;
+        RETURN outcome;
+      }
+      VAR code I32 := syscall::macos::errno_location()->;
+      IF (code != 4) // EINTR
+      {
+        outcome.error := code AS ASSUME U32;
+        RETURN outcome;
+      }
+    };
+  }
+
+  DOC <$ Performs one positioned Darwin write, repeating it across signal interruption. $>
+  ::darwin_positioned_write INCLUDE_IF(OS_MACOS)
+    FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
+  {
+    VAR outcome transfer_result;
+    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    LOOP WHILE(TRUE) DO
+    {
+      VAR count I64 := syscall::macos::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
+        @offset offset AS ASSUME I64);
+      IF (count >= 0)
+      {
+        outcome.succeeded := TRUE;
+        outcome.size := count AS ASSUME SZ;
+        RETURN outcome;
+      }
+      VAR code I32 := syscall::macos::errno_location()->;
+      IF (code != 4) // EINTR
+      {
+        outcome.error := code AS ASSUME U32;
+        RETURN outcome;
+      }
+    };
+  }
+}
+
