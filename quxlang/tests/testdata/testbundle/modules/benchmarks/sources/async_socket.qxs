@@ -77,31 +77,15 @@ IMPORT std;
     }
   }
 
-  DOC <$ Measures legacy future and coroutine receives with one datagram already queued on the socket. $>
-  ::legacy_udp BENCHMARK(@coroutine BOOL)
-    CASE("ready-future", @coroutine FALSE)
-    CASE("ready-coroutine", @coroutine TRUE)
-  BODY
-  {
-    VAR pair datagram_pair;
-    VAR runtime io::async_runtime :(@entries 256);
-    BENCHMARK_LOOP
-    {
-      pair.send();
-      MEASURE { pair.receive(@runtime runtime, @prequeued TRUE, @coroutine coroutine); }
-      pair.verify();
-    }
-  }
-
-  DOC <$ Measures prequeued future and coroutine receives on async_runtime2. The pending case submits a receive on an empty socket and times the send that completes it. $>
-  ::runtime2_udp BENCHMARK(@prequeued BOOL, @coroutine BOOL)
+  DOC <$ Measures prequeued future and coroutine receives on async_runtime. The pending case submits a receive on an empty socket and times the send that completes it. $>
+  ::udp BENCHMARK(@prequeued BOOL, @coroutine BOOL)
     CASE("ready-future", @prequeued TRUE, @coroutine FALSE)
     CASE("pending-future", @prequeued FALSE, @coroutine FALSE)
     CASE("ready-coroutine", @prequeued TRUE, @coroutine TRUE)
   BODY
   {
     VAR pair datagram_pair;
-    VAR runtime io::async_runtime2 :(@entries 256);
+    VAR runtime io::async_runtime :(@entries 256);
     BENCHMARK_LOOP
     {
       IF (prequeued) { pair.send(); }
@@ -111,12 +95,12 @@ IMPORT std;
   }
 
   DOC <$ Measures receives issued one after another by a single coroutine. Every datagram is queued on the socket before the coroutine starts, so the result isolates the cost of a coroutine I/O call. $>
-  ::runtime2_udp_loop BENCHMARK(@count SZ)
+  ::udp_loop BENCHMARK(@count SZ)
     CASE("count16", @count 16)
   BODY
   {
     VAR pair datagram_pair;
-    VAR runtime io::async_runtime2 :(@entries 256);
+    VAR runtime io::async_runtime :(@entries 256);
     BENCHMARK_LOOP
     {
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO { pair.send(); };
@@ -159,25 +143,8 @@ IMPORT std;
     }
   }
 
-  DOC <$ Measures sixteen receives on each of several sockets, with one coroutine per socket running at the same time on async_runtime2. $>
-  ::runtime2_udp_parallel BENCHMARK(@active SZ)
-    CASE("sockets4", @active 4)
-    CASE("sockets8", @active 8)
-  BODY
-  {
-    VAR pairs [8]datagram_pair;
-    VAR runtime io::async_runtime2 :(@entries 256);
-    BENCHMARK_LOOP
-    {
-      fill_pairs(@pairs pairs, @active active);
-      VAR total SZ;
-      MEASURE COUNT(active * parallel_count) { total := receive_in_parallel(@runtime runtime, @pairs pairs, @active active); }
-      IF (total != active * parallel_count * 64) { THROW (4 AS I32); }
-    }
-  }
-
-  DOC <$ Measures the same parallel receives on async_runtime for comparison. $>
-  ::legacy_udp_parallel BENCHMARK(@active SZ)
+  DOC <$ Measures sixteen receives on each of several sockets, with one coroutine per socket running at the same time on async_runtime. $>
+  ::udp_parallel BENCHMARK(@active SZ)
     CASE("sockets4", @active 4)
     CASE("sockets8", @active 8)
   BODY
@@ -323,30 +290,8 @@ IMPORT std;
     }
   }
 
-  DOC <$ Measures one read on each of ten thousand TCP connections through async_runtime2, with one coroutine per connection. The measured time includes starting the coroutines and writing the bytes. $>
-  ::runtime2_tcp_fleet BENCHMARK(@queued BOOL, @payload_size SZ)
-    CASE("waiting", @queued FALSE, @payload_size 1)
-    CASE("queued", @queued TRUE, @payload_size 1)
-    CASE("waiting-64B", @queued FALSE, @payload_size 64)
-    CASE("queued-64B", @queued TRUE, @payload_size 64)
-    CASE("waiting-1KiB", @queued FALSE, @payload_size 1024)
-    CASE("queued-1KiB", @queued TRUE, @payload_size 1024)
-    CASE("waiting-16KiB", @queued FALSE, @payload_size 16384)
-    CASE("queued-16KiB", @queued TRUE, @payload_size 16384)
-  BODY
-  {
-    VAR fleet MUT->connection_fleet := open_fleet();
-    fleet->.prepare(@payload_size payload_size);
-    VAR runtime io::async_runtime2 :(@entries 256);
-    BENCHMARK_LOOP
-    {
-      MEASURE COUNT(connection_fleet::capacity) { fleet->.sample(@runtime runtime, @queued queued); }
-      fleet->.verify();
-    }
-  }
-
-  DOC <$ Measures the same ten thousand reads through async_runtime for comparison. $>
-  ::legacy_tcp_fleet BENCHMARK(@queued BOOL, @payload_size SZ)
+  DOC <$ Measures one read on each of ten thousand TCP connections through async_runtime, with one coroutine per connection. The measured time includes starting the coroutines and writing the bytes. $>
+  ::tcp_fleet BENCHMARK(@queued BOOL, @payload_size SZ)
     CASE("waiting", @queued FALSE, @payload_size 1)
     CASE("queued", @queued TRUE, @payload_size 1)
     CASE("waiting-64B", @queued FALSE, @payload_size 64)
@@ -366,4 +311,5 @@ IMPORT std;
       fleet->.verify();
     }
   }
+
 }

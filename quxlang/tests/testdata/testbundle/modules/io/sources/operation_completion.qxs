@@ -11,16 +11,16 @@ DOC <$
 {
   PRIVATE(MODULE)
   {
-    .owner VAR MUT->async_runtime2;
+    .owner VAR MUT->async_runtime;
     DOC <$ Holds null before completion and registration, the registered continuation while the operation is pending, and the address of this object after completion. $>
     .slot VAR ATOMIC#(MUT->VOID);
   }
 
   DOC <$ Binds the runtime that issues the operation. The runtime outlives the operation. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2) { .owner := runtime<-; }
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime) { .owner := runtime<-; }
 
   DOC <$ Returns the runtime that issues the operation. $>
-  .runtime FUNCTION() CONST: MUT& async_runtime2 { RETURN .owner->; }
+  .runtime FUNCTION() CONST: MUT& async_runtime { RETURN .owner->; }
 
   DOC <$ Counts the operation as outstanding. The operation calls begin before it hands itself to a kernel queue or a worker. $>
   .begin FUNCTION() MUT { .owner->.scheduler.begin_work(); }
@@ -36,7 +36,7 @@ DOC <$
     $>
   .finish FUNCTION() MUT NOEXCEPT
   {
-    VAR runtime MUT->async_runtime2 := .owner;
+    VAR runtime MUT->async_runtime := .owner;
     VAR previous := .slot.EXCHANGE#ATOMIC_ACQREL(THIS<- AS REINTERPRET MUT->VOID);
     IF (previous??)
     {

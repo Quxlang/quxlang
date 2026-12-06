@@ -1,6 +1,6 @@
 # Socket operations
 
-Module `net` · source files `socket_async_uring.qxs`, `socket_async_readiness.qxs`, `socket_async_windows.qxs`, `socket_transport.qxs`, `socket_readiness.qxs`, `socket_operations.qxs`, `socket_state.qxs`, `socket_extensions.qxs`
+Module `net` · source files `socket_refs.qxs`, `socket_owners.qxs`, `socket_operations_io_uring.qxs`, `socket_operations_epoll.qxs`, `socket_operations_kqueue.qxs`, `socket_operations_windows.qxs`, `socket_windows_requests.qxs`
 
 The `net` module has six socket operations that can wait for the network:
 `connect`, `accept`, `read`, `write`, `send`, and `receive`. Each operation is
@@ -50,13 +50,12 @@ no time limit: a `read` on a connection whose peer sends nothing, and an
 ## Future form
 
 ```quxlang
-VAR runtime io::async_runtime2;
+VAR runtime io::async_runtime;
 VAR pending := connection.async_read(@runtime runtime, @buffer buffer);
 VAR received SZ := pending.get();
 ```
 
-Each `async_` function takes a mutable reference to an `io::async_runtime2`
-or `io::async_runtime`. The runtime takes ownership of the operation and
+Each `async_` function takes a mutable reference to `io::async_runtime`. The runtime takes ownership of the operation and
 returns a single-consumer `std::future` of its result type. For example,
 `async_connect` returns `std::future#VOID`, and `async_accept` returns
 `std::future#net::tcp_connection`. [Future contract](../std/future.md)
@@ -80,20 +79,16 @@ returns a single-consumer `std::future` of its result type. For example,
 }
 ```
 
-`ON(runtime) RUN` selects `io::async_controller2` for an `io::async_runtime2`
-and `io::async_controller` for an `io::async_runtime`. Both controllers
-select the coroutine forms of all six operations. Nested coroutine calls and
-coroutines launched with `GO` inherit the selected runtime.
+`ON(runtime) RUN` uses `io::async_controller` to adapt all six socket operations. Nested coroutine calls and coroutines launched with `GO` inherit the selected runtime.
 
-For an ordinary socket call under `io::async_controller2`, the calling frame
+For an ordinary socket call under `io::async_controller`, the calling frame
 awaits the socket operation directly. On macOS and Windows, the frame holds
 the native operation. On Linux it holds the future of the operation selected
 by the runtime. A directly launched member, such as `ON(runtime) RUN listener.accept()`,
 awaits the same operation in the launched coroutine and returns its result through the launch future.
 Immediate completion lets the caller continue in its current
-activation. A pending operation schedules the continuation when it completes. Under `io::async_controller`,
-the socket coroutine submits the operation and awaits its future.
-[Processor-backed runtime](../io/async-runtime2.md) ·
+activation. A pending operation schedules the continuation when it completes.
+[Asynchronous I/O runtime](../io/async-runtime.md) ·
 [I/O controller](../io/async-controller.md)
 
 ## Lifetime and concurrency contract
@@ -123,7 +118,7 @@ caller-owned and must outlive completion.
 
 ## TCP byte transfers
 
-TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A borrowed `read_bytes` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime2.md#byte-transfers)
+TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A borrowed `read_bytes` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime.md#byte-transfers)
 
 ## Socket creation
 
@@ -148,9 +143,9 @@ Each backend defines a distinct request structure for each of the six
 asynchronous socket operations. The request borrows the socket and any
 caller-supplied payload buffer through completion.
 
-On Linux, `async_runtime2` selects io_uring when the option permits it and
+On Linux, `async_runtime` selects io_uring when the option permits it and
 the kernel accepts the rings. Otherwise it uses epoll. On macOS the runtime
-uses kqueue, and on Windows it uses an I/O completion port. [`io::async_runtime2`](../io/async-runtime2.md)
+uses kqueue, and on Windows it uses an I/O completion port. [`io::async_runtime`](../io/async-runtime.md)
 
 | Target | Synchronous form | Future and coroutine forms |
 | --- | --- | --- |
@@ -170,7 +165,7 @@ the operation then reads the pending error of the socket to determine success
 or failure. A notification that carries an error completes the operation with
 the translated error.
 
-On Linux, `io::async_runtime2` tracks a pending reader and writer
+On Linux, `io::async_runtime` tracks a pending reader and writer
 independently under one epoll watch for the socket. On macOS, it uses the
 kqueue read and write filters. On both readiness backends, an elected scheduler worker processes the native notifications.
 
@@ -213,8 +208,7 @@ One native TCP transfer is limited to 2,147,483,647 bytes.
 The module supports Linux, macOS, and Windows. Its public declarations carry no
 [`INCLUDE_IF`](../../reference/availability-and-targets.md) condition, and the
 native socket handle type on which they depend is declared for these three
-targets only. The future and coroutine forms accept `io::async_runtime` and
-`io::async_runtime2` on all three operating systems. The option
+targets only. The future and coroutine forms use `io::async_runtime` on all three operating systems. The option
 [`io::linux_use_io_uring`](../io/index.md#module-options) selects the Linux
 mechanism for the future and coroutine forms and has no effect on the
 synchronous form.
@@ -243,6 +237,5 @@ Output on macOS ARM64:
 - [`net::error`](error.md)
 - [`io::async_runtime`](../io/async-runtime.md)
 - [`io::async_controller`](../io/async-controller.md)
-- [Native operations](../io/native-operation.md)
 - [`std::future`](../std/future.md)
 - [Thread-pool coroutines](../../reference/thread-pool-coroutines.md)

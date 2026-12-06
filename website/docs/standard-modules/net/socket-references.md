@@ -35,9 +35,7 @@ The structure is copyable. Its `CONST` members operate on the referenced socket.
 | `tcp_listener_ref` | [`tcp_listener`](tcp-listener.md) | TCP listening socket | `listen`, `accept`, `async_accept` |
 | `udp_session_ref` | [`udp_session`](udp-session.md) | UDP | `send`, `receive`, `async_send`, `async_receive` |
 
-The six `async_` members accept a mutable `io::async_runtime2` or
-`io::async_runtime` and return a future. In a coroutine launched on either
-runtime, the corresponding `connect`, `accept`, `read`, `write`, `send`,
+The six `async_` members accept a mutable reference to `io::async_runtime` and return a future. In a coroutine launched on the runtime, the corresponding `connect`, `accept`, `read`, `write`, `send`,
 or `receive` member suspends until the operation completes.
 [Socket operations](socket-operations.md)
 
@@ -168,7 +166,7 @@ Output on macOS ARM64:
 
 ## Scoped TCP reads on macOS
 
-`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime2` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
+`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
 
 A completed buffer can pass to another runtime under its usual ownership rules. To transfer a long-lived read loop, finish the pending read, destroy the source reader, then construct a reader for the same open connection on the destination runtime. Its first read observes data already buffered on the socket.
 

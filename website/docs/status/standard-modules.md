@@ -104,8 +104,7 @@ mark them as broken on a JVM target; see
 | `io::create_temporary_path` | No | No | No | Yes |
 | `io::io_descriptor_ref` | Yes | Yes | Yes | No |
 | Asynchronous `read` and `write` members of `io::file` | Yes | Yes | Yes | No |
-| `io::async_runtime`, `io::async_context`, `io::async_file`, `io::thread_pool` | Yes | Yes | Yes | No |
-| [`io::async_runtime2`](../standard-modules/io/async-runtime2.md) and caller-owned transfers | Yes | Yes | Yes | No |
+| [`io::async_runtime`](../standard-modules/io/async-runtime.md) and caller-owned transfers | Yes | Yes | Yes | No |
 | [`io::kqueue_processor`](../standard-modules/io/kqueue-processor.md) | No | Yes | No | No |
 | `io::io_uring_processor` and the `io_uring` submission types | Yes | No | No | No |
 | `io::epoll_processor` and the `epoll` registration types | Yes | No | No | No |
@@ -113,19 +112,16 @@ mark them as broken on a JVM target; see
 
 The module contains no function that opens a file by path on Windows. A
 Windows program constructs an `io::file_ref` from a native handle. The
-`async_runtime2` cursor test writes and reads through a synchronous handle,
+`async_runtime` cursor test writes and reads through a synchronous handle,
 and its positioned tests use an overlapped handle.
 
 ### Asynchronous I/O mechanism
 
-`io::async_context` is an alias for one platform runtime.
-
-| Platform | Runtime alias | Mechanism |
-| --- | --- | --- |
-| Linux, module option `linux_use_io_uring` is `TRUE` (default) | `io::io_uring_async_runtime` | `io_uring` completion queue |
-| Linux, module option `linux_use_io_uring` is `FALSE` | `io::epoll_async_runtime` | `epoll` readiness with worker-backed positioned file transfers |
-| macOS | `io::kqueue_async_runtime` | `kqueue`, with positioned file transfers issued as POSIX AIO requests that complete through the queue |
-| Windows | `io::overlapped_async_runtime` | Overlapped I/O completion |
+| Platform | Runtime mechanism |
+| --- | --- |
+| Linux | io_uring when enabled and available, or epoll with positioned file transfers on file workers |
+| macOS | kqueue with native AIO where supported, and file workers for other file transfers |
+| Windows | An I/O completion port for overlapped operations and file workers for cursor transfers |
 
 `io::io_uring_processor` and `io::epoll_processor` are available on Linux.
 `io::kqueue_processor` is available on macOS and `io::overlapped_processor`
@@ -136,14 +132,13 @@ macOS, and Windows. Its positioned round-trip test covers Linux and macOS.
 ## Module `net`
 
 The `net` module provides socket transport on Linux, macOS, and Windows.
-The target selects the native asynchronous transport at compile time.
+Socket operations use the native backend selected by the runtime.
 
 | Facility | Linux | macOS | Windows | JVM |
 | --- | --- | --- | --- | --- |
 | `net::ipv4_address`, `net::ipv6_address`, `net::ip_address`, `net::endpoint`, `net::error` | Yes | Yes | Yes | Declared; no socket operation is available |
 | `net::tcp_connection`, `net::tcp_listener`, `net::udp_session` | Yes | Yes | Yes | No |
-| Asynchronous socket operations through `io::async_runtime` | Yes (`io_uring` or `epoll`) | Yes (`kqueue`) | Yes (overlapped I/O) | No |
-| Asynchronous TCP and UDP socket operations through `io::async_runtime2` | Yes (`io_uring` or `epoll`) | Yes (`kqueue` readiness) | Yes (overlapped I/O on the runtime's completion port) | No |
+| Asynchronous TCP and UDP socket operations through `io::async_runtime` | Yes (`io_uring` or `epoll`) | Yes (`kqueue` readiness) | Yes (overlapped I/O on the runtime's completion port) | No |
 
 The socket tests in `main_test_net_sockets.qxs` carry no target condition and
 are part of the unit-test suite of every target in the test bundle.

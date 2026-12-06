@@ -62,9 +62,9 @@ IMPORT syscall;
   }
 
   DOC <$ Failed submissions complete nested coroutine invocations and permit runtime draining. $>
-  ::submission_failure UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::submission_failure UNIT_TEST
   {
-    VAR runtime io::async_runtime;
+    VAR runtime io::async_runtime :(@workers 1);
     VAR file io::file_ref;
     VAR bytes [4]BYTE;
     VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
@@ -102,7 +102,7 @@ IMPORT syscall;
   }
 
   DOC <$ Positioned writes and nested reads complete on a single scheduler worker, preserving file ownership and byte contents. $>
-  ::positioned_round_trip INCLUDE_IF(OS_MACOS || OS_LINUX) UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::positioned_round_trip INCLUDE_IF(OS_MACOS || OS_LINUX) UNIT_TEST
   {
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
@@ -119,7 +119,7 @@ IMPORT syscall;
     bytes[2] := 43;
     bytes[3] := 71;
     VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
-    VAR runtime io::async_runtime;
+    VAR runtime io::async_runtime :(@workers 1);
     VAR written := ON(runtime) RUN grouped_write(@file file, @buffer buffer);
     VAR write_result SZ := written.get();
     TEST_ASSERT(write_result == 4);

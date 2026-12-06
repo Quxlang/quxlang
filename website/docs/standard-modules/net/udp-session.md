@@ -57,16 +57,13 @@ these two types.
 | [`receive`](#receive) | Consumes one message and reports its source. |
 | [`async_send`](#send), [`async_receive`](#receive) | Future-returning forms of the operations. |
 
-The owner type declares each datagram operation with the same signature as the
-reference type and forwards the call to its owned reference.
+The owner type forwards each datagram operation to its owned reference. The
+declarations below show the owner overloads.
 
 ## Operation forms
 
 An ordinary call to `send` or `receive` blocks the calling thread.
-`async_send` and `async_receive` take a mutable `io::async_runtime2` or
-`io::async_runtime` and return a future. A coroutine running on either
-runtime can call `send` or `receive` directly and suspend until completion.
-On `io::async_runtime2`, the calling coroutine awaits the native datagram
+`async_send` and `async_receive` take a mutable reference to `io::async_runtime` and return a future. A coroutine running on the runtime can call `send` or `receive` directly and suspend until completion. The calling coroutine awaits the native datagram
 operation on macOS and Windows or its future on Linux. [Socket operations](socket-operations.md)
 
 ## Member functions
@@ -76,11 +73,10 @@ operation on macOS and Windows or its future on Linux. [Socket operations](socke
 ```quxlang
 .send INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: SZ      // (1)
 .async_send INCLUDE_IF(kind == socket_kind::datagram)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ  // (2)
 .send INCLUDE_IF(kind == socket_kind::datagram)
   COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 
 Sends the bytes that `buffer` designates as one message to `destination`. A
@@ -114,11 +110,10 @@ operation completes. No other sending operation is in progress on the socket.
 ```quxlang
 .receive INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@buffer io::buffer_ref) CONST: datagram_result                  // (1)
 .async_receive INCLUDE_IF(kind == socket_kind::datagram)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_ref) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#datagram_result  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result  // (2)
 .receive INCLUDE_IF(kind == socket_kind::datagram)
   COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): datagram_result  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): datagram_result  // (3)
 ```
 
 Waits for one message, removes it from the receive queue of the socket, copies
@@ -192,4 +187,3 @@ Output on macOS ARM64:
 - [`net::error`](error.md)
 - [`io::buffer_ref`](../io/buffer-ref.md)
 - [`io::async_runtime`](../io/async-runtime.md)
-- [`io::async_runtime2`](../io/async-runtime2.md)

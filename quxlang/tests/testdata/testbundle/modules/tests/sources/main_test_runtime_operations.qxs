@@ -4,7 +4,7 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::runtime2_operation_tests INCLUDE_IF(OS_LINUX || OS_MACOS) NAMESPACE
+::runtime_operation_tests INCLUDE_IF(OS_LINUX || OS_MACOS) NAMESPACE
 {
   DOC <$ Creates an anonymous temporary file that supports positioned and cursor transfers. $>
   ::temporary_file INCLUDE_IF(OS_MACOS) FUNCTION(): io::file
@@ -21,7 +21,7 @@ IMPORT syscall;
   DOC <$ Creates an anonymous temporary file that supports positioned and cursor transfers. $>
   ::temporary_file INCLUDE_IF(OS_LINUX) FUNCTION(): io::file
   {
-    VAR name STRING_CONSTANT := "quxlang-runtime2\0";
+    VAR name STRING_CONSTANT := "quxlang-runtime\0";
     VAR native I32 := syscall::linux::memfd_create(@name name.BEGIN(), @flags 1);
     TEST_ASSERT(native >= 0);
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
@@ -31,7 +31,7 @@ IMPORT syscall;
   ::byte_transfer_contract UNIT_TEST
   {
     VAR file := temporary_file();
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR payload io::buffer;
     payload.push_back(21 AS BYTE);
     payload.push_back(34 AS BYTE);
@@ -65,7 +65,7 @@ IMPORT syscall;
   }
 
   DOC <$ Starts a positioned write whose future can outlive the coroutine that submitted it. $>
-  ::start_write COROUTINE(@runtime MUT& io::async_runtime2, @file io::file_ref, @bytes io::buffer_ref): std::future#SZ
+  ::start_write COROUTINE(@runtime MUT& io::async_runtime, @file io::file_ref, @bytes io::buffer_ref): std::future#SZ
   {
     RETURN runtime.submit_write_bytes(@descriptor file.descriptor, @buffer_ref bytes, @offset 0);
   }
@@ -74,7 +74,7 @@ IMPORT syscall;
   ::drain_includes_submitted_io UNIT_TEST
   {
     VAR file := temporary_file();
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR data [1]BYTE;
     data[0] := 73;
     VAR bytes io::buffer_ref :(@data data[&0], @size 1);
@@ -113,7 +113,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@entries 8);
+    VAR runtime io::async_runtime :(@entries 8);
     VAR done := ON(runtime) RUN frame_transfers(@file file.reference());
     TEST_ASSERT(done.get());
 
@@ -163,7 +163,7 @@ IMPORT syscall;
     IF (io::kqueue_native_aio_available() == FALSE) { RETURN; }
     VAR file := temporary_file();
     VAR descriptor := file.reference().descriptor;
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR limit U32;
     VAR length SZ := SIZEOF(U32);
     VAR name STRING_CONSTANT := "kern.aioprocmax\0";
@@ -209,7 +209,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR source [96]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(source.SIZE()) DO { source[index] := ((index + 1) AS ASSUME U8) AS BYTE; };
     VAR output io::buffer_ref :(@data source[&0], @size source.SIZE());
@@ -241,7 +241,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file();
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@entries 8);
+    VAR runtime io::async_runtime :(@entries 8);
     VAR data [2]BYTE;
     data[0] := 3; data[1] := 11;
     VAR buffer io::buffer_ref :(@data data[&0], @size data.SIZE());
@@ -301,20 +301,20 @@ IMPORT syscall;
   {
     VAR positioned io::file := temporary_file();
     VAR stream io::file := temporary_file();
-    VAR runtime io::async_runtime2 :(@entries 8);
+    VAR runtime io::async_runtime :(@entries 8);
     VAR done := ON(runtime) RUN implicit_file_transfers(@positioned positioned, @stream stream);
     done.get();
     TEST_ASSERT(positioned.is_open() && stream.is_open());
   }
 }
 
-::runtime2_operation_tests INCLUDE_IF(OS_LINUX) NAMESPACE
+::runtime_operation_tests INCLUDE_IF(OS_LINUX) NAMESPACE
 {
   DOC <$ The io_uring runtime performs typed cursor operations and positioned byte submissions with zero file workers. $>
   ::ring_file_transfers INCLUDE_IF(io::linux_use_io_uring) UNIT_TEST
     SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 0);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 0);
     TEST_ASSERT(runtime.uses_io_uring());
     TEST_ASSERT(runtime.io_uring_worker_counts().has_value());
     VAR file := temporary_file();
@@ -370,7 +370,7 @@ IMPORT syscall;
   DOC <$ On a runtime that uses epoll, a registration that cannot be continued receives its failure, and the consumer goes on to deliver a later notification. $>
   ::consumer_survives_rearm_failure UNIT_TEST
   {
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     IF (runtime.uses_io_uring()) { RETURN; }
     TEST_ASSERT(runtime.io_uring_worker_counts().has_value() == FALSE);
     // EFD_NONBLOCK | EFD_CLOEXEC. A nonzero counter is readable at once.

@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$
-  Reads from a file at a byte offset through an async_runtime2 on macOS. A kernel
+  Reads from a file at a byte offset through an async_runtime on macOS. A kernel
   that delivers file completions through kqueue performs the transfer; other
   kernels, and a kernel that has reached its limit of queued transfers, use a
   file worker. The descriptor and the buffer outlive completion. A coroutine
@@ -48,7 +48,7 @@ DOC <$
   }
 
   DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .descriptor := descriptor;
@@ -103,7 +103,7 @@ DOC <$
 }
 
 DOC <$
-  Writes to a file at a byte offset through an async_runtime2 on macOS. A kernel
+  Writes to a file at a byte offset through an async_runtime on macOS. A kernel
   that delivers file completions through kqueue performs the transfer; other
   kernels, and a kernel that has reached its limit of queued transfers, use a
   file worker. The descriptor and the buffer outlive completion. A coroutine
@@ -147,7 +147,7 @@ DOC <$
   }
 
   DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .descriptor := descriptor;

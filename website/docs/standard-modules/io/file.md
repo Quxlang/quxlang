@@ -6,9 +6,7 @@ Module `io` · source file `filesystem.qxs`
 has exclusive responsibility for closing the native file: destruction closes a
 valid owned reference exactly once, a move transfers the responsibility and
 leaves the source closed, and `release` returns the responsibility to the
-caller. `io::file_ref` is the non-owning counterpart, and
-[`io::async_file`](async-file.md) is the owner used for callback-based
-positioned transfers on an [`io::async_context`](async-context.md).
+caller. `io::file_ref` borrows the native file.
 
 ## Declaration
 
@@ -151,7 +149,7 @@ its existing completion-port association.
 
 Within an I/O coroutine, `file.read_bytes(@position 0, @exact_bytes 16)` produces an `io::buffer` after completion. `GO file.read_bytes(...)` returns a future. An external caller uses the runtime's explicitly named submission functions or launches a coroutine through `ON(runtime) RUN`.
 
-The owner must retain the open file until the operation completes. Borrowed buffer storage must also remain valid. [File call interception](async-runtime2.md#file-call-interception)
+The owner must retain the open file until the operation completes. Borrowed buffer storage must also remain valid. [File call interception](async-runtime.md#file-call-interception)
 
 ## Example
 
@@ -169,7 +167,6 @@ Output on macOS ARM64:
 
 - [`io::file_ref`](file-ref.md)
 - [Path-based file opening](filesystem.md)
-- [`io::async_file`](async-file.md)
 - [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md)
 - [Move Semantics](../../reference/move-semantics.md)
 - [Constructors and Destructors](../../reference/constructors-and-destructors.md)

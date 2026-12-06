@@ -19,7 +19,7 @@ Low-level transfers in the `io` and [`net`](../net/index.md) modules accept a
 `buffer_ref`. `io::transfer_result` reports the outcome of one native file
 transfer. A borrowed `read_bytes` returns `VOID`, and its optional `@read_count` reports the transferred count. An allocating read returns an owned buffer. Writes return byte counts. These operations report failures through exceptions.
 
-`io::buffer` owns a dynamic array of bytes. `io::borrow_buffer(@buffer bytes)` returns `buffer_ref` for a mutable buffer reference and `buffer_const_ref` for a constant buffer reference. Resizing, moving, or destroying the owner can invalidate that view. The byte-transfer members take both owners and views by value. [Byte transfers](async-runtime2.md#byte-transfers)
+`io::buffer` owns a dynamic array of bytes. `io::borrow_buffer(@buffer bytes)` returns `buffer_ref` for a mutable buffer reference and `buffer_const_ref` for a constant buffer reference. Resizing, moving, or destroying the owner can invalidate that view. The byte-transfer members take both owners and views by value. [Byte transfers](async-runtime.md#byte-transfers)
 
 ## Declaration
 

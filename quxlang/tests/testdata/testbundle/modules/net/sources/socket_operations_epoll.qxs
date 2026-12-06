@@ -5,7 +5,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$
-  Connects a TCP socket to an endpoint through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Connects a TCP socket to an endpoint through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -32,7 +32,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @endpoint CONST& endpoint)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @endpoint CONST& endpoint)
     :> .completion:(@runtime runtime), .destination:(@OTHER endpoint)
   {
     .socket := socket;
@@ -101,7 +101,7 @@ DOC <$
 }
 
 DOC <$
-  Accepts one TCP connection from a listener through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Accepts one TCP connection from a listener through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -127,7 +127,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle)
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
@@ -197,7 +197,7 @@ DOC <$
 }
 
 DOC <$
-  Reads available bytes from a TCP connection through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Reads available bytes from a TCP connection through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -224,7 +224,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
@@ -293,7 +293,7 @@ DOC <$
 }
 
 DOC <$
-  Writes bytes to a TCP connection through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Writes bytes to a TCP connection through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -320,7 +320,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
@@ -389,7 +389,7 @@ DOC <$
 }
 
 DOC <$
-  Sends one UDP datagram to an endpoint through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Sends one UDP datagram to an endpoint through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -417,7 +417,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer), .destination:(@OTHER destination)
   {
     .socket := socket;
@@ -486,7 +486,7 @@ DOC <$
 }
 
 DOC <$
-  Receives one UDP datagram through the epoll processor of an async_runtime2. The runtime does not use io_uring. The socket and
+  Receives one UDP datagram through the epoll processor of an async_runtime. The runtime does not use io_uring. The socket and
   the storage named by the arguments outlive completion. A coroutine awaits the
   operation in its own frame, and the operation occupies a stable address until
   its result has been taken. Socket failures throw net::error from the await or
@@ -513,7 +513,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;

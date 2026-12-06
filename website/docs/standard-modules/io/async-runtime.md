@@ -2,17 +2,7 @@
 
 Module `io` · source file `async_runtime.qxs`
 
-`io::async_runtime` combines a native completion queue, the threads that
-process its completions, a pool of file workers, and a coroutine scheduler in
-one object. A coroutine launched with `ON(runtime) RUN` runs under an
-[`io::async_controller`](async-controller.md), and the file and socket
-operations that such a coroutine calls suspend the coroutine until the runtime
-completes them. The runtime also returns a
-[`std::future`](../std/future.md) for each operation that ordinary code submits
-directly. [`io::async_context`](async-context.md) is the lower-level completion
-queue with explicit callbacks, and
-[`std::thread_pool_cort_runtime`](../std/thread-pool-coroutine.md) is the
-coroutine scheduler without I/O.
+`async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, macOS and Windows. A caller can start an operation from any thread. Its descriptor and borrowed storage must outlive completion.
 
 ## Declaration
 
@@ -20,240 +10,109 @@ coroutine scheduler without I/O.
 ::async_runtime INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
 ```
 
-`ROOTED` removes copy and move construction, so a runtime remains at its
-address for its whole lifetime. Controllers and scheduled invocations hold a
-pointer to the runtime. The structure is declared on Linux, macOS, and Windows.
+A runtime remains at a stable address for the lifetime of its workers and outstanding operations. Its constructor accepts `@entries U32` (default 256), `@file_workers SZ` (default 2), and `@workers SZ` (default `RUNTIME_MODULE::native_thread_count()`).
 
-A runtime owns three groups of threads:
+## Byte transfers
 
-| Thread group | Constructor parameter | Work that the group executes |
-| --- | --- | --- |
-| Scheduler workers | `workers` | Coroutine frames launched on the runtime, and coroutines and functions started with `GO` inside those coroutines. |
-| Completion workers | `completion_workers` | Events of the native completion queue: the completion of positioned transfers and the `complete` member of [native operations](native-operation.md). |
-| File workers | `file_workers` | Cursor-based transfers, each of which is one synchronous native read or write. |
+The runtime exposes explicitly named submission functions. Borrowed ranges pass by value; their backing storage and the descriptor remain valid through completion.
 
-A coroutine that waits for an operation occupies no thread. The completion of
-the operation schedules the next activation of the coroutine on a scheduler
-worker.
-
-## Member summary
-
-**Construction and destruction**
-
-| Member | Description |
+| Submission | Result |
 | --- | --- |
-| [`CONSTRUCTOR`](#constructor) | Creates the completion queue and starts every thread group. |
-| [`DESTRUCTOR`](#destructor) | Drains the runtime and joins every thread. |
-| [`drain`](#drain) | Waits until all scheduled and submitted work has finished. |
+| `submit_read_bytes(@descriptor, @buffer_ref, ...)` | `std::future#VOID` |
+| `submit_read_bytes(@descriptor, @max_bytes, ...)` | `std::future#io::buffer` |
+| `submit_read_bytes(@descriptor, @exact_bytes, ...)` | `std::future#io::buffer` |
+| `submit_read_bytes_partial(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_read_bytes_partial(@descriptor, @max_bytes, ...)` | `std::future#io::buffer` |
+| `submit_write_bytes(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_write_bytes(@descriptor, @buffer, ...)` | `std::future#SZ` |
+| `submit_write_bytes_partial(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
+| `submit_write_bytes_partial(@descriptor, @buffer, ...)` | `std::future#SZ` |
 
-**Coroutine launch**
+`submit_write_bytes` completes the entire source range or throws on result retrieval. `submit_write_bytes_partial` performs one transfer and returns the completed prefix size. Both accept `buffer_const_ref` for borrowed sources, including converted mutable views, or an owned buffer. Neither accepts an additional byte count. Subranges select shorter sources.
 
-| Member | Description |
+On POSIX, a read from an empty nonblocking pipe stays pending until data arrives or the last writer closes. A write to a full nonblocking pipe stays pending until space becomes available or the pipe reports a terminal error. A partial transfer can complete with the first successful prefix. A complete transfer continues with the remaining range. These rules also apply to file calls intercepted inside a coroutine.
+
+An allocating read accepts no input buffer and requires a maximum or exact byte count. `submit_read_bytes` continues until the selected range is filled. An early EOF throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. With that output, EOF permits a short result and the count receives the total number of bytes read. The output storage remains valid through completion and is read only after the future becomes ready. `submit_read_bytes_partial` performs one native transfer and applies the same zero-byte EOF rule. An optional `@position U64` selects an absolute byte position for a read or write. Each short transfer continues at that position plus the completed byte count. Omitting the position uses the descriptor's shared cursor. The `@offset` spelling is also accepted. [File transfer contract](file-ref.md#read_bytes-and-write_bytes)
+
+## File call interception
+
+The runtime's `async_controller::CO_FUNCTUM_CALL` intercepts ordinary call expressions before overload resolution. The controller normalizes bound receivers through the coroutine-call protocol, identifies supported file operations by callable identity, and constructs the runtime-owned adaptation. `file` and `file_ref` retain ordinary synchronous declarations and contain no runtime-specific awaitable factories.
+
+```quxlang
+::read_header COROUTINE(@file io::file_ref, @destination io::buffer_ref): VOID
+{
+  file.read_bytes(@buffer_ref destination, @position 0, @exact_bytes 16);
+}
+```
+
+The call expression preserves the synchronous result type: `VOID` for a borrowed read and `io::buffer` for an allocating read. The runtime's awaitable is internal to interception. Ordinary functions that return futures retain those futures as their values; interception does not implicitly unwrap them.
+
+Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@position 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and borrowed storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
+
+The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous helper does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
+
+The EOF rule also applies to allocating reads and to `@exact_bytes` requests. Empty requests complete immediately and initialize an optional output count to zero. Native failures and cancellation are delivered through call resumption or future retrieval. Cancellation throws `io::operation_cancelled`; other native failures throw `io::transfer_failure`. An exception does not roll back a previously completed prefix.
+
+## Socket operations
+
+TCP listeners, TCP connections and UDP sessions expose asynchronous member operations through their owners and references. The `async_accept`, `async_connect`, `async_read`, `async_write`, `async_send` and `async_receive` members return futures. The corresponding coroutine members use the runtime selected by `ON(runtime) RUN`. An accepted connection transfers ownership to the caller. A pending socket operation retains its native request until completion. [Socket operations](../net/socket-operations.md)
+
+## Scheduling and shutdown
+
+`ON(runtime) RUN` launches a coroutine and returns a future for its result. The runtime assigns an [I/O controller](async-controller.md) that preserves the selected runtime across nested calls and `GO` expressions.
+
+`async_runtime(@entries, @file_workers, @workers)` defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, macOS and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the macOS positioned transfer fallback capacity. Its default is two.
+
+A blocking file pool starts threads on demand. Queued and running operations both count toward demand. A blocking pipe read can occupy one file worker. When a nonblocking descriptor reports that a cursor transfer would block, epoll or kqueue waits for readiness and releases the file worker for other operations. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
+
+The Linux runtime selects epoll if ring setup fails or the kernel lacks `IORING_FEAT_RW_CUR_POS`. On the io_uring backend, a byte operation issues `IORING_OP_READ` or `IORING_OP_WRITE` and receives the byte count or native error from the completion queue. A cursor request uses the kernel's current-position offset. A positioned request puts its absolute byte position in the submission entry. A completion that requires another transfer submits the remaining range on the same ring. Concurrent transfers to independent ranges of one file can each specify their own position. Cursor transfers on the same file description require serialization when their ordering matters.
+
+On Linux with io_uring, `@entries` requests the capacity of the submission queue and the completion queue on each worker’s ring. The default is 256 entries per queue. The kernel can reuse a submission slot as soon as it consumes the entry, while the I/O itself can remain pending. The number of outstanding operations can therefore exceed the number of slots.
+
+Each nested coroutine has a heap-owned invocation. A worker can take a child directly from its current invocation after returning to the dispatch loop. Independent launches can be stolen by another worker.
+
+On Linux with io_uring, each parked worker waits for completions on its own ring and for CPU work on the shared FIFO. A producer that publishes CPU work can interrupt any available worker, including a worker waiting for I/O. On kernels that accept `IORING_OP_FUTEX_WAIT`, the worker submits a wait on its own 32-bit generation. The producer advances that generation and calls `FUTEX_WAKE`. A kernel without the operation uses a per-worker eventfd alongside the ring descriptor. Both paths retain a wake that arrives before the worker enters its wait.
+
+On Linux, `io_uring_worker_counts()` returns an optional snapshot of the live scheduler workers. The four counts are mutually exclusive. `idle` counts parked workers without application I/O, `io_wait` counts parked workers with outstanding application I/O, `reaper` counts the elected worker that also services other rings, and `cpu_busy` counts workers in the dispatch loop or a user activation. A pool with multiple workers can elect one reaper. A single-worker pool waits directly on its ring. The optional is empty when the runtime selects epoll.
+
+On the shared-processor backends, an idle scheduler worker polls for kernel events and transfers polling responsibility before running a user activation. When every worker is busy, pending kernel completions can wait until a worker becomes available.
+
+A worker coroutine uses `AWAIT(future)` to suspend until a future is ready. The worker can then service I/O and run other coroutines. Calling `future.get()` on a pending result blocks the native thread. If every worker blocks waiting for I/O that the same runtime must deliver, the runtime can deadlock.
+
+After external producers finish submitting, one external thread can call `drain()` to wait for accepted I/O, scheduled coroutines and work they submit. A coroutine may return a pending file-transfer future. In that case, `drain()` waits for the transfer and its result publication even after the submitting coroutine has returned. Destruction drains accepted work and joins the runtime threads.
+
+On Linux a custom native operation using `submit_uring(@operation)` participates in drain through `io::operation_completion`. Its owner calls `begin()` before submission, `abandon()` on rejection, and `finish()` after recording the terminal result. The scheduler counts the operation through notification of its continuation.
+
+| Backend | Operation delivery |
 | --- | --- |
-| [`CO_RUN`](#co_run) | Hook of `ON(runtime) RUN`: selects a coroutine and schedules it. |
-| [`launch`](#launch) | Schedules a selected coroutine specialization. |
+| Linux with io_uring | A worker reserved for newly published CPU work takes an activation from the shared FIFO first. At other dispatch boundaries it drains up to 64 completions on its ring. An elected reaper also waits for readiness on rings whose owners have yet to enter their dispatch loops. At 5 ms intervals it can collect completions from a peer that remained in the same activation across consecutive samples. The reaper publishes those continuations to the shared FIFO. A ring has one completion consumer at a time. |
+| Linux with epoll | Nonblocking sockets use one-shot readiness. Positioned transfers use a dedicated file worker pool with a fixed capacity of one worker per online physical core. Cursor transfers use the pool sized by `@file_workers`. |
+| macOS | Socket operations retry after kqueue readiness. On macOS 26 (Darwin 25) and later, positioned reads and writes use `aio_read` and `aio_write` with `SIGEV_KEVENT`. A scheduler worker receives the transfer result through kqueue. File workers perform cursor transfers and handle positioned transfers on older kernels or when AIO submission returns `EAGAIN`. |
+| Windows | Positioned file and socket operations use overlapped requests. Accepted operations complete through the port, including immediate native successes. |
 
-**Direct submission**
+Windows submissions require an overlapped handle using ordinary completion notification. A handle must be unassociated or already associated with this runtime's port and required completion key. This applies to all aliases and to concurrent submissions. A repeated association can yield `ERROR_INVALID_PARAMETER` even on the correct port. The caller is responsible for port identity. Handles imported with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` enabled violate the notification requirement. [Descriptor lifetime and association](io-descriptor-ref.md)
 
-| Member | Description |
+On Linux with io_uring, a follow-up submission from a completion callback uses the ring that delivered the completion. Submissions from the same external thread to a given runtime also share a ring. Descriptor-based cancellation can reach these submissions on their original ring.
+
+## `io::async_error`
+
+```quxlang
+::async_error ENUM [initialization_failed, submission_failed];
+```
+
+| Enumerator | Condition |
 | --- | --- |
-| [`submit_read_bytes_partial`](#submit_read_bytes) | Submits one native read transfer and returns its future. |
-| [`submit_read_bytes`](#submit_read_bytes) | Submits a cursor-based or positioned read and returns its future. |
-| [`submit_write_bytes`](#submit_write_bytes) | Submits a complete write of the source range and returns its future. |
-| [`submit_write_bytes_partial`](#submit_write_bytes_partial) | Submits one write and returns its future. |
-| [`submit`](#submit) | Submits a native operation and returns its future. |
-
-## Member functions
-
-### `CONSTRUCTOR`
-
-```quxlang
-.CONSTRUCTOR FUNCTION(@workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @completion_workers SZ DEFAULT(1), @file_workers SZ DEFAULT(2), @entries SZ DEFAULT(256))
-```
-
-Creates the native completion queue with capacity `entries`, starts
-`file_workers` file workers and `workers` scheduler workers, and attaches an
-[`io::thread_pool`](thread-pool.md) with `completion_workers` threads to the
-completion queue.
-
-**Parameters**:
-
-- `workers` is the number of scheduler workers and defaults to the number of online logical processors.
-- `completion_workers` is the number of threads that process native
-  completions.
-- `file_workers` is the number of threads that execute cursor-based transfers.
-- `entries` is the capacity of the completion queue, with the meaning that the
-  constructor of [`io::async_context`](async-context.md#constructor) specifies.
-
-**Checked failures**: `ASSERT` requires `workers`, `completion_workers`,
-`file_workers`, and `entries` to be positive, and requires `entries` to be at most 4,294,967,295. The
-checks are evaluated only when the `ASSERT_ENABLED` policy is enabled.
-
-**Exceptions**: a native completion queue that cannot be created throws
-[`async_error::initialization_failed`](async-context.md#ioasync_error). An
-exception that the creation of a thread throws propagates.
-
-### `DESTRUCTOR`
-
-```quxlang
-.DESTRUCTOR FUNCTION()
-```
-
-Calls [`drain`](#drain) and then joins the completion workers. Coroutine frames
-therefore finish their cleanup before the completion workers stop. The
-scheduler, the file workers, and the completion queue are destroyed afterwards
-as members of the runtime.
-
-**Preconditions**: no other thread submits work to the runtime during
-destruction. The destructor does not run on a thread that the runtime owns.
-
-**Exceptions**: the exceptions of
-[`thread_pool::join`](thread-pool.md#join) and of the destructor of
-[`io::async_context`](async-context.md#destructor) propagate.
-
-### `drain`
-
-```quxlang
-.drain FUNCTION() MUT
-```
-
-Blocks the calling thread until the following three conditions have been
-observed in order: every invocation on the scheduler has finished, including
-its cleanup; every operation queued on the file workers has finished; and no
-operation of the native completion queue is outstanding.
-
-**Preconditions**: submissions from threads outside the runtime stop before the
-call begins. The function is not called from a thread that the runtime owns. A
-coroutine that waits for a result that never arrives, such as a read on a
-connection whose peer sends no data, keeps the function blocked.
-
-### `CO_RUN`
-
-```quxlang
-.CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)) MUT: AUTO
-```
-
-`CO_RUN` is the hook that the expression `ON(runtime) RUN operation(arguments...)`
-invokes. The function selects the coroutine overload of `operation` for the
-controller type `io::async_controller` and the types of `arguments`, and
-schedules the selected coroutine through [`launch`](#launch), forwarding the
-group pointer. For a member coroutine, the receiver is part of the selection.
-
-**Return value**: a [`std::future#T`](../std/future.md), where `T` is the
-declared return type of the selected coroutine. The future becomes ready after
-the coroutine frame has completed and has been cleaned up. An exception that
-leaves the coroutine is delivered through the future.
-
-Arguments are evaluated and captured in the invocation before `CO_RUN` returns.
-An argument that is passed to a reference parameter is borrowed; the referenced
-object remains alive until the coroutine finishes. An invocation declines
-cancellation: the frame of a coroutine that waits for an I/O completion is
-retained until the completion arrives.
-
-Within the coroutine, every nested coroutine call, every `GO` expression, and
-every coroutine constructor or destructor uses the same runtime, as
-[`io::async_controller`](async-controller.md) specifies.
-[Thread-pool coroutines](../../reference/thread-pool-coroutines.md) specifies
-the `ON ... RUN` and `GO` expressions.
-
-### `launch`
-
-```quxlang
-.launch FUNCTION(@COROUTINE:descriptor AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)) MUT: AUTO
-```
-
-Allocates one invocation that holds an `io::async_controller` and the frame of
-the coroutine specialization `descriptor`, initializes the frame with
-`arguments`, and schedules the invocation on the scheduler workers. `CO_RUN`
-and the hooks of `io::async_controller` call the function; `descriptor` is a
-coroutine specialization that those callers have already selected.
-
-**Return value**: a `std::future` for the declared return type of `descriptor`.
-
-**Exceptions**: an exception thrown while the invocation is allocated or
-scheduled propagates, and the invocation is deallocated.
-
-### `submit_read_bytes`
-
-The submission returns `std::future#VOID` when `@buffer_ref` supplies caller-owned storage, with or without `@read_count`. An allocating submission accepts `@max_bytes` or `@exact_bytes` without an input buffer and returns `std::future#io::buffer`. Every form accepts `@descriptor io_descriptor_ref`, an optional `@offset U64`, and an optional `@read_count WRITE& SZ`. Reads continue until the selected range is filled. An early EOF throws `io::unexpected_eof` unless the output count is supplied. With that output, a short EOF result is successful and the count receives the bytes read. The output storage remains valid through completion and is accessed after the future becomes ready.
-
-`submit_read_bytes_partial` exposes the same parameter forms for one native transfer. Its borrowed form returns `std::future#SZ`; its allocating form returns `std::future#io::buffer`. A short successful prefix is permitted. A zero-byte transfer on a nonempty destination follows the same EOF rule.
-
-### `submit_write_bytes`
-
-The submission accepts `@buffer_ref io::buffer_const_ref` or an owned `@buffer io::buffer` and returns `std::future#SZ`. A mutable view converts to a constant view. Success means that the complete source range has been written. The future yields the source size. An optional offset selects positioned I/O; an additional byte count is not accepted.
-
-### `submit_write_bytes_partial`
-
-The submission accepts the same arguments as `submit_write_bytes` and returns `std::future#SZ`. It performs one transfer. The future yields the transferred prefix size, which can be smaller than the source range.
-
-All submission functions preserve the [standard file byte-transfer contract](file-ref.md#read_bytes-and-write_bytes). Native failures and cancellation are delivered as exceptions on result retrieval. Low-level callback APIs retain their native status records.
-
-### `submit`
-
-```quxlang
-.submit FUNCTION(@operation AUTO& AUTO(operation_type)) MUT: std::future#(operation_type::value_type)
-```
-
-Passes `operation` to [`async_context::submit`](async-context.md#submit) of the
-completion queue of the runtime. The runtime takes ownership of the operation,
-starts it on the calling thread, and processes its notifications on the
-completion workers. [Native operations](native-operation.md) specifies the
-members that `operation_type` supplies.
-
-**Return value**: a future for the value of the operation. An exception that
-the operation throws is delivered through the future.
-
-**Preconditions**: every resource that the operation refers to outlives the
-completion of the operation.
-
-## Coroutine operations
-
-The following operations suspend when a coroutine controlled by
-`io::async_controller` calls them. File operations use controller interception;
-socket operations select their coroutine overloads. Calls from ordinary
-functions execute synchronously.
-
-| Type | Operations |
-| --- | --- |
-| [`io::file_ref`](file-ref.md#asynchronous-execution), [`io::file`](file.md#asynchronous-execution) | `read_bytes`, `read_bytes_partial`, `write_bytes`, `write_bytes_partial` (intercepted cursor and positioned calls) |
-| [`net::tcp_connection`, `net::tcp_connection_ref`](../net/tcp-connection.md) | `connect`, `read`, `write` |
-| [`net::tcp_listener`, `net::tcp_listener_ref`](../net/tcp-listener.md) | `accept` |
-| [`net::udp_session`, `net::udp_session_ref`](../net/udp-session.md) | `send`, `receive` |
-
-## Target restrictions
-
-The structure is declared when `OS_LINUX || OS_MACOS || OS_WINDOWS` holds. The
-completion queue is the [`io::async_context`](async-context.md) backend of the
-target: io_uring or epoll on Linux, according to the option
-[`io::linux_use_io_uring`](index.md#module-options); kqueue on macOS; and an I/O
-completion port on Windows. On Linux with the epoll backend, the completion
-queue owns an additional internal worker pool that executes positioned file
-transfers, as [Platform implementations](async-context.md#platform-implementations)
-describes.
+| `initialization_failed` | The scheduler worker count is zero or the selected backend requires a file worker pool and its configured capacity is zero. |
+| `submission_failed` | A Linux socket operation could not register or submit its native request. |
 
 ## Example
 
-The program reads from `/dev/zero` through both direct submission forms and
-through a coroutine.
+The program reads from a file through cursor and positioned submissions, then launches a coroutine whose file calls use the same runtime.
 
 ```quxlang
 --8<-- "example-programs/reference-programs/runtime_transfers/main.qxs"
 ```
 
-Output on macOS ARM64:
-
 ```text
 --8<-- "example-programs/reference-programs/runtime_transfers/expected-output.txt"
 ```
-
-## See also
-
-- [`io::async_controller`](async-controller.md)
-- [`io::async_context`](async-context.md)
-- [`io::thread_pool`](thread-pool.md)
-- [Native operations](native-operation.md)
-- [`std::future`](../std/future.md)
-- [`std::thread_pool_cort_runtime`](../std/thread-pool-coroutine.md)
-- [Thread-pool coroutines](../../reference/thread-pool-coroutines.md)
-- [Module `net`](../net/index.md)

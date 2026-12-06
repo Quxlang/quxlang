@@ -52,7 +52,7 @@ DOC <$ Repeatedly transfers one private page at a fixed offset in the shared fil
 }
 
 DOC <$ Starts every file coroutine before releasing the cohort and timing its execution. $>
-::measure_file FUNCTION(@runtime MUT& io::async_runtime2, @file io::file_ref, @concurrency SZ, @iterations SZ, @writing BOOL): U64
+::measure_file FUNCTION(@runtime MUT& io::async_runtime, @file io::file_ref, @concurrency SZ, @iterations SZ, @writing BOOL): U64
 {
   VAR completed std::dynarr#(std::future#VOID);
   VAR start_signals std::dynarr#(std::promise#VOID);
@@ -121,7 +121,7 @@ DOC <$ Sends a one-byte request and verifies the echoed byte before sending the 
 }
 
 DOC <$ Establishes the TCP fleet and starts every peer before releasing the clients and timing the exchanges. $>
-::measure_tcp TEMPLATE(@persistent VALUE BOOL) FUNCTION(@runtime MUT& io::async_runtime2, @concurrency SZ, @iterations SZ): U64
+::measure_tcp TEMPLATE(@persistent VALUE BOOL) FUNCTION(@runtime MUT& io::async_runtime, @concurrency SZ, @iterations SZ): U64
 {
   VAR clients std::dynarr#net::tcp_connection;
   VAR servers std::dynarr#net::tcp_connection;
@@ -236,7 +236,7 @@ DOC <$ Runs one sample and prints its backend, worker count, and measured durati
   IF (concurrency == 0 || iterations == 0)
   { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Invalid concurrency or iteration count."); }
 
-  VAR runtime io::async_runtime2;
+  VAR runtime io::async_runtime;
   VAR elapsed U64;
   IF (workload == "tcp-echo")
   {

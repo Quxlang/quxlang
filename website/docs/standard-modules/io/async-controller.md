@@ -1,193 +1,42 @@
 # `io::async_controller`
 
-Module `io` · source file `async_runtime.qxs`
+Module `io` · source file `async_controller.qxs`
 
-`io::async_controller` is the coroutine controller of every coroutine that runs
-on an [`io::async_runtime`](async-runtime.md). The controller extends
-[`std::thread_pool_cort_controller`](../std/thread-pool-coroutine.md#stdthread_pool_cort_controller)
-with a reference to the runtime, so that nested coroutine calls, `GO`
-expressions, coroutine constructors, and coroutine destructors remain on the
-same runtime, and so that an operation can reach the native completion queue
-through [`submit`](#submit). A coroutine overload that declares a
-`CONTROLLER` parameter of this type is selected only for callers that run under
-the controller; this rule is the mechanism by which `read`, `write`, `connect`,
-`accept`, `send`, and `receive` suspend inside an I/O coroutine and block in
-ordinary code.
+`io::async_controller` adapts file and socket calls and schedules child invocations on the owning [I/O runtime](async-runtime.md). Each coroutine invocation receives its own controller.
 
 ## Declaration
 
 ```quxlang
-::async_controller TEMPLATE(@T TYPE) STRUCT
+::async_controller INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T TYPE) STRUCT
 {
   .scheduling BASE std::thread_pool_cort_controller#T;
 }
 ```
 
-`T` is the declared return type of the coroutine that the controller drives;
-`VOID` is permitted. The structure has one public base,
-`std::thread_pool_cort_controller#T`, with the base projection member
-`scheduling`. The base supplies the `continuation` and `CO_AWAIT` members
-through inherited member lookup, and the scheduling of ordinary functions. The
-remaining state of the controller, which consists of the runtime pointer, the
-staged value, and the staged exception, is private to the module.
+`T` is the coroutine's declared result type and may be `VOID`. The base supplies continuation handling, result and exception delivery, and ordinary function dispatch. [Thread-pool controller](../std/thread-pool-coroutine.md#stdthread_pool_cort_controller)
 
-The declaration carries no
-[`INCLUDE_IF`](../../reference/availability-and-targets.md) condition. The
-structure is usable on the targets that declare `io::async_runtime`: Linux,
-macOS, and Windows.
-
-Programs do not construct a controller. The runtime constructs one controller
-per invocation inside [`async_runtime::launch`](async-runtime.md#launch).
-
-## Member summary
-
-**Operations for coroutine bodies**
-
-| Member | Description |
-| --- | --- |
-| [`submit`](#submit) | Submits a native operation through the runtime of the invocation. |
-
-**Controller hooks**
-
-| Member | Invoked for | Description |
-| --- | --- | --- |
-| [`CONSTRUCTOR`](#constructor) | Invocation setup | Borrows the runtime. |
-| [`CO_RETURN`](#co_return) | `RETURN` | Stages the result. |
-| [`CO_EXCEPTION`](#co_exception) | An unhandled exception | Stages the exception. |
-| [`CO_GO`](#co_go) | `GO callable(arguments...)` | Schedules a coroutine on the runtime or a function on its scheduler. |
-| [`CO_FUNCTUM_CALL`](#co_functum_call) | An ordinary call expression | Selects I/O adaptation or ordinary function/coroutine dispatch. |
-| [`CO_COROUTINE_CALL`](#co_coroutine_call) | A coroutine call | Schedules the child and returns a task that the caller awaits. |
-| [`CO_CALL_CTOR`](#co_call_ctor) | A coroutine constructor | Schedules the constructor against the destination object. |
-| [`CO_CALL_DTOR`](#co_call_dtor) | A coroutine destructor | Schedules the destructor. |
-
-## File call interception
-
-`CO_FUNCTUM_CALL` intercepts ordinary calls before overload selection. The controller identifies standard file byte-transfer callables and constructs their runtime adaptation. `file` and `file_ref` expose synchronous `read_bytes`, `read_bytes_partial`, `write_bytes`, and `write_bytes_partial` declarations with no controller dependency. Borrowed complete reads resume with `VOID`; allocating reads resume with a new buffer. Writes and borrowed partial reads resume with byte counts. [File transfer contract](file-ref.md#read_bytes-and-write_bytes)
-
-Other coroutine declarations can restrict their controller through an explicit `CONTROLLER` parameter. A coroutine without that parameter accepts every compatible controller. Nested invocations preserve the current I/O runtime.
-
-## Member functions
-
-### `CONSTRUCTOR`
+## Members
 
 ```quxlang
 .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime)
+.io_runtime FUNCTION() CONST: MUT& async_runtime
 ```
 
-Stores the address of `runtime`. The runtime outlives the controller.
+The constructor borrows the runtime. The runtime outlives the controller and every invocation that it schedules. The `io_runtime` member returns a mutable reference to the owning runtime, which a coroutine can use to construct a native request in its frame.
 
-### `submit`
+| Hook | Behavior |
+| --- | --- |
+| `CO_GO` | Launches a child on the owning runtime and returns a future for its result. An optional task group tracks completion. |
+| `CO_FUNCTUM_CALL` | Forwards an ordinary call expression to the coroutine-call protocol before overload selection. |
+| `CO_COROUTINE_CALL` | Adapts supported file and socket calls, schedules a matching child coroutine on the current runtime, or dispatches an ordinary function through the base controller. |
+| `CO_CALL_CTOR` | Schedules a coroutine constructor with the caller-owned destination as its receiver. |
+| `CO_CALL_DTOR` | Schedules a coroutine destructor on the current runtime. |
 
-```quxlang
-.submit FUNCTION(@operation AUTO& AUTO(operation_type)): AUTO
-```
+## Call interception
 
-Passes `operation` to [`async_runtime::submit`](async-runtime.md#submit) of the
-runtime that owns the invocation.
+The controller extracts a bound receiver from the argument pack. It recognizes file byte-transfer members by callable identity and constructs the runtime's file operation. For a socket receiver, it selects the socket's runtime-aware overload when the caller has not supplied an explicit runtime argument. The invoking frame awaits the resulting operation. [File call interception](async-runtime.md#file-call-interception) · [Socket operations](../net/socket-operations.md#coroutine-form)
 
-**Return value**: the `std::future#(operation_type::value_type)` that the
-runtime returns. A coroutine body awaits the future:
-
-```quxlang
-RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
-```
-
-The fragment is the final statement of the `read` coroutine of the `net`
-module's socket reference type. `AWAIT` suspends the coroutine until a
-completion worker publishes the result, and rethrows an exception that the
-operation delivered. [Native operations](native-operation.md) specifies the
-members that `operation_type` supplies.
-
-The function is the interface through which a module other than `io` implements
-a suspending operation; the runtime pointer of the controller is private to the
-`io` module.
-
-### `CO_RETURN`
-
-```quxlang
-.CO_RETURN FUNCTION(@ARG AUTO& AUTO): completed_operation    // (1)
-.CO_RETURN FUNCTION(): completed_operation                   // (2)
-```
-
-1. Stages the returned value in the controller. A temporary is moved, and any
-   other argument is copied.
-2. Stages successful completion without a value.
-
-The runtime publishes the staged value to the future of the invocation after
-the coroutine frame has finished its cleanup. The returned
-`completed_operation` is a module-private awaiter that completes without
-suspending the frame.
-
-### `CO_EXCEPTION`
-
-```quxlang
-.CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): completed_operation
-```
-
-Stages the exception that left the coroutine body or its cleanup. After the
-frame has finished, the runtime delivers the staged exception through the
-future of the invocation in place of a value.
-
-### `CO_GO`
-
-```quxlang
-.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)): AUTO
-.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& std::task_group): AUTO
-```
-
-Implements `GO callable(arguments...)` inside a coroutine that runs on the
-runtime. The optional `USING(group)` clause registers the invocation with a
-[`std::task_group`](../../reference/thread-pool-coroutines.md#task-groups).
-
-- When `callable` has a coroutine overload that accepts `io::async_controller`
-  and the given argument types, the function schedules that coroutine through
-  [`async_runtime::CO_RUN`](async-runtime.md#co_run). The child runs under its
-  own `io::async_controller` on the same runtime.
-- Otherwise the function forwards to `CO_GO` of the base controller, which
-  captures a call of an ordinary function and schedules it on the scheduler
-  workers of the runtime.
-
-**Return value**: a `std::future` for the return type of the callable. `GO`
-does not wait for the child; the parent obtains the result with `AWAIT`.
-
-### `CO_FUNCTUM_CALL`
-
-```quxlang
-.CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:child AUTO, @ARGUMENTS:arguments ...): AUTO
-```
-
-The hook forwards through the coroutine-call protocol to normalize a bound receiver into the argument pack. File byte transfers use runtime-owned adapters. Ordinary functions produce an immediate wrapper containing their declared result, and coroutine calls suspend on the selected invocation.
-
-### `CO_COROUTINE_CALL`
-
-```quxlang
-.CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
-```
-
-Implements a direct call of a coroutine from a coroutine. The function
-schedules the child with [`CO_GO`](#co_go) and wraps the resulting future in a
-[`std::task`](../std/future.md). The ordinary coroutine call protocol awaits
-the task, so the caller suspends until the child completes and then receives
-the value or the exception of the child.
-
-### `CO_CALL_CTOR`
-
-```quxlang
-.CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO): AUTO
-```
-
-Schedules a coroutine constructor through
-[`async_runtime::launch`](async-runtime.md#launch) with `destination` as the
-receiver. The destination object is owned by the caller.
-
-### `CO_CALL_DTOR`
-
-```quxlang
-.CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
-```
-
-Schedules a coroutine destructor through
-[`async_runtime::launch`](async-runtime.md#launch).
+A matching nested coroutine runs under a child controller on the same runtime. The caller awaits a `std::task` and resumes with the child's result or exception. An ordinary function executes through the base controller and produces an immediately available result.
 
 ## Example
 
@@ -208,7 +57,6 @@ Output on macOS ARM64:
 ## See also
 
 - [`io::async_runtime`](async-runtime.md)
-- [Native operations](native-operation.md)
 - [`io::file_ref`](file-ref.md)
 - [Socket operations](../net/socket-operations.md)
 - [`std::thread_pool_cort_controller`](../std/thread-pool-coroutine.md#stdthread_pool_cort_controller)

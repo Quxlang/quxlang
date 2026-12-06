@@ -159,20 +159,14 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::tcp_round_trip UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
-  {
-    VAR runtime io::async_runtime;
-    tcp_round_trip_on_runtime(@runtime runtime);
-  }
-
   ::read_scoped INCLUDE_IF(OS_MACOS) COROUTINE(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref): SZ
   { VAR count SZ; AWAIT(reader.read_bytes(@buffer_ref buffer, @read_count count)); RETURN count; }
 
   DOC <$ A completed read loop can move to another runtime. The destination receives buffered bytes, bytes sent in the handoff interval, and then EOF. $>
   ::persistent_reader_handoff INCLUDE_IF(OS_MACOS) UNIT_TEST
   {
-    VAR source io::async_runtime2;
-    VAR destination io::async_runtime2;
+    VAR source io::async_runtime;
+    VAR destination io::async_runtime;
     VAR address := loopback();
     VAR listener net::tcp_listener :(@address address.address);
     listener.bind(@endpoint address);
@@ -203,9 +197,9 @@ IMPORT std;
     }
   }
 
-  ::tcp_round_trip_runtime2 UNIT_TEST
+  ::tcp_round_trip UNIT_TEST
   {
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     tcp_round_trip_on_runtime(@runtime runtime);
   }
 
@@ -271,19 +265,13 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::udp_round_trip UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::udp_round_trip UNIT_TEST
   {
     VAR runtime io::async_runtime;
     udp_round_trip_on_runtime(@runtime runtime);
   }
 
-  ::udp_round_trip_runtime2 UNIT_TEST
-  {
-    VAR runtime io::async_runtime2;
-    udp_round_trip_on_runtime(@runtime runtime);
-  }
-
-  DOC <$ Synchronous and runtime2 UDP transfers preserve IPv6 endpoints, including the source address returned with a datagram. $>
+  DOC <$ Synchronous and asynchronous UDP transfers preserve IPv6 endpoints, including the source address returned with a datagram. $>
   ::ipv6_datagram UNIT_TEST
   {
     VAR address net::ipv6_address;
@@ -304,7 +292,7 @@ IMPORT std;
     VAR result net::datagram_result := receiver.receive(@buffer buffer);
     TEST_ASSERT(result.size == 1 && bytes[0] == 97 && result.truncated == FALSE);
 
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR received [1]BYTE;
     VAR input io::buffer_ref :(@data received[&0], @size 1);
     VAR reading := receiver.async_receive(@runtime runtime, @buffer input);
@@ -369,15 +357,9 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::invalid_socket UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::invalid_socket UNIT_TEST
   {
     VAR runtime io::async_runtime;
-    invalid_socket_on_runtime(@runtime runtime);
-  }
-
-  ::invalid_socket_runtime2 UNIT_TEST
-  {
-    VAR runtime io::async_runtime2;
     invalid_socket_on_runtime(@runtime runtime);
   }
   DOC <$ Pending socket receives do not consume file workers or prevent later sends from completing. $>
@@ -412,16 +394,10 @@ IMPORT std;
     };
   }
 
-  ::pending_receives_progress UNIT_TEST SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
-  {
-    VAR runtime io::async_runtime;
-    pending_receives_progress_on_runtime(@runtime runtime);
-  }
-
   DOC <$ Eight receives can remain pending while later sends complete, including on an io_uring with one submission slot. $>
-  ::pending_receives_progress_runtime2 UNIT_TEST
+  ::pending_receives_progress UNIT_TEST
   {
-    VAR runtime io::async_runtime2 :(@entries 1);
+    VAR runtime io::async_runtime :(@entries 1);
     pending_receives_progress_on_runtime(@runtime runtime);
   }
 }

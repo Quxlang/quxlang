@@ -1,6 +1,6 @@
 # Coroutine I/O concurrency benchmark
 
-This benchmark compares how Quxlang coroutines on `io::async_runtime2` and Go
+This benchmark compares how Quxlang coroutines on `io::async_runtime` and Go
 goroutines scale from 1 to 4,096 concurrent clients. The default sweep uses 1,
 16, 64, 256, 1,024, and 4,096 clients. Each run reports throughput and the highest
 tested concurrency that completed and verified for each workload and language.

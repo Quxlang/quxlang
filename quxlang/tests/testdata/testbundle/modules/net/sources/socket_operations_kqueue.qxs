@@ -5,7 +5,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$
-  Connects a TCP socket to an endpoint through an async_runtime2 on macOS. The
+  Connects a TCP socket to an endpoint through an async_runtime on macOS. The
   socket outlives completion. A coroutine awaits the operation in its own frame,
   and the operation occupies a stable address until its result has been taken.
   Socket failures throw net::error from the await or from the future.
@@ -39,7 +39,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @endpoint CONST& endpoint)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @endpoint CONST& endpoint)
     :> .completion:(@runtime runtime), .destination:(@OTHER endpoint)
   {
     .socket := socket;
@@ -83,7 +83,7 @@ DOC <$
 }
 
 DOC <$
-  Accepts one TCP connection from a listener through an async_runtime2 on macOS. The socket and the storage named by the
+  Accepts one TCP connection from a listener through an async_runtime on macOS. The socket and the storage named by the
   arguments outlive completion. A coroutine awaits the operation in its own
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
@@ -136,7 +136,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle)
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
@@ -178,7 +178,7 @@ DOC <$
 }
 
 DOC <$
-  Reads available bytes from a TCP connection through an async_runtime2 on macOS. The socket and the storage named by the
+  Reads available bytes from a TCP connection through an async_runtime on macOS. The socket and the storage named by the
   arguments outlive completion. A coroutine awaits the operation in its own
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
@@ -232,7 +232,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
@@ -273,7 +273,7 @@ DOC <$
 }
 
 DOC <$
-  Writes bytes to a TCP connection through an async_runtime2 on macOS. The socket and the storage named by the
+  Writes bytes to a TCP connection through an async_runtime on macOS. The socket and the storage named by the
   arguments outlive completion. A coroutine awaits the operation in its own
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
@@ -327,7 +327,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
@@ -368,7 +368,7 @@ DOC <$
 }
 
 DOC <$
-  Sends one UDP datagram to an endpoint through an async_runtime2 on macOS. The socket and the storage named by the
+  Sends one UDP datagram to an endpoint through an async_runtime on macOS. The socket and the storage named by the
   arguments outlive completion. A coroutine awaits the operation in its own
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
@@ -423,7 +423,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_const_ref, @destination CONST& endpoint)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer), .destination:(@OTHER destination)
   {
     .socket := socket;
@@ -464,7 +464,7 @@ DOC <$
 }
 
 DOC <$
-  Receives one UDP datagram through an async_runtime2 on macOS. The socket and the storage named by the
+  Receives one UDP datagram through an async_runtime on macOS. The socket and the storage named by the
   arguments outlive completion. A coroutine awaits the operation in its own
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
@@ -518,7 +518,7 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;

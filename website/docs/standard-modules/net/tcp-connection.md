@@ -55,9 +55,8 @@ only in these two types.
 | [`shutdown`](#shutdown) | Disables receiving, sending, or both. |
 | [`async_connect`](#connect), [`async_read`](#read), [`async_write`](#write) | Future-returning forms of the operations. |
 
-The owner type declares each connection operation with the same signature as
-the reference type and forwards the call to its owned reference. The signatures
-below are those of both types.
+The owner type forwards each connection operation to its owned reference. The
+declarations below show the owner overloads.
 
 ## Operation forms
 
@@ -67,11 +66,9 @@ below are those of both types.
 1. A synchronous function that blocks the calling thread until the operation
    completes and throws [`net::error`](error.md) on failure.
 2. `async_connect`, `async_read`, and `async_write` submit the operation to
-   the supplied `io::async_runtime2` or `io::async_runtime` and return a
+   the supplied `io::async_runtime` and return a
    single-consumer future.
-3. `connect`, `read`, and `write` suspend a coroutine running on either I/O
-   runtime until completion. On `io::async_runtime2`, the calling coroutine
-   awaits the native operation on macOS and Windows or its future on Linux.
+3. `connect`, `read`, and `write` suspend a coroutine running on `io::async_runtime` until completion. The calling coroutine awaits the native operation on macOS and Windows or its future on Linux.
 
 The result of an operation and the `net::error` values that report its native
 failures are the same in all three forms. Forms (2) and (3) also propagate
@@ -84,11 +81,10 @@ submission errors from the selected runtime.
 ```quxlang
 .connect INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@endpoint CONST& endpoint) CONST: VOID                         // (1)
 .async_connect INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @endpoint CONST& endpoint) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#VOID  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID  // (2)
 .connect INCLUDE_IF(kind == socket_kind::connection)
   COROUTINE(@CONTROLLER AUTO(controller_type), @endpoint CONST& endpoint) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): VOID  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): VOID  // (3)
 ```
 
 Connects the socket to the remote endpoint `endpoint`. The operation completes
@@ -123,11 +119,10 @@ preserved.
 ```quxlang
 .read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_ref) CONST: SZ                         // (1)
 .async_read INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_ref) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ  // (2)
 .read INCLUDE_IF(kind == socket_kind::connection)
   COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 
 Receives at most `buffer.size` bytes from the connection into the storage that
@@ -162,11 +157,10 @@ connection.
 ```quxlang
 .write INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_const_ref) CONST: SZ                        // (1)
 .async_write INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& AUTO(runtime_type), @buffer io::buffer_const_ref) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#SZ  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ  // (2)
 .write INCLUDE_IF(kind == socket_kind::connection)
   COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 
 Sends at most `buffer.size` bytes from the storage that `buffer` designates.
@@ -243,4 +237,3 @@ Output on macOS ARM64:
 - [`net::error`](error.md)
 - [`io::buffer_ref`](../io/buffer-ref.md)
 - [`io::async_runtime`](../io/async-runtime.md)
-- [`io::async_runtime2`](../io/async-runtime2.md)

@@ -206,10 +206,9 @@ Calls [`bind`](socket-references.md#bind) of the owned reference.
 ## Stability during coroutine operations
 
 The coroutine forms of `connect`, `accept`, `read`, `write`, `send`, and
-`receive` borrow the owner. On both `io::async_runtime2` and
-`io::async_runtime`, the caller keeps the owner open and at a stable address
-until the call returns. On `io::async_runtime2`, the calling frame holds the
-native operation on macOS and Windows or its future on Linux.
+`receive` borrow the owner. The caller keeps the owner open and at a stable
+address until the call returns. The calling frame holds the native operation
+on macOS and Windows or its future on Linux.
 
 The `async_` members submit a borrowed socket descriptor. The owner can move
 while the future is pending. Its socket and the referenced buffers must stay

@@ -4,7 +4,7 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::runtime2_future_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
+::runtime_future_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
 {
   ::await_signal COROUTINE(@signal std::future#VOID, @entered MUT& std::semaphore)
   {
@@ -15,7 +15,7 @@ IMPORT syscall;
   DOC <$ The runtime services a ready coroutine while one coroutine per worker awaits an unpublished result. $>
   ::await_leaves_workers_available UNIT_TEST
   {
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     VAR entered std::semaphore;
     VAR signals std::dynarr#(std::promise#VOID);
     VAR waiting std::dynarr#(std::future#VOID);
@@ -40,7 +40,7 @@ IMPORT syscall;
   }
 }
 
-::async_runtime2_tests INCLUDE_IF(OS_WINDOWS) NAMESPACE
+::async_runtime_tests INCLUDE_IF(OS_WINDOWS) NAMESPACE
 {
   DOC <$ Creates a temporary file with native access appropriate to the transfer interface under test. $>
   ::temporary_file FUNCTION(@positioned BOOL): io::file
@@ -50,8 +50,8 @@ IMPORT syscall;
     {
       VAR flags U32 := 67108864; // FILE_FLAG_DELETE_ON_CLOSE
       IF (positioned) { flags := flags #|| 1073741824; } // FILE_FLAG_OVERLAPPED
-      VAR name std::string := std::fmt#("quxlang-runtime2-{process}-{mode}.tmp")(
-        @process async_test_windows_process_id(), @mode flags);
+      VAR name std::string := std::fmt#("quxlang-runtime-{process}-{mode}.tmp")(
+        @process windows_test_process_id(), @mode flags);
       VAR path [64]BYTE;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(name.size()) DO { path[index] := name[index]; };
       VAR handle ADDRESS := syscall::windows::create_file_a(@path path[&0],
@@ -86,7 +86,7 @@ IMPORT syscall;
     VAR file io::file := temporary_file(@positioned TRUE);
     VAR copied io::io_descriptor_ref := file.reference().descriptor;
     VAR moved io::file := MOVE(file);
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     runtime.associate(@descriptor moved.reference().descriptor);
     runtime.associate(@descriptor copied);
     VAR fresh io::io_descriptor_ref :(@native_handle copied.native_handle());
@@ -114,7 +114,7 @@ IMPORT syscall;
   {
     VAR file io::file := temporary_file(@positioned FALSE);
     VAR descriptor io::io_descriptor_ref := file.reference().descriptor;
-    VAR runtime io::async_runtime2 :(@entries 8);
+    VAR runtime io::async_runtime :(@entries 8);
     VAR data [2]BYTE;
     data[0] := 3; data[1] := 11;
     VAR buffer io::buffer_ref :(@data data[&0], @size data.SIZE());
@@ -174,7 +174,7 @@ IMPORT syscall;
   {
     VAR positioned io::file := temporary_file(@positioned TRUE);
     VAR stream io::file := temporary_file(@positioned FALSE);
-    VAR runtime io::async_runtime2 :(@entries 8);
+    VAR runtime io::async_runtime :(@entries 8);
     VAR done := ON(runtime) RUN implicit_file_transfers(@positioned positioned, @stream stream);
     done.get();
     TEST_ASSERT(positioned.is_open() && stream.is_open());

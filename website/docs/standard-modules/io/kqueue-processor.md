@@ -24,7 +24,7 @@ target has received its final event. Closing the queue discards remaining
 readiness and signal registrations. A close failure panics. The caller owns
 each file descriptor that it registers or uses for a transfer.
 
-`io::async_runtime2` uses one kqueue on macOS for socket readiness, native
+`io::async_runtime` uses one kqueue on macOS for socket readiness, native
 file completions and waking the worker elected to poll the queue.
 
 ## Targets
@@ -126,7 +126,7 @@ target stay valid until then. Concurrent transfers use distinct requests.
 Positioned transfers require the `SIGEV_KEVENT` notification mode available on
 macOS 26. Earlier Darwin kernels reject this mode with `EINVAL`.
 `io::kqueue_native_aio_available()` checks the running kernel release and
-returns `FALSE` if the release cannot be read. `io::async_runtime2` performs
+returns `FALSE` if the release cannot be read. `io::async_runtime` performs
 positioned transfers on file workers on those kernels, and when Darwin reports
 `EAGAIN`.
 [Darwin 25 AIO](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.1.9/bsd/kern/kern_aio.c)

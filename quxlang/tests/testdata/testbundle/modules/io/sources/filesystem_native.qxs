@@ -78,7 +78,7 @@ PRIVATE(MODULE)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
       VAR count I32 := syscall::linux::pread64(@descriptor descriptor, @buffer buffer.data, @count length,
@@ -102,7 +102,7 @@ PRIVATE(MODULE)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
       VAR count I32 := syscall::linux::pwrite64(@descriptor descriptor, @buffer buffer.data, @count length,
@@ -129,7 +129,7 @@ PRIVATE(MODULE)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
       VAR count I64 := syscall::macos::pread(@descriptor descriptor, @buffer buffer.data, @count length,
@@ -154,7 +154,7 @@ PRIVATE(MODULE)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
-    VAR length SZ := async_transfer_size(@size buffer.size) AS SZ;
+    VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
       VAR count I64 := syscall::macos::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,

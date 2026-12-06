@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$
-  Reads from a file at a byte offset on a file worker of an async_runtime2 that does
+  Reads from a file at a byte offset on a file worker of an async_runtime that does
   not use io_uring. The descriptor and the buffer outlive completion. A
   coroutine awaits the operation in its own frame, and the operation occupies a
   stable address until its result has been taken.
@@ -34,7 +34,7 @@ DOC <$
   }
 
   DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .descriptor := descriptor;
@@ -73,7 +73,7 @@ DOC <$
 }
 
 DOC <$
-  Writes to a file at a byte offset on a file worker of an async_runtime2 that does
+  Writes to a file at a byte offset on a file worker of an async_runtime that does
   not use io_uring. The descriptor and the buffer outlive completion. A
   coroutine awaits the operation in its own frame, and the operation occupies a
   stable address until its result has been taken.
@@ -103,7 +103,7 @@ DOC <$
   }
 
   DOC <$ Describes the transfer without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64)
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .descriptor := descriptor;

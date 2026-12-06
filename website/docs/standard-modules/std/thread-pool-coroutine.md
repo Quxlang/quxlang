@@ -158,8 +158,8 @@ result after frame cleanup as specified for `CO_RUN`. Objects borrowed by a
 controller, such as an owning I/O runtime, must outlive the invocation.
 
 Module `io` uses this entry point to schedule a frame with an
-`io::async_controller2#T` that submits native work on the owning
-`io::async_runtime2`. [Asynchronous I/O runtime](../io/async-runtime2.md)
+`io::async_controller#T` that submits native work on the owning
+`io::async_runtime`. [Asynchronous I/O runtime](../io/async-runtime.md)
 
 ### `thread_pool_cort_runtime::post`
 

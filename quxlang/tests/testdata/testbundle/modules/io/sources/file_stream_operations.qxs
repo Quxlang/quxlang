@@ -45,7 +45,7 @@ PRIVATE(MODULE)
         VAR operation := context AS REINTERPRET MUT->file_stream_transfer#(@writing writing);
         IF (operation->.attempt() == FALSE)
         {
-          VAR runtime MUT& async_runtime2 := operation->.completion.runtime();
+          VAR runtime MUT& async_runtime := operation->.completion.runtime();
           STATIC_IF(OS_LINUX)
           {
             TRY { runtime.watch_epoll(operation->); RETURN; }
@@ -75,7 +75,7 @@ PRIVATE(MODULE)
       }
     }
 
-    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref, @buffer CONST& buffer_type)
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_type)
       :> .completion:(@runtime runtime), .reference:(@descriptor descriptor), .buffer:(@OTHER buffer)
     {
       STATIC_IF(OS_MACOS)
@@ -118,7 +118,7 @@ PRIVATE(MODULE)
 
     .start FUNCTION() MUT: BOOL
     {
-      VAR runtime MUT& async_runtime2 := .completion.runtime();
+      VAR runtime MUT& async_runtime := .completion.runtime();
       .completion.begin();
       TRY
       {

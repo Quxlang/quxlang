@@ -96,6 +96,5 @@ Output on macOS ARM64:
 
 - [`io::file_ref`](file-ref.md)
 - [`io::file`](file.md)
-- [`io::async_context`](async-context.md)
 - [Module `io`](index.md)
 - [Availability and Targets](../../reference/availability-and-targets.md)

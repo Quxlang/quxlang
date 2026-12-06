@@ -7,12 +7,11 @@ shared submission and completion ring mapping, and the submission entry
 mapping. The processor queues prepared submission entries, submits them in
 batches, and dispatches completion records to borrowed operation objects on the
 thread that asks for them. The processor is independent of
-[`io::async_context`](async-context.md),
 [`io::async_runtime`](async-runtime.md), coroutine controllers, and futures; it
 starts no thread and performs no internal locking. The processor is available
 on Linux for both values of the option
-[`io::linux_use_io_uring`](index.md#module-options), which selects the
-Linux backends of `io::async_context` and `io::async_runtime2`.
+[`io::linux_use_io_uring`](index.md#module-options), which controls the
+Linux backend of `io::async_runtime`.
 
 ## Declarations
 
@@ -246,7 +245,7 @@ function returns.
 call fails. A failed call withdraws the entry and retains no reference to the
 operation.
 
-`io::async_runtime2` submits every io_uring operation through this function
+`io::async_runtime` submits every io_uring operation through this function
 while it holds its producer lock.
 
 ### `wait`
@@ -513,8 +512,6 @@ DOC <$ Queued operations submit in batches and completion processing respects it
 
 ## See also
 
-- [`io::async_context`](async-context.md)
-- [Native operations](native-operation.md)
 - [Module `io`](index.md)
 - [Generics](../../reference/generics.md)
 - [Tests](../../reference/tests.md)

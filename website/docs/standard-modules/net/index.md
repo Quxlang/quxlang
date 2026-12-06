@@ -9,8 +9,7 @@ move-only owners that close their socket automatically, and copyable references
 that do not own it. Native socket handles and native error numbers are
 implementation details that the interface does not expose. The six TCP and
 UDP operations that wait for the network each provide blocking,
-future-returning, and coroutine forms. Both `io::async_runtime2` and
-`io::async_runtime` support the asynchronous forms.
+future-returning, and coroutine forms. The asynchronous forms use `io::async_runtime`.
 [Socket operations](socket-operations.md)
 
 A source file gains access to the module with `IMPORT net;` and names its
@@ -92,7 +91,6 @@ connection.
 
 - [Module `io`](../io/index.md)
 - [`io::async_runtime`](../io/async-runtime.md)
-- [`io::async_runtime2`](../io/async-runtime2.md)
 - [`io::buffer_ref`](../io/buffer-ref.md)
 - [`std::future`](../std/future.md)
 - [Thread-pool coroutines](../../reference/thread-pool-coroutines.md)

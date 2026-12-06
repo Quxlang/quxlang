@@ -49,8 +49,29 @@ DOC <$
 
 PRIVATE(MODULE)
 {
+  DOC <$
+    Caps one native POSIX transfer at the maximum signed 32-bit byte count.
+    $>
+  ::posix_transfer_size INCLUDE_IF(OS_LINUX || OS_MACOS)
+    FUNCTION(@size SZ): U32
+  {
+    VAR maximum U32 := 2147483647;
+    IF (size > maximum AS SZ)
+    {
+      RETURN maximum;
+    }
+    STATIC_IF(BITS(SZ) == BITS(U32))
+    {
+      RETURN size;
+    }
+    STATIC_ELSE
+    {
+      RETURN size AS ASSUME U32;
+    }
+  }
+
   DOC <$ Recovers the errno value from the raw result of a failed Linux transfer, which is its negation. $>
-  ::posix_transfer_error INCLUDE_IF(OS_LINUX) FUNCTION(@size SZ): U32 { RETURN async_transfer_size(@size (0 AS SZ) - size); }
+  ::posix_transfer_error INCLUDE_IF(OS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
   DOC <$ Reads the errno value that Darwin recorded for the calling thread's failed transfer. $>
   ::posix_transfer_error INCLUDE_IF(OS_MACOS) FUNCTION(@size SZ): U32 { RETURN syscall::macos::errno_location()-> AS ASSUME U32; }
 }

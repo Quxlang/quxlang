@@ -9,7 +9,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
 {
   PRIVATE(MODULE)
   {
-    .runtime VAR MUT->io::async_runtime2;
+    .runtime VAR MUT->io::async_runtime;
     .socket VAR tcp_connection_ref;
     .target VAR io::kqueue_target;
     .watch VAR MUT->io::kqueue_read_watch;
@@ -44,7 +44,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
     }
   }
 
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @socket tcp_connection_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket tcp_connection_ref)
     :> .socket:(@OTHER socket)
   {
     .runtime := runtime<-;
@@ -169,7 +169,7 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
 
 PRIVATE(MODULE) ::readiness_before_publication INCLUDE_IF(OS_MACOS) UNIT_TEST
 {
-  VAR runtime io::async_runtime2;
+  VAR runtime io::async_runtime;
   VAR address ipv4_address;
   address.data[0] := 127; address.data[3] := 1;
   VAR local endpoint;

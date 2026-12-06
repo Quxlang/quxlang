@@ -82,32 +82,16 @@ PRIVATE(MODULE)
 
 
     DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime2, @KWARGS:arguments ...) CONST: AUTO
+    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) CONST: AUTO
     { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
 
     DOC <$ Returns the awaitable for connect to the calling I/O controller. $>
     .connect INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @endpoint CONST& endpoint) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
       STATIC_ELSE { RETURN .async_connect(@runtime runtime, @endpoint endpoint); }
-    }
-
-    DOC <$ The async_connect function submits one connect operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_connect INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
-    {
-      VAR operation connect_operation :(@socket .handle, @endpoint endpoint);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The connect coroutine suspends the current I/O coroutine until the connect operation completes. Nested calls preserve the selected runtime. $>
-    .connect INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER AUTO(controller_type), @endpoint CONST& endpoint) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): VOID
-    {
-      VAR operation connect_operation :(@socket .handle, @endpoint endpoint);
-      AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
     }
 
     DOC <$ The accept function executes one synchronous accept operation. Socket failures throw net::error. $>
@@ -123,27 +107,11 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for accept to the calling I/O controller. $>
     .accept INCLUDE_IF(kind == socket_kind::listener)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_accept(@runtime runtime, @socket .handle); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_accept(@runtime runtime, @socket .handle); }
       STATIC_ELSE { RETURN .async_accept(@runtime runtime); }
-    }
-
-    DOC <$ The async_accept function submits one accept operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_accept INCLUDE_IF(kind == socket_kind::listener)
-      FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
-    {
-      VAR operation accept_operation :(@socket .handle);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The accept coroutine suspends the current I/O coroutine until the accept operation completes. Nested calls preserve the selected runtime. $>
-    .accept INCLUDE_IF(kind == socket_kind::listener)
-      COROUTINE(@CONTROLLER AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): tcp_connection
-    {
-      VAR operation accept_operation :(@socket .handle);
-      RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
     }
 
     DOC <$ The read function executes one synchronous read operation. Socket failures throw net::error. $>
@@ -159,27 +127,11 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for read to the calling I/O controller. $>
     .read INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_read(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_read(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE { RETURN .async_read(@runtime runtime, @buffer buffer); }
-    }
-
-    DOC <$ The async_read function submits one read operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_read INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
-    {
-      VAR operation read_operation :(@socket .handle, @buffer buffer);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The read coroutine suspends the current I/O coroutine until the read operation completes. Nested calls preserve the selected runtime. $>
-    .read INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
-    {
-      VAR operation read_operation :(@socket .handle, @buffer buffer);
-      RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
     }
 
     DOC <$ The write function executes one synchronous write operation. Socket failures throw net::error. $>
@@ -195,27 +147,11 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for write to the calling I/O controller. $>
     .write INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE { RETURN .async_write(@runtime runtime, @buffer buffer); }
-    }
-
-    DOC <$ The async_write function submits one write operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_write INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
-    {
-      VAR operation write_operation :(@socket .handle, @buffer buffer);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The write coroutine suspends the current I/O coroutine until the write operation completes. Nested calls preserve the selected runtime. $>
-    .write INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
-    {
-      VAR operation write_operation :(@socket .handle, @buffer buffer);
-      RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
     }
 
     DOC <$ The send function executes one synchronous send operation. Socket failures throw net::error. $>
@@ -231,27 +167,11 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for send to the calling I/O controller. $>
     .send INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
       STATIC_ELSE { RETURN .async_send(@runtime runtime, @buffer buffer, @destination destination); }
-    }
-
-    DOC <$ The async_send function submits one send operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_send INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
-    {
-      VAR operation send_operation :(@socket .handle, @buffer buffer, @destination destination);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The send coroutine suspends the current I/O coroutine until the send operation completes. Nested calls preserve the selected runtime. $>
-    .send INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): SZ
-    {
-      VAR operation send_operation :(@socket .handle, @buffer buffer, @destination destination);
-      RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
     }
 
     DOC <$ The receive function executes one synchronous receive operation. Socket failures throw net::error. $>
@@ -267,46 +187,30 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for receive to the calling I/O controller. $>
     .receive INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE { RETURN .async_receive(@runtime runtime, @buffer buffer); }
     }
 
-    DOC <$ The async_receive function submits one receive operation and returns its future. The socket and referenced buffers outlive completion. The runtime delivers native completion without occupying a file worker. $>
-    .async_receive INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
-    {
-      VAR operation receive_operation :(@socket .handle, @buffer buffer);
-      RETURN runtime.submit(@operation MOVE(operation));
-    }
-
-    DOC <$ The receive coroutine suspends the current I/O coroutine until the receive operation completes. Nested calls preserve the selected runtime. $>
-    .receive INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): datagram_result
-    {
-      VAR operation receive_operation :(@socket .handle, @buffer buffer);
-      RETURN AWAIT(CONTROLLER.submit(@operation MOVE(operation)));
-    }
-
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @endpoint CONST& endpoint) CONST: std::future#VOID
+      FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       RETURN io::submit_operation#kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint);
     }
 
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @endpoint CONST& endpoint) CONST: std::future#VOID
+      FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       RETURN io::submit_operation#overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint);
     }
 
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2, @endpoint CONST& endpoint) CONST: std::future#VOID
+      FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
@@ -315,28 +219,28 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched connect awaits the operation selected by its runtime. $>
     .connect INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type), @endpoint CONST& endpoint) CONST: VOID
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @endpoint CONST& endpoint) CONST: VOID
     {
       AWAIT(.connect(@io_runtime CONTROLLER.io_runtime(), @endpoint endpoint));
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2) CONST: std::future#tcp_connection
+      FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       RETURN io::submit_operation#kqueue_socket_accept(@runtime runtime, @socket .handle);
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2) CONST: std::future#tcp_connection
+      FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       RETURN io::submit_operation#overlapped_socket_accept(@runtime runtime, @socket .handle);
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2) CONST: std::future#tcp_connection
+      FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_accept(@runtime runtime, @socket .handle); }
@@ -345,28 +249,28 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched accept awaits the operation selected by its runtime. $>
     .accept INCLUDE_IF(kind == socket_kind::listener)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type)) CONST: tcp_connection
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type)) CONST: tcp_connection
     {
       RETURN AWAIT(.accept(@io_runtime CONTROLLER.io_runtime()));
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_read INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_read(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_read INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_read(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_read INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_read(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -375,28 +279,28 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched read awaits the operation selected by its runtime. $>
     .read INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type), @buffer io::buffer_ref) CONST: SZ
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_ref) CONST: SZ
     {
       RETURN AWAIT(.read(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_write INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_write INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_write INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -405,28 +309,28 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched write awaits the operation selected by its runtime. $>
     .write INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type), @buffer io::buffer_const_ref) CONST: SZ
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_const_ref) CONST: SZ
     {
       RETURN AWAIT(.write(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination);
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination);
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
@@ -435,28 +339,28 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched send awaits the operation selected by its runtime. $>
     .send INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: SZ
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: SZ
     {
       RETURN AWAIT(.send(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @destination destination));
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_MACOS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#datagram_result
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       RETURN io::submit_operation#kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
     .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_WINDOWS)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#datagram_result
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       RETURN io::submit_operation#overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
     .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_LINUX)
-      FUNCTION(@runtime MUT& io::async_runtime2, @buffer io::buffer_ref) CONST: std::future#datagram_result
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       IF (runtime.uses_io_uring())
       { RETURN io::submit_operation#io_uring_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -465,7 +369,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched receive awaits the operation selected by its runtime. $>
     .receive INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER io::async_controller2#AUTO(result_type), @buffer io::buffer_ref) CONST: datagram_result
+      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_ref) CONST: datagram_result
     {
       RETURN AWAIT(.receive(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
@@ -563,7 +467,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The read fills the supplied storage and returns VOID. An optional read_count output permits early EOF and receives the transferred count. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && ((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): VOID
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): VOID
     {
       VAR request := io::transfer_count(...FORWARD PACK(limits));
       bytes.size := request.prefix(@available bytes.size);
@@ -582,7 +486,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The read fills the supplied storage and returns VOID. An optional read_count output permits early EOF and receives the transferred count. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
     {
       VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
       bytes.size := request.prefix(@available bytes.size);
@@ -601,7 +505,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Returns an owned buffer containing the bytes read. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && ((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): io::buffer
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): io::buffer
     {
       VAR request := io::transfer_count(...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
@@ -610,7 +514,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Returns an owned buffer containing the bytes read. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime")) && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): io::buffer
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): io::buffer
     {
       VAR request := io::transfer_count(@read_count read_count, ...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
@@ -622,7 +526,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The write_bytes function completes the supplied range or throws when the transfer cannot complete. $>
-    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       VAR total SZ;
       LOOP WHILE(bytes.size != 0) DO
@@ -636,20 +540,20 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
-    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
+    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       IF (bytes.size == 0) { RETURN 0; }
       RETURN .write(@buffer bytes);
     }
 
     DOC <$ The write_bytes function completes the owned buffer and returns its size. $>
-    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       RETURN .write_bytes(@buffer_ref io::borrow_buffer(@buffer bytes));
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
-    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF((TYPE_HAS_MEMBER(controller_type, "submit") || TYPE_HAS_MEMBER(controller_type, "io_runtime"))): SZ
+    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       RETURN .write_bytes_partial(@buffer_ref io::borrow_buffer(@buffer bytes));
     }

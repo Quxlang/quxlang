@@ -81,23 +81,19 @@ the translated [`net::error`](error.md); an invalid reference throws
 ```quxlang
 .accept INCLUDE_IF(kind == socket_kind::listener) FUNCTION() CONST: tcp_connection                                         // (1)
 .async_accept INCLUDE_IF(kind == socket_kind::listener)
-  FUNCTION(@runtime MUT& AUTO(runtime_type)) CONST
-  ENABLE_IF(SAME_TYPES(runtime_type, io::async_runtime) || SAME_TYPES(runtime_type, io::async_runtime2)): std::future#tcp_connection  // (2)
+  FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection  // (2)
 .accept INCLUDE_IF(kind == socket_kind::listener)
   COROUTINE(@CONTROLLER AUTO(controller_type)) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "submit")): tcp_connection  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): tcp_connection  // (3)
 ```
 
 Removes one established connection from the queue of the listener, waiting
 until a connection is available.
 
 1. Blocks the calling thread.
-2. Submits the operation to the supplied `io::async_runtime2` or
-   `io::async_runtime` and returns a future for the connection. The operation
+2. Submits the operation to the supplied `io::async_runtime` and returns a future for the connection. The operation
    can be submitted before any client connects.
-3. Suspends a coroutine running on either I/O runtime until a connection is
-   accepted or the operation throws. On `io::async_runtime2`, the calling
-   coroutine awaits the native accept on macOS and Windows or its future on Linux.
+3. Suspends a coroutine running on `io::async_runtime` until a connection is accepted or the operation throws. The calling coroutine awaits the native accept on macOS and Windows or its future on Linux.
 
 [Socket operations](socket-operations.md) specifies the three forms.
 
@@ -152,5 +148,4 @@ Output on macOS ARM64:
 - [Socket operations](socket-operations.md)
 - [`net::error`](error.md)
 - [`io::async_runtime`](../io/async-runtime.md)
-- [`io::async_runtime2`](../io/async-runtime2.md)
 - [`std::future`](../std/future.md)

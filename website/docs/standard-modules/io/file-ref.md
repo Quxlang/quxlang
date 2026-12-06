@@ -86,7 +86,7 @@ Native cancellation throws `io::operation_cancelled`. Other native failures thro
 
 ### Asynchronous execution
 
-An ordinary call executes synchronously and returns its completed result. Within a coroutine controlled by `io::async_controller2`, `CO_FUNCTUM_CALL` intercepts the file operation and selects the runtime's adaptation. The controller identifies the callable and preserves the same logical result type. Bound methods and explicitly specialized methods use that adaptation. `GO` captures an ordinary file call and executes it in the same I/O context. An external caller uses `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, or `submit_write_bytes_partial`, or launches a coroutine through `ON(runtime) RUN`. The legacy `io::async_controller` preserves the same file contract.
+An ordinary call executes synchronously and returns its completed result. Within a coroutine controlled by `io::async_controller`, `CO_FUNCTUM_CALL` intercepts the file operation and selects the runtime's adaptation. The controller identifies the callable and preserves the same logical result type. Bound methods and explicitly specialized methods use that adaptation. `GO` captures an ordinary file call and executes it in the same I/O context. An external caller uses `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, or `submit_write_bytes_partial`, or launches a coroutine through `ON(runtime) RUN`.
 
 ```quxlang
 ::read_header COROUTINE(@file io::file_ref): io::buffer
@@ -97,7 +97,7 @@ An ordinary call executes synchronously and returns its completed result. Within
 
 The runtime owns backend selection and awaitable construction. File members have no runtime-taking factory overloads or controller-specific coroutine declarations. An ordinary synchronous helper's body is not recursively intercepted. Composite asynchronous algorithms must execute as coroutines or have an explicit runtime adaptation.
 
-The resource, borrowed storage, and any `@read_count` destination remain valid through completion. The output count may be accessed after the call resumes or its future becomes ready; concurrent access while the read is pending is invalid. Windows asynchronous positioned transfers require a handle opened with `FILE_FLAG_OVERLAPPED` and compatible completion-port association. [Runtime contract](async-runtime2.md#scheduling-and-shutdown)
+The resource, borrowed storage, and any `@read_count` destination remain valid through completion. The output count may be accessed after the call resumes or its future becomes ready; concurrent access while the read is pending is invalid. Windows asynchronous positioned transfers require a handle opened with `FILE_FLAG_OVERLAPPED` and compatible completion-port association. [Runtime contract](async-runtime.md#scheduling-and-shutdown)
 
 ### `close`
 
@@ -134,6 +134,5 @@ Output on macOS ARM64:
 - [`io::file`](file.md)
 - [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md)
 - [Path-based file opening](filesystem.md)
-- [`io::async_runtime`](async-runtime.md)
-- [`io::async_runtime2`](async-runtime2.md#file-call-interception)
+- [`io::async_runtime`](async-runtime.md#file-call-interception)
 - [`std::buffered_writer` and `std::buffered_reader`](../std/buffered-io.md)

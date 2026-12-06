@@ -69,7 +69,7 @@ PRIVATE(MODULE)
       DOC <$ On a future-based backend, submits transfers until one requires notification or the request completes. $>
       .advance_with_futures FUNCTION() MUT: BOOL
       {
-        VAR runtime MUT& async_runtime2 := .completion.runtime();
+        VAR runtime MUT& async_runtime := .completion.runtime();
         LOOP WHILE (.remaining.size != 0) DO
         {
           IF (.request.position.has_value())
@@ -127,7 +127,7 @@ PRIVATE(MODULE)
       .completion.finish();
     }
 
-    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime2, @descriptor io_descriptor_ref,
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref,
       @request CONST& file_byte_transfer, @storage AUTO& storage_type)
       :> .completion:(@runtime runtime), .request:(@OTHER request), .storage:(@OTHER FORWARD(storage))
     { .descriptor := descriptor; }

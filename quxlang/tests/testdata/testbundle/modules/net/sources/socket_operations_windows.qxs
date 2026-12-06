@@ -15,7 +15,7 @@ PRIVATE(MODULE)
     .completion VAR io::operation_completion;
     .failure VAR EXCEPTION_PTR;
 
-    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime2, @KWARGS ...)
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @KWARGS ...)
       :> .operation:(...FORWARD PACK(KWARGS)), .request:(@operation THIS), .completion:(@runtime runtime) {}
 
     .start FUNCTION() MUT: BOOL
@@ -32,11 +32,9 @@ PRIVATE(MODULE)
       RETURN TRUE;
     }
 
-    .overlapped FUNCTION() MUT: MUT->syscall::windows::overlapped { RETURN .request.native_header(); }
-
     .on_notify FUNCTION(@completion io::overlapped_completion_result) MUT NOEXCEPT
     {
-      TRY { .operation.complete(@submission THIS, @size completion.transferred AS SZ, @error completion.error); }
+      TRY { .operation.complete(@overlapped .request.native_header(), @size completion.transferred AS SZ, @error completion.error); }
       CATCH DEFAULT { .failure := CURRENT_EXCEPTION(); }
       .completion.finish();
     }

@@ -88,14 +88,14 @@ IMPORT syscall;
     TEST_ASSERT(TYPE_HAS_MEMBER(io::file, "io_operation") == FALSE);
     TEST_ASSERT(TYPE_HAS_MEMBER(io::file_ref, "io_operation") == FALSE);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.read_bytes, @THIS CONST& io::file,
-      @io_runtime MUT& io::async_runtime2, @buffer_ref io::buffer_ref) == FALSE);
-    TEST_ASSERT(SAME_TYPES(io::async_runtime2::.submit_read_bytes#(@THIS MUT& io::async_runtime2,
+      @io_runtime MUT& io::async_runtime, @buffer_ref io::buffer_ref) == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::async_runtime::.submit_read_bytes#(@THIS MUT& io::async_runtime,
       @descriptor io::io_descriptor_ref, @buffer_ref io::buffer_ref)::RETURN_TYPE, std::future#VOID));
     TEST_ASSERT(SAME_TYPES(io::async_runtime::.submit_read_bytes#(@THIS MUT& io::async_runtime,
       @descriptor io::io_descriptor_ref, @buffer_ref io::buffer_ref, @read_count WRITE& SZ)::RETURN_TYPE, std::future#VOID));
-    TEST_ASSERT(SAME_TYPES(io::async_runtime2::.submit_read_bytes#(@THIS MUT& io::async_runtime2,
+    TEST_ASSERT(SAME_TYPES(io::async_runtime::.submit_read_bytes#(@THIS MUT& io::async_runtime,
       @descriptor io::io_descriptor_ref, @exact_bytes SZ)::RETURN_TYPE, std::future#io::buffer));
-    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::async_runtime2::.submit_read_bytes, @THIS MUT& io::async_runtime2,
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::async_runtime::.submit_read_bytes, @THIS MUT& io::async_runtime,
       @descriptor io::io_descriptor_ref, @buffer io::buffer, @exact_bytes SZ) == FALSE);
   }
 
@@ -132,7 +132,7 @@ IMPORT syscall;
 
   ::intercepted_calls INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
   {
-    VAR file := runtime2_operation_tests::temporary_file();
+    VAR file := runtime_operation_tests::temporary_file();
     VAR literal STRING_CONSTANT := "readonly";
     VAR constant_source io::buffer_const_ref :(@data literal.BEGIN(), @size 8);
     TEST_ASSERT(file.write_bytes(@buffer_ref constant_source, @offset 0) == 8);
@@ -148,7 +148,7 @@ IMPORT syscall;
     VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
     file.read_bytes(@buffer_ref destination.subrange(@offset 1, @size 2), @offset 0);
     TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 34 && bytes[3] == 7);
-    VAR runtime io::async_runtime2 :(@workers 1);
+    VAR runtime io::async_runtime :(@workers 1);
     VAR result := ON(runtime) RUN bound_reads(@file file.reference());
     TEST_ASSERT(result.get());
     VAR submitted := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @offset 0, @exact_bytes 2);
@@ -197,7 +197,7 @@ IMPORT syscall;
     TEST_ASSERT(make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
     VAR bytes [2]BYTE :[0, 0];
     VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
     VAR partial := runtime.submit_read_bytes_partial(@descriptor input.reference().descriptor, @buffer_ref destination);
@@ -232,7 +232,7 @@ IMPORT syscall;
     VAR received io::buffer;
     received.resize(payload.size());
     VAR destination := io::borrow_buffer(@buffer received);
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
 
     LOOP VALUE(mode) FROM(0 AS SZ) UNTIL(4) DO
     {
@@ -263,7 +263,7 @@ IMPORT syscall;
     VAR native := syscall::linux::eventfd2(@initial 0, @flags 524288);
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
-    VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
     VAR entered std::semaphore;
     VAR waiting := ON(runtime) RUN pending_read(@file file.reference(), @entered entered);
     entered.acquire();
@@ -283,7 +283,7 @@ IMPORT syscall;
   DOC <$ EOF is exceptional unless a writable byte-count output is supplied. Empty requests perform no native transfer. $>
   ::read_eof_contract INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
   {
-    VAR file := runtime2_operation_tests::temporary_file();
+    VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
     TEST_ASSERT(file.write_bytes(@buffer_ref io::buffer_ref(@data source[&0], @size 2), @offset 0) == 2);
     VAR bytes [4]BYTE :[99, 99, 99, 99];
@@ -347,7 +347,7 @@ IMPORT syscall;
 
   ::runtime_read_counts INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@runtime MUT& AUTO)
   {
-    VAR file := runtime2_operation_tests::temporary_file();
+    VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
     file.write_bytes(@buffer_ref io::buffer_ref(@data source[&0], @size 2), @offset 0);
     VAR count SZ := 99;
@@ -366,11 +366,7 @@ IMPORT syscall;
     TEST_ASSERT(called.get());
   }
 
-  ::read_count_runtime2 INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
-  { VAR runtime io::async_runtime2 :(@workers 1); runtime_read_counts(@runtime runtime); }
-
-  ::read_count_legacy INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
-    SKIP_TEST_IF(OS_LINUX && io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::read_count INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1); runtime_read_counts(@runtime runtime); }
 
   ::read_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64) COROUTINE(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL): VOID
@@ -444,11 +440,7 @@ IMPORT syscall;
     };
   }
 
-  ::fragmented_reads_runtime2 INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
-  { VAR runtime io::async_runtime2 :(@workers 1, @file_workers 1); fragmented_reads(@runtime runtime); }
-
-  ::fragmented_reads_legacy INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
-    SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::fragmented_reads_on_runtime INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1, @file_workers 1); fragmented_reads(@runtime runtime); }
 
   DOC <$ Buffered line input returns an available line while its writer remains open. $>

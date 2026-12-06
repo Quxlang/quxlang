@@ -104,8 +104,8 @@ identifies a reference with no open socket.
 ## Other exception types
 
 The future and coroutine forms of the socket operations also propagate
-[`io::async_error::submission_failed`](../io/async-context.md#ioasync_error)
-when the completion queue of the runtime rejects a registration. The `close`
+[`io::async_error::submission_failed`](../io/async-runtime.md#ioasync_error)
+when the Linux runtime rejects a native submission or readiness registration. The `close`
 functions of the [reference](socket-references.md#close) and
 [owner](socket-owners.md#close) types report failure through their `BOOL`
 result and do not throw.
@@ -131,6 +131,6 @@ Output on macOS ARM64:
 - [Socket reference types](socket-references.md)
 - [`net::tcp_connection`](tcp-connection.md)
 - [`net::udp_session`](udp-session.md)
-- [`io::async_error`](../io/async-context.md#ioasync_error)
+- [`io::async_error`](../io/async-runtime.md#ioasync_error)
 - [Exceptions](../../reference/exceptions.md)
 - [Enums](../../reference/enums.md)

@@ -50,9 +50,8 @@ IMPORT syscall;
     ::page_slot STRUCT ROOTED
     {
       .bytes VAR [page_size]BYTE;
-      .result VAR io::transfer_result;
+      .count VAR SZ;
       .buffer FUNCTION() MUT: io::buffer_ref { RETURN io::buffer_ref(@data .bytes[&0], @size page_size); }
-      .complete FUNCTION(@result io::transfer_result) MUT NOEXCEPT { .result := result; }
     }
 
     ::read_window STRUCT ROOTED
@@ -60,30 +59,17 @@ IMPORT syscall;
       .slots VAR [window_size]page_slot;
       .futures VAR [window_size]std::future#VOID;
 
-      .read_futures FUNCTION(@runtime MUT& AUTO(runtime_type), @file AUTO, @depth SZ) MUT
+      .read_futures FUNCTION(@runtime MUT& io::async_runtime, @file io::io_descriptor_ref, @depth SZ) MUT
       {
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
         {
           VAR offset U64 := (index * page_size) AS U64;
-          .futures[index] := runtime.submit_read_bytes(@descriptor file, @buffer_ref .slots[index].buffer(), @offset offset, @read_count .slots[index].result.size);
+          .futures[index] := runtime.submit_read_bytes(@descriptor file, @buffer_ref .slots[index].buffer(), @offset offset, @read_count .slots[index].count);
         };
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
         {
           .futures[index].get();
-          .slots[index].result.succeeded := TRUE;
         };
-      }
-
-      .read_callbacks FUNCTION(@runtime MUT& AUTO(runtime_type), @file AUTO, @depth SZ) MUT
-      {
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
-        {
-          VAR slot MUT->page_slot := .slots[index]<-;
-          VAR offset U64 := (index * page_size) AS U64;
-          AUTO receive := -< [=slot] (@result io::transfer_result) { slot->.complete(@result result); };
-          runtime.read(@descriptor file, @buffer slot->.buffer(), @offset offset, @callback MOVE(receive));
-        };
-        runtime.drain();
       }
 
       .verify FUNCTION(@depth SZ) MUT
@@ -91,9 +77,8 @@ IMPORT syscall;
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(depth) DO
         {
           VAR slot MUT& page_slot := .slots[index];
-          IF (slot.result.succeeded == FALSE || slot.result.size != page_size || slot.bytes[0] != (index + 1) AS ASSUME U8 AS BYTE)
+          IF (slot.count != page_size || slot.bytes[0] != (index + 1) AS ASSUME U8 AS BYTE)
           { THROW (4 AS I32); }
-          slot.result := io::transfer_result();
           slot.bytes[0] := 0;
         };
       }
@@ -101,7 +86,7 @@ IMPORT syscall;
   }
 
   DOC <$ Reads sixteen cached pages through the runtime-selected future or a concrete native operation in the coroutine frame. $>
-  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) COROUTINE(@runtime MUT& io::async_runtime2, @descriptor io::io_descriptor_ref): SZ
+  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) COROUTINE(@runtime MUT& io::async_runtime, @descriptor io::io_descriptor_ref): SZ
   {
     VAR page [page_size]BYTE;
     VAR buffer io::buffer_ref :(@data page[&0], @size page.SIZE());
@@ -124,12 +109,12 @@ IMPORT syscall;
   }
 
   DOC <$ Measures the cost of a runtime-selected operation and its future against the same positioned read constructed in the awaiting frame. $>
-  ::runtime2_linux_read INCLUDE_IF(OS_LINUX) BENCHMARK(@concrete BOOL)
+  ::linux_positioned_reads INCLUDE_IF(OS_LINUX) BENCHMARK(@concrete BOOL)
     CASE("selected", @concrete FALSE) CASE("concrete", @concrete TRUE) BODY
   {
     VAR file := cached_file();
     VAR descriptor := file.reference().descriptor;
-    VAR runtime io::async_runtime2;
+    VAR runtime io::async_runtime;
     BENCHMARK_LOOP
     {
       VAR total SZ;
@@ -149,7 +134,7 @@ IMPORT syscall;
   }
 
   DOC <$ Measures a window of cached positioned reads submitted through async_runtime futures. $>
-  ::legacy_futures BENCHMARK(@depth SZ) CASE("depth1", @depth 1) CASE("depth16", @depth 16) BODY
+  ::positioned_read_futures BENCHMARK(@depth SZ) CASE("depth1", @depth 1) CASE("depth16", @depth 16) BODY
   {
     VAR file := cached_file();
     VAR window read_window;
@@ -158,36 +143,6 @@ IMPORT syscall;
     BENCHMARK_LOOP
     {
       MEASURE COUNT(depth) { window.read_futures(@runtime runtime, @file descriptor, @depth depth); }
-      window.verify(@depth depth);
-    }
-  }
-
-  DOC <$ Measures the same positioned reads submitted through async_runtime2 futures. $>
-  ::runtime2_futures BENCHMARK(@depth SZ) CASE("depth1", @depth 1) CASE("depth16", @depth 16) BODY
-  {
-    VAR file := cached_file();
-    VAR window read_window;
-    VAR runtime io::async_runtime2 :(@entries 256);
-    VAR binding := file.reference().descriptor;
-    BENCHMARK_LOOP
-    {
-      MEASURE COUNT(depth) { window.read_futures(@runtime runtime, @file binding, @depth depth); }
-      window.verify(@depth depth);
-    }
-  }
-
-  DOC <$ Measures the callback interface of the async_context underlying async_runtime, including the wait for all callbacks in the window. $>
-  ::legacy_callbacks BENCHMARK(@depth SZ) CASE("depth1", @depth 1) CASE("depth16", @depth 16) BODY
-  {
-    VAR file := cached_file();
-    VAR window read_window;
-    VAR context io::async_context :(@entries 256);
-    IF (context.valid() == FALSE) { THROW (5 AS I32); }
-    VAR workers io::thread_pool :(@context context);
-    VAR descriptor := file.reference().descriptor;
-    BENCHMARK_LOOP
-    {
-      MEASURE COUNT(depth) { window.read_callbacks(@runtime context, @file descriptor, @depth depth); }
       window.verify(@depth depth);
     }
   }

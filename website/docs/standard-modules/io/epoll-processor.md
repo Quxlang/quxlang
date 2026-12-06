@@ -9,11 +9,10 @@ operations of each descriptor in a [`std::hadix_map`](../std/hadix-map.md)
 entry and maintains one one-shot kernel registration per descriptor, armed with
 a mask covering the interests of those operations. The result of each readiness
 notification decides whether its operation continues to wait. The processor is independent
-of [`io::async_context`](async-context.md),
-[`io::async_runtime`](async-runtime.md), coroutine controllers, and futures; it
+of [`io::async_runtime`](async-runtime.md), coroutine controllers, and futures; it
 starts no thread. The processor is available on Linux for both values of the
-option [`io::linux_use_io_uring`](index.md#module-options), which selects the
-Linux backends of `io::async_context` and `io::async_runtime2`.
+option [`io::linux_use_io_uring`](index.md#module-options), which controls the
+Linux backend of `io::async_runtime`.
 
 ## Declarations
 
@@ -263,7 +262,7 @@ edge-triggered registration, so a wake costs one write and the consumer
 performs no read. A failure to write the counter panics.
 
 A scheduler calls `wake` to interrupt an indefinite wait, for example before
-shutdown. When `io::async_runtime2` uses epoll, the concurrent processor wakes
+shutdown. When `io::async_runtime` uses epoll, the concurrent processor wakes
 the elected polling worker.
 
 ### `process_events`
@@ -521,7 +520,6 @@ DOC <$ A reader and a writer share one descriptor, and each receives only the co
 - [`io::io_uring_processor`](io-uring-processor.md)
 - [`std::hadix_map`](../std/hadix-map.md)
 - [`std::ordering_mutex`](../std/mutexes.md)
-- [`io::async_context`](async-context.md)
 - [Module `io`](index.md)
 - [Generics](../../reference/generics.md)
 - [Flagsets](../../reference/flagsets.md)

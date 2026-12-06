@@ -41,12 +41,11 @@ are unchecked, and portable code does not depend on the reference's binary layou
 
 ## Coroutine execution
 
-`io::async_runtime` owns a `std::thread_pool_cort_runtime` for coroutine execution,
-a platform completion queue, completion workers, and workers for cursor-based
-file operations. `ON(runtime) RUN operation(...)` returns a standard future.
-Nested coroutine calls and `GO` operations retain the runtime's I/O controller.
-The runtime drains scheduled coroutine frames and their cleanup before stopping
-completion workers. Submission from other threads must stop before destruction.
+`io::async_runtime` runs the scheduler and delivers native I/O completions.
+`ON(runtime) RUN operation(...)` returns a future. Nested coroutine calls and
+`GO` operations retain the current runtime. Destruction drains scheduled
+coroutines and accepted I/O before joining the workers. External submissions
+end before destruction.
 
 ```quxlang
 ::read_block COROUTINE(@source io::file_ref, @buffer io::buffer_ref): VOID
@@ -66,21 +65,22 @@ remain valid through completion. Concurrent operations require independently
 synchronized buffers. Windows positioned operations require handles opened with
 `FILE_FLAG_OVERLAPPED`; a handle belongs to one completion port.
 
-The runtime constructor accepts positive `@workers`, `@completion_workers`,
-`@file_workers`, and `@entries` counts. Their defaults are the number of online logical processors, 1, 2, and 256, respectively.
-The completion worker count cannot exceed the entry count. Queue creation failure
-throws `io::async_error::initialization_failed`. Submission and native transfer
-failures produce exceptions. Explicit `submit_read_bytes`, `submit_write_bytes`, and
-`submit_write_bytes_partial` calls return futures whose values have the same logical result types. Low-level
-callback APIs retain `io::transfer_result` status records. Requests retain their state
-until completion, including when a future consumer releases its ownership.
+The constructor accepts `@workers`, `@file_workers`, and `@entries`. The default
+scheduler size is the number of online logical processors. The default file
+worker limit is 2, and the default capacity of each Linux io_uring is 256
+entries. The scheduler requires a positive worker count. Backends that use
+file workers require a positive file worker limit. Explicit
+`submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, and
+`submit_write_bytes_partial` calls return futures with the logical results of
+their corresponding byte-transfer methods.
 
 ## Platform selection
 
-macOS uses `io::kqueue_async_runtime`, which receives POSIX AIO completions.
-Windows uses `io::overlapped_async_runtime`, which receives I/O completion-port
-packets. Linux selects its backend with the Boolean `io::linux_use_io_uring`
-`OPTION`, whose default value is `TRUE`.
+macOS uses kqueue for readiness and native AIO where supported. Windows uses
+an I/O completion port for overlapped operations. Linux uses io_uring when
+enabled and available, with epoll as a fallback. The Boolean
+`io::linux_use_io_uring` option defaults to `TRUE`. Setting it to `FALSE`
+selects epoll directly.
 
 ```yaml
 io:
@@ -88,14 +88,3 @@ io:
   options:
     linux_use_io_uring: false
 ```
-
-The default Linux backend is `io::io_uring_async_runtime`. Setting the option to
-`FALSE` selects `io::epoll_async_runtime`. The epoll backend executes positioned
-file transfers on I/O workers and delivers their completion records through an
-eventfd registered with epoll. Regular files do not provide epoll readiness
-notifications. The selected platform runtime exposes the `async_context` queue
-API, including callback submissions and `wait_one()`. `io::thread_pool` owns
-completion consumers for that API; `io::async_runtime` manages these consumers
-automatically. Completion callbacks complete without throwing.
-
-`read_bytes` continues until the selected destination is filled. Early EOF throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. The output permits a short EOF result and receives the total byte count. `read_bytes_partial` performs one native transfer with the same zero-byte EOF rule. Runtime submissions and intercepted calls preserve these contracts; output count storage remains valid through completion.
