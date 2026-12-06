@@ -167,4 +167,35 @@ LANGUAGE QUXLANG EN 0.0;
     }
     TEST_ASSERT(caught);
   }
+
+  ::omittable_named FUNCTION(@ARG:value I32, @amount:delta I32 OMITTABLE, @factor I32 DEFAULT(2)): I32
+  {
+    STATIC_IF(HAVE_ARGUMENT(delta)) {
+      RETURN (value + delta) * factor;
+    }
+    STATIC_IF(HAVE_ARGUMENT(factor)) {
+      RETURN value * factor;
+    }
+    RETURN 0;
+  }
+
+  ::omittable_positional FUNCTION(%value I32, %first I32 OMITTABLE, %second I32 OMITTABLE): I32
+  {
+    STATIC_IF(HAVE_ARGUMENT(second)) {
+      RETURN value + first + second;
+    }
+    STATIC_IF(HAVE_ARGUMENT(first)) {
+      RETURN value + first;
+    }
+    RETURN value;
+  }
+
+  ::omittable_arguments DUAL_TEST
+  {
+    TEST_ASSERT(omittable_named(4) == 8);
+    TEST_ASSERT(omittable_named(@ARG 4, @amount 2) == 12);
+    TEST_ASSERT(omittable_positional(% [4]) == 4);
+    TEST_ASSERT(omittable_positional(% [4, 2]) == 6);
+    TEST_ASSERT(omittable_positional(% [4, 2, 3]) == 9);
+  }
 }

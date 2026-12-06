@@ -63,6 +63,7 @@ rpnx::querygraph::coroutine< quxlang::struct_constructor_forms_spec > quxlang::s
                 .type = std::move(*parameter_type),
                 .is_defaulted = parameter.default_expr.has_value(),
                 .is_pack = parameter.is_pack,
+                .is_omittable = parameter.is_omittable,
             };
             if (parameter.api_name.has_value())
             {

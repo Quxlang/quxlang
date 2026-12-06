@@ -48,6 +48,7 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_ensig_declarations_spec 
 
             arg.type = param.type;
             arg.is_pack = param.is_pack;
+            arg.is_omittable = param.is_omittable;
 
             if (param.api_name.has_value())
             {

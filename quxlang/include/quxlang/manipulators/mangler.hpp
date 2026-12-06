@@ -295,6 +295,10 @@ namespace quxlang
         {
             result += "V";
         }
+        if (arg.is_omittable)
+        {
+            result += "O";
+        }
         if (arg.template_parameter.has_value())
         {
             switch (*arg.template_parameter)

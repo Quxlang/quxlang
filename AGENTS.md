@@ -1,6 +1,6 @@
 # Agent Guidelines
 
-0. Do not attempt to edit this file, updates to this file may be done by humans only.
+0. Do not attempt to edit this file, updates to this file may be done by humans only. AI must not edit philosophy/ unless asked.
 1. Follow general code quality guidelines at https://gitlab.com/rpnx/rpnx-coding-standards when writing code.
 2. Quxlang QXC is a fully deterministic, hermetic, and reproducible cross compiler, don't introduce any code that changes those properties.
 3. (rule removed)

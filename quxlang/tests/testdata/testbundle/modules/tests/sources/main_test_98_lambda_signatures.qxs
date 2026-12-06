@@ -16,6 +16,38 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(events == 12);
   }
 
+  ::enclosing_argument_presence FUNCTION(@argument:enclosing_argument I32 OMITTABLE): BOOL
+  {
+    AUTO present := -< FUNCTION [] :BOOL
+    {
+      STATIC_IF(HAVE_ARGUMENT(enclosing_argument)) {
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    };
+    RETURN present();
+  }
+
+  ::presence_of_enclosing_argument DUAL_TEST
+  {
+    VAR value I32 := 0;
+    TEST_ASSERT(enclosing_argument_presence() == FALSE);
+    TEST_ASSERT(enclosing_argument_presence(@argument value) == TRUE);
+  }
+
+  ::presence_of_lambda_parameter DUAL_TEST
+  {
+    AUTO present := -< FUNCTION [] (@argument I32 OMITTABLE): BOOL
+    {
+      STATIC_IF(HAVE_ARGUMENT(argument)) {
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    };
+    TEST_ASSERT(present() == FALSE);
+    TEST_ASSERT(present(@argument 0) == TRUE);
+  }
+
   DOC <$ Reference returns identify either the borrowed source or the closure's independently owned value capture. $>
   ::reference_return_capture_storage DUAL_TEST
   {

@@ -53,7 +53,7 @@ namespace quxlang::parsers
         std::set< std::string > parameter_names;
         for (ast2_function_parameter const& parameter : result.parameters)
         {
-            if (!parameter.api_name.has_value() || parameter.is_pack || parameter.is_named_rest || parameter.default_expr.has_value())
+            if (!parameter.api_name.has_value() || parameter.is_pack || parameter.is_named_rest || parameter.default_expr.has_value() || parameter.is_omittable)
             {
                 throw syntax_compilation_error("Benchmark parameters require explicit named arguments without defaults or packs");
             }

@@ -132,6 +132,15 @@ namespace quxlang::parsers
                     throw syntax_compilation_error("Expected ')' after default parameter expression");
                 }
             }
+            skip_whitespace_and_comments(pos, end);
+            if (skip_keyword_if_is(pos, end, "OMITTABLE"))
+            {
+                if (arg.is_pack || arg.default_expr.has_value())
+                {
+                    throw syntax_compilation_error("OMITTABLE cannot be used with a pack or DEFAULT");
+                }
+                arg.is_omittable = true;
+            }
             arg.location = ctx.get_location_optional(begin, pos);
             return arg;
         }
@@ -144,6 +153,7 @@ namespace quxlang::parsers
         auto end = ctx.iter_end;
         std::vector< ast2_function_parameter > result;
         bool seen_positional_pack = false;
+        bool seen_omittable_positional = false;
 
         if (!skip_symbol_if_is(pos, end, "("))
         {
@@ -159,7 +169,16 @@ namespace quxlang::parsers
         while (true)
         {
             skip_whitespace_and_comments(pos, end);
-            result.push_back(detail::parse_function_parameter(ctx, seen_positional_pack));
+            auto parameter = detail::parse_function_parameter(ctx, seen_positional_pack);
+            if (!parameter.api_name.has_value() && !parameter.is_named_rest && !parameter.is_pack)
+            {
+                if (seen_omittable_positional && !parameter.is_omittable)
+                {
+                    throw syntax_compilation_error("Only trailing positional parameters may be OMITTABLE");
+                }
+                seen_omittable_positional = parameter.is_omittable;
+            }
+            result.push_back(std::move(parameter));
             skip_whitespace_and_comments(pos, end);
             if (skip_symbol_if_is(pos, end, ")"))
             {

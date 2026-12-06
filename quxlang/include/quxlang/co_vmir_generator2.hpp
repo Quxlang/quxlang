@@ -447,6 +447,7 @@ namespace quxlang
             std::map< std::string, lambda_capture_mode > explicit_captures;
             bool has_explicit_capture_list = false;
             std::map< std::string, type_symbol > local_types;
+            std::set< std::string > pending_argument_names;
             std::vector< lambda_capture_selection > captures;
             std::map< std::string, std::size_t > capture_indices;
             type_symbol static_context;
@@ -502,6 +503,7 @@ namespace quxlang
             std::map< std::string, value_index > codegen_string_literals;
             std::map< std::string, value_index > top_level_lookups;
             std::map< std::string, value_index > top_level_lookups_weak;
+            std::map< std::string, value_index > parameter_lookups;
             /** Owned working values constructed from borrowed generated-lifecycle arguments. */
             std::map< value_index, value_index > generated_owned_parameters;
             type_symbol context;
@@ -1051,16 +1053,23 @@ namespace quxlang
                     continue;
                 }
                 type_symbol type = current_type(block, value);
+                auto parameter = state.parameter_lookups.find(name);
+                bool const is_parameter = parameter != state.parameter_lookups.end() && parameter->second == value;
                 published_name info;
                 if (typeis< attached_type_reference >(type))
                 {
                     attached_type_reference const& attached = as< attached_type_reference >(type);
                     if (!typeis< void_type >(attached.carrying_type)) continue;
-                    info = publish_static{.binding = attached.attached_symbol};
+                    info = publish_static{.binding = attached.attached_symbol, .is_parameter = is_parameter};
                 }
                 else
                 {
-                    info = publish_decltype{.declared_type = declared_type_of_local_value(value), .expression_type = (is_ref(type) && !is_temp_ref(type) && !is_write_ref(type)) || typeis< void_type >(type) || state.genvalues.at(value).template type_is< codegen_literal >() ? type : make_mref(type)};
+                    info = publish_decltype{
+                        .declared_type = declared_type_of_local_value(value),
+                        .expression_type = (is_ref(type) && !is_temp_ref(type) && !is_write_ref(type)) || typeis< void_type >(type) ||
+                            state.genvalues.at(value).template type_is< codegen_literal >() ? type : make_mref(type),
+                        .is_parameter = is_parameter,
+                    };
                 }
                 auto previous = co_await co_find_body_name< CoroutineBaseType >(body_context(), name);
                 if (previous.has_value() && co_await co_read_body_name< CoroutineBaseType >(*previous) == info) continue;
@@ -2023,7 +2032,7 @@ namespace quxlang
 
             for (std::pair< std::string const, argif > const& formal : ensig.interface.named)
             {
-                if (!params.named.contains(formal.first) && !formal.second.is_defaulted)
+                if (!params.named.contains(formal.first) && !formal.second.is_defaulted && !formal.second.is_omittable)
                 {
                     co_return note + "\n    note: missing required named argument @" + formal.first;
                 }
@@ -2079,14 +2088,12 @@ namespace quxlang
                 }
             }
 
-            if (!pack_index.has_value())
+            for (std::size_t i = params.positional.size(); i < pack_index.value_or(ensig.interface.positional.size()); i++)
             {
-                for (std::size_t i = params.positional.size(); i < ensig.interface.positional.size(); i++)
+                auto const& formal = ensig.interface.positional.at(i);
+                if (!formal.is_omittable && (!formal.is_defaulted || pack_index.has_value()))
                 {
-                    if (!ensig.interface.positional.at(i).is_defaulted)
-                    {
-                        co_return note + "\n    note: missing required positional argument " + std::to_string(i);
-                    }
+                    co_return note + "\n    note: missing required positional argument " + std::to_string(i);
                 }
             }
 
@@ -2821,20 +2828,21 @@ namespace quxlang
 
             for (auto const& [name, arg_accepted_type] : concrete_params.named)
             {
-                if (skip_named.contains(name))
+                type_symbol const& accepted_type = parameter_instantiation_type(arg_accepted_type);
+                if (skip_named.contains(name) || is_omitted_argument_type(accepted_type))
                 {
                     continue;
                 }
 
                 auto arg_expr_index = expression_args.named.at(name);
-                invocation_args.named[name] = co_await create_arg_value(arg_expr_index, parameter_instantiation_type(arg_accepted_type));
+                invocation_args.named[name] = co_await create_arg_value(arg_expr_index, accepted_type);
             }
 
-            std::size_t positional_write = 0;
             for (std::size_t i = 0; i < concrete_params.positional.size(); i++)
             {
                 auto arg_accepted_type = parameter_instantiation_type(concrete_params.positional.at(i));
-                auto arg_expr_index = expression_args.positional.at(positional_write++);
+                if (is_omitted_argument_type(arg_accepted_type)) break;
+                auto arg_expr_index = expression_args.positional.at(i);
                 invocation_args.positional.push_back(co_await create_arg_value(arg_expr_index, arg_accepted_type));
             }
 
@@ -3004,6 +3012,8 @@ namespace quxlang
             if (typeis< publish_decltype >(declaration))
             {
                 type_symbol const& expression_type = as< publish_decltype >(declaration).expression_type;
+                if (is_omitted_argument_type(expression_type))
+                    throw semantic_compilation_error("Argument was omitted: " + symbol.name);
                 if (typeis< numeric_literal_type >(expression_type))
                 {
                     co_return create_numeric_literal(as< numeric_literal_type >(expression_type).value);
@@ -3238,7 +3248,7 @@ namespace quxlang
             {
                 return create_string_literal(as< string_literal_type >(binding_type).value);
             }
-            if (typeis< null_type >(binding_type))
+            if (typeis< null_type >(binding_type) || is_omitted_argument_type(binding_type))
             {
                 codegen_literal literal;
                 literal.type = binding_type;
@@ -3843,6 +3853,8 @@ namespace quxlang
                 auto lookup = this->local_value_direct_lookup(idx, name);
                 if (lookup)
                 {
+                    if (is_omitted_argument_type(current_type(idx, *lookup)))
+                        throw semantic_compilation_error("Argument was omitted: " + name);
                     co_return this->materialize_lookup_reference(idx, *lookup);
                 }
                 else
@@ -5362,6 +5374,8 @@ namespace quxlang
             for (auto const& [name, arg_accepted_type] : call_args_types.named)
             {
                 if (coroutine_call_hook.has_value() && name == "CONTROLLER") continue;
+                type_symbol const& accepted_type = parameter_instantiation_type(arg_accepted_type);
+                if (is_omitted_argument_type(accepted_type)) continue;
                 value_index arg_expr_index(0);
                 if (auto it = expression_args.named.find(name); it != expression_args.named.end())
                 {
@@ -5377,7 +5391,7 @@ namespace quxlang
                     arg_expr_index = co_await generate_default_expr(*default_it->second);
                 }
 
-                auto arg_index = co_await create_arg_value(name, arg_expr_index, parameter_instantiation_type(arg_accepted_type));
+                auto arg_index = co_await create_arg_value(name, arg_expr_index, accepted_type);
 
                 invocation_args.named[name] = arg_index;
             }
@@ -5385,6 +5399,7 @@ namespace quxlang
             for (std::size_t i = 0; i < call_args_types.positional.size(); i++)
             {
                 auto arg_accepted_type = parameter_instantiation_type(call_args_types.positional.at(i));
+                if (is_omitted_argument_type(arg_accepted_type)) break;
 
                 value_index arg_expr_index(0);
                 if (i < expression_args.positional.size())
@@ -5466,15 +5481,6 @@ namespace quxlang
             }
 
             //  assert(what.parameters.size() == args.size());
-
-            if (invocation_args.named.contains("RETURN"))
-            {
-                assert(invocation_args.size() == call_args_types.size() + 1);
-            }
-            else
-            {
-                assert(invocation_args.size() == call_args_types.size());
-            }
 
             if (destruction_target.has_value()) emit(bidx, vmir2::begin_destruction{.of = *destruction_target});
             co_await co_gen_invoke(bidx, what, invocation_args, permit_virtual_dispatch);
@@ -7733,6 +7739,21 @@ namespace quxlang
             co_return value_opt.value();
         }
 
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_have_argument const& expr) -> co_type< value_index >
+        {
+            auto symbol = co_await co_find_body_name< CoroutineBaseType >(body_context(), expr.name);
+            if (symbol.has_value())
+            {
+                auto declaration = co_await co_read_body_name< CoroutineBaseType >(*symbol);
+                if (typeis< publish_decltype >(declaration) && as< publish_decltype >(declaration).is_parameter)
+                    co_return create_bool_value(bidx, !is_omitted_argument_type(as< publish_decltype >(declaration).declared_type));
+                if (typeis< publish_static >(declaration) && as< publish_static >(declaration).is_parameter)
+                    co_return create_bool_value(bidx, true);
+            }
+
+            throw semantic_compilation_error("HAVE_ARGUMENT requires a visible parameter: " + expr.name);
+        }
+
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_forward expr) -> co_type< value_index >
         {
             if (!expr.symbol.template type_is< freebound_identifier >())
@@ -7748,6 +7769,8 @@ namespace quxlang
             }
 
             auto declared_type = this->declared_type_of_local_value(*value);
+            if (is_omitted_argument_type(declared_type))
+                throw semantic_compilation_error("Argument was omitted: " + name);
             if (!is_ref(declared_type))
             {
                 throw semantic_compilation_error("FORWARD currently requires a reference-typed symbol");
@@ -7778,6 +7801,8 @@ namespace quxlang
             }
 
             type_symbol const current = this->current_type(bidx, *value);
+            if (is_omitted_argument_type(current))
+                throw semantic_compilation_error("Argument was omitted: " + name);
             if (!is_ref(current))
             {
                 co_return this->create_reference(bidx, *value, make_tref(current));
@@ -9117,6 +9142,36 @@ namespace quxlang
             co_return result;
         }
 
+        /// Finds presence checks whose result depends on a call to a lambda that is being constructed.
+        template < typename Value >
+        static auto observes_pending_argument(Value const& value, std::set< std::string > const& pending_names) -> bool
+        {
+            if constexpr (std::is_same_v< Value, expression_have_argument >)
+                return pending_names.contains(value.name);
+            else if constexpr (std::is_same_v< Value, std::string >)
+                return false;
+            else if constexpr (requires { value.type(); })
+                return rpnx::apply_visitor< bool >(value, [&](auto const& member) { return observes_pending_argument(member, pending_names); });
+            else if constexpr (requires { value.has_value(); *value; })
+                return value.has_value() && observes_pending_argument(*value, pending_names);
+            else if constexpr (requires { typename Value::mapped_type; })
+                return std::ranges::any_of(value, [&](auto const& entry) { return observes_pending_argument(entry.second, pending_names); });
+            else if constexpr (requires { value.begin(); value.end(); })
+                return std::ranges::any_of(value, [&](auto const& member) { return observes_pending_argument(member, pending_names); });
+            else if constexpr (requires { value.tie(); })
+                return std::apply([&](auto const&... members) { return (observes_pending_argument(members, pending_names) || ...); }, value.tie());
+            else
+                return false;
+        }
+
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_lambda_dry_condition(lambda_capture_analysis_state& analysis, expression const& condition) -> co_type< std::optional< bool > >
+        {
+            if (!analysis.pending_argument_names.empty() && observes_pending_argument(condition, analysis.pending_argument_names))
+                co_return std::nullopt;
+            auto result = co_await co_eval_lambda_dry_static_expression(analysis, condition, type_symbol(bool_type{}));
+            co_return static_eval_result_as_bool(result);
+        }
+
         /// Visits embedded expression and type operands when determining lambda captures.
         template < typename Value >
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_analyze_lambda_operands(lambda_capture_analysis_state& analysis, Value const& value) -> co_type< void >
@@ -9289,15 +9344,11 @@ namespace quxlang
                     }
                     else if constexpr (std::is_same_v< value_type, expression_static_choose >)
                     {
-                        auto eval_result = co_await this->co_eval_lambda_dry_static_expression(analysis, value.condition, type_symbol(bool_type{}));
-                        if (this->static_eval_result_as_bool(eval_result))
-                        {
+                        auto condition = co_await co_lambda_dry_condition(analysis, value.condition);
+                        if (condition.value_or(true))
                             co_await this->co_analyze_lambda_expression(analysis, value.true_expr);
-                        }
-                        else
-                        {
+                        if (!condition.value_or(false))
                             co_await this->co_analyze_lambda_expression(analysis, value.false_expr);
-                        }
                     }
                     else if constexpr (std::is_same_v< value_type, expression_composite_literal >)
                     {
@@ -9376,7 +9427,8 @@ namespace quxlang
                         {
                             add_lambda_local_capture_source(nested_sources, name, type);
                         }
-                        auto nested = co_await this->co_analyze_lambda_captures(value, nested_sources.possible_captures, analysis.static_context);
+                        auto nested = co_await this->co_analyze_lambda_captures(value, std::move(nested_sources.possible_captures), analysis.static_context,
+                            analysis.pending_argument_names);
                         for (auto const& capture : nested.captures)
                         {
                             this->add_lambda_capture(analysis, capture.name);
@@ -9562,26 +9614,20 @@ namespace quxlang
                         }
                         else if constexpr (std::is_same_v< statement_type, function_static_if_statement >)
                         {
-                            auto eval_result = co_await this->co_eval_lambda_dry_static_expression(analysis, st.condition, type_symbol(bool_type{}));
-                            if (this->static_eval_result_as_bool(eval_result))
-                            {
+                            auto condition = co_await co_lambda_dry_condition(analysis, st.condition);
+                            if (condition.value_or(true))
                                 co_await this->co_analyze_lambda_block(analysis, st.then_block);
-                            }
-                            else if (st.else_block.has_value())
-                            {
+                            if (!condition.value_or(false) && st.else_block.has_value())
                                 co_await this->co_analyze_lambda_block(analysis, *st.else_block);
-                            }
                         }
                         else if constexpr (std::is_same_v< statement_type, function_static_while_statement >)
                         {
                             while (true)
                             {
-                                auto eval_result = co_await this->co_eval_lambda_dry_static_expression(analysis, st.condition, type_symbol(bool_type{}));
-                                if (!this->static_eval_result_as_bool(eval_result))
-                                {
-                                    break;
-                                }
+                                auto condition = co_await co_lambda_dry_condition(analysis, st.condition);
+                                if (!condition.value_or(true)) break;
                                 co_await this->co_analyze_lambda_block(analysis, st.loop_block);
+                                if (!condition.has_value()) break;
                             }
                         }
                         else if constexpr (std::is_same_v< statement_type, function_code_align_statement >)
@@ -9765,7 +9811,8 @@ namespace quxlang
             co_return;
         }
 
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_analyze_lambda_captures(expression_lambda const& lambda, std::map< std::string, lambda_possible_capture > possible_captures, type_symbol static_context) -> co_type< lambda_dry_run_result >
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_analyze_lambda_captures(expression_lambda const& lambda, std::map< std::string, lambda_possible_capture > possible_captures,
+            type_symbol static_context, std::set< std::string > pending_argument_names = {}) -> co_type< lambda_dry_run_result >
         {
             std::optional< std::uint64_t > saved_body = active_body;
             auto saved_statics = std::move(state.statics);
@@ -9779,18 +9826,29 @@ namespace quxlang
             analysis.possible_captures = std::move(possible_captures);
             analysis.static_context = std::move(static_context);
             analysis.has_explicit_capture_list = lambda.has_explicit_capture_list;
+            analysis.pending_argument_names = std::move(pending_argument_names);
 
             if (lambda.coroutine_capable) analysis.local_types["CONTROLLER"] = auto_temploidic{};
+            std::map< std::string, published_name > parameters;
             for (auto const& param : lambda.parameters)
             {
-                if (param.name.has_value())
+                auto const& name = param.name.has_value() ? param.name : param.api_name;
+                if (!name.has_value()) continue;
+                analysis.local_types[*name] = param.type;
+                if (param.is_omittable)
                 {
-                    analysis.local_types[*param.name] = param.type;
+                    analysis.pending_argument_names.insert(*name);
                 }
-                else if (param.api_name.has_value())
+                else
                 {
-                    analysis.local_types[*param.api_name] = param.type;
+                    analysis.pending_argument_names.erase(*name);
+                    parameters.emplace(*name, publish_decltype{.declared_type = param.type, .expression_type = param.type, .is_parameter = true});
                 }
+            }
+            if (!parameters.empty())
+            {
+                co_await co_publish_names(std::move(parameters));
+                analysis.static_context = body_context();
             }
             for (auto const& capture : lambda.captures)
             {
@@ -9835,6 +9893,7 @@ namespace quxlang
                     continue;
                 }
                 if (explicit_controller) throw semantic_compilation_error("A lambda cannot declare more than one CONTROLLER parameter");
+                if (parameter->is_omittable) throw semantic_compilation_error("A lambda controller parameter cannot be OMITTABLE");
                 if (parameter->default_expr.has_value()) throw semantic_compilation_error("A lambda controller parameter cannot declare a default argument");
                 explicit_controller = true;
                 controller = *parameter;
@@ -11726,6 +11785,7 @@ namespace quxlang
             lookup.state.packs = state.packs;
             lookup.state.top_level_lookups = state.top_level_lookups;
             lookup.state.top_level_lookups_weak = state.top_level_lookups_weak;
+            lookup.state.parameter_lookups = state.parameter_lookups;
             lookup.state.static_scopes = state.static_scopes;
             lookup.state.statics = state.statics;
             lookup.state.is_noexcept = state.is_noexcept;
@@ -19034,6 +19094,7 @@ namespace quxlang
 
             auto register_parameter_lookup_name = [&](std::optional< std::string > const& local_name, std::string const& api_name, value_index arg_idx) -> void
             {
+                this->state.parameter_lookups[local_name.value_or(api_name)] = arg_idx;
                 if (local_name.has_value())
                 {
                     this->state.top_level_lookups[local_name.value()] = arg_idx;
@@ -19074,6 +19135,7 @@ namespace quxlang
                         if (param.name.has_value())
                         {
                             this->state.top_level_lookups[param.name.value()] = param_idx;
+                            this->state.parameter_lookups[param.name.value()] = param_idx;
                         }
                         positional_index++;
                         continue;
@@ -19117,7 +19179,7 @@ namespace quxlang
                     }
                     else
                     {
-                        this->state.top_level_lookups[api_name] = arg_idx;
+                        register_parameter_lookup_name(std::nullopt, api_name, arg_idx);
                     }
                 }
 
@@ -19155,6 +19217,7 @@ namespace quxlang
                 if (interface_index < arg_names.positional.size() && arg_names.positional.at(interface_index).has_value())
                 {
                     this->state.top_level_lookups[*arg_names.positional.at(interface_index)] = param_idx;
+                    this->state.parameter_lookups[*arg_names.positional.at(interface_index)] = param_idx;
                 }
                 positional_index++;
             }
@@ -19308,6 +19371,14 @@ namespace quxlang
                 else
                 {
                     this->state.top_level_lookups[name] = field_ref;
+                }
+
+                auto source = co_await co_find_body_name< CoroutineBaseType >(lambda->parent_body, name);
+                if (source.has_value())
+                {
+                    auto declaration = co_await co_read_body_name< CoroutineBaseType >(*source);
+                    if (typeis< publish_decltype >(declaration) && as< publish_decltype >(declaration).is_parameter)
+                        this->state.parameter_lookups[name] = this->state.top_level_lookups.at(name);
                 }
             }
             co_return;

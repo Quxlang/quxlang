@@ -100,6 +100,8 @@ namespace quxlang
 
     auto parameter_runtime_type(type_symbol const& parameter_type) -> std::optional< type_symbol >
     {
+        if (is_omitted_argument_type(parameter_type))
+            return std::nullopt;
         if (parameter_type.type_is< composite_type >() && parameter_type.get_as< composite_type >().is_pack_schema)
             return std::nullopt;
         if (is_ref(parameter_type))
@@ -383,6 +385,11 @@ namespace quxlang
         std::string operator()(expression_value_keyword const& kw) const
         {
             return kw.keyword;
+        }
+
+        std::string operator()(expression_have_argument const& expression) const
+        {
+            return "HAVE_ARGUMENT(" + expression.name + ")";
         }
 
         std::string operator()(expression_have_cpu_attribute const& expression) const
@@ -1986,6 +1993,10 @@ namespace quxlang
         if (arg.is_defaulted)
         {
             output += " DEFAULTED";
+        }
+        if (arg.is_omittable)
+        {
+            output += " OMITTABLE";
         }
         return output;
     }

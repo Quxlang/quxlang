@@ -1052,6 +1052,8 @@ namespace quxlang::detail
             auto parameter_type = co_await declared_binding_type_from_context(input.context, name);
             if (parameter_type.has_value())
             {
+                if (is_omitted_argument_type(*parameter_type))
+                    throw semantic_compilation_error("Argument was omitted: " + name);
                 if (ref.requires_pack)
                 {
                     co_return co_await select_pack_type(*parameter_type);

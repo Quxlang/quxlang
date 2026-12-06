@@ -137,7 +137,7 @@ rpnx::querygraph::coroutine< quxlang::struct_virtual_slots_spec > quxlang::struc
                 {
                     throw semantic_compilation_error("Virtual function parameter type could not be resolved: " + to_string(parameter.type) + source_location_suffix(parameter.location));
                 }
-                if (parameter.is_pack || parameter.default_expr.has_value())
+                if (parameter.is_pack || parameter.default_expr.has_value() || parameter.is_omittable)
                 {
                     has_forbidden_virtual_features = true;
                 }
@@ -212,7 +212,7 @@ rpnx::querygraph::coroutine< quxlang::struct_virtual_slots_spec > quxlang::struc
             }
             if (function.header.virtual_specifier.has_value() && has_forbidden_virtual_features)
             {
-                throw semantic_compilation_error("Virtual functions cannot use packs, default arguments, or overload priority: " + to_string(submember{hierarchy_type, member.name}) + source_location_suffix(function.location));
+                throw semantic_compilation_error("Virtual functions cannot use packs, default arguments, omittable parameters, or overload priority: " + to_string(submember{hierarchy_type, member.name}) + source_location_suffix(function.location));
             }
             if (function.header.virtual_specifier.has_value() && typeis< ptrref_type >(signature.this_parameter) && as< ptrref_type >(signature.this_parameter).ptr_class == pointer_class::ref)
             {
@@ -376,7 +376,7 @@ rpnx::querygraph::coroutine< quxlang::struct_virtual_slots_spec > quxlang::struc
 
             if (declaration.has_forbidden_virtual_features && !matching_slots.empty())
             {
-                throw semantic_compilation_error("A declaration matching an inherited virtual slot cannot use packs, default arguments, or overload priority: " + to_string(declaration.declaration_symbol) + source_location_suffix(declaration.location));
+                throw semantic_compilation_error("A declaration matching an inherited virtual slot cannot use packs, default arguments, omittable parameters, or overload priority: " + to_string(declaration.declaration_symbol) + source_location_suffix(declaration.location));
             }
 
             bool declares_virtual = declaration.specifier.has_value() || (declaration.is_destructor && polymorphism.at(current_type) != struct_polymorphism_kind::none);

@@ -378,7 +378,10 @@ namespace quxlang
         /** Identifies an implicit coroutine controller whose borrowed argument specializes its unreferenced type. */
         bool is_execution_controller = false;
 
-        RPNX_MEMBER_METADATA(argif, type, is_defaulted, is_pack, template_parameter, is_execution_controller);
+        /// True when a call can omit this parameter without supplying a value.
+        bool is_omittable = false;
+
+        RPNX_MEMBER_METADATA(argif, type, is_defaulted, is_pack, template_parameter, is_execution_controller, is_omittable);
     };
 
     // Interface type - used in things like overload resolution
@@ -499,6 +502,11 @@ namespace quxlang
 
         RPNX_MEMBER_METADATA(builtin_symbol, name);
     };
+
+    inline auto is_omitted_argument_type(type_symbol const& type) -> bool
+    {
+        return type.type_is< builtin_symbol >() && type.get_as< builtin_symbol >().name == "__OMITTED";
+    }
 
     struct array_type
     {
@@ -1336,6 +1344,13 @@ namespace quxlang
         QUXLANG_WITH_SOURCE_LOCATION_METADATA(expression_value_keyword, keyword);
     };
 
+    struct expression_have_argument
+    {
+        std::string name;
+
+        QUXLANG_WITH_SOURCE_LOCATION_METADATA(expression_have_argument, name);
+    };
+
     /// Runtime query of one stable CPU capability flag.
     struct expression_have_cpu_attribute
     {
@@ -1369,7 +1384,10 @@ namespace quxlang
 
         /** This declaration binds unmatched named arguments as a pack. */
         bool is_named_rest = false;
-        QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_function_parameter, name, api_name, type, default_expr, is_pack, is_named_rest);
+        /// True when no value is bound for this parameter on omission.
+        bool is_omittable = false;
+
+        QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_function_parameter, name, api_name, type, default_expr, is_pack, is_named_rest, is_omittable);
     };
 
     struct function_benchmark_loop;

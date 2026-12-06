@@ -254,6 +254,34 @@ Omitted parameters with defaults are initialized at the call. Missing required
 parameters make the function non-viable. Full declaration-context and overload
 rules are on [Default Arguments](default-arguments.md).
 
+## Omittable parameters
+
+`OMITTABLE` follows a parameter type and permits omission without a default.
+It applies to named parameters and trailing positional parameters. A parameter
+with `OMITTABLE` cannot also declare `DEFAULT(...)`.
+
+```quxlang
+::adjust FUNCTION(@ARG:value I32, @amount:delta I32 OMITTABLE): I32
+{
+  STATIC_IF(HAVE_ARGUMENT(delta)) {
+    RETURN value + delta;
+  }
+  RETURN value;
+}
+```
+
+`HAVE_ARGUMENT` takes the local parameter name, including when a named
+parameter has a separate public name. It produces a compile-time `BOOL`.
+A supplied argument and an argument initialized by `DEFAULT(...)` both
+produce `TRUE`. An omittable parameter that receives no value produces
+`FALSE`.
+
+An omitted parameter remains in lexical scope and shadows an outer declaration
+with the same name. An attempt to read the parameter or inspect it with
+`TYPEOF` diagnoses the omission. An omitted parameter occupies no runtime
+argument slot. A lambda can test the presence of an enclosing parameter
+without capturing its value.
+
 ## Return type
 
 The return type follows `:` after the parameter list and any `ENABLE_IF`:

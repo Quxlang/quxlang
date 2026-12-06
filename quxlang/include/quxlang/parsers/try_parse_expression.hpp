@@ -542,6 +542,18 @@ namespace quxlang::parsers
             if (!skip_symbol_if_is(pos, end, ")")) throw syntax_compilation_error("Expected ')' after FUNCTION_IS_COROUTINE");
             *value_bind_point = std::move(intrinsic);
         }
+        else if (kw_pre_translate == "HAVE_ARGUMENT")
+        {
+            skip_keyword_if_is(pos, end, "HAVE_ARGUMENT");
+            skip_whitespace_and_comments(pos, end);
+            if (!skip_symbol_if_is(pos, end, "(")) throw syntax_compilation_error("Expected '(' after HAVE_ARGUMENT");
+            skip_whitespace_and_comments(pos, end);
+            std::string name = parse_identifier(pos, end);
+            if (name.empty()) throw syntax_compilation_error("HAVE_ARGUMENT requires a parameter identifier");
+            skip_whitespace_and_comments(pos, end);
+            if (!skip_symbol_if_is(pos, end, ")")) throw syntax_compilation_error("Expected ')' after HAVE_ARGUMENT parameter");
+            *value_bind_point = expression_have_argument{.name = std::move(name)};
+        }
         else if (kw_pre_translate == "HAS_COROUTINE_OVERLOAD")
         {
             skip_keyword_if_is(pos, end, "HAS_COROUTINE_OVERLOAD");

@@ -134,7 +134,7 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
     {
         co_return std::nullopt;
     }
-    if ((!pack_index.has_value() && preargs.positional.size() > ensig.interface.positional.size()) || (pack_index.has_value() && preargs.positional.size() < fixed_positional_count))
+    if (!pack_index.has_value() && preargs.positional.size() > fixed_positional_count)
     {
         if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
         {
@@ -251,6 +251,11 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         }
 
         type_symbol actual_type = parameter_instantiation_type(actual);
+        if (is_omitted_argument_type(actual_type))
+        {
+            if (formal.is_omittable) co_return actual;
+            co_return std::nullopt;
+        }
         bool actual_pack = actual_type.type_is< composite_type >() && actual_type.get_as< composite_type >().is_pack_schema;
         bool named_pack = formal_name.has_value() && formal.is_pack;
         if (!formal.template_parameter.has_value() && named_pack != actual_pack) co_return std::nullopt;
@@ -335,6 +340,11 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         {
             continue;
         }
+        if (formal.is_omittable)
+        {
+            result.named[name] = make_type_instantiation(builtin_symbol{"__OMITTED"});
+            continue;
+        }
         if (!formal.is_defaulted || (formal.is_execution_controller && input.lookup_kind == function_lookup_kind::invocation))
         {
             co_return std::nullopt;
@@ -353,16 +363,20 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         result.positional.push_back(std::move(*initialized));
     }
 
-    if (!pack_index.has_value())
+    for (std::size_t i = preargs.positional.size(); i < fixed_positional_count; i++)
     {
-        for (std::size_t i = preargs.positional.size(); i < ensig.interface.positional.size(); i++)
+        auto const& formal = ensig.interface.positional.at(i);
+        if (formal.is_omittable)
         {
-            auto const& formal = ensig.interface.positional.at(i);
-            if (!formal.is_defaulted)
-            {
-                co_return std::nullopt;
-            }
+            result.positional.push_back(make_type_instantiation(builtin_symbol{"__OMITTED"}));
+        }
+        else if (formal.is_defaulted && !pack_index.has_value())
+        {
             result.positional.push_back(co_await co_defaulted_parameter(formal));
+        }
+        else
+        {
+            co_return std::nullopt;
         }
     }
 

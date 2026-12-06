@@ -166,6 +166,7 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         }
         for (std::size_t index = 0; index < parameters.positional.size(); ++index)
         {
+            if (is_omitted_argument_type(parameter_instantiation_type(parameters.positional.at(index)))) continue;
             initialize.header.call_parameters.push_back(ast2_function_parameter{
                 .name = "__ARG" + std::to_string(index),
                 .type = capture_type(parameters.positional.at(index)),
@@ -174,7 +175,8 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         }
         for (std::pair< std::string const, parameter_instantiation > const& parameter : parameters.named)
         {
-            if (parameter.first == "CONTROLLER" || !coroutine->params.named.contains(parameter.first)) continue;
+            if (parameter.first == "CONTROLLER" || !coroutine->params.named.contains(parameter.first) ||
+                is_omitted_argument_type(parameter_instantiation_type(parameter.second))) continue;
             if (parameter.first == "THIS")
             {
                 type_symbol const& receiver = parameter_instantiation_type(parameter.second);

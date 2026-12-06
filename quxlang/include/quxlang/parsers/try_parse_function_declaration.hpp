@@ -125,6 +125,10 @@ namespace quxlang::parsers
             }
             else
             {
+                if (controller->is_omittable)
+                {
+                    throw syntax_compilation_error("A coroutine controller parameter cannot be OMITTABLE");
+                }
                 if (controller->default_expr.has_value())
                 {
                     throw syntax_compilation_error("A coroutine controller parameter cannot declare a default argument");

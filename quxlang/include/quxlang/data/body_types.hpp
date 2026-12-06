@@ -18,7 +18,8 @@ namespace quxlang
     struct publish_static
     {
         rpnx::variant< type_symbol, publish_static_var > binding;
-        RPNX_MEMBER_METADATA(publish_static, binding);
+        bool is_parameter = false;
+        RPNX_MEMBER_METADATA(publish_static, binding, is_parameter);
     };
 
     /// Declared and expression types of one runtime name.
@@ -26,7 +27,8 @@ namespace quxlang
     {
         type_symbol declared_type;
         type_symbol expression_type;
-        RPNX_MEMBER_METADATA(publish_decltype, declared_type, expression_type);
+        bool is_parameter = false;
+        RPNX_MEMBER_METADATA(publish_decltype, declared_type, expression_type, is_parameter);
     };
 
     /// Declaration information introduced or updated at one body level.
