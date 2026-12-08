@@ -1,7 +1,7 @@
 # Overview of Coroutines
 
 A coroutine is a callable whose invocation can suspend and later resume. A coroutine declaration
-uses the `COROUTINE` keyword in the position where a function declaration uses `FUNCTION`. The
+uses the `ASYNC` suffix after the `FUNCTION` parameter list. The
 scheduling policy is not part of the declaration: the object that launches the coroutine supplies
 a controller, and the controller determines the launch result, the behavior of `AWAIT`, and the
 thread on which the body runs.

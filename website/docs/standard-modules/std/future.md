@@ -170,7 +170,7 @@ abandoned, the rethrown exception is a
 ### `future::AWAIT_READY`
 
 ```quxlang
-.AWAIT_READY FUNCTION() CONST: BOOL
+.AWAIT_READY FUNCTION() SYNC CONST: BOOL
 ```
 
 **Return value**: The result of [`is_ready`](#futureis_ready).
@@ -180,7 +180,7 @@ abandoned, the rethrown exception is a
 ### `future::AWAIT_SUSPEND`
 
 ```quxlang
-.AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+.AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
 ```
 
 Obtains the continuation of the awaiting invocation by calling
@@ -208,7 +208,7 @@ alive until its notification begins.
 ### `future::AWAIT_RESUME`
 
 ```quxlang
-.AWAIT_RESUME FUNCTION() MUT: T
+.AWAIT_RESUME FUNCTION() SYNC MUT: T
 ```
 
 Returns the result of [`get`](#futureget). The value of an `AWAIT` expression
@@ -218,7 +218,7 @@ the `AWAIT` expression.
 ### `future::TRY_CANCEL`
 
 ```quxlang
-.TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL
+.TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
 ```
 
 **Return value**: `FALSE`. A registered continuation remains registered until
@@ -393,10 +393,10 @@ that executes the coroutine.
 ### Task awaiter protocol
 
 ```quxlang
-.AWAIT_READY FUNCTION() CONST: BOOL
-.AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-.AWAIT_RESUME FUNCTION() MUT: T
-.TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL
+.AWAIT_READY FUNCTION() SYNC CONST: BOOL
+.AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+.AWAIT_RESUME FUNCTION() SYNC MUT: T
+.TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
 ```
 
 `AWAIT_READY`, `AWAIT_SUSPEND`, and `AWAIT_RESUME` forward to

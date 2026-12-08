@@ -1,7 +1,7 @@
 # Square generator with a C++-style coroutine
 
 The program produces the first three square numbers from a coroutine that suspends after each
-value. The program demonstrates a `COROUTINE` declaration, the `YIELD` statement, a user-defined
+value. The program demonstrates a `FUNCTION … ASYNC` declaration, the `YIELD` statement, a user-defined
 promise type, and the [`std::cpp_coroutine_handle`](../standard-modules/std/cpp-coroutine.md)
 operations that resume and destroy an invocation.
 

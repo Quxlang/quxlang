@@ -5,10 +5,10 @@ IMPORT std;
 ::scheduling_benchmarks NAMESPACE
 {
   DOC <$ Completes without suspending. $>
-  ::leaf COROUTINE(@value U64): U64 { RETURN value + 1; }
+  ::leaf FUNCTION(@value U64) ASYNC: U64 { RETURN value + 1; }
 
   DOC <$ Calls a coroutine that completes without suspending, count times. $>
-  ::nested_calls COROUTINE(@count U64): U64
+  ::nested_calls FUNCTION(@count U64) ASYNC: U64
   {
     VAR total U64;
     LOOP VALUE(index) FROM(0 AS U64) UNTIL(count) DO { total := leaf(@value total); };
@@ -16,7 +16,7 @@ IMPORT std;
   }
 
   DOC <$ Suspends at a scheduling boundary count times. $>
-  ::yields COROUTINE(@count U64): U64
+  ::yields FUNCTION(@count U64) ASYNC: U64
   {
     VAR total U64;
     LOOP VALUE(index) FROM(0 AS U64) UNTIL(count) DO
@@ -72,8 +72,8 @@ IMPORT std;
   }
 
   DOC <$ Awaits alternate signals and publishes the incremented value to the other coroutine. $>
-  ::exchange_signals COROUTINE(@first SZ, @inputs MUT& std::dynarr#(std::future#U64),
-    @outputs MUT& std::dynarr#(std::promise#U64))
+  ::exchange_signals FUNCTION(@first SZ, @inputs MUT& std::dynarr#(std::future#U64),
+    @outputs MUT& std::dynarr#(std::promise#U64)) ASYNC
   {
     VAR index := first;
     LOOP WHILE(index + 1 < outputs.size()) DO

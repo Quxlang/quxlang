@@ -46,7 +46,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_destructor_spec > quxlang::corou
             bool declares_coroutine = false;
             std::vector< ast2_function_declaration > const& declarations = co_await rpnx::querygraph::request< functum_list_user_overload_declarations_query >(destructor_symbol);
             for (ast2_function_declaration const& declaration : declarations)
-                declares_coroutine = declares_coroutine || declaration.header.execution_kind == function_execution_kind::coroutine;
+                declares_coroutine = declares_coroutine || declaration.header.controller_parameter.has_value();
 
             if (declares_coroutine)
             {
@@ -55,7 +55,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_destructor_spec > quxlang::corou
                 initialization.lookup_kind = function_lookup_kind::invocation;
                 initialization.arguments = instatype_from_invotype(invotype{.named{
                     {"THIS", make_mref(current)},
-                    {"CONTROLLER", make_mref(remove_ref(input.controller_type))},
+                    {"CONTROLLER", is_ref(input.controller_type) ? input.controller_type : make_mref(input.controller_type)},
                 }});
                 initialization.adaptations = allowed_adaptations::none;
                 std::optional< instanciation_reference > const& operation = co_await rpnx::querygraph::request< functum_initialize_query >(initialization);
@@ -66,7 +66,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_destructor_spec > quxlang::corou
                     if (!declaration.has_value()) throw compiler_bug("Selected destructor body has no declaration");
                     if (current == input.object_type)
                         co_return coroutine_destructor_selection{.operation = operation,
-                            .is_coroutine = declaration->header.execution_kind == function_execution_kind::coroutine,
+                            .is_coroutine = declaration->header.executes_as_coroutine(operation->params),
                             .requires_subobject_cleanup = true};
                     selected.requires_subobject_cleanup = true;
                     co_return selected;

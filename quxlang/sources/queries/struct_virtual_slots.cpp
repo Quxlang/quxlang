@@ -3,6 +3,7 @@
 #include <quxlang/queries/specs/struct_virtual_slots_spec.hpp>
 
 #include <quxlang/data/compilation_result.hpp>
+#include <quxlang/manipulators/typeutils.hpp>
 #include <quxlang/data/contextual_type_reference.hpp>
 #include <quxlang/keywords.hpp>
 
@@ -90,12 +91,8 @@ rpnx::querygraph::coroutine< quxlang::struct_virtual_slots_spec > quxlang::struc
             std::size_t overload_ordinal = overload_ordinals[member.name]++;
             bool is_destructor = member.name == "DESTRUCTOR";
             bool is_constructor = member.name == "CONSTRUCTOR" || member.name == "FULLOBJECT_CONSTRUCTOR" || member.name == "SUBOBJECT_CONSTRUCTOR";
-            if (function.header.execution_kind == function_execution_kind::coroutine)
+            if (function.header.execution_kind == function_execution_kind::coroutine && !function.header.virtual_specifier.has_value())
             {
-                if (function.header.virtual_specifier.has_value())
-                {
-                    throw semantic_compilation_error("Virtual COROUTINE declarations are not supported: " + to_string(submember{hierarchy_type, member.name}) + source_location_suffix(function.location));
-                }
                 if (!is_destructor)
                 {
                     if (function.header.is_nonvirtual)
@@ -166,6 +163,19 @@ rpnx::querygraph::coroutine< quxlang::struct_virtual_slots_spec > quxlang::struc
                 {
                     enable_if_parameters.positional.push_back(make_type_instantiation(std::move(enable_if_parameter_type)));
                 }
+            }
+
+            if (function.header.execution_kind == function_execution_kind::coroutine && function.header.virtual_specifier.has_value())
+            {
+                auto controller = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
+                    .context = hierarchy_type,
+                    .type = function.header.controller_parameter->type,
+                });
+                if (!controller.has_value() || is_template(*controller))
+                    throw semantic_compilation_error("A virtual ASYNC function requires a concrete controller type" + source_location_suffix(function.location));
+                if (!signature.named_parameters.emplace("CONTROLLER", *controller).second)
+                    throw semantic_compilation_error("CONTROLLER is implicit in a virtual ASYNC function" + source_location_suffix(function.location));
+                enable_if_parameters.named.emplace("CONTROLLER", make_type_instantiation(std::move(*controller)));
             }
 
             temploid_reference declaration_symbol{

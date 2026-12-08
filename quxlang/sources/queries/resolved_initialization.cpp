@@ -15,7 +15,7 @@ rpnx::querygraph::coroutine< quxlang::resolved_initialization_spec > quxlang::re
     {
         instanciation_reference const& descriptor = output.initializee.get_as< instanciation_reference >();
         std::optional< ast2_function_declaration > declaration = co_await rpnx::querygraph::request< function_declaration_query >(descriptor.temploid);
-        if (declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine)
+        if (declaration.has_value() && declaration->header.controller_parameter.has_value())
         {
             initializee_kind = symbol_kind::function;
         }
@@ -142,18 +142,21 @@ rpnx::querygraph::coroutine< quxlang::resolved_initialization_spec > quxlang::re
     }
 
     if (!selected.has_value()) co_return std::nullopt;
-    bool accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(*selected)) ||
+    bool const is_public = co_await rpnx::querygraph::request< declaration_is_public_query >(*selected);
+    bool accessible = is_public ||
         (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
             .accessor_context = request.access_context.value_or(request.context),
             .selected_declaration = *selected,
         }));
     if (!accessible)
     {
-        throw semantic_compilation_error("Selected overload " + to_string(*selected) + " is private in context " + to_string(request.context));
+        throw semantic_compilation_error("Selected overload " + to_string(*selected) + " is private in context " + to_string(request.access_context.value_or(request.context)));
     }
     if (initializee_kind == symbol_kind::templex || initializee_kind == symbol_kind::template_)
     {
         co_return co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = request.context, .type = *selected});
     }
+    if (!is_public && request.access_context.has_value())
+        co_return attached_type_reference{.carrying_type = void_type{}, .attached_symbol = *selected, .access_context = std::move(request.access_context)};
     co_return *selected;
 }

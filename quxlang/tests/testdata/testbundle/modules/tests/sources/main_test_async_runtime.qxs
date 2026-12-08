@@ -6,7 +6,7 @@ IMPORT syscall;
 
 ::runtime_future_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
 {
-  ::await_signal COROUTINE(@signal std::future#VOID, @entered MUT& std::semaphore)
+  ::await_signal FUNCTION(@signal std::future#VOID, @entered MUT& std::semaphore) ASYNC
   {
     entered.release();
     AWAIT(signal);
@@ -136,7 +136,7 @@ IMPORT syscall;
   }
 
   DOC <$ Exercises the controller-selected file operations on owners and borrowed references. The positioned read begins before the written bytes and stops at the end of the file. $>
-  ::implicit_file_transfers COROUTINE(@positioned MUT& io::file, @stream MUT& io::file)
+  ::implicit_file_transfers FUNCTION(@positioned MUT& io::file, @stream MUT& io::file) ASYNC
   {
     VAR source [2]BYTE;
     source[0] := 29;

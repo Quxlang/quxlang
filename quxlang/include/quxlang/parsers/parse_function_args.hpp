@@ -4,8 +4,10 @@
 #define QUXLANG_PARSERS_PARSE_FUNCTION_ARGS_HEADER_GUARD
 
 #include "quxlang/data/compilation_result.hpp"
+#include <quxlang/ast2/ast2_entity.hpp>
 #include <quxlang/data/basic_types.hpp>
 #include <quxlang/macros.hpp>
+#include <quxlang/manipulators/typeutils.hpp>
 #include <quxlang/parsers/function.hpp>
 #include <quxlang/parsers/keyword.hpp>
 #include <quxlang/parsers/parse_whitespace_and_comments.hpp>
@@ -198,6 +200,64 @@ namespace quxlang::parsers
     inline std::vector< ast2_function_parameter > parse_function_args(parsing_context& ctx)
     {
         return parse_function_parameters(ctx);
+    }
+
+    /** Parses the execution suffix shared by function and interface declarations. */
+    inline auto try_parse_function_execution_suffix(parsing_context& ctx, ast2_function_header& header, bool has_execution_suffix,
+        bool concrete_interface = false) -> bool
+    {
+        auto& pos = ctx.iter_pos;
+        auto const end = ctx.iter_end;
+        skip_whitespace_and_comments(pos, end);
+        auto execution = skip_keyword_if_one_of(pos, end, {"SYNC", "ASYNC", "AUTOSYNC"});
+        if (!execution.has_value()) return false;
+        if (has_execution_suffix)
+        {
+            throw syntax_compilation_error("A function cannot declare more than one execution suffix");
+        }
+        if (*execution == "AUTOSYNC")
+        {
+            if (concrete_interface)
+                throw syntax_compilation_error("Interface and generic functions require SYNC or ASYNC with a concrete controller type");
+            header.execution_kind = function_execution_kind::normal;
+            return true;
+        }
+        if (*execution == "SYNC")
+        {
+            header.execution_kind = function_execution_kind::ordinary;
+            return true;
+        }
+
+        header.execution_kind = function_execution_kind::coroutine;
+        skip_whitespace_and_comments(pos, end);
+        if (!skip_symbol_if_is(pos, end, "("))
+        {
+            if (concrete_interface)
+                throw syntax_compilation_error("An ASYNC interface or generic function requires a concrete controller type");
+            return true;
+        }
+        type_symbol controller = parse_type_symbol(ctx);
+        skip_whitespace_and_comments(pos, end);
+        bool const postfix_reference = skip_symbol_if_is(pos, end, "&");
+        skip_whitespace_and_comments(pos, end);
+        if (!skip_symbol_if_is(pos, end, ")"))
+        {
+            throw syntax_compilation_error("Expected ')' after ASYNC controller type");
+        }
+
+        if (controller.type_is< ptrref_type >() && controller.as< ptrref_type >().ptr_class == pointer_class::ref)
+        {
+            if (postfix_reference)
+                throw syntax_compilation_error("An ASYNC controller cannot use both prefix and postfix reference syntax");
+        }
+        else if (postfix_reference)
+        {
+            controller = ptrref_type{.target = std::move(controller), .ptr_class = pointer_class::ref, .qual = qualifier::mut};
+        }
+        if (concrete_interface && is_template(controller))
+            throw syntax_compilation_error("An ASYNC interface or generic function requires a concrete controller type");
+        header.controller_parameter = ast2_function_parameter{.api_name = "CONTROLLER", .type = std::move(controller)};
+        return true;
     }
 
     /** Parses a function qualifier shorthand as an explicit named THIS reference parameter targeting THISTYPE. */

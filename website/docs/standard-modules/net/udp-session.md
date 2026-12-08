@@ -75,7 +75,7 @@ operation on macOS and Windows or its future on Linux. [Socket operations](socke
 .async_send INCLUDE_IF(kind == socket_kind::datagram)
   FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ  // (2)
 .send INCLUDE_IF(kind == socket_kind::datagram)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST
+  FUNCTION(@buffer io::buffer_const_ref, @destination CONST& endpoint) ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 
@@ -112,7 +112,7 @@ operation completes. No other sending operation is in progress on the socket.
 .async_receive INCLUDE_IF(kind == socket_kind::datagram)
   FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result  // (2)
 .receive INCLUDE_IF(kind == socket_kind::datagram)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
+  FUNCTION(@buffer io::buffer_ref) ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): datagram_result  // (3)
 ```
 

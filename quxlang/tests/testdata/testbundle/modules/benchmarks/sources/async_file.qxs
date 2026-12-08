@@ -82,7 +82,7 @@ IMPORT syscall;
   }
 
   DOC <$ Reads sixteen cached pages through the runtime-selected future or a concrete native operation in the coroutine frame. $>
-  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) COROUTINE(@runtime MUT& io::async_runtime, @descriptor io::io_descriptor_ref): SZ
+  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) FUNCTION(@runtime MUT& io::async_runtime, @descriptor io::io_descriptor_ref) ASYNC: SZ
   {
     VAR page [page_size]BYTE;
     VAR buffer io::buffer_ref :(@data page[&0], @size page.SIZE());

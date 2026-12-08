@@ -6,23 +6,23 @@ IMPORT std;
   DOC <$ Borrows a child operation whose controller advances only authorized continuations. $>
   ::pending_operation_ref GENERIC_REF INCOMPARABLE
   {
-    .advance FUNCTION() MUT: BOOL;
+    .advance FUNCTION() SYNC MUT: BOOL;
   }
 
   ::gate_awaiter STRUCT
   {
     .ready VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.waiting := TRUE;
+      CO_CONTROLLER.waiting := TRUE;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() {}
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_RESUME FUNCTION() SYNC {}
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      IF (CONTROLLER.gate-> == FALSE) { RETURN FALSE; }
-      CONTROLLER.waiting := FALSE;
+      IF (CO_CONTROLLER.gate-> == FALSE) { RETURN FALSE; }
+      CO_CONTROLLER.waiting := FALSE;
       RETURN TRUE;
     }
   }
@@ -44,13 +44,13 @@ IMPORT std;
       OTHER.borrowed := NULL;
       OTHER.events := NULL;
     }
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.waiting := TRUE;
+      CO_CONTROLLER.waiting := TRUE;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() CONST
+    .AWAIT_RESUME FUNCTION() SYNC CONST
     {
       TEST_ASSERT(.borrowed->.events == .events);
       .events-> := .events-> * 10 + 5;
@@ -90,18 +90,29 @@ IMPORT std;
       RETURN FALSE;
     }
 
-    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
-      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CONTROLLER controller);
-      RETURN child_operation#selected(@parent THIS, @ARGUMENTS arguments);
+      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CO_CONTROLLER controller);
+      STATIC_IF(FUNCTION_IS_COROUTINE(selected)) {
+        RETURN child_operation#selected(@parent THIS, @ARGUMENTS arguments);
+      }
+      STATIC_ELSE STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER")) {
+        VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+        VAR bound := BIND_CALL child(@THIS FORWARD(receiver), ...FORWARD PACK(arguments));
+        RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
+      }
+      STATIC_ELSE {
+        VAR bound := BIND_CALL child(...FORWARD PACK(arguments));
+        RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
+      }
     }
 
-    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
       RETURN child_operation#child(@parent THIS, @ARGUMENTS arguments);
     }
 
-    .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO(destination_type)) MUT: AUTO
+    .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO(destination_type)) SYNC MUT: AUTO
     {
       STATIC_IF(SAME_TYPES(destination_type, construction_phase_right))
       {
@@ -113,21 +124,21 @@ IMPORT std;
       }
     }
 
-    .CO_AWAIT FUNCTION(@ARG BOOL): gate_awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: gate_awaiter
     {
       VAR awaiter gate_awaiter;
       awaiter.ready := ARG;
       RETURN awaiter;
     }
-    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(operation_type))
+    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(operation_type)) SYNC
       ENABLE_IF(SAME_TYPES(operation_type, BOOL) == FALSE): MUT& operation_type
     {
       RETURN ARG AS MUT& operation_type;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_RETURN FUNCTION(@ARG CONST& resource): return_transfer { RETURN return_transfer(@ARG ARG); }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) MUT: BOOL { .failure := ARG; RETURN TRUE; }
-    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) NOEXCEPT {}
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_RETURN FUNCTION(@ARG CONST& resource) SYNC: return_transfer { RETURN return_transfer(@ARG ARG); }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC MUT: BOOL { .failure := ARG; RETURN TRUE; }
+    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) SYNC NOEXCEPT {}
   }
 
   DOC <$ Keeps the child controller and rooted frame at stable addresses until terminal completion. $>
@@ -161,24 +172,24 @@ IMPORT std;
       OTHER.context := NULL;
     }
     .DESTRUCTOR FUNCTION() { DELETE OPTIONAL .context; }
-    .AWAIT_READY FUNCTION() MUT: BOOL
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
     {
-      .context->.finished := .context->.frame.RESUME(@CONTROLLER .context->.adapted);
+      .context->.finished := .context->.frame.RESUME(@CO_CONTROLLER .context->.adapted);
       RETURN .context->.finished;
     }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.pending.emplace(@OTHER THIS);
+      CO_CONTROLLER.pending.emplace(@OTHER THIS);
       RETURN TRUE;
     }
     .advance FUNCTION() MUT: BOOL
     {
       IF (.context->.finished) { RETURN TRUE; }
       IF (.context->.adapted.advance() == FALSE) { RETURN FALSE; }
-      .context->.finished := .context->.frame.RESUME(@CONTROLLER .context->.adapted);
+      .context->.finished := .context->.frame.RESUME(@CO_CONTROLLER .context->.adapted);
       RETURN .context->.finished;
     }
-    .AWAIT_RESUME FUNCTION() CONST
+    .AWAIT_RESUME FUNCTION() SYNC CONST
     {
       TEST_ASSERT(.context->.finished);
       IF (.context->.adapted.failure??) { THROW_EXCEPTION_PTR(.context->.adapted.failure); }
@@ -194,7 +205,7 @@ IMPORT std;
       .events := OTHER.events;
       OTHER.events := NULL;
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       IF (.events??)
       {
@@ -205,13 +216,13 @@ IMPORT std;
     }
   }
 
-  ::scope_exit COROUTINE(@events:events MUT& I32)
+  ::scope_exit FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR value resource :(@events events);
     events := events * 10 + 1;
   }
 
-  ::return_resource COROUTINE(@events:events MUT& I32): resource
+  ::return_resource FUNCTION(@events:events MUT& I32) ASYNC: resource
   {
     events := events * 10 + 1;
     RETURN resource(@events events);
@@ -226,18 +237,18 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame return_resource#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 14);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
     ready := FALSE;
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 14562);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 145623);
     TEST_ASSERT(adapted.failure!?);
   }
@@ -251,13 +262,13 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame scope_exit#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(adapted.advance() == FALSE);
     TEST_ASSERT(events == 12);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 123);
     TEST_ASSERT(adapted.failure!?);
   }
@@ -273,7 +284,7 @@ IMPORT std;
       .digit := digit;
       .fail := fail;
     }
-    .DESTRUCTOR COROUTINE() NOEXCEPT_IF(FALSE)
+    .DESTRUCTOR FUNCTION() ASYNC NOEXCEPT_IF(FALSE)
     {
       .events-> := .events-> * 10 + .digit;
       AWAIT(FALSE);
@@ -282,7 +293,7 @@ IMPORT std;
     }
   }
 
-  ::ordered_exit COROUTINE(@events MUT& I32, @fail BOOL)
+  ::ordered_exit FUNCTION(@events MUT& I32, @fail BOOL) ASYNC
   {
     VAR outer ordered_resource :(@events events, @digit 1, @fail FALSE);
     VAR inner ordered_resource :(@events events, @digit 2, @fail fail);
@@ -297,21 +308,21 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame ordered_exit#(@events MUT& I32, @fail BOOL, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events, @fail fail);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 2);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
     ready := FALSE;
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 221);
     TEST_ASSERT(adapted.failure!?);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 2211);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 2211);
     IF (fail)
     {
@@ -327,7 +338,7 @@ IMPORT std;
   ::ordered_suspended_cleanup DUAL_TEST { verify_ordered_exit(@fail FALSE); }
   ::remaining_cleanup_after_destructor_failure DUAL_TEST { verify_ordered_exit(@fail TRUE); }
 
-  ::exception_exit COROUTINE(@events:events MUT& I32)
+  ::exception_exit FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR value resource :(@events events);
     events := events * 10 + 1;
@@ -343,13 +354,13 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame exception_exit#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(CURRENT_EXCEPTION()!?);
     TEST_ASSERT(adapted.failure!?);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 123);
     TEST_ASSERT(CURRENT_EXCEPTION()!?);
     VAR caught BOOL;
@@ -358,7 +369,7 @@ IMPORT std;
     TEST_ASSERT(caught);
   }
 
-  ::delete_object COROUTINE(@events:events MUT& I32)
+  ::delete_object FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR pointer MUT->resource := NEW resource :(@events events);
     events := 1;
@@ -366,7 +377,7 @@ IMPORT std;
     events := events * 10 + 4;
   }
 
-  ::destroy_storage COROUTINE(@events:events MUT& I32)
+  ::destroy_storage FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR storage TYPED_STORAGE(resource);
     PLACE AT(storage) resource :(@events events);
@@ -384,12 +395,12 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame descriptor::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1234);
     TEST_ASSERT(adapted.failure!?);
   }
@@ -410,7 +421,7 @@ IMPORT std;
     .value OPTION resource;
   }
 
-  ::replace_alternative COROUTINE(@events:events MUT& I32)
+  ::replace_alternative FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR value alternative :(@value resource(@events events));
     events := 1;
@@ -438,7 +449,7 @@ IMPORT std;
       IF (.number == 3) { THROW I32(@OTHER 37); }
       .copied := TRUE;
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       IF (.copied)
       {
@@ -448,7 +459,7 @@ IMPORT std;
     }
   }
 
-  ::rollback_array COROUTINE(@events:events MUT& I32)
+  ::rollback_array FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR source [3]rollback_element;
     source[0].events := events<-;
@@ -474,13 +485,13 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame rollback_array#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 2);
     TEST_ASSERT(CURRENT_EXCEPTION()!?);
     ready := TRUE;
     VAR advances I32;
     LOOP WHILE (adapted.advance() == FALSE) DO { advances++; TEST_ASSERT(advances < 8); }
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 219);
     TEST_ASSERT(adapted.failure!?);
   }
@@ -491,7 +502,7 @@ IMPORT std;
     .second VAR rollback_element;
   }
 
-  ::rollback_fields COROUTINE(@events:events MUT& I32)
+  ::rollback_fields FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR source rollback_aggregate;
     source.first.events := events<-;
@@ -515,17 +526,17 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame rollback_fields#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 1);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 19);
     TEST_ASSERT(adapted.failure!?);
   }
 
-  ::noexcept_body COROUTINE() NOEXCEPT
+  ::noexcept_body FUNCTION() ASYNC NOEXCEPT
   {
     THROW I32(@OTHER 37);
   }
@@ -536,15 +547,15 @@ IMPORT std;
     VAR adapted controller;
     VAR frame noexcept_body#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    frame.RESUME(@CONTROLLER adapted);
+    frame.RESUME(@CO_CONTROLLER adapted);
   }
 
   ::throwing_destructor STRUCT
   {
-    .DESTRUCTOR COROUTINE() { THROW I32(@OTHER 37); }
+    .DESTRUCTOR FUNCTION() ASYNC { THROW I32(@OTHER 37); }
   }
 
-  ::destructor_boundary COROUTINE()
+  ::destructor_boundary FUNCTION() ASYNC
   {
     VAR value throwing_destructor;
   }
@@ -555,15 +566,15 @@ IMPORT std;
     VAR adapted controller;
     VAR frame destructor_boundary#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    frame.RESUME(@CONTROLLER adapted);
+    frame.RESUME(@CO_CONTROLLER adapted);
   }
 
   ::reporting_destructor STRUCT
   {
-    .DESTRUCTOR COROUTINE() NOEXCEPT_IF(FALSE) { THROW I32(@OTHER 37); }
+    .DESTRUCTOR FUNCTION() ASYNC NOEXCEPT_IF(FALSE) { THROW I32(@OTHER 37); }
   }
 
-  ::report_cleanup_failure COROUTINE()
+  ::report_cleanup_failure FUNCTION() ASYNC
   {
     VAR value reporting_destructor;
   }
@@ -574,7 +585,7 @@ IMPORT std;
     VAR adapted controller;
     VAR frame report_cleanup_failure#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     VAR caught BOOL;
     TRY { THROW_EXCEPTION_PTR(adapted.failure); }
     CATCH error CONST& I32 { caught := error == 37; }
@@ -585,7 +596,7 @@ IMPORT std;
   {
     .events VAR MUT->I32;
     .CONSTRUCTOR FUNCTION(@events MUT& I32) { .events := events<-; }
-    .DESTRUCTOR COROUTINE() NOEXCEPT_IF(FALSE)
+    .DESTRUCTOR FUNCTION() ASYNC NOEXCEPT_IF(FALSE)
     {
       .events-> := .events-> * 10 + 2;
       AWAIT(FALSE);
@@ -594,7 +605,7 @@ IMPORT std;
     }
   }
 
-  ::unwind_to_suspended_cleanup COROUTINE(@events MUT& I32)
+  ::unwind_to_suspended_cleanup FUNCTION(@events MUT& I32) ASYNC
   {
     VAR resource suspended_failing_cleanup :(@events events);
     events := 1;
@@ -610,17 +621,17 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame unwind_to_suspended_cleanup#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
     TEST_ASSERT(events == 123);
     TEST_ASSERT(adapted.failure!?);
-    frame.RESUME(@CONTROLLER adapted);
+    frame.RESUME(@CO_CONTROLLER adapted);
   }
 
-  ::normal_to_suspended_cleanup COROUTINE(@events MUT& I32)
+  ::normal_to_suspended_cleanup FUNCTION(@events MUT& I32) ASYNC
   {
     VAR resource suspended_failing_cleanup :(@events events);
     events := 1;
@@ -635,21 +646,21 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame normal_to_suspended_cleanup#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(adapted.advance() == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
     TEST_ASSERT(events == 123);
     TEST_ASSERT(adapted.failure!?);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     VAR caught BOOL;
     TRY { THROW_EXCEPTION_PTR(adapted.failure); }
     CATCH error CONST& I32 { caught := error == 37; }
     TEST_ASSERT(caught);
   }
 
-  ::instant_synchronous COROUTINE(@events:events MUT& I32) CANCELLABLE(INSTANT)
+  ::instant_synchronous FUNCTION(@events:events MUT& I32) ASYNC CANCELLABLE(INSTANT)
   {
     DEFER { events += 1; }
     AWAIT(FALSE);
@@ -665,13 +676,13 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame instant_synchronous#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     ready := TRUE;
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER adapted));
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1);
   }
 
-  ::instant_async_exit COROUTINE(@events:events MUT& I32) CANCELLABLE(INSTANT)
+  ::instant_async_exit FUNCTION(@events:events MUT& I32) ASYNC CANCELLABLE(INSTANT)
   {
     VAR value resource :(@events events);
     AWAIT(FALSE);
@@ -686,10 +697,10 @@ IMPORT std;
   ::dual_cleanup STRUCT
   {
     .DESTRUCTOR FUNCTION() {}
-    .DESTRUCTOR COROUTINE() { AWAIT(FALSE); }
+    .DESTRUCTOR FUNCTION() ASYNC { AWAIT(FALSE); }
   }
 
-  ::instant_dual_exit COROUTINE() CANCELLABLE(INSTANT)
+  ::instant_dual_exit FUNCTION() ASYNC CANCELLABLE(INSTANT)
   {
     VAR value dual_cleanup;
     AWAIT(FALSE);
@@ -701,17 +712,38 @@ IMPORT std;
     VAR frame instant_dual_exit#(@CONTROLLER controller)::FRAME_TYPE;
   }
 
+  ::instant_sync_block FUNCTION() ASYNC CANCELLABLE(INSTANT)
+  {
+    SYNC {
+      VAR value dual_cleanup;
+    }
+    AWAIT(FALSE);
+  }
+
+  DOC <$ An instant-cancellable coroutine can use the synchronous destructor inside a synchronous block. $>
+  ::instant_sync_block_cleanup DUAL_TEST
+  {
+    VAR ready BOOL;
+    VAR adapted controller;
+    adapted.gate := ready<-;
+    VAR frame instant_sync_block#(@CONTROLLER controller)::FRAME_TYPE;
+    frame.INITIALIZE();
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
+    ready := TRUE;
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER adapted));
+  }
+
   ::direct_resource STRUCT
   {
     .events VAR MUT->I32;
-    .CONSTRUCTOR COROUTINE(@events MUT& I32)
+    .CONSTRUCTOR FUNCTION(@events MUT& I32) ASYNC
     {
       .events := events<-;
       events := events * 10 + 1;
       AWAIT(FALSE);
       events := events * 10 + 2;
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       .events-> := .events-> * 10 + 3;
       AWAIT(FALSE);
@@ -731,36 +763,36 @@ IMPORT std;
     VAR destruction resource_type::.DESTRUCTOR#(@THIS MUT& resource_type, @CONTROLLER controller)::FRAME_TYPE;
     construction.INITIALIZE(@RECEIVER slot, @events events);
     TEST_ASSERT(events == 0);
-    TEST_ASSERT(construction.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(construction.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 1);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(construction.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(construction.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 12);
     TEST_ASSERT((PUN slot AS resource_type).events == events<-);
     ready := FALSE;
     destruction.INITIALIZE(@RECEIVER slot);
     TEST_ASSERT(events == 12);
-    TEST_ASSERT(destruction.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(destruction.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 123);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(destruction.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(destruction.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1234);
     TEST_ASSERT(adapted.failure!?);
     events := 0;
     ready := FALSE;
     construction.INITIALIZE(@RECEIVER slot, @events events);
-    TEST_ASSERT(construction.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(construction.RESUME(@CO_CONTROLLER adapted) == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(construction.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(construction.RESUME(@CO_CONTROLLER adapted));
     ready := FALSE;
     destruction.INITIALIZE(@RECEIVER slot);
-    TEST_ASSERT(destruction.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(destruction.RESUME(@CO_CONTROLLER adapted) == FALSE);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(destruction.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(destruction.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1234);
   }
   ::direct_lifecycle_frames DUAL_TEST
@@ -776,7 +808,7 @@ IMPORT std;
       .events := events<-;
       events := events * 10 + 9;
     }
-    .CONSTRUCTOR COROUTINE(@events MUT& I32)
+    .CONSTRUCTOR FUNCTION(@events MUT& I32) ASYNC
     {
       .events := events<-;
       events := events * 10 + 1;
@@ -784,7 +816,7 @@ IMPORT std;
       events := events * 10 + 2;
     }
     .DESTRUCTOR FUNCTION() { .events-> := .events-> * 10 + 8; }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       .events-> := .events-> * 10 + 3;
       AWAIT(FALSE);
@@ -803,7 +835,7 @@ IMPORT std;
   ::construction_phase_right STRUCT POLYMORPHIC
   {
     .phase_value FUNCTION() CONST VIRTUAL: I32 { RETURN 1; }
-    .CONSTRUCTOR COROUTINE(@events MUT& I32)
+    .CONSTRUCTOR FUNCTION(@events MUT& I32) ASYNC
     {
       events := events * 10 + .phase_value();
       AWAIT(FALSE);
@@ -827,12 +859,12 @@ IMPORT std;
       OTHER.child := NULL;
     }
     .DESTRUCTOR FUNCTION() { DELETE OPTIONAL .child; }
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .child->.AWAIT_READY(); }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .child->.AWAIT_READY(); }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      RETURN .child->.AWAIT_SUSPEND(@CONTROLLER CONTROLLER, @FRAME FRAME);
+      RETURN .child->.AWAIT_SUSPEND(@CO_CONTROLLER CO_CONTROLLER, @FRAME FRAME);
     }
-    .AWAIT_RESUME FUNCTION() CONST
+    .AWAIT_RESUME FUNCTION() SYNC CONST
     {
       .child->.AWAIT_RESUME();
       TEST_ASSERT(.destination->.phase_value() == 1);
@@ -844,13 +876,13 @@ IMPORT std;
     .left BASE construction_phase_left;
     .right BASE construction_phase_right;
     .phase_value FUNCTION() CONST VIRTUAL(OVERRIDE): I32 { RETURN 2; }
-    .CONSTRUCTOR COROUTINE(@events MUT& I32) :> .right:(@events events)
+    .CONSTRUCTOR FUNCTION(@events MUT& I32) ASYNC :> .right:(@events events)
     {
       events := events * 10 + .right.phase_value();
     }
   }
 
-  ::construct_polymorphic_base COROUTINE(@events MUT& I32)
+  ::construct_polymorphic_base FUNCTION(@events MUT& I32) ASYNC
   {
     VAR object construction_phase_derived :(@events events);
     events := events * 10 + object.right.phase_value();
@@ -865,11 +897,11 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame construct_polymorphic_base#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 1);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1122);
   }
 
@@ -881,7 +913,7 @@ IMPORT std;
       .events := events<-;
       events := events * 10 + 9;
     }
-    .CONSTRUCTOR COROUTINE(@events MUT& I32)
+    .CONSTRUCTOR FUNCTION(@events MUT& I32) ASYNC
     {
       .events := events<-;
       events := events * 10 + 1;
@@ -889,7 +921,7 @@ IMPORT std;
       events := events * 10 + 2;
     }
     .DESTRUCTOR FUNCTION() { .events-> := .events-> * 10 + 8; }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       .events-> := .events-> * 10 + 3;
       AWAIT(FALSE);
@@ -918,7 +950,7 @@ IMPORT std;
       .events := events<-;
       .expected := expected;
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       TEST_ASSERT(CURRENT_EXCEPTION() == .expected);
       .events-> := .events-> * 10 + 2;
@@ -927,7 +959,7 @@ IMPORT std;
     }
   }
 
-  ::return_from_handler COROUTINE(@events MUT& I32)
+  ::return_from_handler FUNCTION(@events MUT& I32) ASYNC
   {
     VAR empty EXCEPTION_PTR;
     VAR resource handler_resource :(@events events, @expected empty);
@@ -940,7 +972,7 @@ IMPORT std;
     }
   }
 
-  ::return_from_nested_handler COROUTINE(@events MUT& I32)
+  ::return_from_nested_handler FUNCTION(@events MUT& I32) ASYNC
   {
     TRY { THROW I32(@OTHER 17); }
     CATCH outer CONST& I32
@@ -972,12 +1004,12 @@ IMPORT std;
     adapted.gate := ready<-;
     VAR frame descriptor::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted) == FALSE);
     TEST_ASSERT(events == 12);
     TEST_ASSERT(CURRENT_EXCEPTION()!?);
     ready := TRUE;
     TEST_ASSERT(adapted.advance());
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == expected);
     TEST_ASSERT(CURRENT_EXCEPTION()!?);
     TEST_ASSERT(adapted.failure!?);

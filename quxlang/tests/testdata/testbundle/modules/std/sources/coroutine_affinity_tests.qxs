@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE)
 {
-  ::worker_after_notification COROUTINE(@signal future#VOID, @entered MUT& semaphore): SZ
+  ::worker_after_notification FUNCTION(@signal future#VOID, @entered MUT& semaphore) ASYNC: SZ
   {
     AWAIT(cort_yield());
     entered.release();
@@ -85,7 +85,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Returns a value on the child's first activation. $>
-  ::child_value COROUTINE(@value U32): U32 { RETURN value; }
+  ::child_value FUNCTION(@value U32) ASYNC: U32 { RETURN value; }
 
   DOC <$ A worker accepting two children during one activation returns before either child runs. It drives the first child before the queued sibling and delivers both results. $>
   ::two_children_during_activation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) UNIT_TEST

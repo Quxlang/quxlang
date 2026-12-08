@@ -10,8 +10,8 @@ surface.
 ```quxlang
 ::counter_ref GENERIC_REF
 {
-  .add FUNCTION(@ARG I32) MUT: I32;
-  .read FUNCTION() CONST: I32;
+  .add FUNCTION(@ARG I32) SYNC MUT: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 ```
 
@@ -57,7 +57,7 @@ generic reference.
 ```quxlang
 ::readable_ref GENERIC_REF CONST
 {
-  .read FUNCTION() CONST: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 ```
 
@@ -69,8 +69,8 @@ mutable receiver in that surface is rejected.
 ```quxlang
 ::counter_value GENERIC
 {
-  .add FUNCTION(@ARG I32) MUT: I32;
-  .read FUNCTION() CONST: I32;
+  .add FUNCTION(@ARG I32) SYNC MUT: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 
 VAR source concrete_counter := 10;
@@ -93,7 +93,7 @@ copy surface:
 ```quxlang
 ::task GENERIC MOVE_ONLY
 {
-  .run FUNCTION() MUT;
+  .run FUNCTION() SYNC MUT;
 }
 ```
 
@@ -127,7 +127,7 @@ their non-owning nature remains unchanged.
 ::extended_counter GENERIC
 {
   IMPLEMENTS counter_ref;
-  .reset FUNCTION() MUT;
+  .reset FUNCTION() SYNC MUT;
 }
 ```
 

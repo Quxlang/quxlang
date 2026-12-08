@@ -6,17 +6,17 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .ready VAR BOOL;
     .driver VAR MUT->controller;
-    .AWAIT_READY FUNCTION() CONST: BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL
     {
       .driver->.readiness += 1;
       RETURN .ready;
     }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.registration += 1;
+      CO_CONTROLLER.registration += 1;
       RETURN FALSE;
     }
-    .AWAIT_RESUME FUNCTION() { .driver->.delivery += 1; }
+    .AWAIT_RESUME FUNCTION() SYNC { .driver->.delivery += 1; }
   }
 
   ::controller STRUCT
@@ -24,18 +24,18 @@ LANGUAGE QUXLANG EN 0.0;
     .readiness VAR I32;
     .registration VAR I32;
     .delivery VAR I32;
-    .CO_AWAIT FUNCTION(@ARG BOOL) MUT: awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC MUT: awaiter
     {
       VAR result awaiter;
       result.ready := ARG;
       result.driver := THIS<-;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::inline_completion COROUTINE(@VALUE:value MUT& I32, @CONTROLLER controller)
+  ::inline_completion FUNCTION(@VALUE:value MUT& I32) ASYNC(AUTO& controller)
   {
     AWAIT(TRUE);
     AWAIT(FALSE);
@@ -50,12 +50,12 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame inline_completion#(@VALUE MUT& I32)::FRAME_TYPE;
     frame.INITIALIZE(@VALUE value);
     TEST_ASSERT(driver.readiness == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 1);
     TEST_ASSERT(driver.readiness == 3);
     TEST_ASSERT(driver.registration == 1);
     TEST_ASSERT(driver.delivery == 3);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.delivery == 3);
   }
 
@@ -63,21 +63,21 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .ready VAR BOOL;
     .owner VAR MUT->queued_controller;
-    .AWAIT_READY FUNCTION() CONST: BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL
     {
       .owner->.readiness += 1;
       RETURN .ready;
     }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& queued_controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& queued_controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      TEST_ASSERT(CONTROLLER.registered == FALSE);
-      CONTROLLER.generation += 1;
-      CONTROLLER.pending_generation := CONTROLLER.generation;
-      CONTROLLER.registered := TRUE;
-      CONTROLLER.queued := TRUE;
+      TEST_ASSERT(CO_CONTROLLER.registered == FALSE);
+      CO_CONTROLLER.generation += 1;
+      CO_CONTROLLER.pending_generation := CO_CONTROLLER.generation;
+      CO_CONTROLLER.registered := TRUE;
+      CO_CONTROLLER.queued := TRUE;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() { .owner->.deliveries += 1; }
+    .AWAIT_RESUME FUNCTION() SYNC { .owner->.deliveries += 1; }
   }
 
   ::queued_controller STRUCT
@@ -88,19 +88,19 @@ LANGUAGE QUXLANG EN 0.0;
     .pending_generation VAR I32;
     .registered VAR BOOL;
     .queued VAR BOOL;
-    .CO_AWAIT FUNCTION(@ARG BOOL) MUT: queued_awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC MUT: queued_awaiter
     {
       VAR result queued_awaiter;
       result.ready := ARG;
       result.owner := THIS<-;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL
+    .CO_RETURN FUNCTION() SYNC: BOOL
     {
       TEST_ASSERT(.registered == FALSE);
       RETURN TRUE;
     }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
     .claim FUNCTION(@generation I32) MUT: BOOL
     {
       IF(.registered && .queued && generation == .pending_generation)
@@ -120,23 +120,23 @@ LANGUAGE QUXLANG EN 0.0;
     VAR value I32;
     VAR frame coroutine_frame_tests::count#(@VALUE MUT& I32, @CONTROLLER queued_controller)::FRAME_TYPE;
     frame.INITIALIZE(@VALUE value);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.queued);
     TEST_ASSERT(value == 1);
     VAR first_generation I32 := driver.pending_generation;
     TEST_ASSERT(driver.claim(@generation first_generation));
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 2);
     TEST_ASSERT(driver.readiness == 2);
     TEST_ASSERT(driver.deliveries == 2);
     TEST_ASSERT(driver.claim(@generation first_generation) == FALSE);
     frame.INITIALIZE(@VALUE value);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.pending_generation != first_generation);
     TEST_ASSERT(driver.claim(@generation first_generation) == FALSE);
     TEST_ASSERT(value == 3);
     TEST_ASSERT(driver.claim(@generation driver.pending_generation));
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 4);
     TEST_ASSERT(driver.readiness == 4);
     TEST_ASSERT(driver.deliveries == 4);
@@ -145,7 +145,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::counter STRUCT
   {
     .value VAR I32;
-    .step COROUTINE(@CONTROLLER controller) MUT
+    .step FUNCTION() ASYNC(AUTO& controller) MUT
     {
       .value += 1;
       AWAIT(FALSE);
@@ -161,11 +161,11 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame counter::.step#(@THIS MUT& counter)::FRAME_TYPE;
     frame.INITIALIZE(@RECEIVER object);
     TEST_ASSERT(object.value == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(object.value == 2);
   }
 
-  ::compile_time_branch COROUTINE()
+  ::compile_time_branch FUNCTION() ASYNC
   {
     STATIC_IF(FALSE)
     {
@@ -180,10 +180,10 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver controller;
     VAR frame compile_time_branch#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
   }
 
-  ::required_yield COROUTINE() { YIELD FALSE; }
+  ::required_yield FUNCTION() ASYNC { YIELD FALSE; }
 
   DOC <$ An instantiated yield requires a matching CO_YIELD hook on the selected controller. $>
   ::missing_yield_hook STATIC_TEST EXPECT_COMPILATION_FAILURE
@@ -221,7 +221,7 @@ LANGUAGE QUXLANG EN 0.0;
     compile_time_branch();
   }
 
-  ::restricted COROUTINE(@CONTROLLER AUTO(controller_type)) ENABLE_IF(SAME_TYPES(controller_type, controller)) {}
+  ::restricted FUNCTION() ASYNC(AUTO& AUTO(controller_type)) ENABLE_IF(SAME_TYPES(controller_type, controller)) {}
   ::restricted_descriptor ALIAS restricted#();
 
   DOC <$ A deferred coroutine descriptor evaluates its constraints after controller adaptation. $>
@@ -230,7 +230,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver controller;
     VAR frame restricted_descriptor#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
   }
 
   DOC <$ Adapting a selected descriptor to a controller must satisfy its declaration constraints. $>
@@ -256,9 +256,9 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::immediate STRUCT
   {
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN TRUE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   ::category_controller STRUCT
@@ -266,15 +266,15 @@ LANGUAGE QUXLANG EN 0.0;
     .mutable_yields VAR I32;
     .constant_yields VAR I32;
     .temporary_yields VAR I32;
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate { RETURN immediate(); }
-    .CO_YIELD FUNCTION(@ARG MUT& I32) MUT: BOOL { .mutable_yields += 1; RETURN TRUE; }
-    .CO_YIELD FUNCTION(@ARG CONST& I32) MUT: BOOL { .constant_yields += 1; RETURN TRUE; }
-    .CO_YIELD FUNCTION(@ARG TEMP& I32) MUT: BOOL { .temporary_yields += 1; RETURN TRUE; }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate { RETURN immediate(); }
+    .CO_YIELD FUNCTION(@ARG MUT& I32) SYNC MUT: BOOL { .mutable_yields += 1; RETURN TRUE; }
+    .CO_YIELD FUNCTION(@ARG CONST& I32) SYNC MUT: BOOL { .constant_yields += 1; RETURN TRUE; }
+    .CO_YIELD FUNCTION(@ARG TEMP& I32) SYNC MUT: BOOL { .temporary_yields += 1; RETURN TRUE; }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::yield_categories COROUTINE()
+  ::yield_categories FUNCTION() ASYNC
   {
     VAR value I32 := 7;
     YIELD value;
@@ -288,7 +288,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver category_controller;
     VAR frame yield_categories#(@CONTROLLER category_controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.mutable_yields == 1);
     TEST_ASSERT(driver.constant_yields == 1);
     TEST_ASSERT(driver.temporary_yields == 1);
@@ -298,15 +298,15 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .yields VAR I32;
     .total VAR I32;
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate { RETURN immediate(); }
-    .CO_YIELD FUNCTION(@ARG I32) MUT: BOOL
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate { RETURN immediate(); }
+    .CO_YIELD FUNCTION(@ARG I32) SYNC MUT: BOOL
     {
       .yields += 1;
       .total += ARG;
       RETURN TRUE;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
   DOC <$ A by-value yield hook receives each operand once, including temporary values. $>
@@ -315,7 +315,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver value_yield_controller;
     VAR frame yield_categories#(@CONTROLLER value_yield_controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.yields == 3);
     TEST_ASSERT(driver.total == 25);
   }
@@ -324,9 +324,9 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .frame VAR descriptor#(@CONTROLLER frame_owner#descriptor)::FRAME_TYPE;
     .returns VAR I32;
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate { RETURN immediate(); }
-    .CO_RETURN FUNCTION() MUT: BOOL { .returns += 1; RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate { RETURN immediate(); }
+    .CO_RETURN FUNCTION() SYNC MUT: BOOL { .returns += 1; RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
   DOC <$ A descriptor-specialized controller may own its frame because the frame retains no controller object. $>
@@ -335,10 +335,10 @@ LANGUAGE QUXLANG EN 0.0;
     VAR owner frame_owner#(compile_time_branch#());
     owner.frame.INITIALIZE();
     TEST_ASSERT(owner.returns == 0);
-    TEST_ASSERT(owner.frame.RESUME(@CONTROLLER owner));
+    TEST_ASSERT(owner.frame.RESUME(@CO_CONTROLLER owner));
     TEST_ASSERT(owner.returns == 1);
     owner.frame.INITIALIZE();
-    TEST_ASSERT(owner.frame.RESUME(@CONTROLLER owner));
+    TEST_ASSERT(owner.frame.RESUME(@CO_CONTROLLER owner));
     TEST_ASSERT(owner.returns == 2);
   }
 
@@ -347,7 +347,7 @@ LANGUAGE QUXLANG EN 0.0;
     .frame VAR recursive_capture#(@VALUE recursive_owner, @CONTROLLER controller)::FRAME_TYPE;
   }
 
-  ::recursive_capture COROUTINE(@VALUE recursive_owner) {}
+  ::recursive_capture FUNCTION(@VALUE recursive_owner) ASYNC {}
 
   DOC <$ A frame cannot capture an object that owns that same frame by value. $>
   ::recursive_frame_size_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE

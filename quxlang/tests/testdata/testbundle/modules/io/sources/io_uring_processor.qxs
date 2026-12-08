@@ -24,9 +24,9 @@ DOC <$ Borrows an operation at a stable address through its terminal notificatio
 ::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Initializes one entry; the processor supplies user_data. $>
-  .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT;
+  .prepare FUNCTION(@entry MUT& io_uring_submission_entry) SYNC MUT;
   DOC <$ Receives notifications without blocking or recursive completion processing. $>
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT;
+  .on_notify FUNCTION(@completion io_uring_completion_result) SYNC MUT NOEXCEPT;
 }
 
 DOC <$ Identifies a live submission in its originating processor. The identity expires when its terminal callback begins; cancellation and terminal dispatch require external coordination. $>

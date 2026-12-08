@@ -1,6 +1,7 @@
 // Copyright 2026 Ryan P. Nicholl, rnicholl@protonmail.com
 
 #include <quxlang/queries/specs/type_has_coroutine_lifecycle_spec.hpp>
+#include <quxlang/keywords.hpp>
 
 #include <array>
 #include <set>
@@ -48,7 +49,9 @@ auto quxlang::type_has_coroutine_lifecycle_impl(type_symbol input) -> rpnx::quer
                     co_await rpnx::querygraph::request< functum_list_user_overload_declarations_query >(submember{.of = current, .name = name});
                 for (ast2_function_declaration const& declaration : declarations)
                 {
-                    if (declaration.header.execution_kind == function_execution_kind::coroutine) co_return true;
+                    if (declaration.header.execution_kind == function_execution_kind::coroutine ||
+                        ((keywords::is_constructor_name(name) || name == "DESTRUCTOR") && declaration.header.controller_parameter.has_value()))
+                        co_return true;
                 }
             }
             std::vector< struct_field > const& fields = co_await rpnx::querygraph::request< struct_field_list_query >(current);

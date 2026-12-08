@@ -5,7 +5,7 @@ IMPORT std;
 {
   ::sum FUNCTION(%first I32, @second I32): I32 { RETURN first + second; }
   ::named_sum FUNCTION(@first I32, @second I32): I32 { RETURN first + second; }
-  ::identity FUNCTION(@value I32): I32 { RETURN value; }
+  ::identity FUNCTION(@value I32) SYNC: I32 { RETURN value; }
   ::increment FUNCTION(@value MUT& I32) { value++; }
 
   DOC <$ Named expansion preserves a pack, and consuming expansion forwards its fields once. $>
@@ -133,12 +133,12 @@ IMPORT std;
     TEST_ASSERT(nested_group(...{ .args = ...{ .inner = ...{ .value = immobile(@number 42) } } }) == 42);
   }
 
-  ::coroutine_child COROUTINE(@args ...): I32
+  ::coroutine_child FUNCTION(@args ...) ASYNC: I32
   {
     RETURN FORWARD PACK(args) TO identity;
   }
 
-  ::coroutine_parent COROUTINE(@result MUT& I32)
+  ::coroutine_parent FUNCTION(@result MUT& I32) ASYNC
   {
     result := coroutine_child(@args ...{ .value = I32(@OTHER 42) });
   }
@@ -152,7 +152,7 @@ IMPORT std;
     VAR result I32;
     VAR frame coroutine_parent#(@result MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 42);
     TEST_ASSERT(observed.calls == 1);
   }

@@ -1,7 +1,7 @@
 # Coroutine execution
 
-A `COROUTINE` declaration describes a suspended invocation whose frame storage
-and execution controller are selected by its caller. Each coroutine/controller
+A coroutine invocation suspends in frame storage and uses an execution
+controller selected by its caller. Each coroutine/controller
 specialization has a nominal `FRAME_TYPE`. The controller adapts awaitables, and
 the concrete awaiter supplies the readiness, suspension, and result operations.
 
@@ -17,30 +17,30 @@ LANGUAGE QUXLANG EN 0.0;
 ::awaiter STRUCT
 {
   .ready VAR BOOL;
-  .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+  .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
   {
     RETURN TRUE;
   }
-  .AWAIT_RESUME FUNCTION() {}
+  .AWAIT_RESUME FUNCTION() SYNC {}
 }
 
 ::controller STRUCT
 {
-  .CO_AWAIT FUNCTION(@ARG BOOL): awaiter
+  .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: awaiter
   {
     VAR result awaiter;
     result.ready := ARG;
     RETURN result;
   }
-  .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL
+  .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL
   {
     THROW_EXCEPTION_PTR(ARG);
   }
 }
 
-::count COROUTINE(@VALUE:value MUT& I32)
+::count FUNCTION(@VALUE:value MUT& I32) ASYNC
 {
   value += 1;
   AWAIT(FALSE);
@@ -54,9 +54,9 @@ LANGUAGE QUXLANG EN 0.0;
   VAR frame count#(@VALUE MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
   frame.INITIALIZE(@VALUE value);
   TEST_ASSERT(value == 0);
-  TEST_ASSERT(frame.RESUME(@CONTROLLER execution) == FALSE);
+  TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution) == FALSE);
   TEST_ASSERT(value == 1);
-  TEST_ASSERT(frame.RESUME(@CONTROLLER execution));
+  TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution));
   RETURN value;
 }
 ```
@@ -66,7 +66,7 @@ hooks begin during the first drive. Failed capture rolls back synchronously and
 leaves an empty frame. Parameter capture that requires asynchronous construction
 or rollback is rejected.
 
-`RESUME(@CONTROLLER MUT& C): BOOL` returns `FALSE` when execution suspends and
+`RESUME(@CO_CONTROLLER controller): BOOL` returns `FALSE` when execution suspends and
 `TRUE` after terminal reporting and required cleanup finish. A terminal exception
 can propagate with the frame already completed. Further drives of a completed
 frame return `TRUE` without replaying controller hooks.
@@ -77,7 +77,7 @@ invocation. Copying and moving frame objects are rejected. Concurrent or reentra
 driving, driving an empty frame, and releasing an unfinished invocation are
 invalid.
 
-`DESTROY(@CONTROLLER MUT& C): BOOL` performs direct synchronous cleanup from an
+`DESTROY(@CO_CONTROLLER controller): BOOL` performs direct synchronous cleanup from an
 initialized frame or an unshielded suspension and returns `TRUE`. The caller must
 retire external continuation registrations first. Destruction skips body catch
 handlers and controller completion callbacks. It does not require a cancellation
@@ -93,11 +93,12 @@ must remain alive until those references are retired.
 
 ## Descriptors and declarations
 
-The declared return type follows `:`. A named or member `COROUTINE` declaration
-with no return annotation has return type `VOID`. A lambda with no return
-annotation deduces its return type from its body. An omitted controller parameter
-introduces `@CONTROLLER AUTO`; an explicit controller parameter constrains
-specialization. Descriptors expose the following members:
+The declared return type follows `:`. A named or member asynchronous function
+with no return annotation completes with `VOID`. A lambda with no return
+annotation deduces its return type from its body. The `ASYNC` suffix requires
+an execution controller. The `ASYNC(controller_type &)` form constrains its
+type. A plain function or a function with an explicit `AUTOSYNC` uses the
+coroutine convention when its implicit controller is supplied. Descriptors expose the following members:
 
 | Member | Meaning |
 | --- | --- |
@@ -123,7 +124,7 @@ ordinary parameters:
 
 ```quxlang
 ::increment FUNCTION(@VALUE MUT& I32) { VALUE += 1; }
-::increment COROUTINE(@VALUE MUT& I32)
+::increment FUNCTION(@VALUE MUT& I32) ASYNC
 {
   AWAIT(FALSE);
   VALUE += 1;
@@ -212,7 +213,7 @@ partial descriptor as its parameter:
   ::promise_type ALIAS descriptor::RETURN_TYPE::promise#frame_type;
   .promise VAR MUT->promise_type;
 
-  .CO_RETURN FUNCTION(@ARG AUTO& AUTO) MUT: AUTO
+  .CO_RETURN FUNCTION(@ARG AUTO& AUTO) SYNC MUT: AUTO
   {
     RETURN .promise->.CO_RETURN(@ARG ARG);
   }
@@ -244,9 +245,9 @@ or a reference. Its concrete type determines these statically selected calls:
 
 ```text
 awaiter.AWAIT_READY(): BOOL
-awaiter.AWAIT_SUSPEND(@CONTROLLER MUT& C, @FRAME MUT& F): BOOL
+awaiter.AWAIT_SUSPEND(@CO_CONTROLLER MUT& C, @FRAME MUT& F): BOOL
 awaiter.AWAIT_RESUME() -> result
-awaiter.TRY_CANCEL(@CONTROLLER MUT& C, @FRAME MUT& F): BOOL
+awaiter.TRY_CANCEL(@CO_CONTROLLER MUT& C, @FRAME MUT& F): BOOL
 ```
 
 The compiler retains the operand and awaiter for their required lifetimes,
@@ -385,7 +386,7 @@ the new failure through that hook.
 (the default), `COOPERATIVE`, and `INSTANT`. `COROUTINE_CANCELLED` is a
 compiler-defined empty struct used for cooperative cancellation delivery.
 
-`CANCELLABLE` adds `TRY_CANCEL(@CONTROLLER MUT& C): BOOL` to the frame interface.
+`CANCELLABLE` adds `TRY_CANCEL(@CO_CONTROLLER controller): BOOL` to the frame interface.
 An invocation accepts one cooperative cancellation attempt. Delivery raises
 `COROUTINE_CANCELLED` at an eligible await, yield, or ordinary coroutine call.
 Catching that exception does not permit a second injection during the invocation.
@@ -401,8 +402,8 @@ body catch handlers. The selected cleanup must be synchronous. Coroutine
 destructor overloads take precedence over ordinary destructor overloads.
 Successful instant cancellation calls `CO_CANCELLED` after cleanup.
 
-Coroutine lifecycle declarations use `.CONSTRUCTOR COROUTINE(...)` and
-`.DESTRUCTOR COROUTINE()`, both with `VOID` completion. Coroutine contexts prefer
+Coroutine lifecycle declarations use `.CONSTRUCTOR FUNCTION(...) ASYNC` and
+`.DESTRUCTOR FUNCTION() ASYNC`, both with `VOID` completion. Coroutine contexts prefer
 coroutine lifecycle declarations. Ordinary contexts select ordinary declarations.
 Coroutine constructors are statically selected, including on polymorphic types.
 They cannot declare virtual dispatch or override behavior. Ordinary `POLYMORPHIC`

@@ -48,7 +48,7 @@ coroutines and accepted I/O before joining the workers. External submissions
 end before destruction.
 
 ```quxlang
-::read_block COROUTINE(@source io::file_ref, @buffer io::buffer_ref): VOID
+::read_block FUNCTION(@source io::file_ref, @buffer io::buffer_ref) ASYNC: VOID
 {
   source.read_bytes(@buffer_ref buffer, @offset 0);
 }

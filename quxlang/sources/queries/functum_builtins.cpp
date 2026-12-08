@@ -34,7 +34,7 @@ rpnx::querygraph::coroutine< quxlang::functum_builtins_spec > quxlang::functum_b
     auto coroutine_overload = [](builtin_function_info& operation)
     {
         operation.execution_kind = function_execution_kind::coroutine;
-        operation.overload.interface.named.emplace("CONTROLLER", argif{.type = auto_temploidic{}, .is_defaulted = true, .is_execution_controller = true});
+        operation.overload.interface.named.emplace("CONTROLLER", argif{.type = make_mref(auto_temploidic{}), .is_defaulted = true, .is_execution_controller = true});
         for (std::size_t index = 0; index < operation.overload.interface.positional.size(); ++index)
         {
             argif& parameter = operation.overload.interface.positional[index];
@@ -1209,13 +1209,26 @@ rpnx::querygraph::coroutine< quxlang::functum_builtins_spec > quxlang::functum_b
         co_return (allowed_operations);
     }
 
+    auto add_serialization_overload = [&](type_symbol receiver, std::string iterator, std::string capture)
+    {
+        builtin_function_info operation = make_overload({}, {{"THIS", std::move(receiver)}, {std::move(iterator), auto_temploidic{.name = capture}}},
+            freebound_identifier{.name = capture});
+        operation.execution_kind = function_execution_kind::normal;
+        operation.overload.interface.named.emplace("CONTROLLER", argif{
+            .type = ptrref_type{.target = auto_temploidic{.name = "__controller"}, .ptr_class = pointer_class::ref,
+                .qual = qualifier::auto_, .is_ibc = std::nullopt},
+            .is_execution_controller = true,
+            .is_omittable = true,
+        });
+        allowed_operations.insert(std::move(operation));
+    };
     if (name == "SERIALIZE" && (co_await rpnx::querygraph::request< functum_user_overloads_query >(input)).empty() && co_await rpnx::querygraph::request< type_should_autogen_serialize_query >(parent))
     {
-        add_overload({}, {{"THIS", make_cref(parent)}, {"OUTPUT_ITERATOR", auto_temploidic{.name = "__out_iter"} }}, freebound_identifier{"__out_iter"});
+        add_serialization_overload(make_cref(parent), "OUTPUT_ITERATOR", "__out_iter");
     }
     else if (name == "DESERIALIZE" && (co_await rpnx::querygraph::request< functum_user_overloads_query >(input)).empty() && co_await rpnx::querygraph::request< type_should_autogen_deserialize_query >(parent))
     {
-        add_overload({}, {{"THIS", make_wref(parent)}, {"INPUT_ITERATOR", auto_temploidic{.name = "__in_iter"} }}, freebound_identifier{"__in_iter"});
+        add_serialization_overload(make_wref(parent), "INPUT_ITERATOR", "__in_iter");
     }
 
     co_return allowed_operations;

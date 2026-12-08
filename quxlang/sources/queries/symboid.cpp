@@ -36,8 +36,9 @@ namespace quxlang
         }
 
         /** Defines the storage and lifetime operations of the builtin immediate result for one canonical result type. */
-        ast2_struct_declaration suspend_never_declaration(type_symbol result)
+        ast2_struct_declaration suspend_never_declaration(type_symbol const& result)
         {
+            type_symbol const payload_type = freebound_identifier{"T"};
             ast2_struct_declaration marker;
             marker.struct_keywords.insert(keywords::no_implicit_default_constructor);
             ast2_function_declaration direct;
@@ -51,20 +52,22 @@ namespace quxlang
             }
             else
             {
-                type_symbol field_type = result;
+                type_symbol field_type = payload_type;
                 expression argument = expression_forward{.symbol = freebound_identifier{"ARG"}};
                 expression invocation = immediate_bound_call();
-                type_symbol parameter = ptrref_type{.target = result, .ptr_class = pointer_class::ref, .qual = qualifier::auto_, .is_ibc = std::nullopt};
+                type_symbol parameter = ptrref_type{.target = payload_type, .ptr_class = pointer_class::ref, .qual = qualifier::auto_, .is_ibc = std::nullopt};
                 if (is_ref(result))
                 {
-                    parameter = result;
-                    ptrref_type& pointer = field_type.get_as< ptrref_type >();
+                    parameter = payload_type;
+                    ptrref_type pointer = result.get_as< ptrref_type >();
+                    pointer.target = freebound_identifier{"__POINTEE"};
                     pointer.ptr_class = pointer_class::instance;
                     if (pointer.qual != qualifier::constant) pointer.qual = qualifier::mut;
+                    field_type = std::move(pointer);
                     argument = expression_leftarrow{.lhs = expression_symbol_reference{.symbol = freebound_identifier{"ARG"}}};
                     // Bind the returned reference with its declared qualifier before taking its address.
                     bound.definition.body.statements.push_back(function_var_statement{
-                        .name = "__RESULT", .type = result, .equals_initializer = std::move(invocation),
+                        .name = "__RESULT", .type = payload_type, .equals_initializer = std::move(invocation),
                     });
                     bound.definition.body.statements.push_back(function_expression_statement{.expr = expression_binary{
                         .operator_str = ":=", .lhs = expression_thisdot_reference{.field_name = "__VALUE"},
@@ -96,14 +99,14 @@ namespace quxlang
                 ast2_function_declaration borrow;
                 borrow.header.call_parameters.push_back({.api_name = "THIS", .type = ptrref_type{
                     .target = thistype{}, .ptr_class = pointer_class::ref, .qual = receiver}});
-                borrow.definition.return_type = result;
+                borrow.definition.return_type = payload_type;
                 if (!result.type_is< void_type >())
                 {
                     expression field = expression_thisdot_reference{.field_name = "__VALUE"};
                     if (is_ref(result))
-                        field = expression_typecast{.expr = expression_unary_postfix{.operator_str = "->", .lhs = std::move(field)}, .to_type = result};
+                        field = expression_typecast{.expr = expression_unary_postfix{.operator_str = "->", .lhs = std::move(field)}, .to_type = payload_type};
                     else
-                        borrow.definition.return_type = ptrref_type{.target = result, .ptr_class = pointer_class::ref, .qual = receiver};
+                        borrow.definition.return_type = ptrref_type{.target = payload_type, .ptr_class = pointer_class::ref, .qual = receiver};
                     borrow.definition.body.statements.push_back(function_return_statement{.expr = std::move(field)});
                 }
                 marker.declarations.push_back(member_subdeclaration{.decl = std::move(borrow), .name = "UNWRAP"});
@@ -124,7 +127,7 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         {
             ast2_function_declaration declaration;
             declaration.header.execution_kind = function_execution_kind::coroutine;
-            declaration.header.controller_parameter = ast2_function_parameter{.api_name = "CONTROLLER", .type = auto_temploidic{}};
+            declaration.header.controller_parameter = ast2_function_parameter{.api_name = "CONTROLLER", .type = make_mref(auto_temploidic{})};
             declaration.header.call_parameters.push_back(ast2_function_parameter{.api_name = "THIS", .type = make_mref(symbol.of)});
             declaration.definition.return_type = void_type{};
             co_return functum{.functions = {std::move(declaration)}};
@@ -133,7 +136,7 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
     if (std::optional< instanciation_reference > coroutine = coroutine_frame_specialization(input))
     {
         std::optional< ast2_function_declaration > source = co_await rpnx::querygraph::request< function_declaration_query >(coroutine->temploid);
-        if (!source.has_value() || source->header.execution_kind != function_execution_kind::coroutine)
+        if (!source.has_value() || !source->header.executes_as_coroutine(coroutine->params))
         {
             throw semantic_compilation_error("FRAME_TYPE requires a coroutine specialization");
         }
@@ -209,7 +212,8 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
             frame.declarations.push_back(member_subdeclaration{.decl = std::move(storage_initialize), .name = "INITIALIZE"});
         }
         frame.declarations.push_back(member_subdeclaration{.decl = std::move(initialize), .name = "INITIALIZE"});
-        type_symbol controller = remove_ref(parameter_instantiation_type(parameters.named.at("CONTROLLER")));
+        type_symbol controller_parameter = parameter_instantiation_type(parameters.named.at("CONTROLLER"));
+        type_symbol controller = remove_ref(controller_parameter);
         bool concrete_controller = !is_template(controller);
         if (!concrete_controller && (controller.type_is< instanciation_reference >() || controller.type_is< subsymbol >()))
         {
@@ -227,7 +231,7 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
                 .name = "THIS", .api_name = "THIS", .type = make_mref(input),
             });
             driver.header.call_parameters.push_back(ast2_function_parameter{
-                .name = "CONTROLLER", .api_name = "CONTROLLER", .type = make_mref(controller),
+                .name = "CO_CONTROLLER", .api_name = "CO_CONTROLLER", .type = controller_parameter,
             });
             driver.definition.return_type = bool_type{};
             frame.declarations.push_back(member_subdeclaration{.decl = std::move(driver), .name = name});

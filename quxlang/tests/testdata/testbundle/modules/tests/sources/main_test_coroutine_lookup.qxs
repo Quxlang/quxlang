@@ -5,11 +5,11 @@ LANGUAGE QUXLANG EN 0.0;
   ::unrelated_controller STRUCT {}
 
   ::select FUNCTION(@value I32): I32 { RETURN value + 1; }
-  ::select COROUTINE(@value I32): I32 { RETURN value + 10; }
+  ::select FUNCTION(@value I32) ASYNC: I32 { RETURN value + 10; }
 
-  ::argument FUNCTION(@count MUT& I32): I32 { count += 1; RETURN 7; }
+  ::argument FUNCTION(@count MUT& I32) SYNC: I32 { count += 1; RETURN 7; }
 
-  ::call_selected COROUTINE(@count MUT& I32, @result MUT& I32)
+  ::call_selected FUNCTION(@count MUT& I32, @result MUT& I32) ASYNC
   {
     result := select(@value argument(@count count));
   }
@@ -30,19 +30,19 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame call_selected#(@count MUT& I32, @result MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@count count, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(count == 1);
     TEST_ASSERT(result == 17);
     TEST_ASSERT(observed.calls == 1);
   }
 
   ::restricted FUNCTION(@value I32): I32 { RETURN value + 2; }
-  ::restricted COROUTINE(@CONTROLLER unrelated_controller, @value I32): I32
+  ::restricted FUNCTION(@value I32) ASYNC(AUTO& unrelated_controller): I32
   {
     RETURN missing_restricted_body(@value value);
   }
 
-  ::call_restricted COROUTINE(@count MUT& I32, @result MUT& I32)
+  ::call_restricted FUNCTION(@count MUT& I32, @result MUT& I32) ASYNC
   {
     result := restricted(@value argument(@count count));
   }
@@ -51,20 +51,20 @@ LANGUAGE QUXLANG EN 0.0;
   ::ordinary_policy STRUCT
   {
     .calls VAR I32;
-    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: coroutine_call_tests::completed_value
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: coroutine_call_tests::completed_value
     {
       .calls += 1;
       VAR result coroutine_call_tests::completed_value;
       result.value := child(...FORWARD PACK(arguments));
       RETURN result;
     }
-    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_call_tests::completed_value): MUT& coroutine_call_tests::completed_value
+    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_call_tests::completed_value) SYNC: MUT& coroutine_call_tests::completed_value
     {
       RETURN ARG AS MUT& coroutine_call_tests::completed_value;
     }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
 
   DOC <$ The hook selects an ordinary overload without instantiating an incompatible coroutine body. $>
@@ -75,27 +75,27 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame call_restricted#(@count MUT& I32, @result MUT& I32, @CONTROLLER ordinary_policy)::FRAME_TYPE;
     frame.INITIALIZE(@count count, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(count == 1);
     TEST_ASSERT(result == 9);
     TEST_ASSERT(adapted.calls == 1);
   }
 
-  ::observe FUNCTION(@CONTROLLER MUT& coroutine_call_tests::controller)
+  ::observe FUNCTION(@CO_CONTROLLER MUT& coroutine_call_tests::controller) SYNC
   {
-    CONTROLLER.observed->.integer_yields += 1;
+    CO_CONTROLLER.observed->.integer_yields += 1;
   }
 
-  ::named_count FUNCTION(@KWARGS ...): SZ { RETURN PACK_FIELD_COUNT(KWARGS); }
+  ::named_count FUNCTION(@KWARGS ...) SYNC: SZ { RETURN PACK_FIELD_COUNT(KWARGS); }
 
-  ::call_controller_functions COROUTINE(@explicit MUT& coroutine_call_tests::controller)
+  ::call_controller_functions FUNCTION(@explicit MUT& coroutine_call_tests::controller) ASYNC
   {
-    observe();
-    observe(@CONTROLLER explicit);
+    observe(@CO_CONTROLLER CONTROLLER);
+    observe(@CO_CONTROLLER explicit);
     TEST_ASSERT(named_count(@value 7) == 1);
   }
 
-  DOC <$ Ordinary controller-taking functions receive the selected borrow while keyword packs capture ordinary named arguments. $>
+  DOC <$ A synchronous helper receives an explicitly borrowed controller while keyword packs capture ordinary named arguments. $>
   ::ordinary_controller_arguments DUAL_TEST
   {
     VAR current_observed coroutine_call_tests::observations;
@@ -106,16 +106,16 @@ LANGUAGE QUXLANG EN 0.0;
     supplied.observed := supplied_observed<-;
     VAR frame call_controller_functions#(@explicit MUT& coroutine_call_tests::controller, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@explicit supplied);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(current_observed.integer_yields == 1);
     TEST_ASSERT(supplied_observed.integer_yields == 1);
     TEST_ASSERT(current_observed.calls == 0);
   }
 
   ::ambiguous FUNCTION(): I32 { RETURN 1; }
-  ::ambiguous COROUTINE() ENABLE_IF(TRUE): I32 { RETURN 2; }
-  ::ambiguous COROUTINE() ENABLE_IF(1 == 1): I32 { RETURN 3; }
-  ::call_ambiguous COROUTINE() { ambiguous(); }
+  ::ambiguous FUNCTION() ASYNC ENABLE_IF(TRUE): I32 { RETURN 2; }
+  ::ambiguous FUNCTION() ASYNC ENABLE_IF(1 == 1): I32 { RETURN 3; }
+  ::call_ambiguous FUNCTION() ASYNC { ambiguous(); }
 
   DOC <$ Ambiguity in specialization performed by the call hook is diagnosed. $>
   ::controller_ambiguity_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE
@@ -124,8 +124,8 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::invalid_body FUNCTION(): I32 { RETURN 1; }
-  ::invalid_body COROUTINE(): I32 { RETURN missing_selected_body(); }
-  ::call_invalid_body COROUTINE() { invalid_body(); }
+  ::invalid_body FUNCTION() ASYNC: I32 { RETURN missing_selected_body(); }
+  ::call_invalid_body FUNCTION() ASYNC { invalid_body(); }
 
   DOC <$ An error in the selected coroutine body does not cause overload fallback. $>
   ::selected_body_error_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE
@@ -134,8 +134,8 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::unselected_body FUNCTION(): I32 { RETURN missing_ordinary_body(); }
-  ::unselected_body COROUTINE(): I32 { RETURN 31; }
-  ::call_unselected_body COROUTINE(@result MUT& I32) { result := unselected_body(); }
+  ::unselected_body FUNCTION() ASYNC: I32 { RETURN 31; }
+  ::call_unselected_body FUNCTION(@result MUT& I32) ASYNC { result := unselected_body(); }
 
   DOC <$ The ordinary alternative's body remains uninstantiated when controller lookup selects the coroutine. $>
   ::unselected_body_is_discarded DUAL_TEST
@@ -146,17 +146,17 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame call_unselected_body#(@result MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 31);
     TEST_ASSERT(observed.calls == 1);
   }
 
-  ::rank_ordinary FUNCTION(@CONTROLLER MUT& coroutine_call_tests::controller): I32 { RETURN 41; }
-  ::rank_ordinary COROUTINE(): I32 { RETURN 42; }
-  ::rank_coroutine FUNCTION(@CONTROLLER MUT& AUTO): I32 { RETURN 41; }
-  ::rank_coroutine COROUTINE(@CONTROLLER coroutine_call_tests::controller): I32 { RETURN 42; }
+  ::rank_ordinary FUNCTION() SYNC: I32 { RETURN 41; }
+  ::rank_ordinary FUNCTION() ASYNC: I32 { RETURN 42; }
+  ::rank_coroutine FUNCTION() SYNC: I32 { RETURN 41; }
+  ::rank_coroutine FUNCTION() ASYNC(AUTO& coroutine_call_tests::controller): I32 { RETURN 42; }
 
-  ::call_ranked COROUTINE(@result MUT& I32)
+  ::call_ranked FUNCTION(@result MUT& I32) ASYNC
   {
     result := rank_ordinary() + rank_coroutine();
   }
@@ -170,7 +170,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame call_ranked#(@result MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 84);
     TEST_ASSERT(observed.calls == 2);
   }
@@ -179,18 +179,17 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .events VAR MUT->I32;
     .DESTRUCTOR FUNCTION() { .events-> += 100; }
-    .DESTRUCTOR FUNCTION(@CONTROLLER MUT& coroutine_call_tests::controller) { .events-> += 1; }
-    .DESTRUCTOR COROUTINE() { .events-> += 10; }
+    .DESTRUCTOR FUNCTION() ASYNC { .events-> += 10; }
   }
 
-  ::destroy_selected COROUTINE(@events MUT& I32)
+  ::destroy_selected FUNCTION(@events MUT& I32) ASYNC
   {
     VAR value destructor_choice;
     value.events := events<-;
   }
 
-  DOC <$ Destructor overload ranking preserves ordinary execution when a concrete controller formal selects an ordinary body. $>
-  ::ordinary_controller_destructor DUAL_TEST
+  DOC <$ A coroutine context selects asynchronous destruction when both execution modes are available. $>
+  ::asynchronous_destructor_selection DUAL_TEST
   {
     VAR observed coroutine_call_tests::observations;
     VAR adapted coroutine_call_tests::controller;
@@ -198,7 +197,152 @@ LANGUAGE QUXLANG EN 0.0;
     VAR events I32;
     VAR frame destroy_selected#(@events MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
-    TEST_ASSERT(events == 1);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+    TEST_ASSERT(events == 10);
+  }
+
+  ::execution_mode FUNCTION(): I32
+  {
+    STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
+      AWAIT(TRUE);
+      RETURN 31;
+    }
+    STATIC_ELSE {
+      RETURN 12;
+    }
+  }
+
+  ::explicit_sync FUNCTION() SYNC: I32
+  {
+    STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
+      RETURN 0;
+    }
+    STATIC_ELSE {
+      RETURN 7;
+    }
+  }
+
+  ::call_normal FUNCTION(@result MUT& I32) ASYNC(coroutine_call_tests::controller &)
+  {
+    TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER));
+    result := execution_mode() + explicit_sync();
+  }
+
+  ::by_value FUNCTION(@reported MUT& I32) ASYNC(coroutine_call_tests::controller)
+  {
+    reported := CONTROLLER.result;
+    CONTROLLER.result := 0;
+  }
+
+  ::controller_by_value DUAL_TEST
+  {
+    VAR observations coroutine_call_tests::observations;
+    VAR adapted coroutine_call_tests::controller;
+    adapted.observed := observations<-;
+    adapted.result := 19;
+    VAR reported I32;
+    VAR frame by_value#(@reported MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
+    frame.INITIALIZE(@reported reported);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+    TEST_ASSERT(reported == 19);
+    TEST_ASSERT(adapted.result == 19);
+  }
+
+  ::sync_lifecycle STRUCT
+  {
+    .CONSTRUCTOR FUNCTION() {}
+    .DESTRUCTOR FUNCTION() {}
+  }
+
+  ::autosync_lifecycle STRUCT
+  {
+    .CONSTRUCTOR FUNCTION() AUTOSYNC {}
+    .DESTRUCTOR FUNCTION() AUTOSYNC {}
+  }
+
+  ::lifecycle_execution_defaults DUAL_TEST
+  {
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(sync_lifecycle::.CONSTRUCTOR) == FALSE);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(sync_lifecycle::.DESTRUCTOR) == FALSE);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autosync_lifecycle::.CONSTRUCTOR));
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autosync_lifecycle::.DESTRUCTOR));
+    VAR ordinary sync_lifecycle;
+    VAR adaptable autosync_lifecycle;
+  }
+
+  ::normal_supports_both_execution_modes DUAL_TEST
+  {
+    TEST_ASSERT(execution_mode() == 12);
+    TEST_ASSERT(explicit_sync() == 7);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(execution_mode));
+    TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(execution_mode, @CONTROLLER coroutine_call_tests::controller));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(call_normal, @result MUT& I32) == FALSE);
+    TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(call_normal, @result MUT& I32, @CONTROLLER unrelated_controller) == FALSE);
+    VAR observed coroutine_call_tests::observations;
+    VAR adapted coroutine_call_tests::controller;
+    adapted.observed := observed<-;
+    VAR result I32;
+    VAR frame call_normal#(@result MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
+    frame.INITIALIZE(@result result);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+    TEST_ASSERT(result == 38);
+    TEST_ASSERT(observed.calls == 1);
+  }
+
+  ::sync_block_lifetime STRUCT
+  {
+    .destroyed VAR MUT->I32;
+
+    .CONSTRUCTOR FUNCTION(@destroyed MUT& I32) AUTOSYNC
+    {
+      TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER) == FALSE);
+      .destroyed := destroyed<-;
+    }
+
+    .DESTRUCTOR FUNCTION() AUTOSYNC
+    {
+      TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER) == FALSE);
+      .destroyed-> += 1;
+    }
+  }
+
+  ::call_sync_block FUNCTION(@result MUT& I32, @destroyed MUT& I32) ASYNC(coroutine_call_tests::controller &)
+  {
+    SYNC {
+      VAR lifetime sync_block_lifetime :(@destroyed destroyed);
+      SYNC {
+        TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER));
+        result := execution_mode();
+      }
+    }
+    result += execution_mode();
+  }
+
+  DOC <$ A synchronous block bypasses controller dispatch for calls and local lifetimes, including in nested blocks. $>
+  ::sync_block_bypasses_controller DUAL_TEST
+  {
+    VAR observed coroutine_call_tests::observations;
+    VAR adapted coroutine_call_tests::controller;
+    adapted.observed := observed<-;
+    VAR result I32;
+    VAR destroyed I32;
+    VAR frame call_sync_block#(@result MUT& I32, @destroyed MUT& I32, @CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE;
+    frame.INITIALIZE(@result result, @destroyed destroyed);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+    TEST_ASSERT(result == 43);
+    TEST_ASSERT(destroyed == 1);
+    TEST_ASSERT(observed.calls == 1);
+  }
+
+  ::await_in_sync_block FUNCTION() ASYNC(coroutine_call_tests::controller &)
+  {
+    SYNC {
+      AWAIT(TRUE);
+    }
+  }
+
+  ::sync_block_rejects_await STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    TEST_ASSERT(SIZEOF(await_in_sync_block#(@CONTROLLER coroutine_call_tests::controller)::FRAME_TYPE) > 0);
   }
 }

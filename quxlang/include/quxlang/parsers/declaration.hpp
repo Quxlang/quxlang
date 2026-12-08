@@ -36,7 +36,7 @@
 
 namespace quxlang::parsers
 {
-    std::optional< quxlang::ast2_template_declaration > try_parse_template(parsing_context& ctx);
+    std::optional< quxlang::ast2_template_declaration > try_parse_template(parsing_context& ctx, bool defaults_to_sync);
     std::optional< ast2_struct_declaration > try_parse_struct(parsing_context& ctx);
     std::optional< ast2_union_declaration > try_parse_union_declaration(parsing_context& ctx);
     std::optional< ast2_variant_declaration > try_parse_variant_declaration(parsing_context& ctx);
@@ -45,12 +45,12 @@ namespace quxlang::parsers
     std::optional< ast2_interface_declaration > try_parse_interface(parsing_context& ctx);
     std::optional< ast2_generic_declaration > try_parse_generic(parsing_context& ctx);
     std::optional< ast2_implementation_declaration > try_parse_implementation(parsing_context& ctx);
-    std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx);
+    std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx, bool defaults_to_sync);
     std::optional< ast2_test > try_parse_test(parsing_context& ctx);
     std::optional< ast2_variable_declaration > try_parse_variable_declaration(parsing_context& ctx);
     std::optional< ast2_option > try_parse_option(parsing_context& ctx);
-    std::optional< declaration > try_parse_declaration(parsing_context& ctx);
-    declaration parse_declaration(parsing_context& ctx);
+    std::optional< declaration > try_parse_declaration(parsing_context& ctx, bool defaults_to_sync);
+    declaration parse_declaration(parsing_context& ctx, bool defaults_to_sync);
     std::optional< subdeclaration > try_parse_subdeclaration(parsing_context& ctx);
     std::optional< subdeclaration > try_parse_subdeclaration(parsing_context& ctx, std::optional< privacy_scope > privacy);
     std::optional< ast2_namespace_declaration > try_parse_namespace(parsing_context& ctx);
@@ -173,7 +173,9 @@ namespace quxlang::parsers
         }
         else
         {
-            decl = parse_declaration(ctx);
+            bool const lifecycle = member && (keywords::is_constructor_name(name) || name == "DESTRUCTOR" ||
+                name == "FULLOBJECT_DESTRUCTOR" || name == "SUBOBJECT_DESTRUCTOR");
+            decl = parse_declaration(ctx, lifecycle);
         }
 
         if (is_cpu_attribute_detector && !decl.type_is< ast2_function_declaration >())
@@ -244,7 +246,7 @@ namespace quxlang::parsers
         return declaration;
     }
 
-    inline std::optional< declaration > try_parse_declaration(parsing_context& ctx)
+    inline std::optional< declaration > try_parse_declaration(parsing_context& ctx, bool defaults_to_sync)
     {
         auto& pos = ctx.iter_pos;
         auto end = ctx.iter_end;
@@ -255,12 +257,12 @@ namespace quxlang::parsers
         {
             return output;
         }
-        output = try_parse_template(ctx);
+        output = try_parse_template(ctx, defaults_to_sync);
         if (output)
         {
             return std::move(output);
         }
-        output = try_parse_function_declaration(ctx);
+        output = try_parse_function_declaration(ctx, defaults_to_sync);
         if (output)
         {
             return std::move(output);
@@ -351,9 +353,9 @@ namespace quxlang::parsers
         return output;
     }
 
-    inline declaration parse_declaration(parsing_context& ctx)
+    inline declaration parse_declaration(parsing_context& ctx, bool defaults_to_sync)
     {
-        auto decl = try_parse_declaration(ctx);
+        auto decl = try_parse_declaration(ctx, defaults_to_sync);
 
         if (!decl.has_value())
         {

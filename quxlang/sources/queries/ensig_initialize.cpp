@@ -259,7 +259,11 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         bool actual_pack = actual_type.type_is< composite_type >() && actual_type.get_as< composite_type >().is_pack_schema;
         bool named_pack = formal_name.has_value() && formal.is_pack;
         if (!formal.template_parameter.has_value() && named_pack != actual_pack) co_return std::nullopt;
-        if (formal.is_execution_controller) actual_type = remove_ref(actual_type);
+        if (formal.is_execution_controller)
+        {
+            if (!is_ref(formal_type)) actual_type = remove_ref(actual_type);
+            else if (!is_ref(actual_type)) actual_type = make_mref(std::move(actual_type));
+        }
         std::optional< type_symbol > initialized_type;
         if (formal.template_parameter.has_value())
         {
@@ -310,6 +314,12 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         {
             formal_type = co_await co_substitute_formal_this_type(co_substitute_formal_this_type, formal_type);
         }
+        if (formal.is_execution_controller && is_ref(formal_type))
+        {
+            auto& controller = formal_type.as< ptrref_type >();
+            if (controller.qual == qualifier::auto_) controller.qual = qualifier::mut;
+            if (!controller.is_ibc.has_value()) controller.is_ibc = false;
+        }
         co_return make_type_instantiation(std::move(formal_type));
     };
 
@@ -342,7 +352,8 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         }
         if (formal.is_omittable)
         {
-            result.named[name] = make_type_instantiation(builtin_symbol{"__OMITTED"});
+            if (!formal.is_execution_controller)
+                result.named[name] = make_type_instantiation(builtin_symbol{"__OMITTED"});
             continue;
         }
         if (!formal.is_defaulted || (formal.is_execution_controller && input.lookup_kind == function_lookup_kind::invocation))

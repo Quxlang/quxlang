@@ -95,8 +95,8 @@ namespace quxlang::parsers
         return result;
     }
 
-    /** Parses a synchronous function or controller-driven coroutine declaration. */
-    inline std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx)
+    /** Parses a function declaration and its execution suffix. */
+    inline std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx, bool defaults_to_sync = false)
     {
         auto& pos = ctx.iter_pos;
         auto end = ctx.iter_end;
@@ -104,46 +104,16 @@ namespace quxlang::parsers
 
         std::optional< ast2_function_declaration > out;
 
-        std::optional< std::string_view > declaration_kind = skip_keyword_if_one_of(pos, end, {"FUNCTION", "COROUTINE"});
-        if (!declaration_kind.has_value())
+        if (!skip_keyword_if_is(pos, end, "FUNCTION"))
         {
             return out;
         }
         out = ast2_function_declaration{};
-        out->header.execution_kind = *declaration_kind == "COROUTINE" ? function_execution_kind::coroutine : function_execution_kind::ordinary;
-
+        out->header.execution_kind = defaults_to_sync ? function_execution_kind::ordinary : function_execution_kind::normal;
         out->header.call_parameters = parse_function_args(ctx);
 
-        if (out->header.execution_kind == function_execution_kind::coroutine)
-        {
-            std::vector< ast2_function_parameter >::iterator controller = std::find_if(
-                out->header.call_parameters.begin(), out->header.call_parameters.end(),
-                [](ast2_function_parameter const& parameter) { return parameter.api_name == "CONTROLLER"; });
-            if (controller == out->header.call_parameters.end())
-            {
-                out->header.controller_parameter = ast2_function_parameter{.api_name = "CONTROLLER", .type = auto_temploidic{}};
-            }
-            else
-            {
-                if (controller->is_omittable)
-                {
-                    throw syntax_compilation_error("A coroutine controller parameter cannot be OMITTABLE");
-                }
-                if (controller->default_expr.has_value())
-                {
-                    throw syntax_compilation_error("A coroutine controller parameter cannot declare a default argument");
-                }
-                out->header.controller_parameter = std::move(*controller);
-                out->header.call_parameters.erase(controller);
-                if (std::any_of(out->header.call_parameters.begin(), out->header.call_parameters.end(),
-                                [](ast2_function_parameter const& parameter) { return parameter.api_name == "CONTROLLER"; }))
-                {
-                    throw syntax_compilation_error("A coroutine cannot declare more than one CONTROLLER parameter");
-                }
-            }
-        }
-
         bool has_this_parameter = false;
+        bool has_execution_suffix = false;
         while (true)
         {
             if (try_parse_overload_priority(ctx, out->header.priority, out->header.weak_priority))
@@ -176,12 +146,13 @@ namespace quxlang::parsers
             }
 
             skip_whitespace_and_comments(pos, end);
+            if (try_parse_function_execution_suffix(ctx, out->header, has_execution_suffix))
+            {
+                has_execution_suffix = true;
+                continue;
+            }
             if (skip_keyword_if_is(pos, end, "CANCELLABLE"))
             {
-                if (out->header.execution_kind != function_execution_kind::coroutine)
-                {
-                    throw syntax_compilation_error("CANCELLABLE requires a COROUTINE declaration");
-                }
                 if (out->header.cancellation_mode != coroutine_cancellation_mode::none)
                 {
                     throw syntax_compilation_error("A coroutine cannot declare CANCELLABLE more than once");
@@ -234,6 +205,42 @@ namespace quxlang::parsers
         }
 
         skip_whitespace_and_comments(pos, end);
+        if (out->header.virtual_specifier.has_value())
+        {
+            if (out->header.execution_kind == function_execution_kind::normal)
+            {
+                if (has_execution_suffix)
+                    throw syntax_compilation_error("Virtual functions require SYNC or ASYNC with a concrete controller type");
+                out->header.execution_kind = function_execution_kind::ordinary;
+            }
+            if (out->header.execution_kind == function_execution_kind::coroutine &&
+                (!out->header.controller_parameter.has_value() || is_template(out->header.controller_parameter->type)))
+                throw syntax_compilation_error("A virtual ASYNC function requires a concrete controller type");
+        }
+        if (out->header.cancellation_mode != coroutine_cancellation_mode::none &&
+            out->header.execution_kind == function_execution_kind::ordinary)
+        {
+            throw syntax_compilation_error("CANCELLABLE requires a function that accepts an execution controller");
+        }
+        if (std::any_of(out->header.call_parameters.begin(), out->header.call_parameters.end(),
+                        [](ast2_function_parameter const& parameter)
+                        { return parameter.api_name == "CONTROLLER" || parameter.name == "CONTROLLER"; }))
+        {
+            throw syntax_compilation_error("CONTROLLER is reserved for the implicit execution controller");
+        }
+        if (out->header.execution_kind != function_execution_kind::ordinary)
+        {
+            if (!out->header.controller_parameter.has_value())
+            {
+                out->header.controller_parameter = ast2_function_parameter{
+                    .api_name = "CONTROLLER",
+                    .type = ptrref_type{.target = auto_temploidic{.name = "__controller"}, .ptr_class = pointer_class::ref,
+                        .qual = qualifier::auto_, .is_ibc = std::nullopt},
+                    .is_omittable = out->header.execution_kind == function_execution_kind::normal,
+                };
+            }
+        }
+
         if (skip_keyword_if_is(pos, end, "ENABLE_IF"))
         {
             skip_whitespace_and_comments(pos, end);

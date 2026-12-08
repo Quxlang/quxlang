@@ -478,10 +478,10 @@ TEST(parsing, class_keyword_is_not_accepted_for_struct_declarations)
 TEST(parsing, parse_interface_declaration)
 {
     auto parsed = try_parse_interface_text(R"(INTERFACE DEFAULTABLE {
-    .value FUNCTION(%x I32): I32;
-    .fallback FUNCTION(%x I32): I32 { RETURN x + 10; }
-    .pick FUNCTION(%x I32): I32;
-    .pick FUNCTION(%x I64): I64;
+    .value FUNCTION(%x I32) SYNC: I32;
+    .fallback FUNCTION(%x I32) SYNC: I32 { RETURN x + 10; }
+    .pick FUNCTION(%x I32) SYNC: I32;
+    .pick FUNCTION(%x I64) SYNC: I64;
 }
 )");
 
@@ -495,18 +495,22 @@ TEST(parsing, parse_interface_declaration)
     EXPECT_EQ(parsed->functions.at(2).name, "pick");
     EXPECT_EQ(parsed->functions.at(3).name, "pick");
 
-    EXPECT_NO_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32): I32 { RETURN x; } }"));
-    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32): I32; }"), std::logic_error);
+    EXPECT_NO_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32) SYNC: I32 { RETURN x; } }"));
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32) SYNC: I32; }"), std::logic_error);
+    EXPECT_NO_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() ASYNC(controller &): I32; }"));
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(): I32; }"), quxlang::compilation_error);
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() ASYNC: I32; }"), quxlang::compilation_error);
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() ASYNC(AUTO): I32; }"), quxlang::compilation_error);
 }
 
 TEST(parsing, parse_generic_declarations)
 {
     std::optional< quxlang::ast2_generic_declaration > generic = try_parse_generic_text(R"(GENERIC INCOMPARABLE MOVE_ONLY {
-    .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32);
+    .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32) SYNC;
 }
 )");
     std::optional< quxlang::ast2_generic_declaration > generic_ref = try_parse_generic_text(R"(GENERIC_REF CONST {
-    .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32);
+    .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32) SYNC;
 }
 )");
 
@@ -541,8 +545,8 @@ TEST(parsing, parse_generic_declarations)
 
     EXPECT_THROW(try_parse_generic_text("GENERIC CONST {}"), std::logic_error);
     EXPECT_THROW(try_parse_generic_text("GENERIC MOVE_ONLY MOVE_ONLY {}"), std::logic_error);
-    EXPECT_NO_THROW(try_parse_generic_text("GENERIC { .value FUNCTION(@THIS CONST& THISTYPE, @ARG:x I32): I32 { RETURN x; } }"));
-    EXPECT_THROW(try_parse_generic_text("GENERIC { .value FUNCTION(@THIS CONST& THISTYPE, @ARG:x I32): I32; }"), std::logic_error);
+    EXPECT_NO_THROW(try_parse_generic_text("GENERIC { .value FUNCTION(@THIS CONST& THISTYPE, @ARG:x I32) SYNC: I32 { RETURN x; } }"));
+    EXPECT_THROW(try_parse_generic_text("GENERIC { .value FUNCTION(@THIS CONST& THISTYPE, @ARG:x I32) SYNC: I32; }"), std::logic_error);
 }
 
 TEST(parsing, parse_implementation_declaration)
@@ -810,10 +814,10 @@ TEST(parsing, interface_member_documentation_metadata)
     {
         SCOPED_TRACE(kind);
         quxlang::ast2_file_declaration file = parse_file_text("DOC <$outer$> ::contract " + kind + R"({
-            DOC <$prefix$> PRIVATE(MODULE) .first FUNCTION();
-            .second DOC <$suffix$> FUNCTION() { RETURN; }
-            PRIVATE(MODULE) { DOC <$scoped$> .third FUNCTION(); }
-            .plain FUNCTION();
+            DOC <$prefix$> PRIVATE(MODULE) .first FUNCTION() SYNC;
+            .second DOC <$suffix$> FUNCTION() SYNC { RETURN; }
+            PRIVATE(MODULE) { DOC <$scoped$> .third FUNCTION() SYNC; }
+            .plain FUNCTION() SYNC;
         } ::following STRUCT {})");
         quxlang::global_subdeclaration const& contract = file.declarations.at(0).get_as< quxlang::global_subdeclaration >();
         EXPECT_EQ(contract.doc, "outer");
@@ -831,11 +835,11 @@ TEST(parsing, interface_member_documentation_metadata)
         EXPECT_FALSE(file.declarations.at(1).get_as< quxlang::global_subdeclaration >().doc.has_value());
 
         for (std::string const& body : {
-                 "DOC <$a$> DOC <$b$> .read FUNCTION();",
-                 "DOC <$a$> .read DOC <$b$> FUNCTION();",
-                 ".read DOC <$a$> DOC <$b$> FUNCTION();",
+                 "DOC <$a$> DOC <$b$> .read FUNCTION() SYNC;",
+                 "DOC <$a$> .read DOC <$b$> FUNCTION() SYNC;",
+                 ".read DOC <$a$> DOC <$b$> FUNCTION() SYNC;",
                  "DOC <$orphan$>",
-                 "DOC <$block$> PRIVATE(MODULE) { .read FUNCTION(); }",
+                 "DOC <$block$> PRIVATE(MODULE) { .read FUNCTION() SYNC; }",
              })
         {
             SCOPED_TRACE(body);
@@ -1530,7 +1534,7 @@ TEST(parsing, parse_pack_expressions)
 
 TEST(parsing, coroutine_declarations_and_operations)
 {
-    std::string source = "COROUTINE(%value I32) CANCELLABLE { YIELD value; RETURN; }";
+    std::string source = "FUNCTION(%value I32) ASYNC CANCELLABLE { YIELD value; RETURN; }";
     quxlang::parsers::parsing_context context = test_parsing_context(source);
     std::optional< quxlang::ast2_function_declaration > declaration = quxlang::parsers::try_parse_function_declaration(context);
     ASSERT_TRUE(declaration.has_value());
@@ -1539,7 +1543,10 @@ TEST(parsing, coroutine_declarations_and_operations)
     EXPECT_EQ(declaration->header.cancellation_mode, quxlang::coroutine_cancellation_mode::cooperative);
     ASSERT_TRUE(declaration->header.controller_parameter.has_value());
     EXPECT_EQ(declaration->header.controller_parameter->api_name, "CONTROLLER");
-    EXPECT_TRUE(declaration->header.controller_parameter->type.type_is< quxlang::auto_temploidic >());
+    EXPECT_EQ(declaration->header.controller_parameter->type, quxlang::type_symbol(quxlang::ptrref_type{
+        .target = quxlang::auto_temploidic{.name = "__controller"}, .ptr_class = quxlang::pointer_class::ref,
+        .qual = quxlang::qualifier::auto_, .is_ibc = std::nullopt}));
+    EXPECT_FALSE(declaration->header.controller_parameter->is_omittable);
     ASSERT_EQ(declaration->header.call_parameters.size(), 1);
     EXPECT_EQ(declaration->header.call_parameters.front().name, "value");
     ASSERT_TRUE(declaration->definition.return_type.has_value());
@@ -1547,15 +1554,14 @@ TEST(parsing, coroutine_declarations_and_operations)
     ASSERT_EQ(declaration->definition.body.statements.size(), 2);
     EXPECT_TRUE(declaration->definition.body.statements.front().type_is< quxlang::function_yield_statement >());
 
-    source = "COROUTINE(@CONTROLLER:driver controller, %value I32) CANCELLABLE(INSTANT) : I64 { RETURN value; }";
+    source = "FUNCTION(%value I32) ASYNC(controller &) CANCELLABLE(INSTANT) : I64 { RETURN value; }";
     context = test_parsing_context(source);
     declaration = quxlang::parsers::try_parse_function_declaration(context);
     ASSERT_TRUE(declaration.has_value());
     EXPECT_EQ(context.iter_pos, context.iter_end);
     EXPECT_EQ(declaration->header.cancellation_mode, quxlang::coroutine_cancellation_mode::instant);
     ASSERT_TRUE(declaration->header.controller_parameter.has_value());
-    EXPECT_EQ(declaration->header.controller_parameter->name, "driver");
-    EXPECT_EQ(declaration->header.controller_parameter->type, quxlang::type_symbol(quxlang::freebound_identifier{.name = "controller"}));
+    EXPECT_EQ(declaration->header.controller_parameter->type, parse_type_symbol("MUT& controller"));
     EXPECT_EQ(declaration->header.call_parameters.size(), 1);
     ASSERT_TRUE(declaration->definition.return_type.has_value());
     EXPECT_EQ(*declaration->definition.return_type, quxlang::type_symbol(quxlang::int_type{.bits = 64, .has_sign = true}));
@@ -1565,19 +1571,21 @@ TEST(parsing, coroutine_declarations_and_operations)
     EXPECT_EQ(await_expression.as< quxlang::expression_await >().operand, parse_expression_text("operation"));
     EXPECT_TRUE(parse_expression_text("TYPE_IS_ASYNC_ONLY(resource)").type_is< quxlang::expression_type_is_async_only >());
 
-    EXPECT_NO_THROW(parse_file_text("::resource STRUCT { .CONSTRUCTOR COROUTINE() {} .DESTRUCTOR COROUTINE() {} }"));
+    EXPECT_NO_THROW(parse_file_text("::resource STRUCT { .CONSTRUCTOR FUNCTION() ASYNC {} .DESTRUCTOR FUNCTION() ASYNC {} }"));
     EXPECT_NO_THROW(parse_file_text("::controller STRUCT { .CO_AWAIT FUNCTION(@ARG AUTO) {} .CO_COROUTINE_CALL FUNCTION(@COROUTINE AUTO, @ARGUMENTS AUTO) {} .CO_FUNCTION_CALL FUNCTION(@FUNCTION AUTO, @ARGUMENTS AUTO) {} .CO_CALL_CTOR FUNCTION(@COROUTINE AUTO, @ARGUMENTS AUTO, @DESTINATION AUTO) {} .CO_CALL_DTOR FUNCTION(@COROUTINE AUTO, @ARGUMENTS AUTO) {} }"));
 }
 
 TEST(parsing, coroutine_syntax_diagnostics)
 {
-    std::array< std::string_view, 6 > declarations = {
-        "FUNCTION() CANCELLABLE {}",
-        "COROUTINE() CANCELLABLE CANCELLABLE {}",
-        "COROUTINE() CANCELLABLE() {}",
-        "COROUTINE() CANCELLABLE(LATER) {}",
-        "COROUTINE(@CONTROLLER AUTO, @CONTROLLER AUTO) {}",
-        "COROUTINE(@CONTROLLER AUTO DEFAULT(controller)) {}",
+    std::array< std::string_view, 8 > declarations = {
+        "FUNCTION(@CONTROLLER AUTO) SYNC {}",
+        "FUNCTION() SYNC CANCELLABLE {}",
+        "FUNCTION() ASYNC CANCELLABLE CANCELLABLE {}",
+        "FUNCTION() ASYNC CANCELLABLE() {}",
+        "FUNCTION() ASYNC CANCELLABLE(LATER) {}",
+        "FUNCTION(@CONTROLLER AUTO) ASYNC {}",
+        "FUNCTION() SYNC ASYNC {}",
+        "FUNCTION() ASYNC() {}",
     };
     for (std::string_view declaration : declarations)
     {
@@ -1589,8 +1597,12 @@ TEST(parsing, coroutine_syntax_diagnostics)
     EXPECT_THROW(parse_expression_text("AWAIT()"), quxlang::compilation_error);
     EXPECT_THROW(parse_expression_text("AWAIT(operation"), quxlang::compilation_error);
     EXPECT_THROW(parse_expression_text("-< COROUTINE {}"), quxlang::compilation_error);
-    EXPECT_THROW(parse_file_text("::task COROUTINE() { YIELD; }"), quxlang::compilation_error);
-    EXPECT_THROW(parse_file_text("::task COROUTINE() { YIELD operation }"), quxlang::compilation_error);
+    EXPECT_THROW(parse_file_text("::task COROUTINE() {}"), quxlang::compilation_error);
+    EXPECT_NO_THROW(parse_file_text("::value STRUCT POLYMORPHIC { .step FUNCTION() CONST VIRTUAL {} }"));
+    EXPECT_NO_THROW(parse_file_text("::value STRUCT POLYMORPHIC { .step FUNCTION() ASYNC(controller &) CONST VIRTUAL {} }"));
+    EXPECT_THROW(parse_file_text("::value STRUCT POLYMORPHIC { .step FUNCTION() ASYNC CONST VIRTUAL {} }"), quxlang::compilation_error);
+    EXPECT_THROW(parse_file_text("::task FUNCTION() ASYNC { YIELD; }"), quxlang::compilation_error);
+    EXPECT_THROW(parse_file_text("::task FUNCTION() ASYNC { YIELD operation }"), quxlang::compilation_error);
 }
 
 TEST(parsing, parse_forward_decltype_typeof)

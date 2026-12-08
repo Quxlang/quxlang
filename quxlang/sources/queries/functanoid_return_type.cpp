@@ -97,7 +97,7 @@ rpnx::querygraph::coroutine< quxlang::functanoid_return_type_spec > quxlang::fun
         }
     }
 
-    if (decl->header.execution_kind == function_execution_kind::coroutine && selected_function.templexoid.type_is< submember >())
+    if (decl->header.executes_as_coroutine(input.params) && selected_function.templexoid.type_is< submember >())
     {
         std::string const& name = selected_function.templexoid.get_as< submember >().name;
         bool lifecycle = keywords::is_constructor_name(name) || name == "DESTRUCTOR" || name == "FULLOBJECT_DESTRUCTOR" || name == "SUBOBJECT_DESTRUCTOR";

@@ -6,11 +6,11 @@ PRIVATE(MODULE)
 {
   DOC <$ Owns a callable retained after structural method dispatch returns. $>
   ::forwarded_callable GENERIC MOVE_ONLY INCOMPARABLE
-  { .read FUNCTION() CONST: I32; }
+  { .read FUNCTION() SYNC CONST: I32; }
 
   DOC <$ Borrows a sink whose declared operation takes ownership of a callable value. $>
   ::forwarded_sink_ref GENERIC_REF INCOMPARABLE
-  { .store FUNCTION(@callback forwarded_callable) MUT; }
+  { .store FUNCTION(@callback forwarded_callable) SYNC MUT; }
 
   DOC <$ Provides a concrete callable payload for the forwarding contract. $>
   ::forwarded_payload STRUCT

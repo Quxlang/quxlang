@@ -29,6 +29,66 @@ occur in interfaces and generic surfaces, while external declarations use
 **Functanoid**: The concrete instantiation of a function applied to specific argument types. Functions can have formal parameters with  so-called _temploidic types_, such as `AUTO`, in which case a single _function_ can have multiple associated _functanoids_.
 **Procedure**: A unit of generated machine code which is executable. It's possible for a single _functanoid_ to have multiple associated _procedures_, such as with and without AVX512.
 
+## Execution modes
+
+A plain `FUNCTION` uses `AUTOSYNC`. It accepts an implicit named `CONTROLLER`
+parameter with a deduced reference type. The parameter is omittable. A
+specialization without a controller executes synchronously. A specialization
+with a controller executes as a coroutine and uses the controller's call and
+completion protocol.
+
+| Suffix | Controller parameter |
+| --- | --- |
+| `AUTOSYNC` | Optional deduced controller reference. |
+| `SYNC` | No implicit execution controller. |
+| `ASYNC` | Required deduced controller reference. |
+| `ASYNC(controller_type)` | Required controller value of type `controller_type`. |
+| `ASYNC(controller_type &)` | Required mutable reference to `controller_type`. |
+
+An explicit reference type such as `ASYNC(CONST& controller_type)` constrains
+the controller's qualification. The suffix precedes the return annotation.
+Constructors and destructors default to `SYNC` and may explicitly use
+`AUTOSYNC`. A virtual declaration defaults to `SYNC` and requires a concrete
+controller type when declared `ASYNC`. Interface and generic slots require
+`SYNC` or `ASYNC` with a concrete controller type. The compiler currently
+rejects native dynamic dispatch of asynchronous slots because it requires an
+erased coroutine frame representation.
+
+`HAVE_ARGUMENT(CONTROLLER)` tests whether the controller is bound in the
+current specialization. A `STATIC_IF` can guard operations such as `AWAIT`
+that require a coroutine context. `CONTROLLER` is reserved for the implicit
+execution parameter. Awaiter hooks and frame drivers accept their explicit
+controller operands as `@CO_CONTROLLER`.
+
+```quxlang
+::read_byte FUNCTION(@source MUT& byte_source): BYTE
+{
+  STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
+    AWAIT(source.ready());
+  }
+  RETURN source.read();
+}
+```
+
+Generated `SERIALIZE` and `DESERIALIZE` overloads support synchronous and
+controller-driven execution. They use the iterator's ordinary increment and
+dereference operations. A user-supplied overload suppresses generation for
+that operation. A user overload supports both execution modes when declared
+with plain `FUNCTION` or explicit `AUTOSYNC`.
+
+## Synchronous blocks
+
+A `SYNC { ... }` statement introduces a lexical scope. Calls in the block use
+synchronous overload resolution and bypass the enclosing coroutine's call
+hooks. Local construction and cleanup use synchronous operations. Nested
+blocks inherit synchronous execution. The enclosing coroutine's controller
+parameter remains in scope.
+
+`GO`, `AWAIT`, and `YIELD` require a coroutine execution context and are
+unavailable inside a `SYNC` block. An explicit `ON(controller) RUN` can submit
+work to a controller. A `RETURN` from the block completes the enclosing
+function through its usual completion protocol.
+
 ## Calls in coroutines
 
 The controller's optional
@@ -219,8 +279,8 @@ same declaration. Their arguments bind before unmatched arguments enter
 ```
 
 The reserved arguments `THIS`, `RETURN`, and `CONTROLLER` cannot be captured by
-a named argument pack. A `CONTROLLER` argument requires an explicit parameter
-in the selected declaration.
+a named argument pack. A `CONTROLLER` argument binds the execution parameter of
+an `AUTOSYNC` or `ASYNC` overload.
 
 ## Parameter types and access
 

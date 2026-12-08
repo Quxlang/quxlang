@@ -120,14 +120,14 @@ See [Type Queries](type-queries-and-deduction.md) for the differences among
 
 ## Coroutine returns
 
-In a `COROUTINE`, `RETURN expression;` selects the controller's
+In an asynchronous function, `RETURN expression;` selects the controller's
 `CO_RETURN(@ARG expression)` hook using the original operand type and reference
 category. The selected hook applies ordinary parameter adaptation. The declared
 coroutine return type supplies descriptor metadata for controller and promise
 selection; it does not impose a conversion on the return operand.
 
 ```quxlang
-::produce COROUTINE(): task#I32
+::produce FUNCTION() ASYNC: task#I32
 {
   RETURN 42 AS I32;
 }

@@ -21,7 +21,7 @@ runs it, and compares its standard output with the recorded output.
 | [Generic value utilities with deduced types](generic-value-utilities.md) | `AUTO(name)` deduction, templates, swap |
 | [Port number validation with exceptions](validated-port-parser.md) | `THROW`, typed `CATCH`, propagation, cleanup |
 | [Compile-time checksum lookup table](checksum-lookup-table.md) | `STATIC`, `STATIC_IF`, `STATIC_TEST`, bitwise operators |
-| [Square generator with a C++-style coroutine](square-generator-coroutine.md) | `COROUTINE`, `YIELD`, promise types, coroutine handles |
+| [Square generator with a C++-style coroutine](square-generator-coroutine.md) | `ASYNC`, `YIELD`, promise types, coroutine handles |
 | [Recursive sum on a thread-pool coroutine runtime](thread-pool-coroutine-sum.md) | `ON ... RUN`, `GO`, `AWAIT`, futures |
 
 ## Standard modules

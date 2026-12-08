@@ -99,12 +99,14 @@ violations produce compilation errors. The query does not validate the function
 body. A coroutine's omitted controller uses specialization's deferred controller
 semantics; ordinary invocation requires a controller argument.
 
-`FUNCTION_IS_COROUTINE(F)` returns a constant `BOOL` indicating whether a selected
-function declaration or instantiated function is a coroutine.
+`FUNCTION_IS_COROUTINE(F)` returns a constant `BOOL` indicating whether the
+selected declaration requires coroutine execution. A specialization reports
+its declaration's execution requirement. `IS_COROUTINE_CALLABLE_WITH` tests
+whether supplied arguments select coroutine execution for an `AUTOSYNC` function.
 
 ```quxlang
 ::operation FUNCTION(@value I32): I32 { RETURN value + 1; }
-::operation COROUTINE(@value I32): I32 { RETURN value + 2; }
+::operation FUNCTION(@value I32) ASYNC: I32 { RETURN value + 2; }
 
 ::inspect_overloads STATIC_TEST
 {

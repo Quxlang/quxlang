@@ -62,14 +62,14 @@ DOC <$
   .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -131,12 +131,12 @@ DOC <$
   .result FUNCTION() MUT: transfer_result { .outcome.require_success(); RETURN .outcome; }
 
   DOC <$ Starts the transfer. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the outcome after resumption. $>
-  .AWAIT_RESUME FUNCTION() MUT: transfer_result { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: transfer_result { RETURN .result(); }
   DOC <$ A started transfer runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

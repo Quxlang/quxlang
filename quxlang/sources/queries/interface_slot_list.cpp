@@ -85,6 +85,17 @@ rpnx::querygraph::coroutine< quxlang::interface_slot_list_spec > quxlang::interf
             }
         }
 
+        if (function.header.controller_parameter.has_value())
+        {
+            auto controller = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
+                .context = input, .type = function.header.controller_parameter->type,
+            });
+            if (!controller.has_value() || is_template(*controller))
+                throw semantic_compilation_error("Interface function controller type must be concrete");
+            if (!slot.key.concrete_params.named.emplace("CONTROLLER", std::move(*controller)).second)
+                throw semantic_compilation_error("CONTROLLER is implicit in an ASYNC interface function");
+        }
+
         type_symbol declared_return_type = function.definition.return_type.value_or(type_symbol(void_type{}));
         if (is_template(declared_return_type))
         {

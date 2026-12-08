@@ -8,7 +8,7 @@ IMPORT std;
 
 ::increment FUNCTION(@value I32): I32 { RETURN value + 1; }
 
-::sum COROUTINE(@depth I32): I32
+::sum FUNCTION(@depth I32) ASYNC: I32
 {
   IF (depth == 0) { RETURN 1; }
   VAR independent := GO increment(@value depth);
@@ -70,7 +70,7 @@ function launches can belong to a group.
 ```quxlang
 IMPORT std;
 
-::collect COROUTINE(): I32
+::collect FUNCTION() ASYNC: I32
 {
   VAR first I32;
   VAR second I32;

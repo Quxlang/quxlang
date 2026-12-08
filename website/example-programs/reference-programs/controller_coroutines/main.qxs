@@ -13,14 +13,14 @@ IMPORT std;
   RETURN count;
 }
 
-::fill COROUTINE(@source io::file_ref, @buffer io::buffer_ref): SZ
+::fill FUNCTION(@source io::file_ref, @buffer io::buffer_ref) ASYNC: SZ
 {
   VAR result SZ;
   source.read_bytes(@buffer_ref buffer, @read_count result);
   RETURN result;
 }
 
-::fill_both COROUTINE(@source io::file_ref, @first io::buffer_ref, @second io::buffer_ref): SZ
+::fill_both FUNCTION(@source io::file_ref, @first io::buffer_ref, @second io::buffer_ref) ASYNC: SZ
 {
   // GO schedules the coroutine on the same I/O runtime and returns its future.
   VAR concurrent := GO fill(@source source, @buffer second);

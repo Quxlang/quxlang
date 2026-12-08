@@ -26,7 +26,7 @@ IMPORT std;
   }
 
   ::value FUNCTION(@input I32): I32 { RETURN -1; }
-  ::value COROUTINE(@input I32): task { RETURN input + 1; }
+  ::value FUNCTION(@input I32) ASYNC: task { RETURN input + 1; }
 
   DOC <$ Empty handles preserve their identity through a typed VOID pointer during constant evaluation. $>
   ::empty_handle_identity DUAL_TEST
@@ -57,7 +57,7 @@ IMPORT std;
     TEST_ASSERT(pending.handle.promise().error!?);
   }
 
-  ::pause COROUTINE(@steps MUT& I32): task
+  ::pause FUNCTION(@steps MUT& I32) ASYNC: task
   {
     steps += 1;
     AWAIT(std::cpp_suspend_always());
@@ -79,7 +79,7 @@ IMPORT std;
     TEST_ASSERT(pending.handle.promise().value == 2);
   }
 
-  ::fail COROUTINE(): task { THROW I32(@OTHER 17); }
+  ::fail FUNCTION() ASYNC: task { THROW I32(@OTHER 17); }
 
   DOC <$ An unhandled body exception reaches the promise's ordinary exception hook and completes at final suspension. $>
   ::exception_delivery DUAL_TEST
@@ -103,7 +103,7 @@ IMPORT std;
     .DESTRUCTOR FUNCTION() { IF (.destroyed??) { .destroyed-> += 1; } }
   }
 
-  ::owned COROUTINE(@capture tracked, @destroyed MUT& I32): task
+  ::owned FUNCTION(@capture tracked, @destroyed MUT& I32) ASYNC: task
   {
     VAR local tracked := tracked(@destroyed destroyed);
     TRY
@@ -134,19 +134,19 @@ IMPORT std;
 
   ::raw_awaiter_base STRUCT
   {
-    .AWAIT_READY FUNCTION(): BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_READY FUNCTION() SYNC: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
   ::raw_awaiter STRUCT { .base BASE raw_awaiter_base; }
   ::raw_controller_base STRUCT
   {
-    .CO_AWAIT FUNCTION(@ARG BOOL): raw_awaiter { RETURN raw_awaiter(); }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: raw_awaiter { RETURN raw_awaiter(); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
   ::raw_controller STRUCT { .base BASE raw_controller_base; }
-  ::raw COROUTINE(@destroyed MUT& I32)
+  ::raw FUNCTION(@destroyed MUT& I32) ASYNC
   {
     VAR local tracked := tracked(@destroyed destroyed);
     AWAIT(FALSE);
@@ -160,8 +160,8 @@ IMPORT std;
     VAR destroyed I32;
     VAR frame raw#(@destroyed MUT& I32, @CONTROLLER raw_controller)::FRAME_TYPE;
     frame.INITIALIZE(@destroyed destroyed);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.DESTROY(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.DESTROY(@CO_CONTROLLER controller));
     TEST_ASSERT(destroyed == 1);
   }
 
@@ -213,7 +213,7 @@ IMPORT std;
     .DESTRUCTOR FUNCTION() { IF (.handle??) { .handle.destroy(); } }
   }
 
-  ::sequence COROUTINE(): generator
+  ::sequence FUNCTION() ASYNC: generator
   {
     AWAIT(I32(@OTHER 3));
     YIELD I32(@OTHER 11);
@@ -251,7 +251,7 @@ IMPORT std;
       RETURN result;
     }
   }
-  ::reference COROUTINE(@value MUT& I32): task
+  ::reference FUNCTION(@value MUT& I32) ASYNC: task
   {
     VAR operation convertible_awaitable;
     operation.value := value<-;
@@ -271,7 +271,7 @@ IMPORT std;
     TEST_ASSERT(value == 42 && pending.handle.promise().value == 42);
   }
 
-  ::child_call COROUTINE(): task
+  ::child_call FUNCTION() ASYNC: task
   {
     VAR child := value(@input 41);
     child.handle.resume();
@@ -281,7 +281,7 @@ IMPORT std;
   ::producer STRUCT
   {
     .offset VAR I32;
-    .produce COROUTINE(@input I32 DEFAULT(40)) CONST: task { RETURN .offset + input; }
+    .produce FUNCTION(@input I32 DEFAULT(40)) ASYNC CONST: task { RETURN .offset + input; }
   }
 
   DOC <$ A derived scheduler and nested mixed binding select the child's promise controller while preserving the ordinary return object. $>
@@ -320,12 +320,12 @@ IMPORT std;
     }
     .await_resume FUNCTION() {}
   }
-  ::bounce COROUTINE(@parent CONST& std::cpp_coroutine_handle#VOID): task
+  ::bounce FUNCTION(@parent CONST& std::cpp_coroutine_handle#VOID) ASYNC: task
   {
     AWAIT(transfer_awaiter(@target parent));
     RETURN 0;
   }
-  ::transfer_parent COROUTINE(): task
+  ::transfer_parent FUNCTION() ASYNC: task
   {
     VAR parent std::cpp_coroutine_handle#VOID;
     VAR child := bounce(@parent parent);
@@ -359,7 +359,7 @@ IMPORT std;
       .DESTRUCTOR FUNCTION() { IF (.destroyed??) { .destroyed-> += 1; } }
     }
   }
-  ::eager COROUTINE(@destroyed MUT& I32): eager_result { RETURN destroyed; }
+  ::eager FUNCTION(@destroyed MUT& I32) ASYNC: eager_result { RETURN destroyed; }
 
   DOC <$ Immediate initial and final suspension run the body and release the promise before RUN returns. $>
   ::eager_release DUAL_TEST
@@ -381,7 +381,7 @@ IMPORT std;
       .unhandled_exception FUNCTION() { THROW_EXCEPTION_PTR(CURRENT_EXCEPTION()); }
     }
   }
-  ::fail_creation COROUTINE(@capture tracked): failed_result {}
+  ::fail_creation FUNCTION(@capture tracked) ASYNC: failed_result {}
 
   DOC <$ Failed return-object construction releases captured arguments and the invocation allocation before propagating. $>
   ::return_object_failure DUAL_TEST

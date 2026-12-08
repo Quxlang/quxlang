@@ -106,7 +106,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
     vmir2::functanoid_routine3 const& routine = co_await rpnx::querygraph::request< vm_procedure3_query >(input);
     if (!routine.coroutine.has_value())
     {
-        throw semantic_compilation_error("FRAME_TYPE requires a concrete COROUTINE specialization");
+        throw semantic_compilation_error("FRAME_TYPE requires a concrete coroutine specialization");
     }
     machine_target_info const& machine = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
     if (cpu_is_layoutless(machine.cpu_type))

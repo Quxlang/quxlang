@@ -83,7 +83,7 @@ the translated [`net::error`](error.md); an invalid reference throws
 .async_accept INCLUDE_IF(kind == socket_kind::listener)
   FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection  // (2)
 .accept INCLUDE_IF(kind == socket_kind::listener)
-  COROUTINE(@CONTROLLER AUTO(controller_type)) CONST
+  FUNCTION() ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): tcp_connection  // (3)
 ```
 

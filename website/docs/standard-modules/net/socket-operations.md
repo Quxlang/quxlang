@@ -38,7 +38,7 @@ complete without waiting for the network and have a synchronous form only.
 VAR received SZ := connection.read(@buffer buffer);
 ```
 
-A call from an ordinary function selects the synchronous function. A
+A call without an execution controller selects the synchronous overload. A
 coroutine controller without a socket submission interface also selects it.
 The function blocks the calling thread until completion. A native socket
 failure throws [`net::error`](error.md).
@@ -73,7 +73,7 @@ returns a single-consumer `std::future` of its result type. For example,
 ## Coroutine form
 
 ```quxlang
-::read COROUTINE(@connection net::tcp_connection_ref, @buffer io::buffer_ref): SZ
+::read FUNCTION(@connection net::tcp_connection_ref, @buffer io::buffer_ref) ASYNC: SZ
 {
   RETURN connection.read(@buffer buffer);
 }

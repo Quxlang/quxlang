@@ -6,7 +6,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::selection_controller STRUCT
   {
     .base BASE coroutine_function_call_tests::immediate_controller;
-    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) MUT: coroutine_call_tests::completed_value
+    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) SYNC MUT: coroutine_call_tests::completed_value
     {
       TEST_ASSERT(FUNCTUM_OVERLOAD_COUNT(callee) == 2);
       .calls += 1;
@@ -21,7 +21,7 @@ LANGUAGE QUXLANG EN 0.0;
   }
   ::candidate FUNCTION(@flag BOOL): I32 { RETURN 43; }
   ::candidate FUNCTION(@number I32): I32 { RETURN 17; }
-  ::custom_selection COROUTINE(@result MUT& I32)
+  ::custom_selection FUNCTION(@result MUT& I32) ASYNC
   {
     result := candidate(@original 9);
   }
@@ -33,7 +33,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame custom_selection#(@result MUT& I32, @CONTROLLER selection_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 43);
     TEST_ASSERT(driver.calls == 1);
   }
@@ -42,7 +42,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::synchronous_controller STRUCT
   {
     .base BASE coroutine_function_call_tests::immediate_controller;
-    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) MUT: coroutine_call_tests::completed_value
+    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) SYNC MUT: coroutine_call_tests::completed_value
     {
       TEST_ASSERT(FUNCTUM_OVERLOAD_COUNT(callee) == 2);
       .calls += 1;
@@ -52,8 +52,8 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
   ::mixed FUNCTION(@value I32): I32 { RETURN value + 10; }
-  ::mixed COROUTINE(@value I32): I32 { RETURN value + 20; }
-  ::mixed_call COROUTINE(@result MUT& I32) { result := mixed(@value 7); }
+  ::mixed FUNCTION(@value I32) ASYNC: I32 { RETURN value + 20; }
+  ::mixed_call FUNCTION(@result MUT& I32) ASYNC { result := mixed(@value 7); }
 
   DOC <$ A controller can select a synchronous overload from the complete mixed binding. $>
   ::mixed_synchronous_selection DUAL_TEST
@@ -62,7 +62,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame mixed_call#(@result MUT& I32, @CONTROLLER synchronous_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 17);
     TEST_ASSERT(driver.calls == 1);
   }
@@ -72,7 +72,7 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .base BASE coroutine_call_tests::controller;
     .functum_calls VAR I32;
-    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
       TEST_ASSERT(FUNCTUM_OVERLOAD_COUNT(callee) == 2);
       .functum_calls += 1;
@@ -89,7 +89,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame mixed_call#(@result MUT& I32, @CONTROLLER coroutine_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 27);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(driver.functum_calls == 1);
@@ -99,11 +99,11 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .value VAR I32;
     .OPERATOR+ FUNCTION(@OTHER I32) CONST: I32 { RETURN .value + OTHER; }
-    .OPERATOR+ COROUTINE(@OTHER I32) CONST: I32 { RETURN .value + OTHER + 1; }
+    .OPERATOR+ FUNCTION(@OTHER I32) ASYNC CONST: I32 { RETURN .value + OTHER + 1; }
     .read FUNCTION(@value I32) CONST: I32 { RETURN .value + value; }
-    .read COROUTINE(@value I32) CONST: I32 { RETURN .value + value + 1; }
+    .read FUNCTION(@value I32) ASYNC CONST: I32 { RETURN .value + value + 1; }
   }
-  ::operator_call COROUTINE(@source CONST& arithmetic, @result MUT& I32)
+  ::operator_call FUNCTION(@source CONST& arithmetic, @result MUT& I32) ASYNC
   {
     result := source + 7;
   }
@@ -118,13 +118,13 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame operator_call#(@source CONST& arithmetic, @result MUT& I32, @CONTROLLER coroutine_controller)::FRAME_TYPE;
     frame.INITIALIZE(@source source, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 8);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(driver.functum_calls == 1);
   }
 
-  ::member_call COROUTINE(@source CONST& arithmetic, @result MUT& I32)
+  ::member_call FUNCTION(@source CONST& arithmetic, @result MUT& I32) ASYNC
   {
     result := source.read(@value 7);
   }
@@ -140,7 +140,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame member_call#(@source CONST& arithmetic, @result MUT& I32, @CONTROLLER coroutine_controller)::FRAME_TYPE;
     frame.INITIALIZE(@source source, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 42);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(driver.functum_calls == 1);
@@ -152,22 +152,22 @@ LANGUAGE QUXLANG EN 0.0;
     .calls VAR I32;
     .registrations VAR I32;
     .suspend VAR BOOL;
-    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
       .calls += 1;
       VAR bound := BIND_CALL callee(...FORWARD PACK(arguments));
       RETURN coroutine_function_call_tests::deferred_call#DECLTYPE(bound)(@bound MOVE(bound));
     }
-    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_function_call_tests::deferred_call#AUTO(bound_type)): MUT& coroutine_function_call_tests::deferred_call#bound_type
+    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_function_call_tests::deferred_call#AUTO(bound_type)) SYNC: MUT& coroutine_function_call_tests::deferred_call#bound_type
     {
       RETURN ARG AS MUT& coroutine_function_call_tests::deferred_call#bound_type;
     }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_call_tests::immediate_awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_call_tests::immediate_awaiter
     {
       RETURN coroutine_call_tests::immediate_awaiter();
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
   ::inherited_controller STRUCT { .base BASE deferred_controller; }
 
@@ -180,11 +180,11 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame coroutine_function_call_tests::calculate#(@count MUT& I32, @result MUT& I32, @CONTROLLER inherited_controller)::FRAME_TYPE;
     frame.INITIALIZE(@count count, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(count == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(count == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 10);
     TEST_ASSERT(driver.calls == 2);
   }
@@ -197,13 +197,13 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame coroutine_function_call_tests::members#(@source MUT& coroutine_function_call_tests::object, @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@source source, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(source.value == 9);
     TEST_ASSERT(result == 14);
     TEST_ASSERT(driver.calls == 3);
   }
 
-  ::pack_call COROUTINE(@result MUT& I32)
+  ::pack_call FUNCTION(@result MUT& I32) ASYNC
   {
     PACK arguments ...[7];
     result := coroutine_function_call_tests::add(...FORWARD PACK(arguments));
@@ -218,7 +218,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame pack_call#(@result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 18);
     TEST_ASSERT(driver.calls == 2);
   }
@@ -232,9 +232,9 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame coroutine_function_call_tests::temporary#(@deaths MUT& I32, @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@deaths deaths, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(deaths == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(deaths == 1);
     TEST_ASSERT(result == 42);
   }
@@ -247,7 +247,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame coroutine_function_call_tests::virtual_call#(@source CONST& coroutine_function_call_tests::virtual_base, @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@source source, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 37);
     TEST_ASSERT(driver.calls == 1);
   }
@@ -259,7 +259,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame coroutine_function_call_tests::function_pointer#(@result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 22);
     TEST_ASSERT(driver.calls == 3);
   }
@@ -268,7 +268,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::replacement_controller STRUCT
   {
     .base BASE coroutine_function_call_tests::immediate_controller;
-    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) MUT: coroutine_call_tests::completed_value
+    .CO_FUNCTUM_CALL FUNCTION(@FUNCTUM:callee AUTO, @ARGUMENTS:arguments ...) SYNC MUT: coroutine_call_tests::completed_value
     {
       .calls += 1;
       VAR result coroutine_call_tests::completed_value;
@@ -284,21 +284,41 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame custom_selection#(@result MUT& I32, @CONTROLLER replacement_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 91);
+    TEST_ASSERT(driver.calls == 1);
+  }
+
+  ::replace_outside_sync_block FUNCTION(@result MUT& I32) ASYNC
+  {
+    SYNC {
+      result := candidate(@number 9);
+    }
+    result += candidate(@original 9);
+  }
+
+  DOC <$ A synchronous block bypasses even a hook that intercepts calls before overload resolution. $>
+  ::sync_block_bypasses_functum_hook DUAL_TEST
+  {
+    VAR driver replacement_controller;
+    VAR result I32;
+    VAR frame replace_outside_sync_block#(@result MUT& I32, @CONTROLLER replacement_controller)::FRAME_TYPE;
+    frame.INITIALIZE(@result result);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
+    TEST_ASSERT(result == 108);
     TEST_ASSERT(driver.calls == 1);
   }
 
   ::invalid_controller STRUCT
   {
     .base BASE deferred_controller;
-    .CO_FUNCTUM_CALL FUNCTION() {}
+    .CO_FUNCTUM_CALL FUNCTION() SYNC {}
   }
 
   ::private_receiver STRUCT
   {
     PRIVATE(CLASS) .value FUNCTION() CONST: I32 { RETURN 42; }
-    .read COROUTINE(@result MUT& I32) CONST { result := .value(); }
+    .read FUNCTION(@result MUT& I32) ASYNC CONST { result := .value(); }
   }
 
   DOC <$ An intercepted private member call retains its originating lexical access through capture and suspension. $>
@@ -311,12 +331,12 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame private_receiver::.read#(@THIS CONST& private_receiver,
       @result MUT& I32, @CONTROLLER deferred_controller)::FRAME_TYPE;
     frame.INITIALIZE(@RECEIVER source, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 42);
   }
 
-  ::private_outside_call COROUTINE(@source CONST& private_receiver, @result MUT& I32)
+  ::private_outside_call FUNCTION(@source CONST& private_receiver, @result MUT& I32) ASYNC
   { result := source.value(); }
 
   DOC <$ Interception grants no access to a private member that the original caller cannot invoke. $>

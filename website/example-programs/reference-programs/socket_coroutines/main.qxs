@@ -5,7 +5,7 @@ IMPORT net;
 IMPORT std;
 
 DOC <$ Accepts one connection and returns every received byte to the peer until end of stream. $>
-::serve_echo COROUTINE(@listener net::tcp_listener_ref): SZ
+::serve_echo FUNCTION(@listener net::tcp_listener_ref) ASYNC: SZ
 {
   VAR connection net::tcp_connection := listener.accept();
   VAR bytes [16]BYTE;
@@ -27,7 +27,7 @@ DOC <$ Accepts one connection and returns every received byte to the peer until 
 }
 
 DOC <$ Sends one message, shuts down the sending direction, and counts the echoed bytes. $>
-::exchange COROUTINE(@destination net::endpoint): SZ
+::exchange FUNCTION(@destination net::endpoint) ASYNC: SZ
 {
   VAR connection net::tcp_connection :(@address destination.address);
   connection.connect(@endpoint destination);

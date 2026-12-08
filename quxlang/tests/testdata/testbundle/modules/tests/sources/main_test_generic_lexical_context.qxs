@@ -8,8 +8,8 @@ LANGUAGE QUXLANG EN 0.0;
 
         ::contract GENERIC_REF
         {
-            .echo FUNCTION(@ARG CONST& item) CONST: item;
-            .read FUNCTION() CONST: item;
+            .echo FUNCTION(@ARG CONST& item) SYNC CONST: item;
+            .read FUNCTION() SYNC CONST: item;
         }
 
         ::service STRUCT
@@ -80,7 +80,7 @@ LANGUAGE QUXLANG EN 0.0;
 
     ::typed_contract TEMPLATE(@T TYPE AUTO) GENERIC_REF
     {
-        .read FUNCTION() CONST: T;
+        .read FUNCTION() SYNC CONST: T;
     }
     ::integer_contract GENERIC_REF { IMPLEMENTS typed_contract#I32; }
 

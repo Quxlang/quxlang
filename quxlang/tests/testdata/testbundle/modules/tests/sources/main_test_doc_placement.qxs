@@ -30,19 +30,19 @@ LANGUAGE QUXLANG EN 0.0;
   ::owned_reader GENERIC INCOMPARABLE
   {
     DOC <$ Reads the owned value. $>
-    .read FUNCTION() CONST: I32;
+    .read FUNCTION() SYNC CONST: I32;
   }
 
   ::borrowed_reader GENERIC_REF CONST INCOMPARABLE
   {
-    .read DOC <$ Reads the borrowed value. $> FUNCTION() CONST: I32;
+    .read DOC <$ Reads the borrowed value. $> FUNCTION() SYNC CONST: I32;
   }
 
   ::reader_interface INTERFACE DEFAULTABLE
   {
     DOC <$ Returns the default value. $>
-    .read FUNCTION(): I32 { RETURN 41; }
-    .other DOC <$ Returns another default value. $> FUNCTION(): I32 { RETURN 43; }
+    .read FUNCTION() SYNC: I32 { RETURN 41; }
+    .other DOC <$ Returns another default value. $> FUNCTION() SYNC: I32 { RETURN 43; }
   }
 
   ::placements DOC <$ Verifies declarations with either documentation position. $> DUAL_TEST

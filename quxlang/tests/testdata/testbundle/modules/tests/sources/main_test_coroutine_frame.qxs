@@ -6,14 +6,14 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .ready VAR BOOL;
     .driver VAR MUT->controller;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.registrations += 1;
+      CO_CONTROLLER.registrations += 1;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() { .driver->.deliveries += 1; }
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL { RETURN CONTROLLER.quiescent; }
+    .AWAIT_RESUME FUNCTION() SYNC { .driver->.deliveries += 1; }
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL { RETURN CO_CONTROLLER.quiescent; }
   }
 
   ::controller STRUCT
@@ -24,23 +24,23 @@ LANGUAGE QUXLANG EN 0.0;
     .quiescent VAR BOOL;
     .cancellations VAR I32;
 
-    .CO_AWAIT FUNCTION(@ARG BOOL) MUT: awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC MUT: awaiter
     {
       VAR result awaiter;
       result.ready := ARG;
       result.driver := THIS<-;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL
+    .CO_RETURN FUNCTION() SYNC: BOOL
     {
       .returns += 1;
       RETURN TRUE;
     }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
-    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) NOEXCEPT { .cancellations += 1; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) SYNC NOEXCEPT { .cancellations += 1; }
   }
 
-  ::count COROUTINE(@VALUE:value MUT& I32)
+  ::count FUNCTION(@VALUE:value MUT& I32) ASYNC
   {
     value += 1;
     AWAIT(FALSE);
@@ -57,19 +57,19 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(value == 0);
     TEST_ASSERT(driver.registrations == 0);
     TEST_ASSERT(driver.returns == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(value == 1);
     TEST_ASSERT(driver.registrations == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 2);
     TEST_ASSERT(driver.registrations == 1);
     TEST_ASSERT(driver.returns == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.returns == 1);
     frame.INITIALIZE(@VALUE value);
     TEST_ASSERT(value == 2);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 4);
     TEST_ASSERT(driver.returns == 2);
   }
@@ -100,7 +100,7 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
-  ::capture COROUTINE(@first captured_value, @second captured_value, @body:body MUT& I32)
+  ::capture FUNCTION(@first captured_value, @second captured_value, @body:body MUT& I32) ASYNC
   {
     body += 1;
   }
@@ -128,7 +128,7 @@ LANGUAGE QUXLANG EN 0.0;
     frame.INITIALIZE(@first first, @second second, @body body);
     TEST_ASSERT(live == 2);
     TEST_ASSERT(body == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(live == 0);
     TEST_ASSERT(body == 1);
   }

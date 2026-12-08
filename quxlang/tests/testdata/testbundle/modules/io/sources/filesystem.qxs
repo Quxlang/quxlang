@@ -331,14 +331,14 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
@@ -359,7 +359,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
@@ -372,7 +372,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) SYNC CONST
     ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
@@ -411,7 +411,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
@@ -419,7 +419,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
@@ -523,14 +523,14 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
@@ -551,7 +551,7 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
@@ -564,7 +564,7 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) SYNC CONST
     ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
@@ -603,7 +603,7 @@ DOC <$
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN transfer_file_bytes#(@writing TRUE)(@file THIS, @buffer_ref bytes,
@@ -611,7 +611,7 @@ DOC <$
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
@@ -713,14 +713,14 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_transfer(...FORWARD PACK(options)));
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function returns VOID. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): VOID
   {
     transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref bytes, @request file_transfer(@read_count read_count, ...FORWARD PACK(options)));
@@ -741,7 +741,7 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@KWARGS:options ...) SYNC CONST
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
@@ -754,7 +754,7 @@ DOC <$
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
-  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) CONST
+  .read_bytes FUNCTION(@read_count WRITE& SZ, @KWARGS:options ...) SYNC CONST
     ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
@@ -793,7 +793,7 @@ DOC <$
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer_ref:bytes buffer_const_ref, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN transfer_file_bytes#(@writing TRUE)(@file .native_ref, @buffer_ref bytes,
@@ -801,7 +801,7 @@ DOC <$
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
-  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
+  .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
     RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));

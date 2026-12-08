@@ -3,6 +3,7 @@
 #include <quxlang/queries/specs/instanciation_subtag_bindings_spec.hpp>
 
 #include <quxlang/ast2/ast2_entity.hpp>
+#include <quxlang/manipulators/typeutils.hpp>
 
 rpnx::querygraph::coroutine< quxlang::instanciation_subtag_bindings_spec > quxlang::instanciation_subtag_bindings_impl(instanciation_reference input)
 {
@@ -11,6 +12,12 @@ rpnx::querygraph::coroutine< quxlang::instanciation_subtag_bindings_spec > quxla
     if (instanciated_kind == symbol_kind::template_)
     {
         output = input.params.named;
+        if (input.temploid.templexoid == type_symbol(builtin_symbol{"SUSPEND_NEVER"}))
+        {
+            type_symbol const payload = parameter_instantiation_type(input.params.named.at("T"));
+            if (is_ref(payload))
+                output.emplace("__POINTEE", make_type_instantiation(remove_ref(payload)));
+        }
 
         auto selected_parameters = [&]() -> rpnx::querygraph::coroutine< instanciation_subtag_bindings_spec >::cosubroutine< declared_parameters const* >
         {

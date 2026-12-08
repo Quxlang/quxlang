@@ -118,6 +118,15 @@ rpnx::querygraph::coroutine< quxlang::generic_interface_spec > quxlang::generic_
             {
                 throw semantic_compilation_error("Generic functions must declare exactly one THIS parameter");
             }
+            if (auto& controller = erased_function.header.controller_parameter; controller.has_value())
+            {
+                auto resolved = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
+                    .context = implemented_context, .type = controller->type,
+                });
+                if (!resolved.has_value() || is_template(*resolved))
+                    throw semantic_compilation_error("Generic function controller type must be concrete");
+                controller->type = std::move(*resolved);
+            }
             if (erased_function.definition.return_type.has_value())
             {
                 std::optional< type_symbol > resolved_return_type = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{

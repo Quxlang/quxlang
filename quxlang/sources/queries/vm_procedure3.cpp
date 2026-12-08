@@ -58,7 +58,7 @@ rpnx::querygraph::coroutine< quxlang::vm_procedure3_spec > quxlang::vm_procedure
     if (input.temploid.templexoid.type_is< submember >() && input.temploid.templexoid.get_as< submember >().name == "DESTRUCTOR")
     {
         std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(input.temploid);
-        if (declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine)
+        if (declaration.has_value() && declaration->header.executes_as_coroutine(input.params))
         {
             machine_target_info const& machine = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
             using coroutine_base = rpnx::querygraph::coroutine< vm_procedure3_spec >;

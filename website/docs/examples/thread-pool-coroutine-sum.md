@@ -1,7 +1,7 @@
 # Recursive sum on a thread-pool coroutine runtime
 
 The program computes a recursive sum on a pool of two worker threads and then runs a coroutine
-that yields to the pool between two increments. The program demonstrates `COROUTINE` declarations,
+that yields to the pool between two increments. The program demonstrates `FUNCTION … ASYNC` declarations,
 the `ON(...) RUN`, `GO`, and `AWAIT` expressions, and
 [`std::thread_pool_cort_runtime`](../standard-modules/std/thread-pool-coroutine.md).
 

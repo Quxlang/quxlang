@@ -6,23 +6,23 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .observed VAR MUT->coroutine_call_tests::observations;
 
-    .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: I32
+    .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: I32
     {
-      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CONTROLLER coroutine_call_tests::controller);
+      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CO_CONTROLLER coroutine_call_tests::controller);
       .observed->.calls += 1;
       VAR adapted coroutine_call_tests::controller;
       adapted.observed := .observed;
       VAR frame selected::FRAME_TYPE;
       frame.INITIALIZE(...FORWARD PACK(arguments));
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       RETURN adapted.result;
     }
   }
 
   ::value FUNCTION(@VALUE I32): I32 { RETURN -1; }
-  ::value COROUTINE(@CONTROLLER coroutine_call_tests::controller, @VALUE I32): I32 { RETURN VALUE + 1; }
+  ::value FUNCTION(@VALUE I32) ASYNC(AUTO& coroutine_call_tests::controller): I32 { RETURN VALUE + 1; }
   ::argument FUNCTION(@COUNT MUT& I32): I32 { COUNT += 1; RETURN 9; }
-  ::argument COROUTINE(@COUNT MUT& I32): I32 { RETURN unavailable_argument_coroutine(); }
+  ::argument FUNCTION(@COUNT MUT& I32) ASYNC: I32 { RETURN unavailable_argument_coroutine(); }
   ::receiver_ref FUNCTION(@RECEIVER MUT& coroutine_call_tests::receiver, @COUNT MUT& I32): MUT& coroutine_call_tests::receiver
   {
     COUNT += 1;
@@ -67,9 +67,9 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .ready VAR BOOL;
     .value VAR I32;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() CONST: coroutine_call_tests::completed_value
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC CONST: coroutine_call_tests::completed_value
     {
       VAR result coroutine_call_tests::completed_value;
       result.value := .value;
@@ -81,9 +81,9 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .entry VAR scheduler;
     .ready VAR BOOL;
-    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
-      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CONTROLLER coroutine_call_tests::controller);
+      VAR selected := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CO_CONTROLLER coroutine_call_tests::controller);
       VAR value := .entry.CO_RUN(@COROUTINE child, @ARGUMENTS arguments);
       STATIC_IF(SAME_TYPES(selected::RETURN_TYPE, VOID))
       {
@@ -99,29 +99,29 @@ LANGUAGE QUXLANG EN 0.0;
         RETURN gate;
       }
     }
-    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:counter MUT& I32) MUT: AUTO
+    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:counter MUT& I32) SYNC MUT: AUTO
     {
       counter += 1;
       RETURN .CO_GO(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
     }
-    .CO_AWAIT FUNCTION(@ARG AUTO& launch_gate): MUT& launch_gate { RETURN ARG AS MUT& launch_gate; }
-    .CO_AWAIT FUNCTION(@ARG AUTO& void_launch_gate): MUT& void_launch_gate { RETURN ARG AS MUT& void_launch_gate; }
-    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_call_tests::completed_value): MUT& coroutine_call_tests::completed_value { RETURN ARG AS MUT& coroutine_call_tests::completed_value; }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_AWAIT FUNCTION(@ARG AUTO& launch_gate) SYNC: MUT& launch_gate { RETURN ARG AS MUT& launch_gate; }
+    .CO_AWAIT FUNCTION(@ARG AUTO& void_launch_gate) SYNC: MUT& void_launch_gate { RETURN ARG AS MUT& void_launch_gate; }
+    .CO_AWAIT FUNCTION(@ARG AUTO& coroutine_call_tests::completed_value) SYNC: MUT& coroutine_call_tests::completed_value { RETURN ARG AS MUT& coroutine_call_tests::completed_value; }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
 
   ::void_launch_gate STRUCT
   {
     .ready VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
-  ::nothing COROUTINE() {}
-  ::void_parent COROUTINE(@result MUT& I32)
+  ::nothing FUNCTION() ASYNC {}
+  ::void_parent FUNCTION(@result MUT& I32) ASYNC
   {
     AWAIT(GO nothing());
     result := ON(CONTROLLER.entry) RUN value(@VALUE 3);
@@ -136,15 +136,15 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame void_parent#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution) == FALSE);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(result == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution));
     TEST_ASSERT(observed.calls == 2);
     TEST_ASSERT(result == 4);
   }
 
-  ::parent COROUTINE(@result MUT& I32)
+  ::parent FUNCTION(@result MUT& I32) ASYNC
   {
     VAR task := GO value(@VALUE 9);
     result := task.value;
@@ -159,7 +159,7 @@ LANGUAGE QUXLANG EN 0.0;
     RETURN counter;
   }
 
-  ::grouped_parent COROUTINE(@counter MUT& I32, @result MUT& I32)
+  ::grouped_parent FUNCTION(@counter MUT& I32, @result MUT& I32) ASYNC
   {
     VAR task := GO value(@VALUE using_counter(@counter counter, @expected 0))
       USING(using_counter(@counter counter, @expected 1));
@@ -176,7 +176,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame grouped_parent#(@counter MUT& I32, @result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@counter counter, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution));
     TEST_ASSERT(observed.calls == 1 && counter == 3 && result == 4);
   }
 
@@ -189,15 +189,15 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame parent#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution) == FALSE);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(result == 10);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution));
     TEST_ASSERT(result == 20);
     execution.ready := TRUE;
     result := 0;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER execution));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER execution));
     TEST_ASSERT(result == 20);
     TEST_ASSERT(observed.calls == 2);
   }
@@ -208,7 +208,7 @@ LANGUAGE QUXLANG EN 0.0;
     GO value(@VALUE 9);
   }
 
-  ::ordinary FUNCTION() {}
+  ::ordinary FUNCTION() SYNC {}
 
   ::missing_launch_hook STRUCT {}
 

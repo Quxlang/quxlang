@@ -322,10 +322,10 @@ evaluates the second requirement.
 ```quxlang
 ::epoll_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
 {
-  .descriptor FUNCTION() CONST NOEXCEPT: io_descriptor_ref;
-  .interest FUNCTION() CONST NOEXCEPT: epoll_events;
-  .notify FUNCTION(@events epoll_events) MUT NOEXCEPT: operation_status;
-  .rearm_failed FUNCTION() MUT NOEXCEPT;
+  .descriptor FUNCTION() SYNC CONST NOEXCEPT: io_descriptor_ref;
+  .interest FUNCTION() SYNC CONST NOEXCEPT: epoll_events;
+  .notify FUNCTION(@events epoll_events) SYNC MUT NOEXCEPT: operation_status;
+  .rearm_failed FUNCTION() SYNC MUT NOEXCEPT;
 }
 ```
 

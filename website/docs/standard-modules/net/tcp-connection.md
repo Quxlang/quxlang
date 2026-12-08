@@ -83,7 +83,7 @@ submission errors from the selected runtime.
 .async_connect INCLUDE_IF(kind == socket_kind::connection)
   FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID  // (2)
 .connect INCLUDE_IF(kind == socket_kind::connection)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @endpoint CONST& endpoint) CONST
+  FUNCTION(@endpoint CONST& endpoint) ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): VOID  // (3)
 ```
 
@@ -121,7 +121,7 @@ preserved.
 .async_read INCLUDE_IF(kind == socket_kind::connection)
   FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ  // (2)
 .read INCLUDE_IF(kind == socket_kind::connection)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_ref) CONST
+  FUNCTION(@buffer io::buffer_ref) ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 
@@ -159,7 +159,7 @@ connection.
 .async_write INCLUDE_IF(kind == socket_kind::connection)
   FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ  // (2)
 .write INCLUDE_IF(kind == socket_kind::connection)
-  COROUTINE(@CONTROLLER AUTO(controller_type), @buffer io::buffer_const_ref) CONST
+  FUNCTION(@buffer io::buffer_const_ref) ASYNC(AUTO& AUTO(controller_type)) CONST
   ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
 ```
 

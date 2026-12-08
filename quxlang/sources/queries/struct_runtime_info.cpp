@@ -353,6 +353,12 @@ rpnx::querygraph::coroutine< quxlang::struct_runtime_info_spec > quxlang::struct
             {
                 throw compiler_bug("Virtual final overrider could not be instantiated: " + to_string(overrider.final_overrider));
             }
+            if (slot.key.signature.named_parameters.contains("CONTROLLER"))
+            {
+                auto const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(target_routine->temploid);
+                if (declaration.has_value() && declaration->header.executes_as_coroutine(target_routine->params))
+                    throw semantic_compilation_error("Async virtual dispatch requires an erased coroutine frame: " + slot.key.signature.name);
+            }
             std::vector< struct_subobject_record >::const_iterator const source_subobject = std::ranges::find_if(inheritance.subobjects, [&](struct_subobject_record const& candidate)
             {
                 return candidate.id == overrider.source_subobject;

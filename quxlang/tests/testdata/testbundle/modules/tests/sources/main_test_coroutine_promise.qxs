@@ -9,7 +9,7 @@ LANGUAGE QUXLANG EN 0.0;
     {
       .frame VAR MUT->frame_type;
       .value VAR value_type;
-      .CO_RETURN FUNCTION(@ARG CONST& value_type) MUT: BOOL
+      .CO_RETURN FUNCTION(@ARG CONST& value_type) SYNC MUT: BOOL
       {
         TEST_ASSERT(.frame??);
         .value := ARG;
@@ -25,15 +25,15 @@ LANGUAGE QUXLANG EN 0.0;
     ::promise_type ALIAS descriptor::RETURN_TYPE::promise#frame_type;
     .promise VAR MUT->promise_type;
 
-    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
     {
       VAR selected := child#(@CONTROLLER AUTO, ...PACK_TYPES(arguments));
       RETURN operation#selected(@ARGUMENTS arguments);
     }
-    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(operation_type)): MUT& operation_type { RETURN ARG AS MUT& operation_type; }
-    .CO_RETURN FUNCTION(@ARG AUTO& AUTO) MUT: AUTO { RETURN .promise->.CO_RETURN(@ARG ARG); }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(operation_type)) SYNC: MUT& operation_type { RETURN ARG AS MUT& operation_type; }
+    .CO_RETURN FUNCTION(@ARG AUTO& AUTO) SYNC MUT: AUTO { RETURN .promise->.CO_RETURN(@ARG ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_call_tests::immediate_awaiter { RETURN coroutine_call_tests::immediate_awaiter(); }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
 
   DOC <$ Owns a promise and its specialized frame at stable addresses. $>
@@ -62,19 +62,19 @@ LANGUAGE QUXLANG EN 0.0;
       OTHER.state := NULL;
     }
     .DESTRUCTOR FUNCTION() { DELETE OPTIONAL .state; }
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .state->.frame.RESUME(@CONTROLLER .state->.adapted); }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
-    .AWAIT_RESUME FUNCTION() CONST: AUTO { RETURN .state->.promise.value; }
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .state->.frame.RESUME(@CO_CONTROLLER .state->.adapted); }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
+    .AWAIT_RESUME FUNCTION() SYNC CONST: AUTO { RETURN .state->.promise.value; }
     .run FUNCTION() MUT: AUTO
     {
-      TEST_ASSERT(.state->.frame.RESUME(@CONTROLLER .state->.adapted));
+      TEST_ASSERT(.state->.frame.RESUME(@CO_CONTROLLER .state->.adapted));
       RETURN .state->.promise.value;
     }
   }
 
   ::scheduler STRUCT
   {
-    .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+    .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
     {
       VAR selected := child#(@CONTROLLER AUTO, ...PACK_TYPES(arguments));
       RETURN operation#selected(@ARGUMENTS arguments);
@@ -82,9 +82,9 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::value FUNCTION(@value I32): I32 { RETURN -1; }
-  ::value COROUTINE(@value I32 DEFAULT(41)): task#I32 { RETURN value + 1; }
+  ::value FUNCTION(@value I32 DEFAULT(41)) ASYNC: task#I32 { RETURN value + 1; }
 
-  ::nested COROUTINE(): task#I32
+  ::nested FUNCTION() ASYNC: task#I32
   {
     VAR result I32 := value();
     RETURN result + 1;

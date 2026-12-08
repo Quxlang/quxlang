@@ -64,7 +64,7 @@ namespace quxlang::vmir2
         EXPECT_TRUE(result.parameters.positional.empty());
         EXPECT_EQ(result.parameters.named.size(), 3U);
         EXPECT_EQ(result.parameters.named.at("THIS").local_index, local_index(1));
-        EXPECT_EQ(result.parameters.named.at("CONTROLLER").local_index, local_index(2));
+        EXPECT_EQ(result.parameters.named.at("CO_CONTROLLER").local_index, local_index(2));
         EXPECT_EQ(result.parameters.named.at("RETURN").type, type_symbol(nvalue_slot{.target = bool_type{}}));
         EXPECT_EQ(result.local_types.at(result.parameters.named.at("RETURN").local_index).type, type_symbol(bool_type{}));
         tablebranch const& dispatch = result.blocks.front().terminator->as< tablebranch >();

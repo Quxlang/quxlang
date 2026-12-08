@@ -87,7 +87,8 @@ rpnx::querygraph::coroutine< quxlang::struct_constructor_forms_spec > quxlang::s
             std::optional< type_symbol > controller = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
                 .context = input, .type = declaration.header.controller_parameter->type});
             if (!controller.has_value()) throw semantic_compilation_error("Constructor controller type could not be resolved");
-            signature.interface.named.emplace("CONTROLLER", argif{.type = std::move(*controller), .is_defaulted = true, .is_execution_controller = true});
+            signature.interface.named.emplace("CONTROLLER", argif{.type = std::move(*controller), .is_defaulted = true, .is_execution_controller = true,
+                .is_omittable = declaration.header.controller_parameter->is_omittable});
         }
         signature = strip_source_locations(std::move(signature));
         constructor_signature key{declaration.header.execution_kind, signature};

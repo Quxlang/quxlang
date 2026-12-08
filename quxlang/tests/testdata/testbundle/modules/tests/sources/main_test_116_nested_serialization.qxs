@@ -183,3 +183,130 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(bytes[7] == 219);
   }
 }
+
+::asynchronous_serialization_tests NAMESPACE
+{
+  ::iterator STRUCT
+  {
+    .position VAR =>>BYTE;
+    .awaits VAR MUT->I32;
+
+    .OPERATOR++ FUNCTION() MUT: iterator
+    {
+      STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
+        .awaits-> += 1;
+        AWAIT(TRUE);
+      }
+      VAR previous := THIS;
+      .position++;
+      RETURN previous;
+    }
+
+    .OPERATOR-> FUNCTION() SYNC CONST: MUT& BYTE { RETURN .position->; }
+  }
+
+  ::controller STRUCT
+  {
+    .iterator_result VAR iterator;
+
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
+    {
+      VAR descriptor := coroutine_call_tests::specialize#PACK_TYPES(arguments)(@COROUTINE child, @CO_CONTROLLER controller);
+      VAR adapted controller;
+      VAR frame descriptor::FRAME_TYPE;
+      frame.INITIALIZE(...FORWARD PACK(arguments));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+      STATIC_IF(SAME_TYPES(descriptor::RETURN_TYPE, VOID)) { RETURN TRUE; }
+      STATIC_ELSE { RETURN SUSPEND_NEVER(adapted.iterator_result); }
+    }
+
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_call_tests::immediate_awaiter
+    {
+      RETURN coroutine_call_tests::immediate_awaiter();
+    }
+
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_RETURN FUNCTION(@ARG CONST& iterator) SYNC MUT: BOOL
+    {
+      .iterator_result := ARG;
+      RETURN TRUE;
+    }
+
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
+  }
+
+  ::record STRUCT
+  {
+    .value VAR BYTE;
+
+    .SERIALIZE FUNCTION(@OUTPUT_ITERATOR:output iterator) CONST: iterator
+    {
+      (output++)-> := .value;
+      RETURN output;
+    }
+
+    .DESERIALIZE FUNCTION(@INPUT_ITERATOR:input iterator) WRITE: iterator
+    {
+      .value := (input++)->;
+      RETURN input;
+    }
+  }
+
+  ::generated_record STRUCT { .value VAR BYTE; }
+
+  ::roundtrip FUNCTION(@position =>>BYTE, @awaits MUT& I32, @observed MUT& BYTE) ASYNC(controller &)
+  {
+    VAR output iterator;
+    output.position := position;
+    output.awaits := awaits<-;
+    VAR original record;
+    original.value := 29;
+    original.SERIALIZE(@OUTPUT_ITERATOR output);
+    VAR decoded record;
+    decoded.DESERIALIZE(@INPUT_ITERATOR output);
+    TEST_ASSERT(decoded.value == 29);
+
+    VAR generated generated_record;
+    generated.value := 37;
+    generated.SERIALIZE(@OUTPUT_ITERATOR output);
+    VAR restored generated_record;
+    restored.DESERIALIZE(@INPUT_ITERATOR output);
+    observed := restored.value;
+  }
+
+  ::generated_and_user_overloads_support_both_execution_modes DUAL_TEST
+  {
+    TEST_ASSERT(FUNCTUM_OVERLOAD_COUNT(record::.SERIALIZE) == 1);
+    TEST_ASSERT(FUNCTUM_OVERLOAD_COUNT(record::.DESERIALIZE) == 1);
+    VAR bytes [1]BYTE;
+    VAR generated generated_record;
+    generated.value := 29;
+    generated.SERIALIZE(@OUTPUT_ITERATOR bytes[& 0]);
+    TEST_ASSERT(bytes[0] == 29);
+    VAR restored generated_record;
+    restored.DESERIALIZE(@INPUT_ITERATOR bytes[& 0]);
+    TEST_ASSERT(restored.value == 29);
+
+    VAR original record;
+    original.value := 29;
+
+    VAR awaits I32;
+    VAR output iterator;
+    output.position := bytes[& 0];
+    output.awaits := awaits<-;
+    VAR custom_iterator := original.SERIALIZE(@OUTPUT_ITERATOR output);
+    TEST_ASSERT(custom_iterator.position == bytes[& 1]);
+    VAR decoded record;
+    decoded.DESERIALIZE(@INPUT_ITERATOR output);
+    TEST_ASSERT(decoded.value == 29);
+    TEST_ASSERT(awaits == 0);
+
+    VAR adapted controller;
+    VAR observed BYTE;
+    VAR frame roundtrip#(@position =>>BYTE, @awaits MUT& I32, @observed MUT& BYTE, @CONTROLLER controller)::FRAME_TYPE;
+    frame.INITIALIZE(@position bytes[& 0], @awaits awaits, @observed observed);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
+    TEST_ASSERT(observed == 37);
+    TEST_ASSERT(awaits == 4);
+  }
+}

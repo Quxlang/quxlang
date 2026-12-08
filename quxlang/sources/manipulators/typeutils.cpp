@@ -2901,6 +2901,11 @@ bool quxlang::overload_has_unspecialized_parameters(temploid_ensig const& ensig)
     for (auto const& [name, param] : ensig.interface.named)
     {
         (void)name;
+        if (param.is_execution_controller)
+        {
+            if (!param.is_omittable) return true;
+            continue;
+        }
         if (is_template(param.type))
         {
             return true;
@@ -2923,7 +2928,8 @@ quxlang::instatype quxlang::instantiate_declared_overload(temploid_ensig const& 
 
     for (auto const& [name, param] : ensig.interface.named)
     {
-        result.named[name] = make_type_instantiation(param.type);
+        if (!param.is_execution_controller || !param.is_omittable)
+            result.named[name] = make_type_instantiation(param.type);
     }
 
     return result;

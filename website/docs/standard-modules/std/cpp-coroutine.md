@@ -274,7 +274,7 @@ application scheduler, which then inherits `CO_RUN`.
 ### `cpp_style_coroutine_base::CO_RUN`
 
 ```quxlang
-.CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+.CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
 ```
 
 The `RUN` expression calls this hook with the callable binding and the

@@ -33,7 +33,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Reports whether every registered child has finished. $>
-    .AWAIT_READY FUNCTION() MUT: BOOL
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
     {
       .mutex.lock();
       VAR ready BOOL := .pending == 0;
@@ -42,9 +42,9 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Registers the waiting destructor unless the final child has already finished. $>
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
     {
-      VAR continuation MUT->async_continuation := CONTROLLER.continuation();
+      VAR continuation MUT->async_continuation := CO_CONTROLLER.continuation();
       .mutex.lock();
       VAR pending BOOL := .pending != 0;
       IF (pending) { .continuation := continuation; }
@@ -53,7 +53,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Completes the wait after every child has finished. $>
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 }
 
@@ -63,5 +63,5 @@ DOC <$ Joins the invocations launched with GO USING this group. The group must o
   PRIVATE(MODULE) { .state VAR task_group_state; }
 
   DOC <$ Suspends destruction until all registered invocations and their cleanup finish. $>
-  .DESTRUCTOR COROUTINE() { AWAIT(.state); }
+  .DESTRUCTOR FUNCTION() ASYNC { AWAIT(.state); }
 }

@@ -59,12 +59,43 @@ namespace quxlang::parsers
         out.name = std::move(name);
         out.privacy = std::move(privacy);
         out.header.call_parameters = parse_function_args(ctx);
-        if (std::optional< ast2_function_parameter > this_parameter = try_parse_function_this_parameter(ctx); this_parameter.has_value())
+        for (ast2_function_parameter const& parameter : out.header.call_parameters)
         {
-            out.header.call_parameters.insert(out.header.call_parameters.begin(), std::move(*this_parameter));
+            if (parameter.api_name == "CONTROLLER" || parameter.name == "CONTROLLER")
+                throw syntax_compilation_error("CONTROLLER is reserved for the implicit execution controller");
         }
-        skip_whitespace_and_comments(pos, end);
-        out.header.is_noexcept = skip_keyword_if_is(pos, end, "NOEXCEPT");
+        out.header.execution_kind = function_execution_kind::normal;
+        bool has_this_parameter = false;
+        bool has_execution_suffix = false;
+        while (true)
+        {
+            if (try_parse_function_execution_suffix(ctx, out.header, has_execution_suffix, true))
+            {
+                has_execution_suffix = true;
+                continue;
+            }
+            if (auto this_parameter = try_parse_function_this_parameter(ctx))
+            {
+                if (has_this_parameter)
+                    throw syntax_compilation_error("A function cannot declare more than one THIS qualifier");
+                has_this_parameter = true;
+                out.header.call_parameters.insert(out.header.call_parameters.begin(), std::move(*this_parameter));
+                continue;
+            }
+            skip_whitespace_and_comments(pos, end);
+            if (skip_keyword_if_is(pos, end, "NOEXCEPT"))
+            {
+                if (out.header.is_noexcept)
+                    throw syntax_compilation_error("A function cannot declare NOEXCEPT more than once");
+                out.header.is_noexcept = true;
+                continue;
+            }
+            break;
+        }
+        if (out.header.execution_kind == function_execution_kind::normal)
+        {
+            throw syntax_compilation_error("Interface and generic functions require SYNC or ASYNC with a concrete controller type");
+        }
         out.definition.return_type = try_parse_function_return_type(ctx);
         out.definition.delegates = parse_function_delegates(ctx);
 

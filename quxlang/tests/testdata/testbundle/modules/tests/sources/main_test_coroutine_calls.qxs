@@ -3,7 +3,7 @@ LANGUAGE QUXLANG EN 0.0;
 ::coroutine_call_tests NAMESPACE
 {
   DOC <$ Specializes a callable from a controller type and the original argument pack. Member receivers become the specialization's THIS parameter. $>
-  ::specialize TEMPLATE(@T:arguments TYPE) FUNCTION(@COROUTINE:child AUTO, @CONTROLLER:controller_type AUTO): AUTO
+  ::specialize TEMPLATE(@T:arguments TYPE) FUNCTION(@COROUTINE:child AUTO, @CO_CONTROLLER:controller_type AUTO) SYNC: AUTO
   {
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
@@ -29,17 +29,17 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::immediate_awaiter STRUCT
   {
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN TRUE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   ::completed_value STRUCT
   {
     .value VAR I32;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
-    .AWAIT_RESUME FUNCTION() CONST: I32 { RETURN .value; }
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN TRUE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
+    .AWAIT_RESUME FUNCTION() SYNC CONST: I32 { RETURN .value; }
   }
 
   DOC <$ Drives immediately completing children in caller-owned storage and keeps each child's return value in its external controller. $>
@@ -48,15 +48,15 @@ LANGUAGE QUXLANG EN 0.0;
     .observed VAR MUT->observations;
     .result VAR I32;
 
-    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: AUTO
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
     {
-      VAR selected := specialize#PACK_TYPES(arguments)(@COROUTINE child, @CONTROLLER controller);
+      VAR selected := specialize#PACK_TYPES(arguments)(@COROUTINE child, @CO_CONTROLLER controller);
       .observed->.calls += 1;
       VAR adapted controller;
       adapted.observed := .observed;
       VAR frame selected::FRAME_TYPE;
       frame.INITIALIZE(...FORWARD PACK(arguments));
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       STATIC_IF(SAME_TYPES(selected::RETURN_TYPE, VOID)) { RETURN TRUE; }
       STATIC_ELSE
       {
@@ -66,14 +66,14 @@ LANGUAGE QUXLANG EN 0.0;
       }
     }
 
-    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: BOOL
+    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: BOOL
     {
       .observed->.destructions += 1;
       VAR adapted controller;
       adapted.observed := .observed;
       VAR frame child#(@CONTROLLER controller)::FRAME_TYPE;
       frame.INITIALIZE(...FORWARD PACK(arguments));
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       IF(.observed->.fail_destroy)
       {
         .observed->.fail_destroy := FALSE;
@@ -82,20 +82,20 @@ LANGUAGE QUXLANG EN 0.0;
       RETURN TRUE;
     }
 
-    .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO) MUT: BOOL
+    .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO) SYNC MUT: BOOL
     {
       .observed->.constructions += 1;
       VAR adapted controller;
       adapted.observed := .observed;
       VAR frame child#(@CONTROLLER controller)::FRAME_TYPE;
       frame.INITIALIZE(@RECEIVER destination, ...FORWARD PACK(arguments));
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       RETURN TRUE;
     }
 
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate_awaiter { RETURN immediate_awaiter(); }
-    .CO_AWAIT FUNCTION(@ARG AUTO& completed_value): MUT& completed_value { RETURN ARG AS MUT& completed_value; }
-    .CO_RETURN FUNCTION() MUT: BOOL
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate_awaiter { RETURN immediate_awaiter(); }
+    .CO_AWAIT FUNCTION(@ARG AUTO& completed_value) SYNC: MUT& completed_value { RETURN ARG AS MUT& completed_value; }
+    .CO_RETURN FUNCTION() SYNC MUT: BOOL
     {
       IF(.observed->.fail_return)
       {
@@ -104,24 +104,24 @@ LANGUAGE QUXLANG EN 0.0;
       }
       RETURN TRUE;
     }
-    .CO_RETURN FUNCTION(@ARG CONST& I32) MUT: BOOL { .result := ARG; RETURN TRUE; }
-    .CO_YIELD FUNCTION(@ARG CONST& I32) MUT: BOOL { .observed->.integer_yields += ARG; RETURN TRUE; }
-    .CO_YIELD FUNCTION(@ARG CONST& BOOL) MUT: BOOL { IF(ARG) { .observed->.boolean_yields += 1; } RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) MUT: BOOL
+    .CO_RETURN FUNCTION(@ARG CONST& I32) SYNC MUT: BOOL { .result := ARG; RETURN TRUE; }
+    .CO_YIELD FUNCTION(@ARG CONST& I32) SYNC MUT: BOOL { .observed->.integer_yields += ARG; RETURN TRUE; }
+    .CO_YIELD FUNCTION(@ARG CONST& BOOL) SYNC MUT: BOOL { IF(ARG) { .observed->.boolean_yields += 1; } RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC MUT: BOOL
     {
       .observed->.exceptions += 1;
       THROW_EXCEPTION_PTR(@ARG ARG);
     }
   }
 
-  ::value COROUTINE(@VALUE:value I32): I32
+  ::value FUNCTION(@VALUE:value I32) ASYNC: I32
   {
     YIELD value;
     YIELD TRUE;
     RETURN value + 1;
   }
 
-  ::parent COROUTINE(@result:result MUT& I32)
+  ::parent FUNCTION(@result:result MUT& I32) ASYNC
   {
     result := value(@VALUE 17);
   }
@@ -135,7 +135,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame parent#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 18);
     TEST_ASSERT(observed.calls == 1);
     TEST_ASSERT(observed.integer_yields == 17);
@@ -145,13 +145,13 @@ LANGUAGE QUXLANG EN 0.0;
   ::receiver STRUCT
   {
     .base VAR I32;
-    .increase COROUTINE(@VALUE:value I32): I32 { RETURN .base + value; }
+    .increase FUNCTION(@VALUE:value I32) ASYNC: I32 { RETURN .base + value; }
   }
 
   ::constructor_only STRUCT
   {
     .value VAR I32;
-    .CONSTRUCTOR COROUTINE() { .value := 23; }
+    .CONSTRUCTOR FUNCTION() ASYNC { .value := 23; }
   }
 
   ::constructed_aggregate STRUCT
@@ -159,7 +159,7 @@ LANGUAGE QUXLANG EN 0.0;
     .element VAR constructor_only;
   }
 
-  ::generated_construction COROUTINE(@result:result MUT& I32)
+  ::generated_construction FUNCTION(@result:result MUT& I32) ASYNC
   {
     VAR aggregate constructed_aggregate;
     VAR elements [2]constructor_only;
@@ -176,7 +176,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame generated_construction#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 69);
     TEST_ASSERT(observed.constructions == 5);
   }
@@ -184,7 +184,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::reported_construction STRUCT
   {
     .observed VAR MUT->observations;
-    .CONSTRUCTOR COROUTINE(@observed:observed MUT& observations, @path I32 DEFAULT(0))
+    .CONSTRUCTOR FUNCTION(@observed:observed MUT& observations, @path I32 DEFAULT(0)) ASYNC
     {
       .observed := observed<-;
       IF(path == 3) { THROW I32(@OTHER 53); }
@@ -195,7 +195,7 @@ LANGUAGE QUXLANG EN 0.0;
     .DESTRUCTOR FUNCTION() { .observed->.destructions += 1; }
   }
 
-  ::construct_report_failure COROUTINE(@observed:observed MUT& observations)
+  ::construct_report_failure FUNCTION(@observed:observed MUT& observations) ASYNC
   {
     TRY { VAR object reported_construction :(@observed observed); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 53); }
@@ -209,12 +209,12 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame construct_report_failure#(@observed MUT& observations, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@observed observed);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(observed.destructions == 1);
     TEST_ASSERT(observed.exceptions == 1);
   }
 
-  ::construct_branch_failure COROUTINE(@observed MUT& observations, @path I32)
+  ::construct_branch_failure FUNCTION(@observed MUT& observations, @path I32) ASYNC
   {
     TRY { VAR object reported_construction :(@observed observed, @path path); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 53); }
@@ -227,7 +227,7 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame construct_branch_failure#(@observed MUT& observations, @path I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@observed observed, @path path);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(observed.destructions == destructions);
     TEST_ASSERT(observed.exceptions == 1);
   }
@@ -242,7 +242,7 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::incomplete_constructor STRUCT
   {
-    .CONSTRUCTOR COROUTINE(@output NVALUE[I32]) {}
+    .CONSTRUCTOR FUNCTION(@output NVALUE[I32]) ASYNC {}
   }
 
   DOC <$ Constructor completion rejects an uninitialized output before return reporting. $>
@@ -254,13 +254,13 @@ LANGUAGE QUXLANG EN 0.0;
   ::literal_argument STRUCT
   {
     .value VAR I32;
-    .CONSTRUCTOR COROUTINE(@OTHER:source AUTO) { .value := source AS I32; }
+    .CONSTRUCTOR FUNCTION(@OTHER:source AUTO) ASYNC { .value := source AS I32; }
   }
 
   ::type_argument STRUCT
   {
     .value VAR I32;
-    .CONSTRUCTOR COROUTINE(@OTHER:source AUTO) { .value := SIZEOF(source) AS I32; }
+    .CONSTRUCTOR FUNCTION(@OTHER:source AUTO) ASYNC { .value := SIZEOF(source) AS I32; }
   }
 
   ::type_size FUNCTION(@ARG:source AUTO& AUTO): I32 { RETURN SIZEOF(source) AS I32; }
@@ -274,7 +274,7 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::default_value FUNCTION(): I32 { RETURN 29; }
-  ::default_capture COROUTINE(@value:value I32 DEFAULT(default_value()), @result:result MUT& I32)
+  ::default_capture FUNCTION(@value:value I32 DEFAULT(default_value()), @result:result MUT& I32) ASYNC
   {
     result := value;
   }
@@ -293,12 +293,12 @@ LANGUAGE QUXLANG EN 0.0;
       VAR frame default_capture#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
       frame.INITIALIZE(@result result);
       TEST_ASSERT(result == 7);
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       TEST_ASSERT(result == 29);
     }
   }
 
-  ::construct_argument_arrays COROUTINE(@result:result MUT& I32)
+  ::construct_argument_arrays FUNCTION(@result:result MUT& I32) ASYNC
   {
     VAR literals [2]literal_argument :[3, 5];
     VAR types [2]type_argument :[I32, I64];
@@ -314,11 +314,11 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame construct_argument_arrays#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 20);
   }
 
-  ::member_parent COROUTINE(@result:result MUT& I32)
+  ::member_parent FUNCTION(@result:result MUT& I32) ASYNC
   {
     VAR object receiver;
     object.base := 7;
@@ -334,7 +334,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame member_parent#(@result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(result == 16);
     TEST_ASSERT(observed.calls == 1);
   }
@@ -342,13 +342,13 @@ LANGUAGE QUXLANG EN 0.0;
   ::resource STRUCT
   {
     .events VAR MUT->I32;
-    .CONSTRUCTOR COROUTINE(@events:events MUT& I32)
+    .CONSTRUCTOR FUNCTION(@events:events MUT& I32) ASYNC
     {
       .events := events<-;
       events := events * 10 + 1;
       AWAIT(TRUE);
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       .events-> := .events-> * 10 + 2;
       AWAIT(TRUE);
@@ -356,7 +356,7 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
-  ::lifetime COROUTINE(@events:events MUT& I32)
+  ::lifetime FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR value resource :(@events events);
     events := events * 10 + 4;
@@ -372,7 +372,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame lifetime#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
     TEST_ASSERT(events == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1423);
     TEST_ASSERT(observed.constructions == 1);
     TEST_ASSERT(observed.destructions == 1);
@@ -389,26 +389,26 @@ LANGUAGE QUXLANG EN 0.0;
     VAR caught BOOL;
     VAR frame lifetime#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TRY { frame.RESUME(@CONTROLLER adapted); }
+    TRY { frame.RESUME(@CO_CONTROLLER adapted); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 61); caught := TRUE; }
     TEST_ASSERT(caught);
     TEST_ASSERT(events == 1423);
     TEST_ASSERT(observed.destructions == 1);
     TEST_ASSERT(observed.exceptions == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(observed.destructions == 1);
   }
 
   ::fixed_destructor STRUCT
   {
     .events VAR MUT->I32;
-    .DESTRUCTOR COROUTINE(@CONTROLLER controller)
+    .DESTRUCTOR FUNCTION() ASYNC(AUTO& controller)
     {
       .events-> += 17;
     }
   }
 
-  ::fixed_lifetime COROUTINE(@events:events MUT& I32)
+  ::fixed_lifetime FUNCTION(@events:events MUT& I32) ASYNC
   {
     VAR value fixed_destructor;
     value.events := events<-;
@@ -423,15 +423,15 @@ LANGUAGE QUXLANG EN 0.0;
     VAR events I32;
     VAR frame fixed_lifetime#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 17);
   }
 
   ::unrelated_destructor_controller STRUCT
   {
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate_awaiter { RETURN immediate_awaiter(); }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate_awaiter { RETURN immediate_awaiter(); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
   ::disabled_async_destructor STRUCT
@@ -439,7 +439,7 @@ LANGUAGE QUXLANG EN 0.0;
     .events VAR MUT->I32;
     .CONSTRUCTOR FUNCTION(@events MUT& I32) { .events := events<-; }
     .DESTRUCTOR FUNCTION() { .events-> += 1; }
-    .DESTRUCTOR COROUTINE() ENABLE_IF(FALSE) { .events-> += 100; }
+    .DESTRUCTOR FUNCTION() ASYNC ENABLE_IF(FALSE) { .events-> += 100; }
   }
 
   ::constrained_async_destructor STRUCT
@@ -447,15 +447,15 @@ LANGUAGE QUXLANG EN 0.0;
     .events VAR MUT->I32;
     .CONSTRUCTOR FUNCTION(@events MUT& I32) { .events := events<-; }
     .DESTRUCTOR FUNCTION() { .events-> += 1; }
-    .DESTRUCTOR COROUTINE(@CONTROLLER unrelated_destructor_controller) { .events-> += 100; }
+    .DESTRUCTOR FUNCTION() ASYNC(AUTO& unrelated_destructor_controller) { .events-> += 100; }
   }
 
-  ::disabled_destructor_scope COROUTINE(@events MUT& I32)
+  ::disabled_destructor_scope FUNCTION(@events MUT& I32) ASYNC
   {
     VAR value disabled_async_destructor :(@events events);
   }
 
-  ::constrained_destructor_scope COROUTINE(@events MUT& I32)
+  ::constrained_destructor_scope FUNCTION(@events MUT& I32) ASYNC
   {
     VAR value constrained_async_destructor :(@events events);
   }
@@ -469,7 +469,7 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame disabled_destructor_scope#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1);
     TEST_ASSERT(observed.destructions == 1);
   }
@@ -483,7 +483,7 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame constrained_destructor_scope#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 1);
     TEST_ASSERT(observed.destructions == 1);
   }
@@ -492,10 +492,10 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .child VAR fixed_destructor;
     .DESTRUCTOR FUNCTION() { .child.events-> += 1; }
-    .DESTRUCTOR COROUTINE() ENABLE_IF(FALSE) { .child.events-> += 100; }
+    .DESTRUCTOR FUNCTION() ASYNC ENABLE_IF(FALSE) { .child.events-> += 100; }
   }
 
-  ::disabled_parent_scope COROUTINE(@events MUT& I32)
+  ::disabled_parent_scope FUNCTION(@events MUT& I32) ASYNC
   {
     VAR value disabled_async_parent;
     value.child.events := events<-;
@@ -510,7 +510,7 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame disabled_parent_scope#(@events MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 18);
     TEST_ASSERT(observed.destructions == 2);
   }
@@ -518,18 +518,18 @@ LANGUAGE QUXLANG EN 0.0;
   ::redirecting_destructor_controller STRUCT
   {
     .observed VAR MUT->observations;
-    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) MUT: BOOL
+    .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: BOOL
     {
       .observed->.destructions += 1;
       VAR adapted unrelated_destructor_controller;
       VAR frame child#(@CONTROLLER unrelated_destructor_controller)::FRAME_TYPE;
       frame.INITIALIZE(...FORWARD PACK(arguments));
-      TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
       RETURN TRUE;
     }
-    .CO_AWAIT FUNCTION(@ARG BOOL): immediate_awaiter { RETURN immediate_awaiter(); }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: immediate_awaiter { RETURN immediate_awaiter(); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
   DOC <$ The destruction adapter selects the child controller before its constrained coroutine body is resolved. $>
@@ -541,7 +541,7 @@ LANGUAGE QUXLANG EN 0.0;
     adapted.observed := observed<-;
     VAR frame constrained_destructor_scope#(@events MUT& I32, @CONTROLLER redirecting_destructor_controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER adapted));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER adapted));
     TEST_ASSERT(events == 100);
     TEST_ASSERT(observed.destructions == 1);
   }

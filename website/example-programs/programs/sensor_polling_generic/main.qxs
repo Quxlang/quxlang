@@ -4,8 +4,8 @@ IMPORT std;
 
 ::sensor GENERIC
 {
-  .label FUNCTION() CONST: STRING_CONSTANT;
-  .sample FUNCTION() MUT: I32;
+  .label FUNCTION() SYNC CONST: STRING_CONSTANT;
+  .sample FUNCTION() SYNC MUT: I32;
 }
 
 ::thermometer STRUCT
@@ -42,7 +42,7 @@ IMPORT std;
 
 ::report_style INTERFACE
 {
-  .write FUNCTION(@label STRING_CONSTANT, @value I32);
+  .write FUNCTION(@label STRING_CONSTANT, @value I32) SYNC;
 }
 
 ::plain_style IMPLEMENTATION(report_style)

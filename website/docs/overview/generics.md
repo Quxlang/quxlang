@@ -10,13 +10,13 @@ type.
 ```quxlang
 ::mutable_counter_ref GENERIC_REF
 {
-  .add FUNCTION(@ARG I32) MUT: I32;
-  .read FUNCTION() CONST: I32;
+  .add FUNCTION(@ARG I32) SYNC MUT: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 
 ::readable_ref GENERIC_REF CONST
 {
-  .read FUNCTION() CONST: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 ```
 
@@ -30,8 +30,8 @@ The receiver suffix states the access required by each operation. A
 ```quxlang
 ::owning_counter GENERIC
 {
-  .add FUNCTION(@ARG I32) MUT: I32;
-  .read FUNCTION() CONST: I32;
+  .add FUNCTION(@ARG I32) SYNC MUT: I32;
+  .read FUNCTION() SYNC CONST: I32;
 }
 ```
 

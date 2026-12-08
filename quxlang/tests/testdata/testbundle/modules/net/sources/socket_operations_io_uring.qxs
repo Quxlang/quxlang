@@ -77,14 +77,14 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT { .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT { .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -163,14 +163,14 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT: tcp_connection { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: tcp_connection { RETURN .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -255,14 +255,14 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT: SZ { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: SZ { RETURN .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -353,14 +353,14 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT: SZ { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: SZ { RETURN .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -450,14 +450,14 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT: SZ { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: SZ { RETURN .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$
@@ -555,12 +555,12 @@ DOC <$
   }
 
   DOC <$ Starts the operation. $>
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
   DOC <$ Registers the awaiting coroutine. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
   DOC <$ Returns the result after resumption, or throws the failure. $>
-  .AWAIT_RESUME FUNCTION() MUT: datagram_result { RETURN .result(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: datagram_result { RETURN .result(); }
   DOC <$ A started operation runs to completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

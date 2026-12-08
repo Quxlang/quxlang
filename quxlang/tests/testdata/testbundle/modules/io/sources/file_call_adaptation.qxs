@@ -78,7 +78,7 @@ PRIVATE(MODULE)
 
   DOC <$ Invokes a captured function inside the I/O controller's interception context. $>
   ::io_function_call INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:bound_type TYPE)
-    COROUTINE(@bound bound_type): COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE
+    FUNCTION(@bound bound_type) ASYNC: COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE
   {
     RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound), "ARGUMENTS"))) TO COMPOSITE_FIELD_GET(bound, "CALLEE");
   }

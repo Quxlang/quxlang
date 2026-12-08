@@ -7,13 +7,13 @@ IMPORT syscall;
 ::io_runtime_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
 {
   DOC <$ Reads through the controller-selected file interface in a nested invocation. $>
-  ::read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): VOID
+  ::read FUNCTION(@file io::file_ref, @buffer io::buffer_ref) ASYNC: VOID
   {
     file.read_bytes(@buffer_ref buffer, @offset 0);
   }
 
   DOC <$ Reads through the ordinary cursor-based interface selected by the I/O controller. $>
-  ::stream_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): SZ
+  ::stream_read FUNCTION(@file io::file_ref, @buffer io::buffer_ref) ASYNC: SZ
   {
     VAR result SZ;
     file.read_bytes(@buffer_ref buffer, @read_count result);
@@ -21,13 +21,13 @@ IMPORT syscall;
   }
 
   DOC <$ Preserves the I/O controller across a recursive call. $>
-  ::nested_read COROUTINE(@file io::file_ref, @buffer io::buffer_ref): VOID
+  ::nested_read FUNCTION(@file io::file_ref, @buffer io::buffer_ref) ASYNC: VOID
   {
     RETURN read(@file file, @buffer buffer);
   }
 
   DOC <$ Writes through the controller-selected owning file interface. $>
-  ::write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): SZ
+  ::write FUNCTION(@file MUT& io::file, @buffer io::buffer_ref) ASYNC: SZ
   {
     VAR result SZ := file.write_bytes(@buffer_ref buffer, @offset 0);
     RETURN result;
@@ -84,7 +84,7 @@ IMPORT syscall;
   }
 
 
-  ::grouped_write COROUTINE(@file MUT& io::file, @buffer io::buffer_ref): SZ
+  ::grouped_write FUNCTION(@file MUT& io::file, @buffer io::buffer_ref) ASYNC: SZ
   {
     VAR result std::future#SZ;
     {

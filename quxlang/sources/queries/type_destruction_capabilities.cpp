@@ -47,7 +47,7 @@ rpnx::querygraph::coroutine< quxlang::type_destruction_capabilities_spec > quxla
             std::vector< ast2_function_declaration > const& destructors = co_await rpnx::querygraph::request< functum_list_user_overload_declarations_query >(submember{.of = current, .name = "DESTRUCTOR"});
             for (ast2_function_declaration const& destructor : destructors)
             {
-                if (destructor.header.execution_kind == function_execution_kind::coroutine)
+                if (destructor.header.controller_parameter.has_value())
                 {
                     result.prefers_coroutine = true;
                     if (!(co_await rpnx::querygraph::request< user_default_dtor_exists_query >(current)))

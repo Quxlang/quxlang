@@ -112,7 +112,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(object.stored == 123);
   }
 
-  ::store_awaited COROUTINE(@target MUT& write_only, @events MUT& I32)
+  ::store_awaited FUNCTION(@target MUT& write_only, @events MUT& I32) ASYNC
   {
     target[1, 2] := AWAIT(coroutine_await_lifetime_tests::operation(@events events));
   }
@@ -125,10 +125,10 @@ LANGUAGE QUXLANG EN 0.0;
     VAR controller coroutine_await_lifetime_tests::controller;
     VAR frame store_awaited#(@target MUT& write_only, @events MUT& I32, @CONTROLLER coroutine_await_lifetime_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@target target, @events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
     TEST_ASSERT(events == 1);
     TEST_ASSERT(target.stored == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(events == 2);
     TEST_ASSERT(target.stored == 143);
   }

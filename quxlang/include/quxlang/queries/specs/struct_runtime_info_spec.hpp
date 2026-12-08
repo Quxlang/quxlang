@@ -5,6 +5,7 @@
 
 #include <quxlang/queries/class_type.hpp>
 #include <quxlang/queries/functum_initialize.hpp>
+#include <quxlang/queries/function_declaration.hpp>
 #include <quxlang/queries/struct_field_list.hpp>
 #include <quxlang/queries/struct_inheritance_info.hpp>
 #include <quxlang/queries/struct_layout.hpp>
@@ -20,7 +21,7 @@ namespace quxlang
     struct struct_runtime_info_spec
     {
         using query = struct_runtime_info_query;
-        using dependencies = rpnx::typelist< class_type_query, functum_initialize_query, struct_field_list_query, struct_inheritance_info_query, struct_layout_query, struct_runtime_requirements_query, struct_virtual_slots_query, symbol_type_query >;
+        using dependencies = rpnx::typelist< class_type_query, function_declaration_query, functum_initialize_query, struct_field_list_query, struct_inheritance_info_query, struct_layout_query, struct_runtime_requirements_query, struct_virtual_slots_query, symbol_type_query >;
     };
 
     /** Returns backend-ready runtime descriptors for one complete struct type. */

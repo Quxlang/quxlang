@@ -13,7 +13,7 @@ rpnx::querygraph::coroutine< quxlang::instanciation_spec > quxlang::instanciatio
     {
         instanciation_reference const& descriptor = input.initializee.get_as< instanciation_reference >();
         std::optional< ast2_function_declaration > declaration = co_await rpnx::querygraph::request< function_declaration_query >(descriptor.temploid);
-        if (declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine)
+        if (declaration.has_value() && declaration->header.controller_parameter.has_value())
         {
             instatype const& concrete = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(descriptor);
             instatype arguments;

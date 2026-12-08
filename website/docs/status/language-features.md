@@ -45,7 +45,7 @@ this page name those features in the notes column.
 | Feature | Status | Restrictions and notes |
 | --- | --- | --- |
 | [Functions](../reference/functions-and-parameters.md) | Implemented | The `@...` spelling for keyword capture is rejected; `@KWARGS ...` is the accepted form. |
-| [C++-style Coroutines](../reference/cpp-style-coroutines.md) | Implemented | The compiler rejects a virtual `COROUTINE` declaration. Cortado: unverified. |
+| [C++-style Coroutines](../reference/cpp-style-coroutines.md) | Implemented | An asynchronous virtual signature requires a concrete controller. Native async virtual dispatch is pending. Cortado: unverified. |
 | [Thread-pool Coroutines](../reference/thread-pool-coroutines.md) | Implemented | The thread pool requires `std::thread`, which is available on Linux with the `static` or `glibc` environment, on macOS, and on Windows. Cortado: unverified. |
 | [`RETURN` Statements](../reference/return-statements.md) | Implemented | None |
 | [Call Arguments](../reference/call-arguments.md) | Implemented | None |
@@ -160,7 +160,7 @@ these restrictions.
 
 | Form | Diagnostic | Related page |
 | --- | --- | --- |
-| A virtual `COROUTINE` member declaration | `Virtual COROUTINE declarations are not supported` | [C++-style Coroutines](../reference/cpp-style-coroutines.md), [Inheritance](../reference/inheritance.md) |
+| A virtual `ASYNC` member declaration without a concrete controller | `A virtual ASYNC function requires a concrete controller type` | [C++-style Coroutines](../reference/cpp-style-coroutines.md), [Inheritance](../reference/inheritance.md) |
 | A default for a static-value parameter | `Defaulted static-value parameters are not supported` | [Default Arguments](../reference/default-arguments.md), [Templates](../reference/templates-and-value-parameters.md) |
 | An initializer argument list on a `STATIC` declaration of type `STRING_CONSTANT` or `NUMERIC_CONSTANT`, on a serialoid `STATIC` declaration, or on an antestatal `STATIC` declaration | `… initializer argument lists are not implemented` | [`STATIC` Constants](../reference/static-compile-time-constants.md) |
 | Atomic load, store, exchange, compare-exchange, or read-modify-write on storage wider than the native atomic width | `Non-native atomic … lowering is not implemented for storage width …` | [Atomics](../reference/atomics.md) |

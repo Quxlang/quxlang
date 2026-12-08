@@ -100,7 +100,7 @@ available for initialization.
 ### `coroutine_view::RESUME`
 
 ```quxlang
-.RESUME FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT: BOOL
+.RESUME FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT: BOOL
 ```
 
 Drives the frame through one activation with the controller `CONTROLLER`. The
@@ -116,7 +116,7 @@ progress.
 ### `coroutine_view::TRY_CANCEL`
 
 ```quxlang
-.TRY_CANCEL FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT
+.TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT
   ENABLE_IF(descriptor::CANCELLATION_MODE != COROUTINE_CANCELLATION_MODE::NONE): BOOL
 ```
 
@@ -205,7 +205,7 @@ behavior, exceptions, and frame-state preconditions are those of
 ### `coroutine_handle::RESUME`
 
 ```quxlang
-.RESUME FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT: BOOL
+.RESUME FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT: BOOL
 ```
 
 Drives the owned frame through one activation. The return value and the
@@ -217,7 +217,7 @@ frame-state preconditions are those of
 ### `coroutine_handle::TRY_CANCEL`
 
 ```quxlang
-.TRY_CANCEL FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT
+.TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT
   ENABLE_IF(descriptor::CANCELLATION_MODE != COROUTINE_CANCELLATION_MODE::NONE): BOOL
 ```
 

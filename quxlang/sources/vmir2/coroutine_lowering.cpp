@@ -419,9 +419,13 @@ namespace quxlang::vmir2
                 }
                 if (complete.cancelled_function.has_value())
                 {
-                    local_index controller = append_local(output.local_types.at(body.controller).type);
+                    type_symbol const controller_type = output.local_types.at(body.controller).type;
+                    local_index controller = append_local(load_type(controller_type));
                     local_index argument = append_local(output.local_types.at(body.frame).type);
-                    terminal.instructions.push_back(copy_reference{.from_index = body.controller, .to_index = controller});
+                    if (is_ref(controller_type))
+                        terminal.instructions.push_back(copy_reference{.from_index = body.controller, .to_index = controller});
+                    else
+                        terminal.instructions.push_back(make_reference{.value_index = body.controller, .reference_index = controller});
                     terminal.instructions.push_back(copy_reference{.from_index = body.frame, .to_index = argument});
                     terminal.instructions.push_back(invoke{.what = *complete.cancelled_function, .args = {.named = {{"THIS", controller}, {"ARG", argument}}}});
                 }
@@ -475,7 +479,7 @@ namespace quxlang::vmir2
             }
             output.parameters = {};
             output.parameters.named.emplace("THIS", routine_parameter{.type = output.local_types.at(body.frame).type, .local_index = body.frame});
-            output.parameters.named.emplace("CONTROLLER", routine_parameter{.type = output.local_types.at(body.controller).type, .local_index = body.controller});
+            output.parameters.named.emplace("CO_CONTROLLER", routine_parameter{.type = output.local_types.at(body.controller).type, .local_index = body.controller});
             return_slot = append_local(bool_type{});
             output.parameters.named.emplace("RETURN", routine_parameter{.type = nvalue_slot{.target = bool_type{}}, .local_index = return_slot});
             output.blocks.clear();

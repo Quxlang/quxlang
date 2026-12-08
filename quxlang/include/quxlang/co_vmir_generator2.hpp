@@ -478,6 +478,10 @@ namespace quxlang
             std::set< block_index > coroutine_constructor_returns;
             /** Rejects coroutine declarations selected as synchronous controller hooks. */
             bool generating_controller_hook = false;
+            /** Suppresses implicit controller dispatch in the current lexical region. */
+            bool in_sync_block = false;
+            /** Identifies local lifetimes that must end synchronously. */
+            std::set< local_index > synchronous_locals;
             /** Selects ownership snapshots established by the lifetime planner after source validation. */
             bool expanding_lifetime_cleanup = false;
             /** Active exception destinations while generating nested source blocks. */
@@ -1060,7 +1064,7 @@ namespace quxlang
                 {
                     attached_type_reference const& attached = as< attached_type_reference >(type);
                     if (!typeis< void_type >(attached.carrying_type)) continue;
-                    info = publish_static{.binding = attached.attached_symbol, .is_parameter = is_parameter};
+                    info = publish_static{.binding = attached.access_context.has_value() ? type : attached.attached_symbol, .is_parameter = is_parameter};
                 }
                 else
                 {
@@ -2150,34 +2154,44 @@ namespace quxlang
             }
         }
 
+        auto has_implicit_coroutine_controller() const -> bool
+        {
+            return state.coroutine.has_value() && !state.generating_controller_hook && !state.in_sync_block;
+        }
+
         /** Performs ordered invocation lookup before materializing any implicit execution argument. */
-        auto co_select_invocation(initialization_reference input, std::optional< type_symbol > execution_controller = std::nullopt) -> co_type< invocation_selection >
+        auto co_select_invocation(initialization_reference input, std::optional< type_symbol > execution_controller = std::nullopt,
+            bool allow_implicit_coroutine = true) -> co_type< invocation_selection >
         {
             input.lookup_kind = function_lookup_kind::invocation;
-            if (!execution_controller.has_value() && state.coroutine.has_value() && !state.generating_controller_hook)
+            if (!execution_controller.has_value() && has_implicit_coroutine_controller())
                 execution_controller = state.locals.at(state.coroutine->controller).type;
             if (execution_controller.has_value() && !input.arguments.named.contains("CONTROLLER"))
             {
                 initialization_reference contextual = input;
                 contextual.arguments.named.emplace("CONTROLLER", make_type_instantiation(*execution_controller));
                 std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(std::move(contextual));
-                if (selected.has_value()) co_return invocation_selection{.operation = std::move(selected), .uses_implicit_controller = true};
+                if (selected.has_value())
+                {
+                    if (allow_implicit_coroutine)
+                        co_return invocation_selection{.operation = std::move(selected), .uses_implicit_controller = true};
+                    auto const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(selected->temploid);
+                    if (!declaration.has_value() || !declaration->header.executes_as_coroutine(selected->params))
+                        co_return invocation_selection{.operation = std::move(selected), .uses_implicit_controller = true};
+                }
             }
             co_return invocation_selection{.operation = co_await rpnx::querygraph::request< instanciation_query >(std::move(input))};
         }
 
         /** Resolves the compiler-owned complete-object or subobject destructor entry. */
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_select_default_destructor_entry(type_symbol const& object_type, bool subobject) -> co_type< std::optional< type_symbol > >
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_select_default_destructor_entry(type_symbol const& object_type, bool subobject,
+            bool allow_coroutine = true) -> co_type< std::optional< type_symbol > >
         {
-            if (state.coroutine.has_value())
+            if (allow_coroutine && state.coroutine.has_value())
             {
                 type_destruction_capabilities const& capabilities = co_await rpnx::querygraph::request< type_destruction_capabilities_query >(object_type);
                 if (capabilities.prefers_coroutine)
                 {
-                    if (state.coroutine->cancellation_mode == coroutine_cancellation_mode::instant)
-                    {
-                        throw semantic_compilation_error("CANCELLABLE(INSTANT) requires synchronous selected cleanup for " + to_string(object_type));
-                    }
                     co_return subsymbol{.of = object_type, .name = subobject ? "__COROUTINE_SUBOBJECT_DESTRUCTOR" : "__COROUTINE_DESTRUCTOR"};
                 }
             }
@@ -2257,7 +2271,7 @@ namespace quxlang
                     forward_coroutine_receiver(bidx, args);
                 }
             }
-            if (intercept_function_call && !lifecycle && state.coroutine.has_value() && !state.generating_controller_hook &&
+            if (intercept_function_call && !lifecycle && has_implicit_coroutine_controller() &&
                 execution.mode == call_execution_mode::ordinary)
             {
                 type_symbol controller_type = remove_ref(current_type(bidx, *state.coroutine_controller));
@@ -2354,15 +2368,36 @@ namespace quxlang
                 }
             }
             std::set< temploid_ensig > const& overloads = co_await rpnx::querygraph::request< functum_overloads_query >(func);
-            bool const has_coroutine = std::any_of(overloads.begin(), overloads.end(), [](temploid_ensig const& candidate)
+            bool has_async_overload = false;
+            bool has_normal_overload = false;
+            for (temploid_ensig const& candidate : overloads)
             {
-                std::map< std::string, argif >::const_iterator controller = candidate.interface.named.find("CONTROLLER");
-                return controller != candidate.interface.named.end() && controller->second.is_execution_controller;
-            });
-            if (!lifecycle && !state.generating_controller_hook && execution.mode != call_execution_mode::capture &&
-                (execution.mode == call_execution_mode::go || (has_coroutine && (state.coroutine.has_value() || execution.mode == call_execution_mode::run))))
+                auto controller = candidate.interface.named.find("CONTROLLER");
+                if (controller == candidate.interface.named.end() || !controller->second.is_execution_controller) continue;
+                if (controller->second.is_omittable) has_normal_overload = true;
+                else has_async_overload = true;
+            }
+            bool allow_implicit_coroutine = execution.mode != call_execution_mode::capture;
+            if (!lifecycle && !state.generating_controller_hook && allow_implicit_coroutine)
             {
-                co_return co_await co_coroutine_call(bidx, func, std::move(args), "CO_COROUTINE_CALL", destruction_target, execution);
+                bool use_adapter = execution.mode == call_execution_mode::go ||
+                    ((has_async_overload || has_normal_overload) && execution.mode == call_execution_mode::run) ||
+                    (has_async_overload && has_implicit_coroutine_controller());
+                if (!use_adapter && has_normal_overload && has_implicit_coroutine_controller())
+                {
+                    type_symbol controller_type = remove_ref(current_type(bidx, *state.coroutine_controller));
+                    for (std::string const hook_name : {"CO_FUNCTUM_CALL", "CO_COROUTINE_CALL"})
+                    {
+                        auto const& hook = co_await rpnx::querygraph::request< struct_member_lookup_query >(
+                            struct_member_lookup_input{.static_type = controller_type, .member_name = hook_name});
+                        if (hook.candidates.empty()) continue;
+                        use_adapter = true;
+                        break;
+                    }
+                    allow_implicit_coroutine = use_adapter;
+                }
+                if (use_adapter)
+                    co_return co_await co_coroutine_call(bidx, func, std::move(args), "CO_COROUTINE_CALL", destruction_target, execution);
             }
             std::optional< type_symbol > controller_type;
             if (execution.controller.has_value())
@@ -2370,7 +2405,8 @@ namespace quxlang
                 controller_type = current_type(bidx, *execution.controller);
                 if (!is_ref(*controller_type)) controller_type = make_mref(*controller_type);
             }
-            invocation_selection selection = co_await co_select_invocation(std::move(functanoid_unnormalized), std::move(controller_type));
+            invocation_selection selection = co_await co_select_invocation(
+                std::move(functanoid_unnormalized), std::move(controller_type), allow_implicit_coroutine);
             std::optional< instanciation_reference > const& instanciation = selection.operation;
 
             for (temploid_ensig const& overload : overloads)
@@ -2663,6 +2699,8 @@ namespace quxlang
             codegen_local storage;
             this->state.locals.push_back(vmir2::local_type{.type = type});
             storage.local_index = local_index(this->state.locals.size() - 1);
+            if (state.in_sync_block && state.coroutine.has_value())
+                state.synchronous_locals.insert(storage.local_index);
             this->state.genvalues.push_back(storage);
             return value_index(this->state.genvalues.size() - 1);
         }
@@ -3027,7 +3065,12 @@ namespace quxlang
             if (typeis< publish_static >(declaration))
             {
                 const auto& binding = as< publish_static >(declaration).binding;
-                if (typeis< type_symbol >(binding)) co_return create_binding(value_index(0), as< type_symbol >(binding));
+                if (typeis< type_symbol >(binding))
+                {
+                    type_symbol const& type = as< type_symbol >(binding);
+                    if (typeis< attached_type_reference >(type)) co_return create_static_value(type);
+                    co_return create_binding(value_index(0), type);
+                }
             }
             publish_static_var object = published_static_object(declaration).value();
             co_await co_load_body_static(object.symbol);
@@ -3879,6 +3922,11 @@ namespace quxlang
             assert(!type_is_contextual(canonical_symbol_opt.value()));
 
             auto canonical_symbol = canonical_symbol_opt.value();
+            if (typeis< attached_type_reference >(canonical_symbol) &&
+                typeis< void_type >(as< attached_type_reference >(canonical_symbol).carrying_type))
+            {
+                co_return create_static_value(canonical_symbol);
+            }
             if (typeis< submember >(canonical_symbol) && body_number(as< submember >(canonical_symbol).of).has_value() && !parse_lambda_closure_symbol(canonical_symbol).has_value())
             {
                 co_return co_await co_generate_body_name(idx, as< submember >(canonical_symbol));
@@ -4652,13 +4700,18 @@ namespace quxlang
                 .lookup_kind = expr.operation == callable_test_operation::function_instantiable ? function_lookup_kind::specialization : function_lookup_kind::invocation,
                 .access_context = access_context,
             });
+            if (selected.has_value() && selected->template type_is< attached_type_reference >())
+            {
+                type_symbol selected_function = selected->template get_as< attached_type_reference >().attached_symbol;
+                selected = std::move(selected_function);
+            }
             bool callable = selected.has_value() && selected->template type_is< instanciation_reference >() &&
                 (co_await rpnx::querygraph::request< symbol_type_query >(*selected)) == symbol_kind::funtanoid;
             if (callable && expr.operation == callable_test_operation::coroutine_invocable)
             {
                 std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(
                     selected->template get_as< instanciation_reference >().temploid);
-                callable = declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine;
+                callable = declaration.has_value() && declaration->header.executes_as_coroutine(selected->template get_as< instanciation_reference >().params);
             }
             co_return create_bool_value(block, callable);
         }
@@ -4696,7 +4749,7 @@ namespace quxlang
             co_return create_binding(value_index(0), std::move(selected), access_context);
         }
 
-        /** Reports coroutine execution for one function declaration or specialization. */
+        /** Reports whether the selected declaration requires coroutine execution. */
         auto co_generate(block_index& block, expression_function_is_coroutine const& expr) -> co_type< value_index >
         {
             type_symbol function = co_await co_resolve_type_symbol(block, expr.callable);
@@ -4720,7 +4773,7 @@ namespace quxlang
             {
                 std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(
                     callable.template get_as< instanciation_reference >().temploid);
-                co_return create_bool_value(block, declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine);
+                co_return create_bool_value(block, declaration.has_value() && declaration->header.controller_parameter.has_value());
             }
             if (kind != symbol_kind::functum)
                 throw semantic_compilation_error("HAS_COROUTINE_OVERLOAD requires a callable binding or specialization");
@@ -4893,7 +4946,8 @@ namespace quxlang
             }
             else if (call.execution_mode == call_execution_mode::go)
             {
-                if (!state.coroutine_controller.has_value()) throw semantic_compilation_error("GO requires a COROUTINE execution context");
+                if (state.in_sync_block) throw semantic_compilation_error("GO is unavailable inside a SYNC block");
+                if (!state.coroutine_controller.has_value()) throw semantic_compilation_error("GO requires a coroutine execution context");
                 execution.controller = *state.coroutine_controller;
             }
             if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
@@ -5219,13 +5273,13 @@ namespace quxlang
             call_execution execution = {}, bool intercept_function_call = false) -> co_type< value_index >
         {
             std::optional< ast2_function_declaration > const& selected_declaration = co_await rpnx::querygraph::request< function_declaration_query >(what.temploid);
-            if (execution.mode == call_execution_mode::run &&
-                (!selected_declaration.has_value() || selected_declaration->header.execution_kind != function_execution_kind::coroutine))
+            bool const coroutine = selected_declaration.has_value() && selected_declaration->header.executes_as_coroutine(what.params);
+            if (execution.mode == call_execution_mode::run && !coroutine)
                 throw semantic_compilation_error("RUN requires a coroutine call target");
             if (execution.mode == call_execution_mode::go)
                 co_return co_await co_coroutine_call(bidx, what, std::move(expression_args), "CO_COROUTINE_CALL", destruction_target, execution);
             std::optional< std::string > coroutine_call_hook;
-            if (selected_declaration.has_value() && selected_declaration->header.execution_kind == function_execution_kind::coroutine)
+            if (coroutine)
             {
                 if (execution.mode == call_execution_mode::capture)
                     throw semantic_compilation_error("BIND_CALL requires a synchronous FUNCTION target");
@@ -5233,9 +5287,11 @@ namespace quxlang
                 {
                     throw semantic_compilation_error("Coroutine protocol hooks must be synchronous FUNCTION declarations");
                 }
+                if (state.in_sync_block && execution.mode != call_execution_mode::run)
+                    throw semantic_compilation_error("A coroutine call inside a SYNC block requires an explicit RUN");
                 if (!state.coroutine.has_value() && execution.mode != call_execution_mode::run)
                 {
-                    throw semantic_compilation_error("A COROUTINE call requires a controller adapter or an initialized frame");
+                    throw semantic_compilation_error("A coroutine call requires a controller adapter or an initialized frame");
                 }
                 coroutine_call_hook = "CO_COROUTINE_CALL";
                 if (what.temploid.templexoid.template type_is< submember >())
@@ -5249,7 +5305,7 @@ namespace quxlang
                 expression_args.named.emplace("CONTROLLER", coroutine_borrow(bidx, *state.coroutine_controller));
             if (coroutine_call_hook == "CO_COROUTINE_CALL")
                 co_return co_await co_coroutine_call(bidx, what, std::move(expression_args), *coroutine_call_hook, destruction_target, execution);
-            if (intercept_function_call && state.coroutine.has_value() && !state.generating_controller_hook &&
+            if (intercept_function_call && has_implicit_coroutine_controller() &&
                 !coroutine_call_hook.has_value() && execution.mode == call_execution_mode::ordinary)
             {
                 bool lifecycle = false;
@@ -7671,14 +7727,7 @@ namespace quxlang
                 }
             }
 
-            if (args.named.contains("RETURN"))
-            {
-                assert(args.size() == what.params.size() + 1);
-            }
-            else
-            {
-                assert(args.size() == what.params.size());
-            }
+            assert(args.size() == what.params.size() + args.named.contains("RETURN"));
             if (permit_virtual_dispatch && what.params.named.contains("THIS") && typeis< submember >(what.temploid.templexoid))
             {
                 submember const& member = as< submember >(what.temploid.templexoid);
@@ -7751,6 +7800,7 @@ namespace quxlang
                     co_return create_bool_value(bidx, true);
             }
 
+            if (expr.name == "CONTROLLER") co_return create_bool_value(bidx, false);
             throw semantic_compilation_error("HAVE_ARGUMENT requires a visible parameter: " + expr.name);
         }
 
@@ -8538,50 +8588,25 @@ namespace quxlang
                     {
                         throw semantic_compilation_error("Cannot take address of an uninstantiated KWARGS function");
                     }
-                    bool has_template_params = false;
-                    for (auto const& arg : selected_overload->interface.positional)
+                    for (argif const& arg : selected_overload->interface.positional)
                     {
                         if (arg.is_pack)
-                        {
                             throw semantic_compilation_error("Cannot take address of uninstantiated variadic functum " + to_string(attached.attached_symbol));
-                        }
-                        if (is_template(arg.type))
-                        {
-                            has_template_params = true;
-                            break;
-                        }
                     }
                     for (auto const& [_, arg] : selected_overload->interface.named)
                     {
                         if (arg.is_pack)
-                        {
                             throw semantic_compilation_error("Cannot take address of uninstantiated variadic functum " + to_string(attached.attached_symbol));
-                        }
-                        if (is_template(arg.type))
-                        {
-                            has_template_params = true;
-                            break;
-                        }
                     }
-                    if (has_template_params)
+                    if (overload_has_unspecialized_parameters(*selected_overload))
                     {
                         throw semantic_compilation_error("Cannot take address of templated functum " + to_string(attached.attached_symbol));
                     }
 
-                    instanciation_reference selected_inst;
-                    selected_inst.temploid = selected_function;
-                    for (auto const& arg : selected_overload->interface.positional)
-                    {
-                        if (arg.is_pack)
-                        {
-                            throw semantic_compilation_error("Cannot take address of uninstantiated variadic functum " + to_string(attached.attached_symbol));
-                        }
-                        selected_inst.params.positional.push_back(make_type_instantiation(arg.type));
-                    }
-                    for (auto const& [name, arg] : selected_overload->interface.named)
-                    {
-                        selected_inst.params.named[name] = make_type_instantiation(arg.type);
-                    }
+                    instanciation_reference selected_inst{
+                        .temploid = std::move(selected_function),
+                        .params = instantiate_declared_overload(*selected_overload),
+                    };
                     co_return co_await co_gen_get_procedure_ptr(bidx, selected_inst, "DEFAULT");
                 }
 
@@ -9881,7 +9906,15 @@ namespace quxlang
             declaration.definition.return_type = lambda.return_type.value_or(type_symbol(decay_temploidic{}));
             declaration.definition.body = lambda.body;
             declaration.location = lambda.location;
-            if (!lambda.coroutine_capable) return {std::move(declaration)};
+            if (!lambda.coroutine_capable)
+            {
+                for (ast2_function_parameter const& parameter : declaration.header.call_parameters)
+                {
+                    if (parameter.api_name == "CONTROLLER" || parameter.name == "CONTROLLER")
+                        throw semantic_compilation_error("CONTROLLER is reserved for the implicit execution controller");
+                }
+                return {std::move(declaration)};
+            }
 
             ast2_function_parameter controller{.api_name = "CONTROLLER", .type = auto_temploidic{}};
             bool explicit_controller = false;
@@ -9900,6 +9933,7 @@ namespace quxlang
                 parameter = declaration.header.call_parameters.erase(parameter);
             }
             std::vector< ast2_function_declaration > declarations{declaration};
+            if (!is_ref(controller.type)) controller.type = make_mref(std::move(controller.type));
             declaration.header.execution_kind = function_execution_kind::coroutine;
             declaration.header.cancellation_mode = lambda.cancellation_mode;
             declaration.header.controller_parameter = std::move(controller);
@@ -11790,6 +11824,7 @@ namespace quxlang
             lookup.state.statics = state.statics;
             lookup.state.is_noexcept = state.is_noexcept;
             lookup.state.generating_controller_hook = state.generating_controller_hook;
+            lookup.state.in_sync_block = state.in_sync_block;
             if (state.coroutine.has_value())
             {
                 lookup.state.coroutine = vmir2::coroutine_body{
@@ -14373,6 +14408,8 @@ namespace quxlang
 
             for (interface_slot const& slot : slots)
             {
+                if (slot.declaration.header.execution_kind == function_execution_kind::coroutine)
+                    throw semantic_compilation_error("Async generic dispatch requires an erased coroutine frame: " + slot.key.name);
                 if (slot.key.name == "__CURRENT_TYPE" || slot.key.name == "__DELETE" || slot.key.name == "__COPY" || slot.key.name == "__COMPARE" || slot.key.name == "__COMPARE_EQ")
                 {
                     type_symbol lifecycle_symbol = subsymbol{
@@ -15715,15 +15752,41 @@ namespace quxlang
             co_return co_await co_generate_builtin_deserialize_varuint(func, false);
         }
 
+        /** Starts a generated serializer with the frame and exception region of its specialization. */
+        auto co_begin_generated_serialization(instanciation_reference const& function, block_index& current)
+            -> co_type< std::optional< std::pair< value_index, block_index > > >
+        {
+            co_await co_begin_functanoid(function);
+            if (state.coroutine.has_value()) co_return co_await co_begin_coroutine_exception_region(current);
+            co_return std::nullopt;
+        }
+
+        /** Returns the advanced iterator through the active execution convention. */
+        auto co_finish_generated_serialization(block_index& current, value_index iterator,
+            std::optional< std::pair< value_index, block_index > > exception_region) -> co_type< vmir2::functanoid_routine3 >
+        {
+            if (exception_region.has_value())
+            {
+                co_await co_generate_coroutine_return(current, iterator);
+                co_await co_finish_coroutine_exception_region(*exception_region);
+            }
+            else
+            {
+                co_await co_return_value(current, iterator);
+            }
+            co_await co_generate_dtors();
+            if (state.coroutine.has_value()) co_await co_expand_coroutine_cleanup(*this);
+            co_return get_result();
+        }
+
         /** Generates element-order array serialization using ordinary receiver access and threading the iterator through each call. */
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_array_serialization(instanciation_reference const& func, std::string const& iterator_name) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             submember const& member = func.temploid.templexoid.get_as< submember >();
             array_type const& array = member.of.as< array_type >();
             QUXLANG_COMPILER_BUG_IF(!typeis< expression_numeric_literal >(array.element_count), "Array serialization requires a canonical element count");
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-            block_index current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             type_symbol uintptr_type = co_await rpnx::querygraph::request< uintpointer_type_query >({});
             value_index index = this->load_zero_value(current_block, uintptr_type);
             value_index count = this->create_local_value(uintptr_type);
@@ -15762,9 +15825,7 @@ namespace quxlang
             co_await this->co_store_local_value(element_block, index, next_index, uintptr_type);
             this->generate_jump(element_block, condition_block);
             value_index result = (co_await this->co_lookup_symbol(done_block, freebound_identifier{iterator_name})).value();
-            co_await co_return_value(done_block, result);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(done_block, result, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_serialize(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -15895,10 +15956,8 @@ namespace quxlang
         {
             assert(!type_is_contextual(func));
             type_symbol class_type = func.temploid.templexoid.get_as< submember >().of;
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            block_index current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             if (!this_ref.has_value())
             {
@@ -15920,19 +15979,15 @@ namespace quxlang
             {
                 throw compiler_bug("Missing builtin SERIALIZE iterator");
             }
-            co_await co_return_value(current_block, *outit_ref);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *outit_ref, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_deserialize_nominal_integer(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             assert(!type_is_contextual(func));
             type_symbol class_type = func.temploid.templexoid.get_as< submember >().of;
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            block_index current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             if (!this_ref.has_value())
             {
@@ -16004,9 +16059,7 @@ namespace quxlang
             {
                 throw compiler_bug("Missing builtin DESERIALIZE iterator");
             }
-            co_await co_return_value(current_block, *input_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *input_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_serialize_int(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -16015,10 +16068,8 @@ namespace quxlang
             type_symbol class_type = func.temploid.templexoid.get_as< submember >().of;
 
             assert(class_type.type_is< int_type >() || class_type.type_is< byte_type >());
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             std::size_t bits = 8;
             bool signed_bits = false;
             if (class_type.type_is< int_type >())
@@ -16086,18 +16137,14 @@ namespace quxlang
             {
                 throw compiler_bug("Shouldn't be possible");
             }
-            co_await co_return_value(current_block, *outit_ref);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *outit_ref, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_serialize_bool(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             assert(!type_is_contextual(func));
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             auto outit_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"OUTPUT_ITERATOR"});
 
@@ -16125,9 +16172,7 @@ namespace quxlang
                 throw compiler_bug("Missing builtin SERIALIZE iterator");
             }
 
-            co_await co_return_value(current_block, *outit_ref);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *outit_ref, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_serialize_float(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -16136,10 +16181,8 @@ namespace quxlang
             type_symbol class_type = func.temploid.templexoid.get_as< submember >().of;
             QUXLANG_COMPILER_BUG_IF(!class_type.type_is< float_type >(), "Expected float type for float serialization");
 
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             if (!this_ref.has_value())
             {
@@ -16165,19 +16208,15 @@ namespace quxlang
                 throw compiler_bug("Missing builtin SERIALIZE iterator");
             }
 
-            co_await co_return_value(current_block, *outit_ref);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *outit_ref, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_serialize_struct(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             assert(!type_is_contextual(func));
             auto class_type = func.temploid.templexoid.get_as< submember >().of;
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto current_iter = co_await this->co_lookup_symbol(current_block, freebound_identifier{"OUTPUT_ITERATOR"});
 
             if (!current_iter.has_value())
@@ -16217,18 +16256,14 @@ namespace quxlang
                 current_iter = co_await this->co_gen_call_functum(current_block, field_serialize_functum, codegen_invocation_args{.named = {{"THIS", field_ref}, {"OUTPUT_ITERATOR", *current_iter}}});
             }
 
-            co_await co_return_value(current_block, *current_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *current_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_deserialize_bool(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             assert(!type_is_contextual(func));
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             auto input_iter = co_await this->co_lookup_symbol(current_block, freebound_identifier{"INPUT_ITERATOR"});
 
@@ -16252,9 +16287,7 @@ namespace quxlang
                 throw compiler_bug("Missing builtin DESERIALIZE iterator");
             }
 
-            co_await co_return_value(current_block, *input_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *input_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_deserialize_int(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -16263,10 +16296,8 @@ namespace quxlang
             auto class_type = func.temploid.templexoid.get_as< submember >().of;
             assert(class_type.type_is< int_type >() || class_type.type_is< byte_type >());
 
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             auto input_iter = co_await this->co_lookup_symbol(current_block, freebound_identifier{"INPUT_ITERATOR"});
 
@@ -16350,9 +16381,7 @@ namespace quxlang
                 throw compiler_bug("Missing builtin DESERIALIZE iterator");
             }
 
-            co_await co_return_value(current_block, *input_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *input_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_deserialize_float(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -16361,10 +16390,8 @@ namespace quxlang
             auto class_type = func.temploid.templexoid.get_as< submember >().of;
             QUXLANG_COMPILER_BUG_IF(!class_type.type_is< float_type >(), "Expected float type for float deserialization");
 
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto this_ref = co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"});
             if (!this_ref.has_value())
             {
@@ -16390,19 +16417,15 @@ namespace quxlang
                 throw compiler_bug("Missing builtin DESERIALIZE iterator");
             }
 
-            co_await co_return_value(current_block, *input_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *input_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_deserialize_struct(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
         {
             assert(!type_is_contextual(func));
             auto class_type = func.temploid.templexoid.get_as< submember >().of;
-            co_await co_generate_arg_info(func);
-            this->generate_entry_block();
-
-            auto current_block = block_index(0);
+            block_index current_block(0);
+            auto exception_region = co_await co_begin_generated_serialization(func, current_block);
             auto current_iter = co_await this->co_lookup_symbol(current_block, freebound_identifier{"INPUT_ITERATOR"});
 
             if (!current_iter.has_value())
@@ -16442,9 +16465,7 @@ namespace quxlang
                 current_iter = co_await this->co_gen_call_functum(current_block, field_deserialize_functum, codegen_invocation_args{.named = {{"THIS", field_ref}, {"INPUT_ITERATOR", *current_iter}}});
             }
 
-            co_await co_return_value(current_block, *current_iter);
-            co_await co_generate_dtors();
-            co_return get_result();
+            co_return co_await co_finish_generated_serialization(current_block, *current_iter, exception_region);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_builtin_datatype_compare(instanciation_reference const& func) -> co_type< quxlang::vmir2::functanoid_routine3 >
@@ -18137,7 +18158,7 @@ namespace quxlang
         /** Invokes a synchronous hook on the current controller. */
         auto co_coroutine_hook(block_index& block, std::string const& name, codegen_invocation_args arguments) -> co_type< value_index >
         {
-            if (!state.coroutine_controller.has_value()) throw semantic_compilation_error(name + " requires a COROUTINE execution context");
+            if (!state.coroutine_controller.has_value()) throw semantic_compilation_error(name + " requires a coroutine execution context");
             co_return co_await co_invoke_coroutine_member(block, *state.coroutine_controller, name, std::move(arguments));
         }
 
@@ -18149,6 +18170,11 @@ namespace quxlang
             if (!state.coroutine.has_value() && execution.mode != call_execution_mode::run)
             {
                 throw semantic_compilation_error("Coroutine invocation requires an explicit controller adapter");
+            }
+            if (call_hook == "CO_CALL_DTOR" && state.coroutine.has_value() &&
+                state.coroutine->cancellation_mode == coroutine_cancellation_mode::instant)
+            {
+                throw semantic_compilation_error("CANCELLABLE(INSTANT) requires synchronous selected cleanup for " + to_string(callable));
             }
             bool lifecycle = call_hook == "CO_CALL_CTOR" || call_hook == "CO_CALL_DTOR";
             value_index const controller = execution.controller.has_value() ? *execution.controller : *state.coroutine_controller;
@@ -18347,7 +18373,7 @@ namespace quxlang
         /** Adapts an awaitable and invokes its statically selected awaiter protocol. */
         auto co_coroutine_await(block_index& block, value_index awaitable) -> co_type< value_index >
         {
-            if (!state.coroutine.has_value()) throw semantic_compilation_error("AWAIT requires a COROUTINE execution context");
+            if (!state.coroutine.has_value()) throw semantic_compilation_error("AWAIT requires a coroutine execution context");
             type_symbol operation_type = remove_ref(current_type(block, awaitable));
             if (std::optional< type_symbol > payload = suspend_never_result_type(operation_type))
             {
@@ -18363,7 +18389,7 @@ namespace quxlang
             auto arguments = [&](block_index& target) -> codegen_invocation_args
             {
                 return codegen_invocation_args{.named = {
-                    {"CONTROLLER", coroutine_borrow(target, *state.coroutine_controller)},
+                    {"CO_CONTROLLER", coroutine_borrow(target, *state.coroutine_controller)},
                     {"FRAME", coroutine_borrow(target, *state.coroutine_frame)},
                 }};
             };
@@ -18469,7 +18495,7 @@ namespace quxlang
                 initialization_reference callback;
                 callback.initializee = submember{.of = remove_ref(current_type(block, *state.coroutine_controller)), .name = "CO_CANCELLED"};
                 callback.lookup_kind = function_lookup_kind::invocation;
-                callback.arguments.named["THIS"] = make_type_instantiation(current_type(block, *state.coroutine_controller));
+                callback.arguments.named["THIS"] = make_type_instantiation(load_type(current_type(block, *state.coroutine_controller)));
                 callback.arguments.named["ARG"] = make_type_instantiation(current_type(block, *state.coroutine_frame));
                 std::optional< instanciation_reference > selected = co_await rpnx::querygraph::request< instanciation_query >(callback);
                 if (!selected.has_value() || !(co_await rpnx::querygraph::request< functanoid_is_noexcept_query >(*selected)))
@@ -18493,7 +18519,7 @@ namespace quxlang
         /** Injects a pending attempt at an eligible source boundary without polling an operation. */
         auto co_coroutine_check_cancel(block_index& block) -> co_type< void >
         {
-            if (!state.coroutine_cancellation_state.has_value() || state.coroutine_shielded) co_return;
+            if (!state.coroutine_cancellation_state.has_value() || state.coroutine_shielded || state.in_sync_block) co_return;
             type_symbol request_type = int_type{.bits = 8, .has_sign = false};
             value_index request = co_await co_construct_copy(block, *state.coroutine_cancellation_state, request_type);
             value_index pending = create_small_uint_value(block, 1, request_type);
@@ -18511,6 +18537,7 @@ namespace quxlang
         /** Generates an explicitly awaited non-coroutine operation. */
         auto co_generate(block_index& block, expression_await const& expression) -> co_type< value_index >
         {
+            if (state.in_sync_block) throw semantic_compilation_error("AWAIT is unavailable inside a SYNC block");
             co_await co_coroutine_check_cancel(block);
             value_index operation = co_await co_generate_expr(block, expression.operand);
             co_return co_await co_coroutine_await(block, operation);
@@ -18543,6 +18570,7 @@ namespace quxlang
         /** Dispatches a heterogeneous yielded value through the controller. */
         auto co_generate_statement_ovl(block_index& block, function_yield_statement const& statement) -> co_type< void >
         {
+            if (state.in_sync_block) throw semantic_compilation_error("YIELD is unavailable inside a SYNC block");
             co_await co_coroutine_check_cancel(block);
             block_index complete = generate_subblock(block, "coroutine_yield_complete");
             value_index value = co_await co_generate_expr(block, statement.value);
@@ -18864,6 +18892,15 @@ namespace quxlang
         [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_function_block(block_index& current_block, function_block const& block, std::string block_from) -> co_type< void >
         {
             assert(!this->state.blocks.at(current_block).terminator.has_value());
+            struct execution_scope
+            {
+                bool& active;
+                bool previous;
+                ~execution_scope() { active = previous; }
+            };
+            execution_scope const scope{state.in_sync_block, state.in_sync_block};
+            state.in_sync_block = state.in_sync_block || block.synchronous;
+
             co_await co_enter_body_scope();
             co_await co_publish_runtime_names(current_block);
             auto new_block = this->generate_subblock(current_block, block_from + "_block_new");
@@ -19026,13 +19063,6 @@ namespace quxlang
             {
                 this->create_return_parameter(std::move(return_type));
             }
-            if (this->state.coroutine.has_value())
-            {
-                type_symbol controller_type = parameter_instantiation_type(concrete_params.named.at("CONTROLLER"));
-                if (is_ref(controller_type)) controller_type = as< ptrref_type >(controller_type).target;
-                concrete_params.named["CONTROLLER"] = make_type_instantiation(make_mref(controller_type));
-            }
-
             auto create_parameter_lookup = [&](type_symbol const& param_type, auto publish_runtime_parameter) -> value_index
             {
                 validate_codegen_type(param_type, "Routine parameter type");
@@ -19389,8 +19419,21 @@ namespace quxlang
         {
             assert(!type_is_contextual(func));
             std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(func.temploid);
-            if (declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine)
+            if (declaration.has_value() && declaration->header.executes_as_coroutine(func.params))
             {
+                if (func.temploid.templexoid.template type_is< submember >())
+                {
+                    type_symbol const& owner = func.temploid.templexoid.template get_as< submember >().of;
+                    symbol_kind owner_kind = co_await rpnx::querygraph::request< symbol_type_query >(owner);
+                    if (owner_kind == symbol_kind::interface_)
+                        throw semantic_compilation_error("Async interface dispatch requires an erased coroutine frame");
+                    if (owner_kind == symbol_kind::class_)
+                    {
+                        class_kind kind = co_await rpnx::querygraph::request< class_type_query >(owner);
+                        if (kind == class_kind::generic || kind == class_kind::generic_ref)
+                            throw semantic_compilation_error("Async generic dispatch requires an erased coroutine frame");
+                    }
+                }
                 this->state.coroutine = vmir2::coroutine_body{.specialization = func, .cancellation_mode = declaration->header.cancellation_mode};
             }
             co_await this->co_generate_arg_info(func, std::move(receiver_type));

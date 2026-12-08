@@ -126,7 +126,7 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
     }
 
     instanciation_reference result{.temploid = sel_ref, .params = std::move(canonical_params)};
-    bool deferred_controller = declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine &&
+    bool deferred_controller = declaration.has_value() && declaration->header.executes_as_coroutine(result.params) &&
         is_template(parameter_instantiation_type(result.params.named.at("CONTROLLER")));
     if (deferred_controller)
     {

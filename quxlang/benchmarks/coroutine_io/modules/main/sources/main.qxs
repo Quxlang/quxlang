@@ -7,8 +7,8 @@ IMPORT std;
 ::page_size STATIC SZ := 4096;
 
 DOC <$ Repeatedly transfers one private page at a fixed offset in the shared file. $>
-::file_worker COROUTINE(@file io::file_ref, @index SZ, @iterations SZ, @writing BOOL,
-  @ready MUT->std::semaphore, @start std::future#VOID)
+::file_worker FUNCTION(@file io::file_ref, @index SZ, @iterations SZ, @writing BOOL,
+  @ready MUT->std::semaphore, @start std::future#VOID) ASYNC
 {
   VAR bytes [page_size]BYTE;
   VAR marker BYTE := (1 + (index % 251)) AS CHECKED U8 AS BYTE;
@@ -72,7 +72,7 @@ DOC <$ Starts every file coroutine before releasing the cohort and timing its ex
 }
 
 DOC <$ Echoes one byte per request on an established connection. $>
-::echo_server COROUTINE(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ, @ready MUT->std::semaphore)
+::echo_server FUNCTION(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ, @ready MUT->std::semaphore) ASYNC
 {
   VAR bytes [1]BYTE;
   VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);
@@ -93,8 +93,8 @@ DOC <$ Echoes one byte per request on an established connection. $>
 }
 
 DOC <$ Sends a one-byte request and verifies the echoed byte before sending the next request. $>
-::echo_client COROUTINE(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ,
-  @ready MUT->std::semaphore, @start std::future#VOID)
+::echo_client FUNCTION(@reader AUTO, @socket net::tcp_connection_ref, @iterations SZ,
+  @ready MUT->std::semaphore, @start std::future#VOID) ASYNC
 {
   VAR bytes [1]BYTE;
   VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);

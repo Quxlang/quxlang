@@ -52,8 +52,8 @@ IMPORT std;
 
 ::thread_pool_coroutine_tests NAMESPACE
 {
-  ::add COROUTINE(@value I32): I32 { RETURN value + 1; }
-  ::recursive COROUTINE(@depth I32, @yield_leaf BOOL, @throw_leaf BOOL): I32
+  ::add FUNCTION(@value I32) ASYNC: I32 { RETURN value + 1; }
+  ::recursive FUNCTION(@depth I32, @yield_leaf BOOL, @throw_leaf BOOL) ASYNC: I32
   {
     IF (depth == 0)
     {
@@ -80,7 +80,7 @@ IMPORT std;
     TEST_ASSERT(caught);
   }
 
-  ::await_external COROUTINE(@result std::future#I32): I32 { RETURN AWAIT(result) + 1; }
+  ::await_external FUNCTION(@result std::future#I32) ASYNC: I32 { RETURN AWAIT(result) + 1; }
 
   DOC <$ A suspended invocation receives an asynchronous notification from a queued producer. $>
   ::external_completion UNIT_TEST
@@ -95,8 +95,8 @@ IMPORT std;
 
 ::thread_pool_coroutine_tests NAMESPACE
 {
-  ::increment FUNCTION(@value I32, @amount I32 DEFAULT(2)): I32 { RETURN value + amount; }
-  ::parallel COROUTINE(): I32
+  ::increment FUNCTION(@value I32, @amount I32 DEFAULT(2)) SYNC: I32 { RETURN value + amount; }
+  ::parallel FUNCTION() ASYNC: I32
   {
     VAR first := GO add(@value 20);
     VAR second := GO increment(@value 19);
@@ -126,9 +126,9 @@ IMPORT std;
 
 ::thread_pool_coroutine_tests NAMESPACE
 {
-  ::fail_function FUNCTION(): I32 { THROW I32(@OTHER 19); }
-  ::fail_coroutine COROUTINE(): I32 { THROW I32(@OTHER 23); }
-  ::errors COROUTINE(): I32
+  ::fail_function FUNCTION() SYNC: I32 { THROW I32(@OTHER 19); }
+  ::fail_coroutine FUNCTION() ASYNC: I32 { THROW I32(@OTHER 23); }
+  ::errors FUNCTION() ASYNC: I32
   {
     VAR first := GO fail_function();
     VAR second := GO fail_coroutine();
@@ -149,21 +149,21 @@ IMPORT std;
   ::grouped_cleanup STRUCT
   {
     .completed VAR MUT->BOOL;
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       AWAIT(std::cort_yield());
       .completed-> := TRUE;
     }
   }
 
-  ::fail_after_cleanup COROUTINE(@completed MUT& BOOL): I32
+  ::fail_after_cleanup FUNCTION(@completed MUT& BOOL) ASYNC: I32
   {
     VAR cleanup grouped_cleanup;
     cleanup.completed := completed<-;
     THROW I32(@OTHER 23);
   }
 
-  ::grouped_work COROUTINE()
+  ::grouped_work FUNCTION() ASYNC
   {
     { VAR empty std::task_group; }
     VAR cleaned BOOL;
@@ -188,7 +188,7 @@ IMPORT std;
     result.get();
   }
 
-  ::grouped_unwind COROUTINE()
+  ::grouped_unwind FUNCTION() ASYNC
   {
     VAR updated I32;
     VAR caught BOOL;
@@ -211,7 +211,7 @@ IMPORT std;
   }
 
   ::set_value FUNCTION(@value MUT& I32) { value := 42; }
-  ::capture_values COROUTINE(@reference MUT& I32): I32
+  ::capture_values FUNCTION(@reference MUT& I32) ASYNC: I32
   {
     VAR value I32 := 40;
     VAR copied := GO increment(@value value);
@@ -232,7 +232,7 @@ IMPORT std;
     TEST_ASSERT(reference == 42);
   }
 
-  ::yielding COROUTINE(@value MUT& I32)
+  ::yielding FUNCTION(@value MUT& I32) ASYNC
   {
     value += 1;
     AWAIT(std::cort_yield());
@@ -256,7 +256,7 @@ IMPORT std;
     .CONSTRUCTOR FUNCTION(@value MUT& I32) { .value := value<-; }
     .DESTRUCTOR FUNCTION() { .value-> := 42; }
   }
-  ::cleanup_result COROUTINE(@value MUT& I32): I32
+  ::cleanup_result FUNCTION(@value MUT& I32) ASYNC: I32
   {
     VAR local cleanup:(@value value);
     AWAIT(std::cort_yield());
@@ -276,19 +276,19 @@ IMPORT std;
   ::async_cleanup STRUCT ROOTED
   {
     .value VAR MUT->I32;
-    .CONSTRUCTOR COROUTINE(@value MUT& I32)
+    .CONSTRUCTOR FUNCTION(@value MUT& I32) ASYNC
     {
       .value := value<-;
       AWAIT(std::cort_yield());
       .value-> += 1;
     }
-    .DESTRUCTOR COROUTINE()
+    .DESTRUCTOR FUNCTION() ASYNC
     {
       AWAIT(std::cort_yield());
       .value-> += 1;
     }
   }
-  ::async_cleanup_result COROUTINE(@value MUT& I32)
+  ::async_cleanup_result FUNCTION(@value MUT& I32) ASYNC
   {
     VAR local async_cleanup:(@value value);
   }
@@ -311,7 +311,7 @@ IMPORT std;
     .value VAR I32;
     .increase FUNCTION(@amount I32 DEFAULT(2)) MUT: I32 { .value += amount; RETURN .value; }
   }
-  ::member_call COROUTINE(@object MUT& receiver): I32
+  ::member_call FUNCTION(@object MUT& receiver) ASYNC: I32
   {
     VAR result := GO object.increase();
     RETURN AWAIT(result);
@@ -329,8 +329,8 @@ IMPORT std;
   }
 
   ::mixed FUNCTION(): I32 { RETURN -1; }
-  ::mixed COROUTINE(): I32 { RETURN 42; }
-  ::mixed_call COROUTINE(): I32 { VAR result := GO mixed(); RETURN AWAIT(result); }
+  ::mixed FUNCTION() ASYNC: I32 { RETURN 42; }
+  ::mixed_call FUNCTION() ASYNC: I32 { VAR result := GO mixed(); RETURN AWAIT(result); }
 
   DOC <$ The pool controller chooses the coroutine overload from a mixed callable binding. $>
   ::mixed_binding UNIT_TEST
@@ -340,22 +340,22 @@ IMPORT std;
     TEST_ASSERT(result.get() == 42);
   }
 
-  ::explicit_controller FUNCTION(@CONTROLLER I32): I32 { RETURN CONTROLLER; }
-  ::packed_callability FUNCTION(@value I32, @KWARGS ...): I32 { RETURN value; }
-  ::forward_keywords COROUTINE(@KWARGS:options ...) ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(packed_callability, ...PACK_TYPES(options))): I32
+  ::explicit_controller FUNCTION(@CO_CONTROLLER I32) SYNC: I32 { RETURN CO_CONTROLLER; }
+  ::packed_callability FUNCTION(@value I32, @KWARGS ...) SYNC: I32 { RETURN value; }
+  ::forward_keywords FUNCTION(@KWARGS:options ...) ASYNC ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(packed_callability, ...PACK_TYPES(options))): I32
   { RETURN packed_callability(...FORWARD PACK(options)); }
   ::positional_callability FUNCTION(%value I32): I32 { RETURN value; }
   ::disabled_callability FUNCTION(@value I32) ENABLE_IF(FALSE): I32 { RETURN value; }
-  ::disjoint FUNCTION(@value I32, @amount I32 DEFAULT(2)): I32 { RETURN value + amount; }
-  ::disjoint COROUTINE(@other BOOL): I32 { RETURN 19; }
-  ::typed_dispatch FUNCTION(@value I32): I32 { RETURN value; }
-  ::typed_dispatch COROUTINE(@value MUT& BOOL): I32 { RETURN 0; }
+  ::disjoint FUNCTION(@value I32, @amount I32 DEFAULT(2)) SYNC: I32 { RETURN value + amount; }
+  ::disjoint FUNCTION(@other BOOL) ASYNC: I32 { RETURN 19; }
+  ::typed_dispatch FUNCTION(@value I32) SYNC: I32 { RETURN value; }
+  ::typed_dispatch FUNCTION(@value MUT& BOOL) ASYNC: I32 { RETURN 0; }
   ::mixed_receiver STRUCT
   {
-    .dispatch FUNCTION(@value I32): I32 { RETURN value; }
-    .dispatch COROUTINE(@value MUT& BOOL): I32 { RETURN 0; }
+    .dispatch FUNCTION(@value I32) SYNC: I32 { RETURN value; }
+    .dispatch FUNCTION(@value MUT& BOOL) ASYNC: I32 { RETURN 0; }
   }
-  ::disjoint_call COROUTINE(): I32
+  ::disjoint_call FUNCTION() ASYNC: I32
   {
     VAR result := GO disjoint(@value 40);
     TEST_ASSERT(AWAIT(result) == 42);
@@ -387,8 +387,8 @@ IMPORT std;
   DOC <$ Callability considers supplied types, default parameters, and explicit execution controllers. $>
   ::callability DUAL_TEST
   {
-    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(explicit_controller, @CONTROLLER I32));
-    TEST_ASSERT(explicit_controller(@CONTROLLER 42) == 42);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(explicit_controller, @CO_CONTROLLER I32));
+    TEST_ASSERT(explicit_controller(@CO_CONTROLLER 42) == 42);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(positional_callability, % [I32]));
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(disabled_callability, @value I32) == FALSE);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(disjoint, @value I32));
@@ -486,7 +486,7 @@ IMPORT std;
       // Exercise registration first, concurrent publication, and publication between the two awaiter calls.
       IF (order != 0) { publish.release(); }
       IF (order == 2) { publisher.join(); }
-      VAR suspended BOOL := result.AWAIT_SUSPEND(@CONTROLLER observer, @FRAME frame);
+      VAR suspended BOOL := result.AWAIT_SUSPEND(@CO_CONTROLLER observer, @FRAME frame);
       IF (order == 0) { publish.release(); }
       IF (order != 2) { publisher.join(); }
       first.join();
@@ -510,7 +510,7 @@ IMPORT std;
     .CONSTRUCTOR FUNCTION(@OTHER TEMP& owned_value) { .value := OTHER.value; OTHER.value := 0; }
   }
   ::consume FUNCTION(@value owned_value): owned_value { RETURN MOVE(value); }
-  ::owned_call COROUTINE(): owned_value
+  ::owned_call FUNCTION() ASYNC: owned_value
   {
     VAR result := GO consume(@value owned_value(@value 42));
     RETURN AWAIT(result);
@@ -536,8 +536,8 @@ IMPORT std;
 
 ::thread_pool_coroutine_tests NAMESPACE
 {
-  ::generic_value TEMPLATE(@T TYPE) COROUTINE(@value T): T { RETURN MOVE(value); }
-  ::generic_call COROUTINE(): I32
+  ::generic_value TEMPLATE(@T TYPE) FUNCTION(@value T) ASYNC: T { RETURN MOVE(value); }
+  ::generic_call FUNCTION() ASYNC: I32
   {
     VAR child := generic_value#I32;
     VAR result := GO child(@value 42);
@@ -562,7 +562,7 @@ IMPORT std;
 ::thread_pool_coroutine_tests NAMESPACE
 {
   ::indirect_value FUNCTION(@value I32): I32 { RETURN value + 1; }
-  ::indirect_call COROUTINE(): I32
+  ::indirect_call FUNCTION() ASYNC: I32
   {
     VAR target CONST->PROCEDURE(@value I32: I32) := indirect_value<-;
     VAR result := GO target(@value 41);

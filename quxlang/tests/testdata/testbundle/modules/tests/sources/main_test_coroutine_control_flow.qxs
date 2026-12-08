@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::coroutine_control_flow_tests NAMESPACE
 {
-  ::cycle COROUTINE(@right:right BOOL, @visits:visits MUT& I32)
+  ::cycle FUNCTION(@right:right BOOL, @visits:visits MUT& I32) ASYNC
   {
     VAR remaining I32 := 4;
     IF(right) { GOTO :right; }
@@ -26,23 +26,23 @@ LANGUAGE QUXLANG EN 0.0;
     VAR visits I32;
     VAR frame cycle#(@right BOOL, @visits MUT& I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@right FALSE, @visits visits);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(visits == 1212);
     visits := 0;
     frame.INITIALIZE(@right TRUE, @visits visits);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(visits == 2121);
   }
 
-  ::addressed COROUTINE(@result:result MUT& I32)
+  ::addressed FUNCTION(@result:result MUT& I32) ASYNC
   {
     VAR value I32 := 17;
     VAR address MUT->I32 := value<-;
@@ -61,13 +61,13 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame addressed#(@result MUT& I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(result == 23);
   }
 
-  ::jump_cleanup COROUTINE(@events:events MUT& I32)
+  ::jump_cleanup FUNCTION(@events:events MUT& I32) ASYNC
   {
     {
       DEFER events := events * 10 + 2;
@@ -86,13 +86,13 @@ LANGUAGE QUXLANG EN 0.0;
     VAR events I32;
     VAR frame jump_cleanup#(@events MUT& I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
     TEST_ASSERT(events == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(events == 123);
   }
 
-  ::handler COROUTINE(@result:result MUT& I32)
+  ::handler FUNCTION(@result:result MUT& I32) ASYNC
   {
     TRY { THROW I32(@OTHER 73); }
     CATCH error CONST& I32
@@ -117,17 +117,17 @@ LANGUAGE QUXLANG EN 0.0;
     TRY { THROW I32(@OTHER 17); }
     CATCH caller CONST& I32
     {
-      TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
+      TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
       TEST_ASSERT(caller == 17);
       TEST_ASSERT(CURRENT_EXCEPTION()??);
     }
     TEST_ASSERT((CURRENT_EXCEPTION()??) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(result == 73);
     TEST_ASSERT((CURRENT_EXCEPTION()??) == FALSE);
   }
 
-  ::failure COROUTINE()
+  ::failure FUNCTION() ASYNC
   {
     AWAIT(FALSE);
     THROW I32(@OTHER 29);
@@ -139,16 +139,16 @@ LANGUAGE QUXLANG EN 0.0;
     VAR controller coroutine_frame_tests::controller;
     VAR frame failure#(@CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
     VAR caught BOOL;
-    TRY { frame.RESUME(@CONTROLLER controller); }
+    TRY { frame.RESUME(@CO_CONTROLLER controller); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 29); caught := TRUE; }
     TEST_ASSERT(caught);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TRY { frame.RESUME(@CONTROLLER controller); }
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TRY { frame.RESUME(@CO_CONTROLLER controller); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 29); }
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
   }
 }

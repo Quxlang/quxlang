@@ -87,7 +87,7 @@ PRIVATE(MODULE)
           }
 
           // Publication after registration may resume and release this operation.
-          IF (.pending.AWAIT_SUSPEND(@CONTROLLER .continuation, @FRAME THIS)) { RETURN FALSE; }
+          IF (.pending.AWAIT_SUSPEND(@CO_CONTROLLER .continuation, @FRAME THIS)) { RETURN FALSE; }
           .accept_transfer(@outcome .pending.get());
         }
         RETURN TRUE;
@@ -162,8 +162,8 @@ PRIVATE(MODULE)
       RETURN TRUE;
     }
 
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-    { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
 
     .result FUNCTION() MUT: value_type
     {
@@ -182,9 +182,9 @@ PRIVATE(MODULE)
     .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
     { RETURN .completion.suspend(@continuation continuation); }
 
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
-    .AWAIT_RESUME FUNCTION() MUT: value_type { RETURN .result(); }
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
+    .AWAIT_RESUME FUNCTION() SYNC MUT: value_type { RETURN .result(); }
 
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
   }
 }

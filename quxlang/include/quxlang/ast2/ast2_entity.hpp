@@ -415,7 +415,7 @@ namespace quxlang
     struct ast2_function_header
     {
         std::vector< ast2_function_parameter > call_parameters;
-        /** Selects synchronous invocation or coroutine execution. */
+        /** Selects synchronous, asynchronous, or controller-dependent execution. */
         function_execution_kind execution_kind = function_execution_kind::ordinary;
         /** Controls the supported cancellation entry points of a coroutine frame. */
         coroutine_cancellation_mode cancellation_mode = coroutine_cancellation_mode::none;
@@ -434,6 +434,15 @@ namespace quxlang
         std::optional< ast2_virtual_specifier > virtual_specifier;
         /// True when a destructor explicitly opts out of polymorphic dispatch.
         bool is_nonvirtual = false;
+
+        auto executes_as_coroutine(instatype const& parameters) const -> bool
+        {
+            if (execution_kind == function_execution_kind::coroutine) return true;
+            if (execution_kind == function_execution_kind::ordinary) return false;
+            auto controller = parameters.named.find("CONTROLLER");
+            return controller != parameters.named.end() &&
+                !is_omitted_argument_type(parameter_instantiation_type(controller->second));
+        }
 
         QUXLANG_WITH_SOURCE_LOCATION_METADATA(ast2_function_header, call_parameters, execution_kind, cancellation_mode, controller_parameter, is_noexcept, noexcept_if, priority, weak_priority, enable_if, virtual_specifier, is_nonvirtual);
     };

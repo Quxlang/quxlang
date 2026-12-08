@@ -39,7 +39,7 @@ An allocating read accepts no input buffer and requires a maximum or exact byte 
 The runtime's `async_controller::CO_FUNCTUM_CALL` intercepts ordinary call expressions before overload resolution. The controller normalizes bound receivers through the coroutine-call protocol, identifies supported file operations by callable identity, and constructs the runtime-owned adaptation. `file` and `file_ref` retain ordinary synchronous declarations and contain no runtime-specific awaitable factories.
 
 ```quxlang
-::read_header COROUTINE(@file io::file_ref, @destination io::buffer_ref): VOID
+::read_header FUNCTION(@file io::file_ref, @destination io::buffer_ref) ASYNC: VOID
 {
   file.read_bytes(@buffer_ref destination, @position 0, @exact_bytes 16);
 }

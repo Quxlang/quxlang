@@ -16,12 +16,12 @@ IMPORT std;
     TEST_ASSERT(SIZEOF(std::coroutine_view#count_descriptor) == SIZEOF(MUT->count_descriptor::FRAME_TYPE));
     view.INITIALIZE(@VALUE count);
     TEST_ASSERT(count == 0);
-    TEST_ASSERT(view.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(view.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(view.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(view.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(count == 2);
     view.INITIALIZE(@VALUE count);
-    TEST_ASSERT(view.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(view.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(view.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(view.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(count == 4);
   }
 
@@ -34,14 +34,14 @@ IMPORT std;
     TEST_ASSERT(SIZEOF(std::coroutine_handle#count_descriptor) == SIZEOF(MUT->count_descriptor::FRAME_TYPE));
     VAR address MUT->count_descriptor::FRAME_TYPE := first.get()<-;
     first.INITIALIZE(@VALUE count);
-    TEST_ASSERT(first.RESUME(@CONTROLLER controller) == FALSE);
+    TEST_ASSERT(first.RESUME(@CO_CONTROLLER controller) == FALSE);
     VAR second std::coroutine_handle#count_descriptor := MOVE(first);
     TEST_ASSERT(first.has_value() == FALSE);
     TEST_ASSERT(second.get()<- == address);
-    TEST_ASSERT(second.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(second.RESUME(@CO_CONTROLLER controller));
     TEST_ASSERT(count == 2);
   }
-  ::capture_address COROUTINE(@pointer:output MUT& MUT->I32)
+  ::capture_address FUNCTION(@pointer:output MUT& MUT->I32) ASYNC
   {
     VAR value I32 := 7;
     output := value<-;
@@ -59,14 +59,14 @@ IMPORT std;
     VAR frame capture_address#(@pointer MUT& MUT->I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
     AUTO frame_address := frame<-;
     frame.INITIALIZE(@pointer first);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
     frame.INITIALIZE(@pointer second);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) == FALSE);
     TEST_ASSERT(frame<- == frame_address);
     TEST_ASSERT(first == second);
     TEST_ASSERT((first <=> second) == ORDER::EQUAL);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER controller));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller));
   }
 
 }

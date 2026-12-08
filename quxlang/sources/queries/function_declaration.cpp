@@ -9,11 +9,14 @@
 rpnx::querygraph::coroutine< quxlang::function_declaration_spec > quxlang::function_declaration_impl(temploid_reference input)
 {
     std::optional< builtin_function_info > const& generated = co_await rpnx::querygraph::request< function_primitive_query >(input);
-    if (generated.has_value() && generated->execution_kind == function_execution_kind::coroutine)
+    if (generated.has_value() && generated->execution_kind != function_execution_kind::ordinary)
     {
         ast2_function_declaration declaration;
-        declaration.header.execution_kind = function_execution_kind::coroutine;
-        declaration.header.controller_parameter = ast2_function_parameter{.api_name = "CONTROLLER", .type = auto_temploidic{}};
+        declaration.header.execution_kind = generated->execution_kind;
+        argif const& controller = generated->overload.interface.named.at("CONTROLLER");
+        declaration.header.controller_parameter = ast2_function_parameter{
+            .api_name = "CONTROLLER", .type = controller.type, .is_omittable = controller.is_omittable,
+        };
         declaration.header.enable_if = generated->overload.enable_if;
         declaration.header.priority = generated->overload.priority;
         declaration.definition.return_type = generated->return_type;

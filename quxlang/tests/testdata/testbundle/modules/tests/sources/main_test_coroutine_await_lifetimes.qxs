@@ -16,17 +16,17 @@ LANGUAGE QUXLANG EN 0.0;
   ::ready_awaiter STRUCT
   {
     .ready VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   ::read_awaiter STRUCT
   {
     .value VAR CONST->operation;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() CONST: I32
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC CONST: I32
     {
       TEST_ASSERT(.value->.events-> == 1);
       RETURN 23;
@@ -35,23 +35,23 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::controller STRUCT
   {
-    .CO_AWAIT FUNCTION(@ARG CONST& operation): read_awaiter
+    .CO_AWAIT FUNCTION(@ARG CONST& operation) SYNC: read_awaiter
     {
       VAR result read_awaiter;
       result.value := ARG<-;
       RETURN result;
     }
-    .CO_AWAIT FUNCTION(@ARG BOOL): ready_awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: ready_awaiter
     {
       VAR result ready_awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::borrowed_state COROUTINE(@events:events MUT& I32, @result:result MUT& I32)
+  ::borrowed_state FUNCTION(@events:events MUT& I32, @result:result MUT& I32) ASYNC
   {
     result := AWAIT(operation(@events events));
     TEST_ASSERT(events == 2);
@@ -66,9 +66,9 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame borrowed_state#(@events MUT& I32, @result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events, @result result);
     TEST_ASSERT(events == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(events == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(events == 2);
     TEST_ASSERT(result == 23);
   }
@@ -76,29 +76,29 @@ LANGUAGE QUXLANG EN 0.0;
   ::throwing_awaiter STRUCT
   {
     .ready VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& throwing_controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& throwing_controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.attempts += 1;
+      CO_CONTROLLER.attempts += 1;
       THROW I32(@OTHER 31);
     }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   ::throwing_controller STRUCT
   {
     .attempts VAR I32;
-    .CO_AWAIT FUNCTION(@ARG BOOL): throwing_awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: throwing_awaiter
     {
       VAR result throwing_awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::failed_registration COROUTINE(@result:result MUT& I32)
+  ::failed_registration FUNCTION(@result:result MUT& I32) ASYNC
   {
     TRY { AWAIT(FALSE); }
     CATCH error CONST& I32 { result := error; }
@@ -111,19 +111,19 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame failed_registration#(@result MUT& I32, @CONTROLLER throwing_controller)::FRAME_TYPE;
     frame.INITIALIZE(@result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(result == 31);
     TEST_ASSERT(driver.attempts == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.attempts == 1);
   }
 
   ::borrowed_awaiter STRUCT ROOTED
   {
     .deliveries VAR I32;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-    .AWAIT_RESUME FUNCTION() MUT: I32
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+    .AWAIT_RESUME FUNCTION() SYNC MUT: I32
     {
       .deliveries += 1;
       RETURN 41;
@@ -132,18 +132,18 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::reference_controller STRUCT
   {
-    .CO_AWAIT FUNCTION(@ARG MUT& borrowed_awaiter): MUT& borrowed_awaiter { RETURN ARG; }
-    .CO_AWAIT FUNCTION(@ARG BOOL): ready_awaiter
+    .CO_AWAIT FUNCTION(@ARG MUT& borrowed_awaiter) SYNC: MUT& borrowed_awaiter { RETURN ARG; }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: ready_awaiter
     {
       VAR result ready_awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::await_reference COROUTINE(@awaiter MUT& borrowed_awaiter, @result MUT& I32)
+  ::await_reference FUNCTION(@awaiter MUT& borrowed_awaiter, @result MUT& I32) ASYNC
   {
     result := AWAIT(awaiter);
   }
@@ -156,9 +156,9 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result I32;
     VAR frame await_reference#(@awaiter MUT& borrowed_awaiter, @result MUT& I32, @CONTROLLER reference_controller)::FRAME_TYPE;
     frame.INITIALIZE(@awaiter awaited, @result result);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(awaited.deliveries == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(awaited.deliveries == 1);
     TEST_ASSERT(result == 41);
   }

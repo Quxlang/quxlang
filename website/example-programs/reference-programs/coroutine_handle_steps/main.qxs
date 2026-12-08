@@ -5,25 +5,25 @@ IMPORT std;
 ::step_awaiter STRUCT
 {
   .ready VAR BOOL;
-  .AWAIT_READY FUNCTION(): BOOL { RETURN .ready; }
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN TRUE; }
-  .AWAIT_RESUME FUNCTION() {}
+  .AWAIT_READY FUNCTION() SYNC: BOOL { RETURN .ready; }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN TRUE; }
+  .AWAIT_RESUME FUNCTION() SYNC {}
 }
 
 ::step_controller STRUCT
 {
   .result VAR I32;
-  .CO_AWAIT FUNCTION(@ARG BOOL): step_awaiter
+  .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: step_awaiter
   {
     VAR result step_awaiter;
     result.ready := ARG;
     RETURN result;
   }
-  .CO_RETURN FUNCTION(@ARG I32) MUT: BOOL { .result := ARG; RETURN TRUE; }
-  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+  .CO_RETURN FUNCTION(@ARG I32) SYNC MUT: BOOL { .result := ARG; RETURN TRUE; }
+  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
 }
 
-::accumulate COROUTINE(@limit I32): I32
+::accumulate FUNCTION(@limit I32) ASYNC: I32
 {
   VAR total I32 := 0;
   VAR index I32 := 1;
@@ -44,7 +44,7 @@ IMPORT std;
   VAR handle std::coroutine_handle#accumulate_descriptor;
   handle.INITIALIZE(@limit 3);
   VAR suspensions I32 := 0;
-  LOOP WHILE (handle.RESUME(@CONTROLLER controller) == FALSE) DO
+  LOOP WHILE (handle.RESUME(@CO_CONTROLLER controller) == FALSE) DO
   {
     suspensions++;
   }
@@ -57,7 +57,7 @@ IMPORT std;
 
   VAR view std::coroutine_view#accumulate_descriptor :(@frame moved.get());
   view.INITIALIZE(@limit 4);
-  LOOP WHILE (view.RESUME(@CONTROLLER controller) == FALSE) DO
+  LOOP WHILE (view.RESUME(@CO_CONTROLLER controller) == FALSE) DO
   {
   }
   std::printf#("result through view: {result}\n")(@result controller.result);

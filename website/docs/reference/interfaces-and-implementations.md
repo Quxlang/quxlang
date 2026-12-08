@@ -9,8 +9,8 @@ Interface values carry implementation identity, not an owned user object.
 ```quxlang
 ::integer_source INTERFACE
 {
-  .read FUNCTION(): I32;
-  .offset FUNCTION(@ARG I32): I32;
+  .read FUNCTION() SYNC: I32;
+  .offset FUNCTION(@ARG I32) SYNC: I32;
 }
 ```
 
@@ -34,9 +34,9 @@ An interface entry may provide a body:
 ```quxlang
 ::integer_source INTERFACE
 {
-  .read FUNCTION(): I32;
+  .read FUNCTION() SYNC: I32;
 
-  .offset FUNCTION(@ARG:value I32): I32
+  .offset FUNCTION(@ARG:value I32) SYNC: I32
   {
     RETURN value + 100;
   }
@@ -56,8 +56,8 @@ without one when the interface type is `DEFAULTABLE`.
 ```quxlang
 ::optional_source INTERFACE DEFAULTABLE
 {
-  .read FUNCTION(): I32;
-  .fallback FUNCTION(@ARG:value I32): I32
+  .read FUNCTION() SYNC: I32;
+  .fallback FUNCTION(@ARG:value I32) SYNC: I32
   {
     RETURN value + 100;
   }

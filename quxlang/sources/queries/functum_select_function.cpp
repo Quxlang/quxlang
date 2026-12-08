@@ -270,7 +270,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         {
             std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(
                 temploid_reference{.templexoid = input.initializee, .overload_id = o.overload_id});
-            bool deferred_controller = declaration.has_value() && declaration->header.execution_kind == function_execution_kind::coroutine &&
+            bool deferred_controller = declaration.has_value() && declaration->header.executes_as_coroutine(*candidate) &&
                 is_template(parameter_instantiation_type(candidate->named.at("CONTROLLER")));
             if (deferred_controller)
             {
@@ -349,22 +349,6 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                     auto const& arg_type = parameter_instantiation_type(arg);
                     type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, candidate.ensig.interface.named.contains(name) ? candidate.ensig.interface.named.at(name).type : arg_type);
                     type_symbol other_param = ranked_this_param_type(ranked_this_param_type, other.ensig.interface.named.contains(name) ? other.ensig.interface.named.at(name).type : arg_type);
-                    // Execution controllers constrain the referent type while preserving the incoming borrow category for ranking.
-                    if (is_ref(arg_type))
-                    {
-                        ptrref_type reference = arg_type.get_as< ptrref_type >();
-                        if (candidate.ensig.interface.named.contains(name) && candidate.ensig.interface.named.at(name).is_execution_controller)
-                        {
-                            reference.target = std::move(candidate_param);
-                            candidate_param = reference;
-                        }
-                        if (other.ensig.interface.named.contains(name) && other.ensig.interface.named.at(name).is_execution_controller)
-                        {
-                            reference.target = std::move(other_param);
-                            other_param = reference;
-                        }
-                    }
-
                     auto other_beats_candidate = co_await rpnx::querygraph::request< argument_adaptation_is_better_fit_query >(argument_adaptation_better_fit_input{
                         .from = arg_type,
                         .better_to = other_param,
@@ -489,6 +473,23 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
             }
             best_match = std::move(largest_fixed_prefix);
         }
+    }
+
+    if (best_match.size() > 1)
+    {
+        bool const supplied_controller = input.arguments.named.contains("CONTROLLER");
+        auto execution_rank = [supplied_controller](detail::functum_select_function_helpers::function_overload_candidate const& candidate)
+            -> std::uint8_t
+        {
+            auto const& parameters = candidate.ensig.interface.named;
+            auto controller = parameters.find("CONTROLLER");
+            if (controller == parameters.end() || !controller->second.is_execution_controller) return 2;
+            if (controller->second.is_omittable) return 1;
+            return supplied_controller ? 2 : 0;
+        };
+        std::uint8_t best_rank = 0;
+        for (auto const& candidate : best_match) best_rank = std::max(best_rank, execution_rank(candidate));
+        std::erase_if(best_match, [&](auto const& candidate) { return execution_rank(candidate) < best_rank; });
     }
 
     if (best_match.size() > 1)

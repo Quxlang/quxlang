@@ -27,16 +27,16 @@ DOC <$ Borrows caller-owned storage for a concrete coroutine specialization. The
   }
 
   DOC <$ Drives the frame through an authorized activation and reports terminal completion. $>
-  .RESUME FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT: BOOL
+  .RESUME FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT: BOOL
   {
-    RETURN .frame->.RESUME(@CONTROLLER CONTROLLER);
+    RETURN .frame->.RESUME(@CO_CONTROLLER CO_CONTROLLER);
   }
 
   DOC <$ Requests the specialization's permitted cancellation and reports terminal completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT
     ENABLE_IF(descriptor::CANCELLATION_MODE != COROUTINE_CANCELLATION_MODE::NONE): BOOL
   {
-    RETURN .frame->.TRY_CANCEL(@CONTROLLER CONTROLLER);
+    RETURN .frame->.TRY_CANCEL(@CO_CONTROLLER CO_CONTROLLER);
   }
 }
 
@@ -86,15 +86,15 @@ DOC <$ Owns a stable heap-allocated frame for one concrete coroutine specializat
   }
 
   DOC <$ Drives the frame through an authorized activation and reports terminal completion. $>
-  .RESUME FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT: BOOL
+  .RESUME FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT: BOOL
   {
-    RETURN .frame->.RESUME(@CONTROLLER CONTROLLER);
+    RETURN .frame->.RESUME(@CO_CONTROLLER CO_CONTROLLER);
   }
 
   DOC <$ Requests the specialization's permitted cancellation and reports terminal completion. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& descriptor::CONTROLLER_TYPE) MUT
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& descriptor::CONTROLLER_TYPE) SYNC MUT
     ENABLE_IF(descriptor::CANCELLATION_MODE != COROUTINE_CANCELLATION_MODE::NONE): BOOL
   {
-    RETURN .frame->.TRY_CANCEL(@CONTROLLER CONTROLLER);
+    RETURN .frame->.TRY_CANCEL(@CO_CONTROLLER CO_CONTROLLER);
   }
 }

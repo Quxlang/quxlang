@@ -74,6 +74,13 @@ namespace quxlang::parsers
         {
             throw syntax_compilation_error(kw + " in a trailing callback requires an explicit '-<' lambda");
         }
+        if (skip_keyword_if_is(pos, end, "SYNC"))
+        {
+            function_block block = parse_function_block(ctx);
+            block.synchronous = true;
+            block.location = ctx.get_location_optional(begin, pos);
+            return block;
+        }
         if (skip_keyword_if_is(pos, end, "INIT"))
         {
             function_init_statement statement;

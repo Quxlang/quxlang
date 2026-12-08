@@ -548,7 +548,7 @@ namespace quxlang::parsers
             skip_whitespace_and_comments(pos, end);
             if (!skip_symbol_if_is(pos, end, "(")) throw syntax_compilation_error("Expected '(' after HAVE_ARGUMENT");
             skip_whitespace_and_comments(pos, end);
-            std::string name = parse_identifier(pos, end);
+            std::string name = parse_argument_name(pos, end, false);
             if (name.empty()) throw syntax_compilation_error("HAVE_ARGUMENT requires a parameter identifier");
             skip_whitespace_and_comments(pos, end);
             if (!skip_symbol_if_is(pos, end, ")")) throw syntax_compilation_error("Expected ')' after HAVE_ARGUMENT parameter");

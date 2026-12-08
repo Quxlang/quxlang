@@ -69,19 +69,19 @@ IMPORT syscall;
       // The external thread submits both the receive and its ring-local cancellation.
       .immediate := .operation.start();
     }
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .immediate; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .immediate; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
     {
-      VAR pending := .operation.suspend(@continuation CONTROLLER.continuation());
+      VAR pending := .operation.suspend(@continuation CO_CONTROLLER.continuation());
       .ready->.release();
       RETURN pending;
     }
-    .AWAIT_RESUME FUNCTION() MUT: datagram_result { RETURN .operation.result(); }
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+    .AWAIT_RESUME FUNCTION() SYNC MUT: datagram_result { RETURN .operation.result(); }
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
   }
 
   ::await_cancelled_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS)
-    COROUTINE(@transfer MUT& observed_receive, @cleaned MUT& BOOL)
+    FUNCTION(@transfer MUT& observed_receive, @cleaned MUT& BOOL) ASYNC
   {
     TRY { AWAIT(transfer); }
     CATCH cancelled CONST& io::operation_cancelled { cleaned := TRUE; RETHROW; }

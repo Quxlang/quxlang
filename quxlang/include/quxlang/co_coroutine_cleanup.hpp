@@ -139,6 +139,20 @@ namespace quxlang
             {
                 value_index object = value_for(local);
                 type_symbol const& type = generator.state.locals.at(local).type;
+                if (generator.state.synchronous_locals.contains(local))
+                {
+                    vmir2::slot_state const& slot = generator.state.blocks.at(block).current_state.at(local);
+                    std::optional< vmir2::destructor_subobject_context > context;
+                    if (slot.nontrivial_dtor.has_value()) context = slot.nontrivial_dtor->subobject_context;
+                    bool const subobject = destructor->template get_as< subsymbol >().name == "__COROUTINE_SUBOBJECT_DESTRUCTOR";
+                    std::optional< type_symbol > synchronous_destructor =
+                        co_await generator.co_select_default_destructor_entry(remove_ref(type), subobject, false);
+                    if (!synchronous_destructor.has_value())
+                        throw semantic_compilation_error("A SYNC block requires synchronous destruction for " + to_string(type));
+                    generator.emit_deferred_destructor(block, object, std::move(*synchronous_destructor), std::move(context));
+                    generator.emit(block, vmir2::destroy{.of = local, .initialization_rollback = generator.state.expanding_lifetime_cleanup});
+                    co_return;
+                }
                 value_index reference = is_ref(type) ? generator.copy_ref_value(block, object) : generator.create_reference(block, object, make_mref(type));
                 value_index result = co_await generator.co_coroutine_call(block, *destructor,
                     codegen_invocation_args{.named{{"THIS", reference}}}, "CO_CALL_DTOR", local);
@@ -166,6 +180,8 @@ namespace quxlang
             value_index nonzero = co_await generator.co_generate_binary(condition, "!=", count, generator.create_small_uint_value(condition, 0, index_type));
             generator.generate_branch(nonzero, condition, element, complete);
             value_index value = generator.create_local_value(array.element_type);
+            if (generator.state.synchronous_locals.contains(initializer))
+                generator.state.synchronous_locals.insert(generator.get_local_index(value));
             generator.emit(element, vmir2::array_deinit_previous{.initializer = initializer, .target = generator.get_local_index(value)});
             co_await refresh_lifetimes();
             co_await destroy_object(element, generator.get_local_index(value));
@@ -801,7 +817,7 @@ namespace quxlang
                 {
                     codegen_invocation_args arguments{.named{{"THIS", generator.copy_ref_value(current, object)}}};
                     if (selected.operation->params.named.contains("CONTROLLER"))
-                        arguments.named.emplace("CONTROLLER", generator.copy_ref_value(current, *generator.state.coroutine_controller));
+                        arguments.named.emplace("CONTROLLER", generator.coroutine_borrow(current, *generator.state.coroutine_controller));
                     co_await generator.co_gen_call_functanoid(current, *selected.operation, std::move(arguments), allowed_adaptations::destination_rebinding, false);
                 }
             }

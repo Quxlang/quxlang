@@ -8,8 +8,8 @@ binds that surface to concrete functions.
 ```quxlang
 ::integer_source INTERFACE DEFAULTABLE
 {
-  .read FUNCTION(): I32;
-  .fallback FUNCTION(@ARG:value I32): I32
+  .read FUNCTION() SYNC: I32;
+  .fallback FUNCTION(@ARG:value I32) SYNC: I32
   {
     RETURN value + 100;
   }

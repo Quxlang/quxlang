@@ -17,6 +17,8 @@ rpnx::querygraph::coroutine< quxlang::implementation_function_map_spec > quxlang
     std::map< interface_slot_key, type_symbol > output;
     for (interface_slot const& slot : slots)
     {
+        if (slot.declaration.header.execution_kind == function_execution_kind::coroutine)
+            throw semantic_compilation_error("Async interface dispatch requires an erased coroutine frame: " + slot.key.name);
         type_symbol function_symbol = subsymbol{.of = input, .name = slot.key.name};
         auto function_kind = co_await rpnx::querygraph::request< symbol_type_query >(function_symbol);
         if (function_kind != symbol_kind::functum)

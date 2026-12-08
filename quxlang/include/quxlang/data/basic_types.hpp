@@ -67,7 +67,7 @@ RPNX_ENUM(quxlang, lambda_capture_mode, std::uint8_t, reference, value);
 /** Selects the source statement that completes a callable body. */
 RPNX_ENUM(quxlang, function_completion, std::uint8_t, return_, continue_);
 /** Selects ordinary invocation or controller-driven coroutine execution. */
-RPNX_ENUM(quxlang, function_execution_kind, std::uint8_t, ordinary, coroutine);
+RPNX_ENUM(quxlang, function_execution_kind, std::uint8_t, ordinary, coroutine, normal);
 RPNX_ENUM(quxlang, function_lookup_kind, std::uint8_t, specialization, invocation);
 /** Selects ordinary call adaptation, explicit root launch, or awaited coroutine launch. */
 RPNX_ENUM(quxlang, call_execution_mode, std::uint8_t, ordinary, run, go, capture);
@@ -1432,8 +1432,10 @@ namespace quxlang
         std::string block_dbg_string;
         /** Selects completion syntax when this block defines a callable body. */
         function_completion completion = function_completion::return_;
+        /** Suppresses implicit coroutine dispatch within this block. */
+        bool synchronous = false;
 
-        QUX_AST_METADATA(function_block, statements, block_dbg_string, completion);
+        QUX_AST_METADATA(function_block, statements, block_dbg_string, completion, synchronous);
     };
 
     /** Repeats a benchmark workload using the suite iteration budget. */

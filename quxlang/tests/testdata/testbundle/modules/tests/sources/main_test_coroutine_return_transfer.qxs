@@ -6,13 +6,13 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .source VAR CONST->I32;
     .destination VAR MUT->I32;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO) CONST: BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC CONST: BOOL
     {
-      CONTROLLER.registrations += 1;
+      CO_CONTROLLER.registrations += 1;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() CONST
+    .AWAIT_RESUME FUNCTION() SYNC CONST
     {
       .destination-> := .source->;
     }
@@ -22,31 +22,31 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .result VAR I32;
     .registrations VAR I32;
-    .CO_AWAIT FUNCTION(@ARG CONST& transfer_awaiter): CONST& transfer_awaiter { RETURN ARG; }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_await_lifetime_tests::ready_awaiter
+    .CO_AWAIT FUNCTION(@ARG CONST& transfer_awaiter) SYNC: CONST& transfer_awaiter { RETURN ARG; }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_await_lifetime_tests::ready_awaiter
     {
       VAR result coroutine_await_lifetime_tests::ready_awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(@ARG CONST& I32) MUT: transfer_awaiter
+    .CO_RETURN FUNCTION(@ARG CONST& I32) SYNC MUT: transfer_awaiter
     {
       VAR transfer transfer_awaiter;
       transfer.source := ARG<-;
       transfer.destination := .result<-;
       RETURN transfer;
     }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
   ::result_type STRUCT {}
 
-  ::produce COROUTINE(): result_type
+  ::produce FUNCTION() ASYNC: result_type
   {
     RETURN 42;
   }
 
-  ::cancellable_produce COROUTINE() CANCELLABLE: result_type
+  ::cancellable_produce FUNCTION() ASYNC CANCELLABLE: result_type
   {
     RETURN 43;
   }
@@ -57,14 +57,14 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver controller;
     VAR frame cancellable_produce#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER driver) == FALSE);
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.result == 0);
     TEST_ASSERT(driver.registrations == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.result == 43);
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER driver));
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver));
   }
 
   DOC <$ A return awaiter retains a value adapted to its own parameter type until asynchronous transfer finishes. $>
@@ -74,12 +74,12 @@ LANGUAGE QUXLANG EN 0.0;
     VAR frame produce#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
     TEST_ASSERT(driver.registrations == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.registrations == 1);
     TEST_ASSERT(driver.result == 0);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.result == 42);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.registrations == 1);
   }
 }
@@ -91,13 +91,13 @@ LANGUAGE QUXLANG EN 0.0;
     .source VAR CONST->EXCEPTION_PTR;
     .destination VAR MUT->EXCEPTION_PTR;
     .fail VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO) CONST: BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC CONST: BOOL
     {
-      CONTROLLER.registrations += 1;
+      CO_CONTROLLER.registrations += 1;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() CONST
+    .AWAIT_RESUME FUNCTION() SYNC CONST
     {
       IF (.fail) { THROW I32(@OTHER 97); }
       .destination-> := .source->;
@@ -110,15 +110,15 @@ LANGUAGE QUXLANG EN 0.0;
     .reports VAR I32;
     .registrations VAR I32;
     .fail VAR BOOL;
-    .CO_AWAIT FUNCTION(@ARG CONST& transfer_awaiter): CONST& transfer_awaiter { RETURN ARG; }
-    .CO_AWAIT FUNCTION(@ARG BOOL): coroutine_await_lifetime_tests::ready_awaiter
+    .CO_AWAIT FUNCTION(@ARG CONST& transfer_awaiter) SYNC: CONST& transfer_awaiter { RETURN ARG; }
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: coroutine_await_lifetime_tests::ready_awaiter
     {
       VAR result coroutine_await_lifetime_tests::ready_awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) MUT: transfer_awaiter
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC MUT: transfer_awaiter
     {
       .reports += 1;
       VAR transfer transfer_awaiter;
@@ -129,9 +129,9 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
-  ::produce COROUTINE() { THROW I32(@OTHER 71); }
+  ::produce FUNCTION() ASYNC { THROW I32(@OTHER 71); }
 
-  ::cancellable_produce COROUTINE() CANCELLABLE { THROW I32(@OTHER 73); }
+  ::cancellable_produce FUNCTION() ASYNC CANCELLABLE { THROW I32(@OTHER 73); }
 
   DOC <$ Cancellation preserves suspended exception reporting until its authorized continuation arrives. $>
   ::exception_transfer_shield DUAL_TEST
@@ -139,17 +139,17 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver controller;
     VAR frame cancellable_produce#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.failure!?);
     TEST_ASSERT(driver.reports == 1);
     TEST_ASSERT(driver.registrations == 1);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     VAR caught BOOL;
     TRY { THROW_EXCEPTION_PTR(driver.failure); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 73); caught := TRUE; }
     TEST_ASSERT(caught);
-    TEST_ASSERT(frame.TRY_CANCEL(@CONTROLLER driver));
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.reports == 1);
   }
 
@@ -159,17 +159,17 @@ LANGUAGE QUXLANG EN 0.0;
     VAR driver controller;
     VAR frame produce#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(driver.reports == 1);
     TEST_ASSERT(driver.registrations == 1);
     TEST_ASSERT(driver.failure!?);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.failure??);
     VAR caught BOOL;
     TRY { THROW_EXCEPTION_PTR(driver.failure); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 71); caught := TRUE; }
     TEST_ASSERT(caught);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.reports == 1);
   }
 
@@ -180,13 +180,13 @@ LANGUAGE QUXLANG EN 0.0;
     driver.fail := TRUE;
     VAR frame produce#(@CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE();
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver) == FALSE);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     VAR caught BOOL;
-    TRY { frame.RESUME(@CONTROLLER driver); }
+    TRY { frame.RESUME(@CO_CONTROLLER driver); }
     CATCH error CONST& I32 { TEST_ASSERT(error == 97); caught := TRUE; }
     TEST_ASSERT(caught);
     TEST_ASSERT(driver.failure!?);
-    TEST_ASSERT(frame.RESUME(@CONTROLLER driver));
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(driver.reports == 1);
   }
 }

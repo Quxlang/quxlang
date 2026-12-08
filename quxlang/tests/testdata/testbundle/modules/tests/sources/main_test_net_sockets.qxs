@@ -39,30 +39,30 @@ IMPORT std;
   }
 
   DOC <$ The read coroutine reads through the controller-selected socket interface. $>
-  ::read COROUTINE(@connection net::tcp_connection_ref, @buffer io::buffer_ref): SZ
+  ::read FUNCTION(@connection net::tcp_connection_ref, @buffer io::buffer_ref) ASYNC: SZ
   {
     RETURN connection.read(@buffer buffer);
   }
 
   DOC <$ The nested_read coroutine preserves the I/O controller through a nested coroutine invocation. $>
-  ::nested_read COROUTINE(@connection net::tcp_connection_ref, @buffer io::buffer_ref): SZ
+  ::nested_read FUNCTION(@connection net::tcp_connection_ref, @buffer io::buffer_ref) ASYNC: SZ
   {
     RETURN read(@connection connection, @buffer buffer);
   }
 
   DOC <$ The write coroutine writes through an automatic connection under the I/O controller. $>
-  ::write COROUTINE(@connection MUT& net::tcp_connection, @buffer io::buffer_ref): SZ
+  ::write FUNCTION(@connection MUT& net::tcp_connection, @buffer io::buffer_ref) ASYNC: SZ
   {
     RETURN connection.write(@buffer buffer);
   }
 
   DOC <$ The connect coroutine establishes and accepts connections through the coroutine-selected owner interfaces. $>
-  ::connect COROUTINE(@connection MUT& net::tcp_connection, @endpoint net::endpoint)
+  ::connect FUNCTION(@connection MUT& net::tcp_connection, @endpoint net::endpoint) ASYNC
   {
     connection.connect(@endpoint endpoint);
   }
   DOC <$ The accept coroutine accepts through the controller-selected listener interface. $>
-  ::accept COROUTINE(@listener net::tcp_listener_ref): net::tcp_connection
+  ::accept FUNCTION(@listener net::tcp_listener_ref) ASYNC: net::tcp_connection
   {
     RETURN listener.accept();
   }
@@ -159,7 +159,7 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::read_scoped INCLUDE_IF(OS_MACOS) COROUTINE(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref): SZ
+  ::read_scoped INCLUDE_IF(OS_MACOS) FUNCTION(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref) ASYNC: SZ
   { VAR count SZ; AWAIT(reader.read_bytes(@buffer_ref buffer, @read_count count)); RETURN count; }
 
   DOC <$ A completed read loop can move to another runtime. The destination receives buffered bytes, bytes sent in the handoff interval, and then EOF. $>
@@ -204,12 +204,12 @@ IMPORT std;
   }
 
   DOC <$ The send coroutine sends a datagram through the selected coroutine controller. $>
-  ::send COROUTINE(@session MUT& net::udp_session, @buffer io::buffer_ref, @destination net::endpoint): SZ
+  ::send FUNCTION(@session MUT& net::udp_session, @buffer io::buffer_ref, @destination net::endpoint) ASYNC: SZ
   {
     RETURN session.send(@buffer buffer, @destination destination);
   }
   DOC <$ Receives a datagram through the selected coroutine controller. $>
-  ::receive COROUTINE(@session net::udp_session_ref, @buffer io::buffer_ref): net::datagram_result
+  ::receive FUNCTION(@session net::udp_session_ref, @buffer io::buffer_ref) ASYNC: net::datagram_result
   {
     RETURN session.receive(@buffer buffer);
   }

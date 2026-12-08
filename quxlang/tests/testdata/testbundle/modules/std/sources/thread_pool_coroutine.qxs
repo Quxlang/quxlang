@@ -597,7 +597,7 @@ DOC <$
   }
 
   DOC <$ Schedules a coroutine with a controller selected from its declared return type and returns its future. A non-null group tracks the invocation through completion. $>
-  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: AUTO
+  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) SYNC MUT: AUTO
   {
     STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER"))
     {
@@ -753,7 +753,7 @@ DOC <$ Owns a scheduler and one thread for each of its workers. An idle worker t
   .drain FUNCTION() MUT { .scheduler.drain(); }
 
   DOC <$ Schedules a coroutine with a controller selected from its declared return type and returns its future. A non-null group tracks the invocation through completion. $>
-  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: AUTO
+  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) SYNC MUT: AUTO
   { RETURN .scheduler.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group); }
 
   DOC <$ Schedules a selected coroutine with a concrete controller derived from thread_pool_cort_controller for its result type. The invocation owns its controller, frame, and result producer together. $>
@@ -792,23 +792,23 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
   DOC <$ Returns the stable notification target of the current invocation. $>
   .continuation FUNCTION() CONST: MUT->async_continuation { RETURN .entry->.continuation<-; }
   DOC <$ Borrows a mutable awaiter for the duration of its suspension. $>
-  .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaiter_type)): MUT& awaiter_type { RETURN ARG AS MUT& awaiter_type; }
+  .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaiter_type)) SYNC: MUT& awaiter_type { RETURN ARG AS MUT& awaiter_type; }
   DOC <$ Stages the return value for publication after frame cleanup. $>
-  .CO_RETURN FUNCTION(@ARG AUTO& AUTO): SUSPEND_NEVER#VOID
+  .CO_RETURN FUNCTION(@ARG AUTO& AUTO) SYNC: SUSPEND_NEVER#VOID
   {
     .producer->.stage_value(@value FORWARD(ARG));
     RETURN SUSPEND_NEVER#VOID();
   }
   DOC <$ Stages successful completion without a value. $>
-  .CO_RETURN FUNCTION(): SUSPEND_NEVER#VOID { RETURN SUSPEND_NEVER#VOID(); }
+  .CO_RETURN FUNCTION() SYNC: SUSPEND_NEVER#VOID { RETURN SUSPEND_NEVER#VOID(); }
   DOC <$ Stages a body or cleanup exception for publication after terminal completion. $>
-  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): SUSPEND_NEVER#VOID
+  .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: SUSPEND_NEVER#VOID
   {
     .producer->.stage_exception(@error ARG);
     RETURN SUSPEND_NEVER#VOID();
   }
   DOC <$ Schedules a child and returns the future directly to a GO expression. A non-null group tracks the invocation through completion. $>
-  .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)): AUTO
+  .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) SYNC: AUTO
   {
     STATIC_IF(STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
       IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER AUTO, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
@@ -835,31 +835,44 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
     }
   }
   DOC <$ Schedules a child whose completion is joined by the supplied group. $>
-  .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& task_group): AUTO
+  .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& task_group) SYNC: AUTO
   {
     RETURN .CO_GO(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group group<-);
   }
   DOC <$ Schedules a coroutine destructor. The caller awaits completion of cleanup. $>
-  .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+  .CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
   {
     RETURN cort_call#child(@scheduler .entry->.scheduler->, @ARGUMENTS FORWARD PACK(arguments));
   }
   DOC <$ Schedules a coroutine constructor against its caller-owned destination. $>
-  .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO): AUTO
+  .CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO) SYNC: AUTO
   {
     PACK invocation FUSE(...{ .RECEIVER = destination; }, arguments);
     RETURN cort_call#child(@scheduler .entry->.scheduler->, @ARGUMENTS FORWARD PACK(invocation));
   }
   DOC <$ Schedules the child and returns its task to the awaiting parent. $>
-  .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+  .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
   {
     STATIC_IF(STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
       IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER AUTO, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"),
         ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
       IS_COROUTINE_CALLABLE_WITH(child, @CONTROLLER AUTO, ...PACK_TYPES(arguments))))
     {
-      VAR result := .entry->.scheduler->.call_coroutine(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
-      RETURN task#(DECLTYPE(result)::value_type)(@result MOVE(result));
+      VAR selected := STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
+        child#(@CONTROLLER AUTO, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"), ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
+        child#(@CONTROLLER AUTO, ...PACK_TYPES(arguments)));
+      STATIC_IF(cort_reference_result#(selected::RETURN_TYPE)() &&
+        STATIC_CHOOSE(PACK_CONTAINS(arguments, "RECEIVER"),
+          IS_FUNCTUM_CALLABLE_WITH(child, @THIS PACK_FIELD_TYPE(arguments, "RECEIVER"), ...PACK_TYPES_EXCEPT(arguments, "RECEIVER")),
+          IS_FUNCTUM_CALLABLE_WITH(child, ...PACK_TYPES(arguments))))
+      {
+        RETURN .call_function(@child child, @ARGUMENTS FORWARD PACK(arguments));
+      }
+      STATIC_ELSE
+      {
+        VAR result := .entry->.scheduler->.call_coroutine(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
+        RETURN task#(DECLTYPE(result)::value_type)(@result MOVE(result));
+      }
     }
     STATIC_ELSE
     {
@@ -885,6 +898,9 @@ DOC <$ Connects a coroutine result to its pool and stable continuation. Recursiv
 
 PRIVATE(MODULE)
 {
+  ::cort_reference_result TEMPLATE(@T TYPE AUTO) FUNCTION() SYNC: BOOL { RETURN FALSE; }
+  ::cort_reference_result TEMPLATE(@T TYPE AUTO& AUTO) FUNCTION() SYNC: BOOL { RETURN TRUE; }
+
   DOC <$ Owns a concrete coroutine frame and its result producer at stable addresses. $>
   ::cort_invocation TEMPLATE(@descriptor_type TYPE AUTO, @controller_type TYPE AUTO) STRUCT ROOTED
   {
@@ -916,7 +932,7 @@ PRIVATE(MODULE)
     {
       VAR invocation := owner AS REINTERPRET MUT->cort_invocation#(@descriptor_type descriptor_type, @controller_type controller_type);
       worker->.resuming := invocation->.entry<-;
-      VAR complete BOOL := invocation->.frame.RESUME(@CONTROLLER invocation->.controller);
+      VAR complete BOOL := invocation->.frame.RESUME(@CO_CONTROLLER invocation->.controller);
       worker->.resuming := NULL;
       IF (complete)
       {
@@ -959,9 +975,11 @@ PRIVATE(MODULE)
 PRIVATE(MODULE)
 {
   DOC <$ Executes a captured synchronous call through the ordinary coroutine completion and cleanup protocol. $>
-  ::cort_function_call TEMPLATE(@T:bound_type TYPE) COROUTINE(@bound bound_type): COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE
+  ::cort_function_call TEMPLATE(@T:bound_type TYPE) FUNCTION(@bound bound_type) ASYNC: COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE
   {
-    RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound), "ARGUMENTS"))) TO COMPOSITE_FIELD_GET(bound, "CALLEE");
+    SYNC {
+      RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound), "ARGUMENTS"))) TO COMPOSITE_FIELD_GET(bound, "CALLEE");
+    }
   }
 
   DOC <$ Transfers adapted arguments into a coroutine frame before scheduling a synchronous function. $>
@@ -978,16 +996,16 @@ DOC <$ Suspends the current pool invocation and schedules another activation, al
 ::cort_yield STRUCT
 {
   DOC <$ Requires a scheduling boundary. $>
-  .AWAIT_READY FUNCTION() CONST: BOOL { RETURN FALSE; }
+  .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
   DOC <$ Notifies the current continuation while its driver is active, deferring resumption until the driver returns. $>
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL
   {
-    VAR continuation MUT->async_continuation := CONTROLLER.continuation();
+    VAR continuation MUT->async_continuation := CO_CONTROLLER.continuation();
     continuation->.notify(@context continuation->.context);
     RETURN TRUE;
   }
   DOC <$ Completes the scheduling boundary. $>
-  .AWAIT_RESUME FUNCTION() {}
+  .AWAIT_RESUME FUNCTION() SYNC {}
   DOC <$ Retains a queued notification until the next activation. $>
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }

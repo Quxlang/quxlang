@@ -47,15 +47,15 @@ PRIVATE(MODULE)
       STATIC_IF(SAME_TYPES(value_type, VOID)) { .operation.result(); }
       STATIC_ELSE { RETURN .operation.result(); }
     }
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .start(); }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-    { RETURN .suspend(@continuation CONTROLLER.continuation()); }
-    .AWAIT_RESUME FUNCTION() MUT: value_type
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .start(); }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    { RETURN .suspend(@continuation CO_CONTROLLER.continuation()); }
+    .AWAIT_RESUME FUNCTION() SYNC MUT: value_type
     {
       STATIC_IF(SAME_TYPES(value_type, VOID)) { .result(); }
       STATIC_ELSE { RETURN .result(); }
     }
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
   }
 }
 

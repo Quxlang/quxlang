@@ -407,7 +407,7 @@ namespace quxlang::detail
             if (sub.name == "RETURN_TYPE" &&
                 (co_await rpnx::querygraph::request< symbol_type_query >(parent_canonical)) == symbol_kind::funtanoid)
                 co_return co_await rpnx::querygraph::request< functanoid_return_type_query >(coroutine);
-            if (!declaration.has_value() || declaration->header.execution_kind != function_execution_kind::coroutine)
+            if (!declaration.has_value() || !declaration->header.executes_as_coroutine(coroutine.params))
             {
                 throw semantic_compilation_error("Coroutine metadata requires a coroutine specialization");
             }

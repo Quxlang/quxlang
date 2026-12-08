@@ -7,11 +7,11 @@ IMPORT std;
 ::async_sockets INCLUDE_IF(OS_MACOS || OS_LINUX || OS_WINDOWS) NAMESPACE
 {
   DOC <$ Runs a datagram receive under the controller selected by the benchmark. $>
-  ::receive_datagram COROUTINE(@socket net::udp_session_ref, @buffer io::buffer_ref): net::datagram_result
+  ::receive_datagram FUNCTION(@socket net::udp_session_ref, @buffer io::buffer_ref) ASYNC: net::datagram_result
   { RETURN socket.receive(@buffer buffer); }
 
   DOC <$ Receives count datagrams in a single coroutine and returns the total payload size. $>
-  ::receive_datagrams COROUTINE(@socket net::udp_session_ref, @buffer io::buffer_ref, @count SZ): SZ
+  ::receive_datagrams FUNCTION(@socket net::udp_session_ref, @buffer io::buffer_ref, @count SZ) ASYNC: SZ
   {
     VAR total SZ;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
@@ -161,7 +161,7 @@ IMPORT std;
   }
 
   DOC <$ Reads one complete TCP payload, continuing after each short read. $>
-  ::read_stream COROUTINE(@socket net::tcp_connection_ref, @buffer io::buffer_ref): SZ
+  ::read_stream FUNCTION(@socket net::tcp_connection_ref, @buffer io::buffer_ref) ASYNC: SZ
   {
     VAR total SZ;
     LOOP WHILE(total < buffer.size) DO

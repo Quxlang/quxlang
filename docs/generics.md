@@ -6,7 +6,7 @@ By default, generics are COMPARABLE and COPYABLE.
 
 ```quxlang
 ::foobar GENERIC {
-  .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32);
+  .baz FUNCTION(@THIS CONST& THISTYPE, @ARG I32) SYNC;
 }
 ```
 
@@ -50,8 +50,8 @@ For example:
 
 ```quxlang
 ::foo_generic GENERIC {
-  .bar FUNCTION(@THIS CONST& THISTYPE, @val I32);
-  .baz FUNCTION(@THIS & THISTYPE, @val I32, @val2 I64);
+  .bar FUNCTION(@THIS CONST& THISTYPE, @val I32) SYNC;
+  .baz FUNCTION(@THIS & THISTYPE, @val I32, @val2 I64) SYNC;
 }
 ```
 
@@ -59,8 +59,8 @@ Produces an interface that contains in part:
 
 ```quxlang
 ::foo_generic::__INTERFACE INTERFACE {
-  .bar FUNCTION(@GENERIC_THIS CONST-> VOID, @val I32);
-  .baz FUNCTION(@GENERIC_THIS -> VOID, @val I32, @val2 I64);
+  .bar FUNCTION(@GENERIC_THIS CONST-> VOID, @val I32) SYNC;
+  .baz FUNCTION(@GENERIC_THIS -> VOID, @val I32, @val2 I64) SYNC;
 }
 ```
 
@@ -69,12 +69,12 @@ The functions are generated approximately as follows:
 ```quxlang
 
 ::foo_generic GENERIC /*implementation*/ {
-  .bar FUNCTION(@THIS CONST& THISTYPE, @val I32)
+  .bar FUNCTION(@THIS CONST& THISTYPE, @val I32) SYNC
   {
     RETURN .__INTERFACE.bar(.__VALUE AS CONST-> VOID, PASS(val));
   }
   
-  .baz FUNCTION(@THIS &THISTYPE, @val I32, @val2 I64)
+  .baz FUNCTION(@THIS &THISTYPE, @val I32, @val2 I64) SYNC
   {
     RETURN .__INTERFACE.baz(.__VALUE AS -> VOID, PASS(val), PASS(val2));
   }
@@ -95,16 +95,16 @@ A generic may declare `IMPLEMENTS` to implement another interface. Each method i
 ```quxlang
 /* built-in */ COPYABLE_INTERFACE INTERFACE 
 {
-   .COPY_CONSTRUCT FUNCTION(@GENERIC_OTHER CONST->VOID) : ->VOID;
-   .MOVE_CONSTRUCT FUNCTION(@GENERIC_OTHER TEMP->VOID) : ->VOID;
+   .COPY_CONSTRUCT FUNCTION(@GENERIC_OTHER CONST->VOID) SYNC : ->VOID;
+   .MOVE_CONSTRUCT FUNCTION(@GENERIC_OTHER TEMP->VOID) SYNC : ->VOID;
 }
 ```
 
 ```quxlang
 /* built-in */ COMPARABLE_INTERFACE INTERFACE 
 {
-   .COMPARE FUNCTION(@RHS CONST->VOID, @LHS CONST->VOID) : ORDER;
-   .COMPARE_EQ FUNCTION(@RHS CONST->VOID, @LHS CONST->VOID) : BOOL;
+   .COMPARE FUNCTION(@RHS CONST->VOID, @LHS CONST->VOID) SYNC : ORDER;
+   .COMPARE_EQ FUNCTION(@RHS CONST->VOID, @LHS CONST->VOID) SYNC : BOOL;
 }
 ```
 
@@ -113,8 +113,8 @@ All generics also implement `GENERIC_INTERFACE`:
 ```quxlang
 /* built-in */ GENERIC_INTERFACE INTERFACE 
 {
-   .CURRENT_TYPE FUNCTION(): TYPE_INDEX;
-   .DELETE FUNCTION(@GENERIC_THIS ->VOID);
+   .CURRENT_TYPE FUNCTION() SYNC: TYPE_INDEX;
+   .DELETE FUNCTION(@GENERIC_THIS ->VOID) SYNC;
 }
 ```
 

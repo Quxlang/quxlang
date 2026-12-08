@@ -89,7 +89,7 @@ Native cancellation throws `io::operation_cancelled`. Other native failures thro
 An ordinary call executes synchronously and returns its completed result. Within a coroutine controlled by `io::async_controller`, `CO_FUNCTUM_CALL` intercepts the file operation and selects the runtime's adaptation. The controller identifies the callable and preserves the same logical result type. Bound methods and explicitly specialized methods use that adaptation. `GO` captures an ordinary file call and executes it in the same I/O context. An external caller uses `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, or `submit_write_bytes_partial`, or launches a coroutine through `ON(runtime) RUN`.
 
 ```quxlang
-::read_header COROUTINE(@file io::file_ref): io::buffer
+::read_header FUNCTION(@file io::file_ref) ASYNC: io::buffer
 {
   RETURN file.read_bytes(@position 0, @exact_bytes 16);
 }

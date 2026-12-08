@@ -57,11 +57,11 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
   { .runtime->.retire_readable(@watch .watch); }
 
   DOC <$ The awaitable fills the destination or throws io::unexpected_eof. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref) MUT: kqueue_complete_read_operation
+  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref) SYNC MUT: kqueue_complete_read_operation
   { RETURN kqueue_complete_read_operation(@reader THIS, @buffer_ref bytes); }
 
   DOC <$ The awaitable fills the destination or stops at EOF and initializes read_count with the transferred count. $>
-  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref, @read_count WRITE& SZ) MUT: kqueue_complete_read_operation
+  .read_bytes FUNCTION(@buffer_ref:bytes io::buffer_ref, @read_count WRITE& SZ) SYNC MUT: kqueue_complete_read_operation
   { RETURN kqueue_complete_read_operation(@reader THIS, @buffer_ref bytes, @request io::transfer_count(@read_count read_count)); }
 
   DOC <$ The awaitable reads one available prefix or throws io::unexpected_eof. $>
@@ -86,14 +86,14 @@ DOC <$ The complete borrowed read resumes with VOID after applying the optional 
     {}
   }
 
-  .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .operation.AWAIT_READY(); }
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .operation.AWAIT_READY(); }
 
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .operation.AWAIT_SUSPEND(@CONTROLLER CONTROLLER, @FRAME FRAME); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .operation.AWAIT_SUSPEND(@CO_CONTROLLER CO_CONTROLLER, @FRAME FRAME); }
 
-  .AWAIT_RESUME FUNCTION() MUT: VOID { .operation.AWAIT_RESUME(); }
+  .AWAIT_RESUME FUNCTION() SYNC MUT: VOID { .operation.AWAIT_RESUME(); }
 
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 DOC <$ Retains the destination and the completion of one read on a scoped TCP reader. $>
@@ -148,23 +148,23 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
     }
   }
 
-  .AWAIT_READY FUNCTION() MUT: BOOL
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL
   {
     IF (.attempt()) { RETURN TRUE; }
     RETURN .publish_blocked_read();
   }
 
-  .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
-  { RETURN .completion.suspend(@continuation CONTROLLER.continuation()); }
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  { RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation()); }
 
-  .AWAIT_RESUME FUNCTION() MUT: SZ
+  .AWAIT_RESUME FUNCTION() SYNC MUT: SZ
   {
     IF (.failure??) { THROW_EXCEPTION_PTR(.failure); }
     .request.finish_read(@transferred .size);
     RETURN .size;
   }
 
-  .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL { RETURN FALSE; }
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
 PRIVATE(MODULE) ::readiness_before_publication INCLUDE_IF(OS_MACOS) UNIT_TEST

@@ -105,7 +105,7 @@ of this pool.
 ### `thread_pool_cort_runtime::CO_RUN`
 
 ```quxlang
-.CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) MUT: AUTO
+.CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) SYNC MUT: AUTO
 ```
 
 The expression `ON(runtime) RUN coroutine(arguments...)` calls this hook with
@@ -227,7 +227,7 @@ effect after the drive returns.
 ### `thread_pool_cort_controller::CO_AWAIT`
 
 ```quxlang
-.CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaiter_type)): MUT& awaiter_type
+.CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaiter_type)) SYNC: MUT& awaiter_type
 ```
 
 **Return value**: A mutable reference to the operand, which serves as the
@@ -239,8 +239,8 @@ requirement.
 ### `thread_pool_cort_controller::CO_RETURN`
 
 ```quxlang
-.CO_RETURN FUNCTION(@ARG AUTO& AUTO): SUSPEND_NEVER#VOID    // (1)
-.CO_RETURN FUNCTION(): SUSPEND_NEVER#VOID                   // (2)
+.CO_RETURN FUNCTION(@ARG AUTO& AUTO) SYNC: SUSPEND_NEVER#VOID    // (1)
+.CO_RETURN FUNCTION() SYNC: SUSPEND_NEVER#VOID                   // (2)
 ```
 
 1. Stages the forwarded return operand as the value of the result.
@@ -254,7 +254,7 @@ Both overloads return `SUSPEND_NEVER#VOID`. The compiler completes the hook with
 ### `thread_pool_cort_controller::CO_EXCEPTION`
 
 ```quxlang
-.CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): SUSPEND_NEVER#VOID
+.CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: SUSPEND_NEVER#VOID
 ```
 
 Stages the exception `ARG`, which originates from the coroutine body or from
@@ -264,8 +264,8 @@ receives the exception from `future::get` or at its `AWAIT` expression.
 ### `thread_pool_cort_controller::CO_GO`
 
 ```quxlang
-.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)): AUTO
-.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& task_group): AUTO
+.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @group MUT->task_group DEFAULT(NULL)) SYNC: AUTO
+.CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @USING:group MUT& task_group) SYNC: AUTO
 ```
 
 Schedules `child` on the pool of the current invocation and returns without
@@ -306,7 +306,7 @@ overloads that accept its own controller type.
 ### `thread_pool_cort_controller::CO_COROUTINE_CALL`
 
 ```quxlang
-.CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+.CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
 ```
 
 A nested coroutine call allocates a heap-owned child and returns its `std::task#U`, where `U` is the result type. The calling worker can reserve the child as its next activation. The parent registers its continuation and returns to the dispatch loop before the child starts. A worker that finishes the child can take the parent as its next activation when it is also the parent's home worker. Both descent and resumption use bounded native stack space.
@@ -316,7 +316,7 @@ When the selected overload is synchronous, the controller invokes it on the curr
 ### `thread_pool_cort_controller::CO_CALL_CTOR`
 
 ```quxlang
-.CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO): AUTO
+.CO_CALL_CTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ..., @DESTINATION:destination MUT& AUTO) SYNC: AUTO
 ```
 
 Schedules a coroutine constructor as an independent invocation whose receiver
@@ -327,7 +327,7 @@ is the caller-owned object `destination`.
 ### `thread_pool_cort_controller::CO_CALL_DTOR`
 
 ```quxlang
-.CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+.CO_CALL_DTOR FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
 ```
 
 Schedules a coroutine destructor as an independent invocation. The calling
@@ -345,10 +345,10 @@ coroutine remains suspended until the cleanup completes.
 `AWAIT(std::cort_yield())` suspends the current invocation and makes it ready again. If the worker has no assigned or queued work to service, its dispatch loop can take the next activation directly. The scheduler provides no ordering guarantee among ready invocations.
 
 ```quxlang
-.AWAIT_READY FUNCTION() CONST: BOOL
-.AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL
-.AWAIT_RESUME FUNCTION()
-.TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) CONST NOEXCEPT: BOOL
+.AWAIT_READY FUNCTION() SYNC CONST: BOOL
+.AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL
+.AWAIT_RESUME FUNCTION() SYNC
+.TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
 ```
 
 - `AWAIT_READY` returns `FALSE`, so the invocation always suspends.

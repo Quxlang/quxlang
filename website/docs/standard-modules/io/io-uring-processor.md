@@ -343,8 +343,8 @@ Removes the eventfd registration.
 ```quxlang
 ::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
 {
-  .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT;
-  .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT;
+  .prepare FUNCTION(@entry MUT& io_uring_submission_entry) SYNC MUT;
+  .on_notify FUNCTION(@completion io_uring_completion_result) SYNC MUT NOEXCEPT;
 }
 ```
 

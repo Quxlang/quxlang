@@ -123,11 +123,11 @@ PRIVATE(MODULE)
     DOC <$ Captures an owned awaiter or retains an existing awaiter reference. $>
     .CONSTRUCTOR FUNCTION(@ARG AUTO& AUTO) :> .value:(@OTHER FORWARD(ARG)) {}
     DOC <$ Queries the underlying awaiter's readiness. $>
-    .AWAIT_READY FUNCTION() MUT: BOOL { RETURN .value.await_ready(); }
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL { RETURN .value.await_ready(); }
     DOC <$ Registers suspension with the typed promise handle and records symmetric transfer for the outer driver. $>
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT: BOOL
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
     {
-      RETURN .suspend(@handle CONTROLLER.handle());
+      RETURN .suspend(@handle CO_CONTROLLER.handle());
     }
     DOC <$ Invokes the C++ suspension operation and normalizes VOID, BOOL, and handle results. $>
     .suspend FUNCTION(@handle cpp_coroutine_handle#AUTO(promise_type)) MUT: BOOL
@@ -145,9 +145,9 @@ PRIVATE(MODULE)
       }
     }
     DOC <$ Returns the underlying awaiter's result with its reference qualification. $>
-    .AWAIT_RESUME FUNCTION() MUT: TT { RETURN .value.await_resume(); }
+    .AWAIT_RESUME FUNCTION() SYNC MUT: TT { RETURN .value.await_resume(); }
     DOC <$ Accepts cancellation after the caller has retired all external continuation registrations. $>
-    .TRY_CANCEL FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) MUT NOEXCEPT: BOOL { RETURN TRUE; }
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT NOEXCEPT: BOOL { RETURN TRUE; }
   }
 
   DOC <$ Preserves lvalue awaiters and owns expiring awaiters. $>
@@ -170,11 +170,11 @@ PRIVATE(MODULE)
   ::cpp_coroutine_completion STRUCT
   {
     DOC <$ Reports immediate completion. $>
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN TRUE; }
     DOC <$ Declines suspension. $>
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
     DOC <$ Completes without a value. $>
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   DOC <$ Returns a launched coroutine's return object from the implicit call await protocol. $>
@@ -184,11 +184,11 @@ PRIVATE(MODULE)
     DOC <$ Takes ownership of the child's return object. $>
     .CONSTRUCTOR FUNCTION(@value TEMP& result_type) :> .value:(@OTHER FORWARD(value)) {}
     DOC <$ Reports that the return object is available. $>
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN TRUE; }
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN TRUE; }
     DOC <$ Declines suspension while delivering the return object. $>
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& AUTO, @FRAME MUT& AUTO): BOOL { RETURN FALSE; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC: BOOL { RETURN FALSE; }
     DOC <$ Transfers the return object to the calling coroutine. $>
-    .AWAIT_RESUME FUNCTION() MUT: result_type
+    .AWAIT_RESUME FUNCTION() SYNC MUT: result_type
     {
       VAR result MUT& result_type := .value;
       RETURN MOVE(result);
@@ -218,7 +218,7 @@ PRIVATE(MODULE)
       RETURN cpp_coroutine_handle#promise_type(@control .control);
     }
     DOC <$ Preserves native awaiters and applies optional promise transformation to C++-style await operands. $>
-    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaitable_type)): DECAY
+    .CO_AWAIT FUNCTION(@ARG AUTO& AUTO(awaitable_type)) SYNC: DECAY
     {
       STATIC_IF(TYPE_HAS_MEMBER(awaitable_type, "AWAIT_READY")) { RETURN FORWARD(ARG); }
       STATIC_ELSE
@@ -231,40 +231,54 @@ PRIVATE(MODULE)
       }
     }
     DOC <$ Passes a value return operand to the promise. $>
-    .CO_RETURN FUNCTION(@ARG AUTO& AUTO): cpp_coroutine_completion
+    .CO_RETURN FUNCTION(@ARG AUTO& AUTO) SYNC: cpp_coroutine_completion
     {
       .promise->.return_value(@value FORWARD(ARG));
       RETURN cpp_coroutine_completion();
     }
     DOC <$ Reports completion without a value to the promise. $>
-    .CO_RETURN FUNCTION(): cpp_coroutine_completion
+    .CO_RETURN FUNCTION() SYNC: cpp_coroutine_completion
     {
       .promise->.return_void();
       RETURN cpp_coroutine_completion();
     }
     DOC <$ Adapts the promise's yield awaitable without applying await_transform. $>
-    .CO_YIELD FUNCTION(@ARG AUTO& AUTO): AUTO
+    .CO_YIELD FUNCTION(@ARG AUTO& AUTO) SYNC: AUTO
     {
       RETURN cpp_coroutine_adapt(@ARG .promise->.yield_value(@value FORWARD(ARG)));
     }
     DOC <$ Calls unhandled_exception while the body exception is current. $>
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): cpp_coroutine_completion
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: cpp_coroutine_completion
     {
       TRY { THROW_EXCEPTION_PTR(ARG); }
       CATCH DEFAULT { .promise->.unhandled_exception(); }
       RETURN cpp_coroutine_completion();
     }
     DOC <$ Completes an instant cancellation notification without a value. $>
-    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) NOEXCEPT {}
+    .CO_CANCELLED FUNCTION(@ARG MUT& AUTO) SYNC NOEXCEPT {}
     DOC <$ Launches a child with the promise controller selected by its own return type. $>
-    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+    .CO_COROUTINE_CALL FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
     {
-      VAR scheduler cpp_style_coroutine_base;
-      VAR result := scheduler.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
-      RETURN cpp_coroutine_call_result#DECLTYPE(result)(@value MOVE(result));
+      VAR descriptor := cpp_coroutine_select#PACK_TYPES(arguments)(@COROUTINE child);
+      STATIC_IF(FUNCTION_IS_COROUTINE(descriptor) == FALSE) {
+        STATIC_IF(PACK_CONTAINS(arguments, "RECEIVER")) {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          VAR bound := BIND_CALL child(@THIS FORWARD(receiver), ...FORWARD PACK(arguments));
+          RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
+        }
+        STATIC_ELSE {
+          VAR bound := BIND_CALL child(...FORWARD PACK(arguments));
+          RETURN SUSPEND_NEVER#(COMPOSITE_FIELD_TYPE(DECLTYPE(bound), "CALLEE")::RETURN_TYPE)(@bound MOVE(bound));
+        }
+      }
+      STATIC_ELSE {
+        VAR scheduler cpp_style_coroutine_base;
+        VAR result := scheduler.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
+        RETURN cpp_coroutine_call_result#DECLTYPE(result)(@value MOVE(result));
+      }
     }
     DOC <$ Launches a child and returns its ownership object directly. $>
-    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+    .CO_GO FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
     {
       VAR scheduler cpp_style_coroutine_base;
       RETURN scheduler.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments));
@@ -331,12 +345,12 @@ PRIVATE(MODULE)
         CATCH DEFAULT
         {
           invocation->.initial.reset();
-          invocation->.frame.DESTROY(@CONTROLLER invocation->.controller);
+          invocation->.frame.DESTROY(@CO_CONTROLLER invocation->.controller);
           invocation->.controller.promise->.unhandled_exception();
           completed := TRUE;
         }
       }
-      IF (completed == FALSE) { completed := invocation->.frame.RESUME(@CONTROLLER invocation->.controller); }
+      IF (completed == FALSE) { completed := invocation->.frame.RESUME(@CO_CONTROLLER invocation->.controller); }
       IF (completed)
       {
         state.complete := TRUE;
@@ -359,7 +373,7 @@ PRIVATE(MODULE)
       VAR invocation MUT->invocation_type := state.allocation AS REINTERPRET MUT->invocation_type;
       invocation->.initial.reset();
       invocation->.final.reset();
-      IF (state.complete == FALSE) { invocation->.frame.DESTROY(@CONTROLLER invocation->.controller); }
+      IF (state.complete == FALSE) { invocation->.frame.DESTROY(@CO_CONTROLLER invocation->.controller); }
       DELETE invocation;
     }
   }
@@ -369,7 +383,7 @@ DOC <$ Launches coroutines using the declared return type's promise_type and C++
 ::cpp_style_coroutine_base STRUCT
 {
   DOC <$ Allocates stable invocation storage, obtains the promise's return object, and starts initial suspension. $>
-  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...): AUTO
+  .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC: AUTO
   {
     VAR descriptor := cpp_coroutine_select#PACK_TYPES(arguments)(@COROUTINE child);
     RETURN cpp_coroutine_launch#descriptor(@ARGUMENTS FORWARD PACK(arguments));

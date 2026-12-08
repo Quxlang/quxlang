@@ -107,7 +107,7 @@ IMPORT syscall;
   PRIVATE(MODULE) ::private_value FUNCTION(): I32 { RETURN 42; }
 
   DOC <$ Bound and explicitly specialized file calls use the controller adapter, while unrelated callables keep their own semantics. $>
-  ::bound_reads INCLUDE_IF(OS_LINUX || OS_MACOS) COROUTINE(@file io::file_ref): BOOL
+  ::bound_reads INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR bound := file.read_bytes;
     VAR bytes io::buffer := bound(@offset 0, @exact_bytes 2);
@@ -160,7 +160,7 @@ IMPORT syscall;
     TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 21 && bytes[3] == 34);
   }
 
-  ::pending_read INCLUDE_IF(OS_LINUX) COROUTINE(@file io::file_ref, @entered MUT& std::semaphore): VOID
+  ::pending_read INCLUDE_IF(OS_LINUX) FUNCTION(@file io::file_ref, @entered MUT& std::semaphore) ASYNC: VOID
   {
     VAR bytes [8]BYTE;
     VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
@@ -169,10 +169,10 @@ IMPORT syscall;
     TEST_ASSERT(bytes[0] == 1);
   }
 
-  ::ready COROUTINE(): BOOL { RETURN TRUE; }
+  ::ready FUNCTION() ASYNC: BOOL { RETURN TRUE; }
 
   ::write_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
-    COROUTINE(@file io::file_ref, @source io::buffer_const_ref, @partial BOOL): SZ
+    FUNCTION(@file io::file_ref, @source io::buffer_const_ref, @partial BOOL) ASYNC: SZ
   {
     IF (partial) { RETURN file.write_bytes_partial(@buffer_ref source); }
     RETURN file.write_bytes(@buffer_ref source);
@@ -305,7 +305,7 @@ IMPORT syscall;
   }
 
   DOC <$ Bound, specialized, and scheduled calls preserve the output destination through asynchronous adaptation. $>
-  ::read_count_calls INCLUDE_IF(OS_LINUX || OS_MACOS) COROUTINE(@file io::file_ref): BOOL
+  ::read_count_calls INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR count SZ := 99;
     VAR bound := file.read_bytes;
@@ -357,7 +357,7 @@ IMPORT syscall;
   ::read_count INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1); runtime_read_counts(@runtime runtime); }
 
-  ::read_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64) COROUTINE(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL): VOID
+  ::read_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL) ASYNC: VOID
   {
     IF (allow_eof) { RETURN file.read_bytes(@buffer_ref bytes, @read_count count); }
     count := bytes.size;

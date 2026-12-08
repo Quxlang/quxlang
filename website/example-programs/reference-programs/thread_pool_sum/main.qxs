@@ -4,7 +4,7 @@ IMPORT std;
 
 ::increment FUNCTION(@ARG:value I32): I32 { RETURN value + 1; }
 
-::sum COROUTINE(@ARG:depth I32): I32
+::sum FUNCTION(@ARG:depth I32) ASYNC: I32
 {
   IF (depth == 0) { RETURN 1; }
   VAR independent := GO increment(depth);
@@ -12,7 +12,7 @@ IMPORT std;
   RETURN recursive + AWAIT(independent);
 }
 
-::count_twice COROUTINE(@ARG:counter MUT& I32)
+::count_twice FUNCTION(@ARG:counter MUT& I32) ASYNC
 {
   counter += 1;
   AWAIT(std::cort_yield());

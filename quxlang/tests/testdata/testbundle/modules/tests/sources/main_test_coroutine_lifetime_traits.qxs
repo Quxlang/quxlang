@@ -4,24 +4,24 @@ LANGUAGE QUXLANG EN 0.0;
 {
   ::asynchronous STRUCT
   {
-    .DESTRUCTOR COROUTINE() {}
+    .DESTRUCTOR FUNCTION() ASYNC {}
   }
 
   ::dual_lifetime STRUCT
   {
-    .DESTRUCTOR COROUTINE() {}
+    .DESTRUCTOR FUNCTION() ASYNC {}
     .DESTRUCTOR FUNCTION() {}
   }
 
   ::disabled_synchronous STRUCT
   {
-    .DESTRUCTOR COROUTINE() {}
+    .DESTRUCTOR FUNCTION() ASYNC {}
     .DESTRUCTOR FUNCTION() ENABLE_IF(FALSE) {}
   }
 
   ::inactive_coroutine STRUCT
   {
-    .DESTRUCTOR INCLUDE_IF(FALSE) COROUTINE() {}
+    .DESTRUCTOR INCLUDE_IF(FALSE) FUNCTION() ASYNC {}
   }
 
   ::owned_field STRUCT { .value VAR asynchronous; }
@@ -109,7 +109,7 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::void_constructor STRUCT
   {
-    .CONSTRUCTOR COROUTINE() {}
+    .CONSTRUCTOR FUNCTION() ASYNC {}
   }
 
   DOC <$ Direct lifecycle descriptors expose VOID completion independently of frame execution. $>
@@ -120,17 +120,17 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::nonvoid_constructor STRUCT
   {
-    .CONSTRUCTOR COROUTINE(): I32 { RETURN 1; }
+    .CONSTRUCTOR FUNCTION() ASYNC: I32 { RETURN 1; }
   }
 
   ::nonvoid_destructor STRUCT
   {
-    .DESTRUCTOR COROUTINE(): I32 { RETURN 1; }
+    .DESTRUCTOR FUNCTION() ASYNC: I32 { RETURN 1; }
   }
 
   ::deduced_nonvoid_destructor STRUCT
   {
-    .DESTRUCTOR COROUTINE(): AUTO { RETURN 1; }
+    .DESTRUCTOR FUNCTION() ASYNC: AUTO { RETURN 1; }
   }
 
   DOC <$ A direct constructor descriptor rejects a non-VOID completion before frame execution. $>
@@ -153,18 +153,19 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::virtual_coroutine STRUCT POLYMORPHIC
   {
-    .execute COROUTINE() CONST VIRTUAL {}
+    .execute FUNCTION() ASYNC(coroutine_frame_tests::controller &) CONST VIRTUAL {}
   }
 
   DOC <$ Virtual coroutine declarations require a coroutine dispatch ABI and are diagnosed. $>
   ::virtual_coroutine_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE
   {
-    TEST_ASSERT(SIZEOF(virtual_coroutine) > 0);
+    VAR object virtual_coroutine;
+    object.execute();
   }
 
   ::virtual_coroutine_constructor STRUCT POLYMORPHIC
   {
-    .CONSTRUCTOR COROUTINE() VIRTUAL {}
+    .CONSTRUCTOR FUNCTION() ASYNC(coroutine_frame_tests::controller &) VIRTUAL {}
   }
 
   DOC <$ Coroutine constructors cannot declare virtual dispatch slots. $>
@@ -175,7 +176,7 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::overriding_coroutine_constructor STRUCT POLYMORPHIC
   {
-    .CONSTRUCTOR COROUTINE() VIRTUAL(OVERRIDE) {}
+    .CONSTRUCTOR FUNCTION() ASYNC(coroutine_frame_tests::controller &) VIRTUAL(OVERRIDE) {}
   }
 
   DOC <$ Coroutine constructors cannot override virtual dispatch slots. $>
@@ -186,7 +187,7 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::virtual_async_destructor STRUCT POLYMORPHIC
   {
-    .DESTRUCTOR COROUTINE() {}
+    .DESTRUCTOR FUNCTION() ASYNC {}
   }
 
   DOC <$ Coroutine-only destruction cannot implicitly populate an ordinary virtual destructor slot. $>
@@ -198,7 +199,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::dual_virtual_destructor STRUCT POLYMORPHIC
   {
     .DESTRUCTOR FUNCTION() {}
-    .DESTRUCTOR COROUTINE() {}
+    .DESTRUCTOR FUNCTION() ASYNC {}
   }
 
   DOC <$ A synchronous destructor alternative supplies ordinary virtual destruction. $>
@@ -210,7 +211,7 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::nonvirtual_async_destructor STRUCT POLYMORPHIC
   {
-    .DESTRUCTOR COROUTINE() NONVIRTUAL {}
+    .DESTRUCTOR FUNCTION() ASYNC NONVIRTUAL {}
   }
 
   DOC <$ A statically selected NONVIRTUAL coroutine destructor remains available on a polymorphic type. $>
@@ -222,8 +223,8 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::invalid_polymorphic_constructor_forms STRUCT POLYMORPHIC
   {
-    .FULLOBJECT_CONSTRUCTOR COROUTINE() {}
-    .SUBOBJECT_CONSTRUCTOR COROUTINE() {}
+    .FULLOBJECT_CONSTRUCTOR FUNCTION() ASYNC {}
+    .SUBOBJECT_CONSTRUCTOR FUNCTION() ASYNC {}
   }
 
   DOC <$ Explicit complete-object and subobject coroutine constructors require virtual polymorphism. $>

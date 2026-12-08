@@ -65,7 +65,7 @@ IMPORT syscall;
   }
 
   DOC <$ Starts a positioned write whose future can outlive the coroutine that submitted it. $>
-  ::start_write COROUTINE(@runtime MUT& io::async_runtime, @file io::file_ref, @bytes io::buffer_ref): std::future#SZ
+  ::start_write FUNCTION(@runtime MUT& io::async_runtime, @file io::file_ref, @bytes io::buffer_ref) ASYNC: std::future#SZ
   {
     RETURN runtime.submit_write_bytes(@descriptor file.descriptor, @buffer_ref bytes, @offset 0);
   }
@@ -89,7 +89,7 @@ IMPORT syscall;
   }
 
   DOC <$ Awaits positioned transfers through the file members in a coroutine: a write past a hole, a read that spans the hole, and a read at end of file. $>
-  ::frame_transfers COROUTINE(@file io::file_ref): BOOL
+  ::frame_transfers FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR data [3]BYTE;
     data[0] := 19; data[1] := 73; data[2] := 52;
@@ -261,7 +261,7 @@ IMPORT syscall;
   }
 
   DOC <$ Exercises the controller-selected file members on owners and borrowed references. The positioned read begins before the written bytes and stops at the end of the file. $>
-  ::implicit_file_transfers COROUTINE(@positioned MUT& io::file, @stream MUT& io::file)
+  ::implicit_file_transfers FUNCTION(@positioned MUT& io::file, @stream MUT& io::file) ASYNC
   {
     VAR source [2]BYTE;
     source[0] := 29;

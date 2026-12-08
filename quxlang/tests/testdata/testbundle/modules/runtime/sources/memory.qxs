@@ -1387,7 +1387,7 @@ DOC <$
 {
   DOC <$ Allocates storage for one object of `T`. $>
   ::ALLOC INCLUDE_IF(SAME_TYPES(T, VOID) == FALSE)
-    FUNCTION(): ->TYPED_STORAGE(T)
+    FUNCTION() SYNC: ->TYPED_STORAGE(T)
   {
     RUNTIME CONSTEXPR
     {
@@ -1413,7 +1413,7 @@ DOC <$
 
   DOC <$ Releases storage previously returned by `ALLOC`. $>
   ::DEALLOC INCLUDE_IF(SAME_TYPES(T, VOID) == FALSE)
-    FUNCTION(@PTR:ptr ->TYPED_STORAGE(T))
+    FUNCTION(@PTR:ptr ->TYPED_STORAGE(T)) SYNC
   {
     RUNTIME NATIVE
     {
@@ -1440,7 +1440,7 @@ DOC <$
     Allocates contiguous storage for `count` objects of `T`.
     $>
   ::MULTI_ALLOC INCLUDE_IF(SAME_TYPES(T, VOID) == FALSE)
-    FUNCTION(@COUNT:count SZ): =>>TYPED_STORAGE(T)
+    FUNCTION(@COUNT:count SZ) SYNC: =>>TYPED_STORAGE(T)
   {
     RUNTIME CONSTEXPR
     {
@@ -1469,7 +1469,7 @@ DOC <$
     Releases storage previously returned by `MULTI_ALLOC`.
     $>
   ::MULTI_DEALLOC INCLUDE_IF(SAME_TYPES(T, VOID) == FALSE)
-    FUNCTION(@PTR:ptr =>>TYPED_STORAGE(T), @COUNT:count SZ)
+    FUNCTION(@PTR:ptr =>>TYPED_STORAGE(T), @COUNT:count SZ) SYNC
   {
     RUNTIME NATIVE
     {
@@ -1497,7 +1497,7 @@ DOC <$
   DOC <$ Allocates storage with compile-time size and alignment. $>
   ::ALLOC INCLUDE_IF(SAME_TYPES(T, VOID))
     TEMPLATE(@SIZE:size VALUE SZ, @ALIGN:align VALUE SZ)
-    FUNCTION(): ->ALIGNED_STORAGE(size, align)
+    FUNCTION() SYNC: ->ALIGNED_STORAGE(size, align)
   {
     RUNTIME CONSTEXPR
     {
@@ -1517,7 +1517,7 @@ DOC <$
   DOC <$ Releases storage allocated with compile-time size and alignment. $>
   ::DEALLOC INCLUDE_IF(SAME_TYPES(T, VOID))
     TEMPLATE(@SIZE:size VALUE SZ, @ALIGN:align VALUE SZ)
-    FUNCTION(@PTR:ptr ->ALIGNED_STORAGE(size, align))
+    FUNCTION(@PTR:ptr ->ALIGNED_STORAGE(size, align)) SYNC
   {
     RUNTIME NATIVE
     {
@@ -1537,7 +1537,7 @@ DOC <$
     Allocates storage with runtime-provided size and alignment.
     $>
   ::VIRTUAL_ALLOC INCLUDE_IF(SAME_TYPES(T, VOID) && ARCH_IS_LAYOUTLESS == FALSE)
-    FUNCTION(@SIZE:size SZ, @ALIGN:align SZ): ->VIRTUAL_STORAGE
+    FUNCTION(@SIZE:size SZ, @ALIGN:align SZ) SYNC: ->VIRTUAL_STORAGE
   {
     RUNTIME CONSTEXPR
     {
@@ -1558,7 +1558,7 @@ DOC <$
     Releases virtual storage using its original size and alignment.
     $>
   ::VIRTUAL_DEALLOC INCLUDE_IF(SAME_TYPES(T, VOID) && ARCH_IS_LAYOUTLESS == FALSE)
-    FUNCTION(@PTR:ptr ->VIRTUAL_STORAGE, @SIZE:size SZ, @ALIGN:align SZ)
+    FUNCTION(@PTR:ptr ->VIRTUAL_STORAGE, @SIZE:size SZ, @ALIGN:align SZ) SYNC
   {
     RUNTIME NATIVE
     {

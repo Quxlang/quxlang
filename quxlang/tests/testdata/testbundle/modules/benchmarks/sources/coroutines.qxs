@@ -7,29 +7,29 @@ LANGUAGE QUXLANG EN 0.0;
   ::awaiter STRUCT
   {
     .ready VAR BOOL;
-    .AWAIT_READY FUNCTION() CONST: BOOL { RETURN .ready; }
-    .AWAIT_SUSPEND FUNCTION(@CONTROLLER MUT& controller, @FRAME MUT& AUTO): BOOL
+    .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN .ready; }
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& controller, @FRAME MUT& AUTO) SYNC: BOOL
     {
-      CONTROLLER.registrations += 1;
+      CO_CONTROLLER.registrations += 1;
       RETURN TRUE;
     }
-    .AWAIT_RESUME FUNCTION() {}
+    .AWAIT_RESUME FUNCTION() SYNC {}
   }
 
   ::controller STRUCT
   {
     .registrations VAR U64;
-    .CO_AWAIT FUNCTION(@ARG BOOL): awaiter
+    .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: awaiter
     {
       VAR result awaiter;
       result.ready := ARG;
       RETURN result;
     }
-    .CO_RETURN FUNCTION(): BOOL { RETURN TRUE; }
-    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR): BOOL { THROW_EXCEPTION_PTR(ARG); }
+    .CO_RETURN FUNCTION() SYNC: BOOL { RETURN TRUE; }
+    .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(ARG); }
   }
 
-  ::steps COROUTINE(@VALUE:value MUT& U64, @COUNT:count U64, @ready BOOL)
+  ::steps FUNCTION(@VALUE:value MUT& U64, @COUNT:count U64, @ready BOOL) ASYNC
   {
     LOOP VALUE(index) FROM(0 AS U64) UNTIL(count) DO
     {
@@ -56,7 +56,7 @@ LANGUAGE QUXLANG EN 0.0;
       MEASURE COUNT(count)
       {
         frame.INITIALIZE(@VALUE value, @COUNT count, @ready ready);
-        LOOP WHILE (frame.RESUME(@CONTROLLER driver) == FALSE) DO {}
+        LOOP WHILE (frame.RESUME(@CO_CONTROLLER driver) == FALSE) DO {}
       }
       TEST_ASSERT(value == count);
       TEST_ASSERT(completed_steps.LOAD#ATOMIC_RELAXED() == count);

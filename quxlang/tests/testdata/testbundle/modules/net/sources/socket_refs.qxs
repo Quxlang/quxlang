@@ -82,12 +82,12 @@ PRIVATE(MODULE)
 
 
     DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) CONST: AUTO
+    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
     { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
 
     DOC <$ Returns the awaitable for connect to the calling I/O controller. $>
     .connect INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @endpoint CONST& endpoint) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
@@ -107,7 +107,7 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for accept to the calling I/O controller. $>
     .accept INCLUDE_IF(kind == socket_kind::listener)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_accept(@runtime runtime, @socket .handle); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_accept(@runtime runtime, @socket .handle); }
@@ -127,7 +127,7 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for read to the calling I/O controller. $>
     .read INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_read(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_read(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -147,7 +147,7 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for write to the calling I/O controller. $>
     .write INCLUDE_IF(kind == socket_kind::connection)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -167,7 +167,7 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for send to the calling I/O controller. $>
     .send INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
@@ -187,7 +187,7 @@ PRIVATE(MODULE)
 
     DOC <$ Returns the awaitable for receive to the calling I/O controller. $>
     .receive INCLUDE_IF(kind == socket_kind::datagram)
-      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: AUTO
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) SYNC CONST: AUTO
     {
       STATIC_IF(OS_MACOS) { RETURN kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
@@ -219,7 +219,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched connect awaits the operation selected by its runtime. $>
     .connect INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @endpoint CONST& endpoint) CONST: VOID
+      FUNCTION(@endpoint CONST& endpoint) ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: VOID
     {
       AWAIT(.connect(@io_runtime CONTROLLER.io_runtime(), @endpoint endpoint));
     }
@@ -249,7 +249,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched accept awaits the operation selected by its runtime. $>
     .accept INCLUDE_IF(kind == socket_kind::listener)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type)) CONST: tcp_connection
+      FUNCTION() ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: tcp_connection
     {
       RETURN AWAIT(.accept(@io_runtime CONTROLLER.io_runtime()));
     }
@@ -279,7 +279,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched read awaits the operation selected by its runtime. $>
     .read INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_ref) CONST: SZ
+      FUNCTION(@buffer io::buffer_ref) ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: SZ
     {
       RETURN AWAIT(.read(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
@@ -309,7 +309,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched write awaits the operation selected by its runtime. $>
     .write INCLUDE_IF(kind == socket_kind::connection)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_const_ref) CONST: SZ
+      FUNCTION(@buffer io::buffer_const_ref) ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: SZ
     {
       RETURN AWAIT(.write(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
@@ -339,7 +339,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched send awaits the operation selected by its runtime. $>
     .send INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: SZ
+      FUNCTION(@buffer io::buffer_const_ref, @destination CONST& endpoint) ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: SZ
     {
       RETURN AWAIT(.send(@io_runtime CONTROLLER.io_runtime(), @buffer buffer, @destination destination));
     }
@@ -369,7 +369,7 @@ PRIVATE(MODULE)
 
     DOC <$ A directly launched receive awaits the operation selected by its runtime. $>
     .receive INCLUDE_IF(kind == socket_kind::datagram)
-      COROUTINE(@CONTROLLER io::async_controller#AUTO(result_type), @buffer io::buffer_ref) CONST: datagram_result
+      FUNCTION(@buffer io::buffer_ref) ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: datagram_result
     {
       RETURN AWAIT(.receive(@io_runtime CONTROLLER.io_runtime(), @buffer buffer));
     }
@@ -467,7 +467,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The read fills the supplied storage and returns VOID. An optional read_count output permits early EOF and receives the transferred count. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): VOID
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): VOID
     {
       VAR request := io::transfer_count(...FORWARD PACK(limits));
       bytes.size := request.prefix(@available bytes.size);
@@ -486,7 +486,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The read fills the supplied storage and returns VOID. An optional read_count output permits early EOF and receives the transferred count. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
     {
       VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
       bytes.size := request.prefix(@available bytes.size);
@@ -505,7 +505,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Returns an owned buffer containing the bytes read. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): io::buffer
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && (TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits)))): io::buffer
     {
       VAR request := io::transfer_count(...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
@@ -514,7 +514,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Returns an owned buffer containing the bytes read. $>
-    .read_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@read_count WRITE& SZ, @CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): io::buffer
+    .read_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@read_count WRITE& SZ, @buffer:bytes io::buffer DEFAULT(io::buffer()), @KWARGS:limits ...) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime") && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): io::buffer
     {
       VAR request := io::transfer_count(@read_count read_count, ...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
@@ -526,7 +526,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The write_bytes function completes the supplied range or throws when the transfer cannot complete. $>
-    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       VAR total SZ;
       LOOP WHILE(bytes.size != 0) DO
@@ -540,20 +540,20 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
-    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer_ref:bytes io::buffer_const_ref) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
+    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       IF (bytes.size == 0) { RETURN 0; }
       RETURN .write(@buffer bytes);
     }
 
     DOC <$ The write_bytes function completes the owned buffer and returns its size. $>
-    .write_bytes INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
+    .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       RETURN .write_bytes(@buffer_ref io::borrow_buffer(@buffer bytes));
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
-    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) COROUTINE(@CONTROLLER AUTO(controller_type), @buffer:bytes io::buffer) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
+    .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
       RETURN .write_bytes_partial(@buffer_ref io::borrow_buffer(@buffer bytes));
     }
