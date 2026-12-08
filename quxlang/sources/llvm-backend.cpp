@@ -1216,8 +1216,13 @@ namespace quxlang::llvm_backend::detail
                             continue;
                         }
                         llvm::MVT register_type = lowering->getRegisterType(object_module->getContext(), llvm::EVT::getEVT(binary->getType()));
+                        // Targets such as x86 expand standalone division into an instruction that also computes the remainder.
+                        std::uint32_t const division_with_remainder = opcode == llvm::ISD::SDIV ? llvm::ISD::SDIVREM : llvm::ISD::UDIVREM;
+                        bool const expands_to_division_with_remainder =
+                            lowering->getOperationAction(opcode, register_type) == llvm::TargetLowering::Expand &&
+                            lowering->isOperationLegalOrCustom(division_with_remainder, register_type);
                         if (binary->getType()->getIntegerBitWidth() > native_integer_width ||
-                            !lowering->isOperationLegalOrCustom(opcode, register_type))
+                            (!lowering->isOperationLegalOrCustom(opcode, register_type) && !expands_to_division_with_remainder))
                         {
                             unsupported_divisions.push_back(binary);
                         }
