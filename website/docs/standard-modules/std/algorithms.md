@@ -152,6 +152,15 @@ A callable with a result type that the function cannot use, such as a
 predicate that returns `I32` or a comparator that returns `BOOL`, is rejected
 during compilation.
 
+### Coroutine execution
+
+Algorithm traversals and their range overloads use `AUTOASYNC`. When a
+controller selects a coroutine specialization, iterator operations and
+callbacks can suspend according to the controller's call protocol. Each
+operation completes before the algorithm uses its result. Borrowed arguments
+must stay alive until the invocation completes. Range overloads that return
+cursors obtain their cursor types from the synchronous `BEGIN` signature.
+
 ### Projections and lookup values
 
 A projection selects the part of each element that a predicate, an equality

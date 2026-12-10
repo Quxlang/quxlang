@@ -32,3 +32,5 @@ Both sections use the same formal technical voice. The sections differ by covera
   } // Closing brace on own line, even if only 1 statement
 }
 ```
+
+20. Keep tests focused on modified areas until the very end when your goal seems complete, then run `qxc check` on the whole test bundle or `qxc build` instead if you modified lowering/llvm codegen code. (qxc check only exercises the frontend).

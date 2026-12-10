@@ -201,7 +201,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(events == 10);
   }
 
-  ::execution_mode FUNCTION(): I32
+  ::execution_mode FUNCTION() AUTOASYNC: I32
   {
     STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
       AWAIT(TRUE);
@@ -212,7 +212,7 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
-  ::explicit_sync FUNCTION() SYNC: I32
+  ::plain_function FUNCTION(): I32
   {
     STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
       RETURN 0;
@@ -225,7 +225,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::call_normal FUNCTION(@result MUT& I32) ASYNC(coroutine_call_tests::controller &)
   {
     TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER));
-    result := execution_mode() + explicit_sync();
+    result := execution_mode() + plain_function();
   }
 
   ::by_value FUNCTION(@reported MUT& I32) ASYNC(coroutine_call_tests::controller)
@@ -252,28 +252,37 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .CONSTRUCTOR FUNCTION() {}
     .DESTRUCTOR FUNCTION() {}
+    .ordinary_member FUNCTION() CONST {}
   }
 
-  ::autosync_lifecycle STRUCT
+  ::virtual_member_owner STRUCT POLYMORPHIC
   {
-    .CONSTRUCTOR FUNCTION() AUTOSYNC {}
-    .DESTRUCTOR FUNCTION() AUTOSYNC {}
+    .virtual_member FUNCTION() CONST VIRTUAL {}
   }
 
-  ::lifecycle_execution_defaults DUAL_TEST
+  ::autoasync_lifecycle STRUCT
+  {
+    .CONSTRUCTOR FUNCTION() AUTOASYNC {}
+    .DESTRUCTOR FUNCTION() AUTOASYNC {}
+  }
+
+  ::member_execution_defaults DUAL_TEST
   {
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(sync_lifecycle::.CONSTRUCTOR) == FALSE);
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(sync_lifecycle::.DESTRUCTOR) == FALSE);
-    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autosync_lifecycle::.CONSTRUCTOR));
-    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autosync_lifecycle::.DESTRUCTOR));
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(sync_lifecycle::.ordinary_member) == FALSE);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(virtual_member_owner::.virtual_member) == FALSE);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autoasync_lifecycle::.CONSTRUCTOR));
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(autoasync_lifecycle::.DESTRUCTOR));
     VAR ordinary sync_lifecycle;
-    VAR adaptable autosync_lifecycle;
+    VAR adaptable autoasync_lifecycle;
   }
 
   ::normal_supports_both_execution_modes DUAL_TEST
   {
     TEST_ASSERT(execution_mode() == 12);
-    TEST_ASSERT(explicit_sync() == 7);
+    TEST_ASSERT(plain_function() == 7);
+    TEST_ASSERT(HAS_COROUTINE_OVERLOAD(plain_function) == FALSE);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(execution_mode));
     TEST_ASSERT(IS_COROUTINE_CALLABLE_WITH(execution_mode, @CONTROLLER coroutine_call_tests::controller));
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(call_normal, @result MUT& I32) == FALSE);
@@ -293,13 +302,13 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .destroyed VAR MUT->I32;
 
-    .CONSTRUCTOR FUNCTION(@destroyed MUT& I32) AUTOSYNC
+    .CONSTRUCTOR FUNCTION(@destroyed MUT& I32) AUTOASYNC
     {
       TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER) == FALSE);
       .destroyed := destroyed<-;
     }
 
-    .DESTRUCTOR FUNCTION() AUTOSYNC
+    .DESTRUCTOR FUNCTION() AUTOASYNC
     {
       TEST_ASSERT(HAVE_ARGUMENT(CONTROLLER) == FALSE);
       .destroyed-> += 1;

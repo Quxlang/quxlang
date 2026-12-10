@@ -96,7 +96,7 @@ namespace quxlang::parsers
     }
 
     /** Parses a function declaration and its execution suffix. */
-    inline std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx, bool defaults_to_sync = false)
+    inline std::optional< ast2_function_declaration > try_parse_function_declaration(parsing_context& ctx)
     {
         auto& pos = ctx.iter_pos;
         auto end = ctx.iter_end;
@@ -109,7 +109,6 @@ namespace quxlang::parsers
             return out;
         }
         out = ast2_function_declaration{};
-        out->header.execution_kind = defaults_to_sync ? function_execution_kind::ordinary : function_execution_kind::normal;
         out->header.call_parameters = parse_function_args(ctx);
 
         bool has_this_parameter = false;
@@ -209,9 +208,7 @@ namespace quxlang::parsers
         {
             if (out->header.execution_kind == function_execution_kind::normal)
             {
-                if (has_execution_suffix)
-                    throw syntax_compilation_error("Virtual functions require SYNC or ASYNC with a concrete controller type");
-                out->header.execution_kind = function_execution_kind::ordinary;
+                throw syntax_compilation_error("Virtual functions require SYNC or ASYNC with a concrete controller type");
             }
             if (out->header.execution_kind == function_execution_kind::coroutine &&
                 (!out->header.controller_parameter.has_value() || is_template(out->header.controller_parameter->type)))

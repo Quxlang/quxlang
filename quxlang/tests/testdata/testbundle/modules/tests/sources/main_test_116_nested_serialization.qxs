@@ -191,7 +191,7 @@ LANGUAGE QUXLANG EN 0.0;
     .position VAR =>>BYTE;
     .awaits VAR MUT->I32;
 
-    .OPERATOR++ FUNCTION() MUT: iterator
+    .OPERATOR++ FUNCTION() AUTOASYNC MUT: iterator
     {
       STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
         .awaits-> += 1;
@@ -239,13 +239,13 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .value VAR BYTE;
 
-    .SERIALIZE FUNCTION(@OUTPUT_ITERATOR:output iterator) CONST: iterator
+    .SERIALIZE FUNCTION(@OUTPUT_ITERATOR:output iterator) AUTOASYNC CONST: iterator
     {
       (output++)-> := .value;
       RETURN output;
     }
 
-    .DESERIALIZE FUNCTION(@INPUT_ITERATOR:input iterator) WRITE: iterator
+    .DESERIALIZE FUNCTION(@INPUT_ITERATOR:input iterator) AUTOASYNC WRITE: iterator
     {
       .value := (input++)->;
       RETURN input;

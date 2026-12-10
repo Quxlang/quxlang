@@ -49,9 +49,7 @@ namespace quxlang::parsers
 
         skip_whitespace_and_comments(trial.iter_pos, trial.iter_end);
 
-        bool const lifecycle = is_member && (keywords::is_constructor_name(name) || name == "DESTRUCTOR" ||
-            name == "FULLOBJECT_DESTRUCTOR" || name == "SUBOBJECT_DESTRUCTOR");
-        auto function_opt = try_parse_function_declaration(trial, lifecycle);
+        auto function_opt = try_parse_function_declaration(trial);
         if (!function_opt)
         {
             return std::nullopt;

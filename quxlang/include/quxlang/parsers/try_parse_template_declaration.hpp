@@ -14,7 +14,7 @@
 
 namespace quxlang::parsers
 {
-    declaration parse_declaration(parsing_context& ctx, bool defaults_to_sync);
+    declaration parse_declaration(parsing_context& ctx);
 
     inline auto parse_template_parameter_kind(parsing_context& ctx) -> template_parameter_kind
     {
@@ -76,7 +76,7 @@ namespace quxlang::parsers
         return result;
     }
 
-    inline std::optional< quxlang::ast2_template_declaration > try_parse_template(parsing_context& ctx, bool defaults_to_sync = false)
+    inline std::optional< quxlang::ast2_template_declaration > try_parse_template(parsing_context& ctx)
     {
         auto& pos = ctx.iter_pos;
         auto end = ctx.iter_end;
@@ -181,7 +181,7 @@ namespace quxlang::parsers
                 }
                 skip_whitespace_and_comments(pos, end);
             }
-            ct->m_declaration = parse_declaration(ctx, defaults_to_sync);
+            ct->m_declaration = parse_declaration(ctx);
             ct->location = ctx.get_location_optional(begin, pos);
             return ct;
         }

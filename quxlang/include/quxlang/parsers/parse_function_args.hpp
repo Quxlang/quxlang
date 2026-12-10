@@ -209,13 +209,13 @@ namespace quxlang::parsers
         auto& pos = ctx.iter_pos;
         auto const end = ctx.iter_end;
         skip_whitespace_and_comments(pos, end);
-        auto execution = skip_keyword_if_one_of(pos, end, {"SYNC", "ASYNC", "AUTOSYNC"});
+        auto execution = skip_keyword_if_one_of(pos, end, {"SYNC", "ASYNC", "AUTOASYNC"});
         if (!execution.has_value()) return false;
         if (has_execution_suffix)
         {
             throw syntax_compilation_error("A function cannot declare more than one execution suffix");
         }
-        if (*execution == "AUTOSYNC")
+        if (*execution == "AUTOASYNC")
         {
             if (concrete_interface)
                 throw syntax_compilation_error("Interface and generic functions require SYNC or ASYNC with a concrete controller type");

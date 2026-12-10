@@ -1,7 +1,49 @@
 LANGUAGE QUXLANG EN 0.0;
+IMPORT std;
 
 ::algorithm_tests NAMESPACE
 {
+  DOC <$ Counts visits and suspends before testing each element. $>
+  ::suspending_predicate STRUCT
+  {
+    .visits VAR SZ;
+    .OPERATOR() FUNCTION(@ARG:value I32) ASYNC MUT: BOOL
+    {
+      AWAIT(std::cort_yield());
+      .visits++;
+      RETURN value > 2;
+    }
+  }
+
+  DOC <$ A borrowed predicate can suspend through both range and iterator overloads. $>
+  ::async_search FUNCTION() ASYNC: BOOL
+  {
+    VAR values [4]I32 :[1, 2, 3, 4];
+    VAR predicate suspending_predicate;
+    VAR found := std::find_if(@range values, @predicate predicate);
+    TEST_ASSERT(found == values[&2]);
+    TEST_ASSERT(predicate.visits == 3);
+    VAR output [4]I32;
+    VAR copied := std::copy_if(@first found, @last values.END(), @output output.BEGIN(), @predicate predicate);
+    TEST_ASSERT(copied.in == values.END() && copied.out == output[&2]);
+    TEST_ASSERT(output[0] == 3 && output[1] == 4);
+    TEST_ASSERT(predicate.visits == 5);
+    VAR storage [4]TYPED_STORAGE(I32);
+    VAR scratch std::scratch_ref#I32 :(@storage storage[&0], @count 4);
+    VAR boundary := std::stable_partition(@range values, @scratch scratch, @predicate predicate);
+    TEST_ASSERT(boundary == values[&2] && values[0] == 3 && values[3] == 2);
+    RETURN predicate.visits == 9;
+  }
+
+  DOC <$ Dispatches asynchronous algorithm callbacks through the selected controller. $>
+  ::async_callbacks UNIT_TEST
+  {
+    VAR runtime std::thread_pool_cort_runtime;
+    VAR result := ON(runtime) RUN async_search();
+    TEST_ASSERT(result.get());
+    runtime.drain();
+  }
+
   DOC <$ Searches arrays and dynamic arrays through borrowed range and iterator forms. $>
   ::basic_search DUAL_TEST
   {
@@ -613,6 +655,14 @@ LANGUAGE QUXLANG EN 0.0;
   DOC <$ Rejects borrowed algorithm calls on owning temporaries. $>
   ::temporary_range STATIC_TEST EXPECT_COMPILATION_FAILURE
   { std::find(@range temporary_values(), @value 3); }
+
+  DOC <$ Rejects a coroutine specialization that would borrow an owning temporary range. $>
+  ::temporary_range_coroutine STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR rejected := std::find#(@range TEMP& std::dynarr#I32, @value I32,
+      @CONTROLLER std::thread_pool_cort_controller#VOID);
+    TEST_ASSERT(SIZEOF(rejected::FRAME_TYPE) > 0);
+  }
 
   DOC <$ Rejects two temporary ranges in a borrowed algorithm call. $>
   ::two_temporary_ranges STATIC_TEST EXPECT_COMPILATION_FAILURE

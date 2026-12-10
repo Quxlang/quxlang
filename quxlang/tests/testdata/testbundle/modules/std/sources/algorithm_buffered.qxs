@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$ Stably partitions a forward range in linear work using N uninitialized scratch slots. $>
-::stable_partition FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @KWARGS:options ...): AUTO
+::stable_partition FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @KWARGS:options ...) AUTOASYNC: input_iterator
 {
   STATIC_IF(PACK_CONTAINS(options, "projection") == FALSE)
   {
@@ -18,7 +18,7 @@ DOC <$ Stably partitions a forward range in linear work using N uninitialized sc
 
 DOC <$ Stably partitions a forward range in linear work using N uninitialized scratch slots. $>
 PRIVATE(MODULE)
-::stable_partition_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @predicate TT(predicate_type), @scratch CONST& AUTO(scratch_type), @projection TT(projection_type)): input_iterator
+::stable_partition_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @predicate TT(predicate_type), @scratch CONST& AUTO(scratch_type), @projection TT(projection_type)) AUTOASYNC: input_iterator
 {
   VAR count SZ := 0;
   VAR cursor input_iterator := first;
@@ -52,7 +52,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Stably merges adjacent sorted bidirectional ranges using min(left_size, right_size) scratch slots. $>
-::inplace_merge FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @KWARGS:options ...)
+::inplace_merge FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @KWARGS:options ...) AUTOASYNC
 {
   STATIC_IF(PACK_CONTAINS(options, "compare") == FALSE)
   {
@@ -77,7 +77,7 @@ DOC <$ Stably merges adjacent sorted bidirectional ranges using min(left_size, r
 
 DOC <$ Stably merges adjacent sorted bidirectional ranges using min(left_size, right_size) scratch slots. $>
 PRIVATE(MODULE)
-::inplace_merge_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @middle AUTO(input_iterator), @scratch CONST& AUTO(scratch_type), @compare TT(compare_type), @projection TT(projection_type))
+::inplace_merge_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @middle AUTO(input_iterator), @scratch CONST& AUTO(scratch_type), @compare TT(compare_type), @projection TT(projection_type)) AUTOASYNC
 {
   VAR left_size SZ := 0;
   VAR right_size SZ := 0;
@@ -131,7 +131,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Stably sorts a random-access range with O(N log N) comparisons and N supplied scratch slots. $>
-::stable_sort FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @KWARGS:options ...)
+::stable_sort FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @KWARGS:options ...) AUTOASYNC
 {
   STATIC_IF(PACK_CONTAINS(options, "compare") == FALSE)
   {
@@ -156,7 +156,7 @@ DOC <$ Stably sorts a random-access range with O(N log N) comparisons and N supp
 
 DOC <$ Stably sorts a random-access range with O(N log N) comparisons and N supplied scratch slots. $>
 PRIVATE(MODULE)
-::stable_sort_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @scratch CONST& AUTO(scratch_type), @compare TT(compare_type), @projection TT(projection_type))
+::stable_sort_iterators FUNCTION(@first AUTO(input_iterator), @last AUTO(input_iterator), @scratch CONST& AUTO(scratch_type), @compare TT(compare_type), @projection TT(projection_type)) AUTOASYNC
 {
   IF (first == last) { RETURN; }
   VAR count SZ := (last - first) AS ASSUME SZ;

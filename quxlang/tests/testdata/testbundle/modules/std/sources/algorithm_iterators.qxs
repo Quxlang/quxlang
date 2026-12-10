@@ -5,6 +5,37 @@ DOC <$ The signed element-distance type produced by array-pointer subtraction. $
 DOC <$ The signed element-distance type on targets with 64-bit pointer carriers. $>
 ::iterator_difference INCLUDE_IF(BITS(SZ) == 64) ALIAS I64;
 
+PRIVATE(MODULE)
+{
+  DOC <$ Names the value type that an algorithm owns when it receives a value or a borrowed reference. $>
+  ::algorithm_value_type TEMPLATE(@T TYPE AUTO) ALIAS T;
+  ::algorithm_value_type TEMPLATE(@T TYPE AUTO& AUTO(value_type)) ALIAS value_type;
+
+  DOC <$ Obtains the initial cursor type from a borrowed range's synchronous BEGIN signature. $>
+  ::algorithm_range_iterator TEMPLATE(@T TYPE AUTO& AUTO(range_type))
+    ALIAS algorithm_value_type#(range_type::.BEGIN#(@THIS T)::RETURN_TYPE);
+
+  DOC <$ Forms the owned result of a transfer with one input and one output cursor. $>
+  ::algorithm_in_out FUNCTION(@in AUTO& AUTO(input_type), @out AUTO& AUTO(output_type)) SYNC: AUTO
+  { RETURN :{ .in = in AS input_type; .out = out AS output_type; }; }
+
+  DOC <$ Forms the owned result of a traversal with two input cursors. $>
+  ::algorithm_in_in FUNCTION(@in1 AUTO& AUTO(first_type), @in2 AUTO& AUTO(second_type)) SYNC: AUTO
+  { RETURN :{ .in1 = in1 AS first_type; .in2 = in2 AS second_type; }; }
+
+  DOC <$ Forms the owned result of a transfer with two input cursors and one output cursor. $>
+  ::algorithm_in_in_out FUNCTION(@in1 AUTO& AUTO(first_type), @in2 AUTO& AUTO(second_type), @out AUTO& AUTO(output_type)) SYNC: AUTO
+  { RETURN :{ .in1 = in1 AS first_type; .in2 = in2 AS second_type; .out = out AS output_type; }; }
+
+  DOC <$ Forms the owned result of a transfer with one input cursor and two partition output cursors. $>
+  ::algorithm_partition_output FUNCTION(@in AUTO& AUTO(input_type), @out_true AUTO& AUTO(true_type), @out_false AUTO& AUTO(false_type)) SYNC: AUTO
+  { RETURN :{ .in = in AS input_type; .out_true = out_true AS true_type; .out_false = out_false AS false_type; }; }
+
+  DOC <$ Forms the owned pair of cursors returned by minmax_element. $>
+  ::algorithm_extrema FUNCTION(@min AUTO& AUTO(iterator), @max AUTO& AUTO(iterator)) SYNC: AUTO
+  { RETURN :{ .min = min AS iterator; .max = max AS iterator; }; }
+}
+
 DOC <$ Preserves an lvalue reference and owns an expiring argument. $>
 ::identity STRUCT
 {
@@ -17,7 +48,7 @@ DOC <$ Compares two values through their equality operator. $>
 ::equal_to STRUCT
 {
   DOC <$ Applies the equality operator. $>
-  .OPERATOR() FUNCTION(@left CONST& AUTO, @right CONST& AUTO) CONST: BOOL
+  .OPERATOR() FUNCTION(@left CONST& AUTO, @right CONST& AUTO) AUTOASYNC CONST: BOOL
   { RETURN left == right; }
 }
 
@@ -25,7 +56,7 @@ DOC <$ Compares two values through their three-way ordering operator. $>
 ::compare_three_way STRUCT
 {
   DOC <$ Applies the three-way ordering operator. $>
-  .OPERATOR() FUNCTION(@left CONST& AUTO, @right CONST& AUTO) CONST: ORDER
+  .OPERATOR() FUNCTION(@left CONST& AUTO, @right CONST& AUTO) AUTOASYNC CONST: ORDER
   { RETURN left <=> right; }
 }
 
@@ -60,7 +91,7 @@ DOC <$ Appends assigned values to a borrowed container through push_back. $>
     {
       .container VAR MUT->T;
       DOC <$ Appends the assigned value, preserving its access qualification. $>
-      .OPERATOR:= FUNCTION(@OTHER AUTO& AUTO) MUT
+      .OPERATOR:= FUNCTION(@OTHER AUTO& AUTO) AUTOASYNC MUT
       { .container->.push_back(FORWARD(OTHER)); }
     }
     .destination VAR slot;

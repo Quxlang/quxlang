@@ -97,8 +97,9 @@ The declared return type follows `:`. A named or member asynchronous function
 with no return annotation completes with `VOID`. A lambda with no return
 annotation deduces its return type from its body. The `ASYNC` suffix requires
 an execution controller. The `ASYNC(controller_type &)` form constrains its
-type. A plain function or a function with an explicit `AUTOSYNC` uses the
-coroutine convention when its implicit controller is supplied. Descriptors expose the following members:
+type. Plain `FUNCTION` declarations use `SYNC`. An `AUTOASYNC` function uses
+the coroutine convention when its implicit controller is supplied. Descriptors
+expose the following members:
 
 | Member | Meaning |
 | --- | --- |

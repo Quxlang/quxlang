@@ -31,15 +31,15 @@ occur in interfaces and generic surfaces, while external declarations use
 
 ## Execution modes
 
-A plain `FUNCTION` uses `AUTOSYNC`. It accepts an implicit named `CONTROLLER`
-parameter with a deduced reference type. The parameter is omittable. A
-specialization without a controller executes synchronously. A specialization
-with a controller executes as a coroutine and uses the controller's call and
-completion protocol.
+A `FUNCTION` declaration without an execution suffix uses `SYNC`. An
+`AUTOASYNC` declaration accepts an omittable named `CONTROLLER` parameter with
+a deduced reference type. A specialization without a controller executes
+synchronously. A specialization with a controller executes as a coroutine and
+uses the controller's call and completion protocol.
 
 | Suffix | Controller parameter |
 | --- | --- |
-| `AUTOSYNC` | Optional deduced controller reference. |
+| `AUTOASYNC` | Optional deduced controller reference. |
 | `SYNC` | No implicit execution controller. |
 | `ASYNC` | Required deduced controller reference. |
 | `ASYNC(controller_type)` | Required controller value of type `controller_type`. |
@@ -47,9 +47,9 @@ completion protocol.
 
 An explicit reference type such as `ASYNC(CONST& controller_type)` constrains
 the controller's qualification. The suffix precedes the return annotation.
-Constructors and destructors default to `SYNC` and may explicitly use
-`AUTOSYNC`. A virtual declaration defaults to `SYNC` and requires a concrete
-controller type when declared `ASYNC`. Interface and generic slots require
+Constructors and destructors may explicitly use `AUTOASYNC`. A virtual
+declaration requires a concrete controller type when declared `ASYNC`.
+Interface and generic slots require
 `SYNC` or `ASYNC` with a concrete controller type. The compiler currently
 rejects native dynamic dispatch of asynchronous slots because it requires an
 erased coroutine frame representation.
@@ -61,7 +61,7 @@ execution parameter. Awaiter hooks and frame drivers accept their explicit
 controller operands as `@CO_CONTROLLER`.
 
 ```quxlang
-::read_byte FUNCTION(@source MUT& byte_source): BYTE
+::read_byte FUNCTION(@source MUT& byte_source) AUTOASYNC: BYTE
 {
   STATIC_IF(HAVE_ARGUMENT(CONTROLLER)) {
     AWAIT(source.ready());
@@ -73,8 +73,8 @@ controller operands as `@CO_CONTROLLER`.
 Generated `SERIALIZE` and `DESERIALIZE` overloads support synchronous and
 controller-driven execution. They use the iterator's ordinary increment and
 dereference operations. A user-supplied overload suppresses generation for
-that operation. A user overload supports both execution modes when declared
-with plain `FUNCTION` or explicit `AUTOSYNC`.
+that operation. A user overload declared `AUTOASYNC` supports both execution
+modes.
 
 ## Synchronous blocks
 
@@ -280,7 +280,7 @@ same declaration. Their arguments bind before unmatched arguments enter
 
 The reserved arguments `THIS`, `RETURN`, and `CONTROLLER` cannot be captured by
 a named argument pack. A `CONTROLLER` argument binds the execution parameter of
-an `AUTOSYNC` or `ASYNC` overload.
+an `AUTOASYNC` or `ASYNC` overload.
 
 ## Parameter types and access
 
