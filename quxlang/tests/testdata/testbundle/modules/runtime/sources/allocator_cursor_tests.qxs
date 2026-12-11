@@ -1,0 +1,143 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Verifies cursor alignment and the representable bounds of each configured plate. $>
+PRIVATE(MODULE) ::allocator_cursor_layout INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) STATIC_TEST
+{
+  TEST_ASSERT(ALIGNOF(allocator_thread_cursor) == 32);
+  TEST_ASSERT(CELLSIZEOF(allocator_thread_cursor) == 32);
+  TEST_ASSERT(allocator_thread_cache_refill_predict_threshold
+    <= ((0 AS SZ) #!!) / allocator_cursor_operation_unit);
+  STATIC_VAR index SZ := 0;
+  STATIC_WHILE (index < allocator_slab_class_count())
+  {
+    TEST_ASSERT(allocator_address_cache_entry_count(@block_size allocator_slab_class_size(SNAPSHOT(index)))
+      <= allocator_cursor_position_mask);
+    STATIC_EVAL index++;
+  }
+}
+
+DOC <$
+  Exercises the first allocation or release reversal after short and long
+  active intervals. The operation count controls recentering independently
+  of earlier reversal history. Live addresses remain distinct after either
+  transfer decision.
+  $>
+PRIVATE(MODULE) ::allocator_cursor_transfer_interval TEMPLATE(@releasing VALUE BOOL) FUNCTION(@rounds SZ)
+{
+  allocator_release_all_thread_caches();
+  VAR capacity SZ := slab_allocator#(@block_size 128, @block_align 128)::address_cache_count;
+  VAR blocks allocator_test_addresses;
+  blocks.initialize(@count capacity + 1);
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(blocks.count) DO
+  {
+    blocks.at(@index index) := allocator_allocate_static#(@size 128, @align 8)();
+    TEST_ASSERT(blocks.at(@index index)??);
+  }
+
+  STATIC_IF(releasing == FALSE) {
+    LOOP VALUE(round) FROM(0 AS SZ) UNTIL(allocator_thread_cache_refill_predict_threshold + 1) DO
+    {
+      VAR address ADDRESS := allocator_allocate_dynamic(@bytes 128, @align 8);
+      allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr address);
+    }
+    allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr blocks.at(@index capacity));
+    allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr blocks.at(@index capacity - 1));
+  }
+
+  LOOP VALUE(round) FROM(0 AS SZ) UNTIL(rounds) DO
+  {
+    VAR address ADDRESS := allocator_allocate_dynamic(@bytes 128, @align 8);
+    allocator_deallocate_static#(@size 128, @align 8)(@ptr address);
+  }
+  VAR cursor MUT& allocator_thread_cursor := slab_allocator#(@block_size 128, @block_align 128)::layer1_cursor();
+  VAR expected_active SZ;
+  VAR expected_secondary SZ;
+  STATIC_IF(releasing) {
+    allocator_deallocate_static#(@size 128, @align 8)(@ptr blocks.at(@index capacity));
+    allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr blocks.at(@index capacity - 1));
+    expected_active := 1;
+    expected_secondary := capacity;
+    IF (2 * rounds + 1 < allocator_thread_cache_refill_predict_threshold) {
+      expected_active := (capacity / 2) + 1;
+      expected_secondary := capacity / 2;
+    }
+  }
+  STATIC_ELSE {
+    blocks.at(@index capacity - 1) := allocator_allocate_dynamic(@bytes 128, @align 8);
+    blocks.at(@index capacity) := allocator_allocate_static#(@size 128, @align 8)();
+    expected_active := capacity - 1;
+    expected_secondary := 0;
+    IF (2 * rounds + 1 < allocator_thread_cache_refill_predict_threshold) {
+      expected_active := (capacity / 2) - 1;
+      expected_secondary := capacity / 2;
+    }
+  }
+  TEST_ASSERT(cursor.state == expected_active);
+  TEST_ASSERT(slab_allocator#(@block_size 128, @block_align 128)::thread_cached_block_count()
+    == expected_active + expected_secondary);
+
+  STATIC_IF(releasing) {
+    blocks.at(@index capacity - 1) := allocator_allocate_static#(@size 128, @align 8)();
+    blocks.at(@index capacity) := allocator_allocate_dynamic(@bytes 128, @align 8);
+  }
+  LOOP VALUE(index) FROM(capacity - 1) UNTIL(capacity + 1) DO
+  {
+    TEST_ASSERT(blocks.at(@index index)??);
+    LOOP VALUE(previous) FROM(0 AS SZ) UNTIL(index) DO
+    {
+      TEST_ASSERT(blocks.at(@index previous) != blocks.at(@index index));
+    }
+  }
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(blocks.count) DO
+  {
+    allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr blocks.at(@index index));
+  }
+  allocator_release_all_thread_caches();
+  blocks.release();
+}
+
+DOC <$ Checks first-reversal transfers on both sides of the operation threshold. $>
+PRIVATE(MODULE) ::allocator_cursor_transfer_intervals INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  LOOP VALUE(rounds) FROM(0 AS SZ) UNTIL(10 AS SZ) DO
+  {
+    allocator_cursor_transfer_interval#(@releasing TRUE)(@rounds rounds);
+    allocator_cursor_transfer_interval#(@releasing FALSE)(@rounds rounds);
+  }
+}
+
+DOC <$
+  Counter wrap preserves slot selection in static and dynamic allocation and
+  release paths. Cache teardown discards counter bits when returning addresses.
+  $>
+PRIVATE(MODULE) ::allocator_cursor_counter_wrap INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_release_all_thread_caches();
+  VAR first ADDRESS := allocator_allocate_static#(@size 128, @align 8)();
+  TEST_ASSERT(first??);
+  VAR cursor MUT& allocator_thread_cursor := slab_allocator#(@block_size 128, @block_align 128)::layer1_cursor();
+  VAR original_position SZ := cursor.state;
+  VAR maximum_counter SZ := allocator_cursor_position_mask #!!;
+
+  cursor.state := maximum_counter #|| original_position;
+  VAR second ADDRESS := allocator_allocate_static#(@size 128, @align 8)();
+  TEST_ASSERT(second?? && second != first);
+  TEST_ASSERT(cursor.state == original_position - 1);
+  cursor.state := maximum_counter #|| cursor.state;
+  allocator_deallocate_dynamic(@bytes 128, @align 8, @ptr second);
+  TEST_ASSERT(cursor.state == original_position);
+
+  cursor.state := maximum_counter #|| cursor.state;
+  VAR third ADDRESS := allocator_allocate_dynamic(@bytes 128, @align 8);
+  TEST_ASSERT(third == second);
+  TEST_ASSERT(cursor.state == original_position - 1);
+  cursor.state := maximum_counter #|| cursor.state;
+  allocator_deallocate_static#(@size 128, @align 8)(@ptr third);
+  TEST_ASSERT(cursor.state == original_position);
+
+  allocator_deallocate_static#(@size 128, @align 8)(@ptr first);
+  cursor.state := maximum_counter #|| (cursor.state #&& allocator_cursor_position_mask);
+  allocator_release_all_thread_caches();
+  TEST_ASSERT(cursor.state == 0 && cursor.top == 0 && cursor.bottom!?);
+  TEST_ASSERT(slab_allocator#(@block_size 128, @block_align 128)::thread_cached_block_count() == 0);
+}
