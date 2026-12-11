@@ -153,8 +153,8 @@ PRIVATE(MODULE) ::slab_allocator_shutdown_cursor_reset_unit_test INCLUDE_IF(ARCH
 
   allocator_thread_cache_shutdown_begin();
   TEST_ASSERT(allocator_thread_caches_disabled);
-  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().entry!?);
-  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().top!?);
+  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().state == 0);
+  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().top == 0);
   TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().bottom!?);
   LOOP VALUE(buffer_index) FROM(0 AS SZ) UNTIL(blocks.count) DO
   {
@@ -166,8 +166,8 @@ PRIVATE(MODULE) ::slab_allocator_shutdown_cursor_reset_unit_test INCLUDE_IF(ARCH
     VAR block MUT& ADDRESS := blocks.at(@index buffer_index);
     slab_allocator#(@block_size 8, @block_align 8)::layer0_deallocate(@ptr block);
   }
-  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().entry!?);
-  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().top!?);
+  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().state == 0);
+  TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().top == 0);
   TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::layer1_cursor().bottom!?);
   TEST_ASSERT(slab_allocator#(@block_size 8, @block_align 8)::thread_cached_block_count() == 0);
   allocator_thread_cache_shutdown_finish();

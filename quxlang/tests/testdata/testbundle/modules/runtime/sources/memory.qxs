@@ -219,7 +219,12 @@ DOC <$
 
 ::allocator_thread_cache_refill_target_count OPTION NUMBER DEFAULT_VALUE(64);
 
-::allocator_thread_cache_refill_predict_threshold OPTION NUMBER DEFAULT_VALUE(20);
+DOC <$
+  Selects a half-plate transfer when fewer than this many successful Layer 0
+  operations occurred since the active plate was installed. Zero selects
+  whole-plate swaps for every local transfer.
+  $>
+::allocator_thread_cache_refill_predict_threshold OPTION NUMBER DEFAULT_VALUE(16);
 
 ::allocator_thread_cache_refill_absolute_minimum OPTION NUMBER DEFAULT_VALUE(4);
 
@@ -660,19 +665,37 @@ PRIVATE(MODULE) ::large_allocator STRUCT
   }
 }
 
+DOC <$ Separates the low 16-bit slot position from the operation count. $>
+PRIVATE(MODULE) ::allocator_cursor_operation_unit STATIC SZ := 65536;
+DOC <$ Selects the slot position from a packed cursor state. $>
+PRIVATE(MODULE) ::allocator_cursor_position_mask STATIC SZ := allocator_cursor_operation_unit - 1;
+DOC <$ Advances the operation count while removing one address from a plate. $>
+PRIVATE(MODULE) ::allocator_cursor_allocate_step STATIC SZ := allocator_cursor_operation_unit - 1;
+DOC <$ Advances the operation count while returning one address to a plate. $>
+PRIVATE(MODULE) ::allocator_cursor_deallocate_step STATIC SZ := allocator_cursor_operation_unit + 1;
+DOC <$ Encodes the operation threshold for a direct comparison with the packed state. $>
+PRIVATE(MODULE) ::allocator_cursor_recenter_limit STATIC SZ :=
+  allocator_thread_cache_refill_predict_threshold * allocator_cursor_operation_unit;
+
 DOC <$
   Stores the cursor and bounds of the active address cache of one thread for
   one slab size class. The layout is identical for every size class, so an
   allocation with a runtime size selects a cursor by size class index.
   $>
-PRIVATE(MODULE) ::allocator_thread_cursor STRUCT
+PRIVATE(MODULE) ::allocator_thread_cursor STRUCT ALIGN(32)
 {
-  DOC <$ Points to the first unused address slot in the active cache. $>
-  .entry VAR =>>TYPED_STORAGE(ADDRESS);
-  DOC <$ Points one slot past the active cache storage capacity. $>
-  .top VAR =>>TYPED_STORAGE(ADDRESS);
+  DOC <$ Stores the capacity of the active address plate. $>
+  .top VAR SZ;
   DOC <$ Points to the first address slot, or null before initialization. $>
   .bottom VAR =>>TYPED_STORAGE(ADDRESS);
+  DOC <$
+    Stores the slot position in the low 16 bits and the operation count in
+    the remaining bits. Counter wrap preserves the slot position and can
+    affect only the choice of transfer policy.
+    $>
+  .state VAR SZ;
+  DOC <$ Pads the cursor to four pointer-sized fields. $>
+  .reserved VAR SZ;
 }
 
 DOC <$
@@ -869,13 +892,13 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
 
   DOC <$
     Establishes the thread-local cursor and bounds from the active cache node
-    after a slow-path transfer.
+    after a slow-path transfer, resetting the operation count.
     $>
   PRIVATE(MODULE) ::layer1_activate_thread_cache FUNCTION()
   {
     layer1_cursor().bottom := layer1_cache_control.node->.cache.entries[&0];
-    layer1_cursor().entry := layer1_cursor().bottom + layer1_cache_control.node->.cache.used;
-    layer1_cursor().top := layer1_cursor().bottom + address_cache_count;
+    layer1_cursor().state := layer1_cache_control.node->.cache.used;
+    layer1_cursor().top := address_cache_count;
   }
 
   DOC <$
@@ -905,14 +928,15 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
   {
     // One reference avoids repeated thread-local address resolution on the fast path.
     VAR control MUT& allocator_thread_cursor := layer1_cursor();
-    VAR entry =>>TYPED_STORAGE(ADDRESS) := control.entry;
-    IF LIKELY (entry != control.bottom)
-    {
-      entry--;
+    VAR state SZ := control.state;
+    VAR position SZ := state #&& allocator_cursor_position_mask;
+    IF LIKELY (position != 0) {
+      VAR next_state SZ := state + allocator_cursor_allocate_step;
+      VAR entry =>>TYPED_STORAGE(ADDRESS) := control.bottom + (next_state #&& allocator_cursor_position_mask);
       VAR result ADDRESS := PUN entry-> AS ADDRESS;
       INVARIANT(result??, "A slab address cache contains a null address.");
       DESTROY AT(entry->) ADDRESS;
-      control.entry := entry;
+      control.state := next_state;
       RETURN result;
     }
 
@@ -924,55 +948,42 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
     $>
   PRIVATE(MODULE) ::layer1_allocate FUNCTION(): ADDRESS
   {
-    IF UNLIKELY (allocator_thread_caches_disabled)
-    {
+    IF UNLIKELY (allocator_thread_caches_disabled) {
       RETURN layer2_allocate_without_thread_cache();
     }
 
-    IF (layer1_cache_control.node??)
-    {
-      layer1_cache_control.node->.cache.used := 0;
-      INVARIANT(layer1_cache_control.secondary_node??, "A thread cache is missing its secondary cache object.");
-      VAR secondary_entries SZ := layer1_cache_control.secondary_node->.cache.used;
-      IF (secondary_entries == address_cache_count)
-      {
-        layer1_cache_control.secondary_node->.cache.move_entries_to(
-          @destination layer1_cache_control.node->.cache,
-          @entry_count address_cache_count / 2
-        );
-      }
-      ELSE IF (secondary_entries == address_cache_count / 2)
-      {
-        VAR previous_active MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.node;
-        layer1_cache_control.node := layer1_cache_control.secondary_node;
-        layer1_cache_control.secondary_node := previous_active;
-      }
-      ELSE
-      {
-        ASSERT(secondary_entries == 0, "A secondary address cache has an invalid state.");
+    IF ((layer1_cache_control.node??) == FALSE) {
+      IF (layer1_initialize_thread_cache() == FALSE) {
+        RETURN NULL;
       }
     }
-
-    IF ((layer1_cache_control.node??) == FALSE || layer1_cache_control.node->.cache.used == 0)
-    {
-      IF ((layer1_cache_control.node??) == FALSE)
-      {
-        IF (layer1_initialize_thread_cache() == FALSE) { RETURN NULL; }
-      }
-      ASSERT(layer1_cache_control.secondary_node->.cache.used == 0, "A thread cache refill requires an empty secondary cache.");
+    INVARIANT(layer1_cache_control.secondary_node??, "A thread cache is missing its secondary cache object.");
+    layer1_cache_control.node->.cache.used := 0;
+    VAR secondary_entries SZ := layer1_cache_control.secondary_node->.cache.used;
+    IF (secondary_entries == 0) {
       VAR full MUT->addr_cache_node#(@count address_cache_count) := layer2_acquire_full_cache();
-      IF (full!?) { RETURN NULL; }
-      layer2_release_empty_cache_node#(@count address_cache_count)(@node layer1_cache_control.secondary_node);
-      layer1_cache_control.secondary_node := full;
+      IF (full!?) {
+        RETURN NULL;
+      }
+      layer2_release_empty_cache_node#(@count address_cache_count)(@node layer1_cache_control.node);
+      layer1_cache_control.node := full;
+    }
+    ELSE IF (secondary_entries == address_cache_count && layer1_cursor().state < allocator_cursor_recenter_limit) {
       layer1_cache_control.secondary_node->.cache.move_entries_to(
         @destination layer1_cache_control.node->.cache,
         @entry_count address_cache_count / 2
       );
     }
+    ELSE {
+      VAR previous_active MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.node;
+      layer1_cache_control.node := layer1_cache_control.secondary_node;
+      layer1_cache_control.secondary_node := previous_active;
+    }
     layer1_activate_thread_cache();
-    layer1_cursor().entry--;
-    VAR result ADDRESS := PUN layer1_cursor().entry-> AS ADDRESS;
-    DESTROY AT(layer1_cursor().entry->) ADDRESS;
+    layer1_cursor().state--;
+    VAR entry =>>TYPED_STORAGE(ADDRESS) := layer1_cursor().bottom + layer1_cursor().state;
+    VAR result ADDRESS := PUN entry-> AS ADDRESS;
+    DESTROY AT(entry->) ADDRESS;
     RETURN result;
   }
 
@@ -981,12 +992,12 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
   {
     // One reference avoids repeated thread-local address resolution on the fast path.
     VAR control MUT& allocator_thread_cursor := layer1_cursor();
-    VAR entry =>>TYPED_STORAGE(ADDRESS) := control.entry;
-    IF LIKELY (entry != control.top)
-    {
+    VAR state SZ := control.state;
+    VAR position SZ := state #&& allocator_cursor_position_mask;
+    IF LIKELY (position != control.top) {
+      VAR entry =>>TYPED_STORAGE(ADDRESS) := control.bottom + position;
       PLACE AT(entry->) ADDRESS := ptr;
-      entry++;
-      control.entry := entry;
+      control.state := state + allocator_cursor_deallocate_step;
       RETURN;
     }
 
@@ -999,59 +1010,48 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
   PRIVATE(MODULE) ::layer1_deallocate FUNCTION(@ptr ADDRESS)
   {
     INVARIANT(ptr??, "freeing nullptr is undefined");
-    IF UNLIKELY (allocator_thread_caches_disabled)
-    {
+    IF UNLIKELY (allocator_thread_caches_disabled) {
       layer3_deallocate_without_thread_cache(@ptr ptr);
       RETURN;
     }
 
-    IF ((layer1_cache_control.node??) == FALSE)
-    {
-      IF (layer1_initialize_thread_cache() == FALSE)
-      {
+    IF ((layer1_cache_control.node??) == FALSE) {
+      IF (layer1_initialize_thread_cache() == FALSE) {
         layer3_deallocate_without_thread_cache(@ptr ptr);
         RETURN;
       }
     }
-    ELSE
-    {
+    ELSE {
       layer1_cache_control.node->.cache.used := address_cache_count;
       VAR secondary_entries SZ := layer1_cache_control.secondary_node->.cache.used;
-      IF (secondary_entries == 0)
-      {
-        layer1_cache_control.node->.cache.move_entries_to(
-          @destination layer1_cache_control.secondary_node->.cache,
-          @entry_count address_cache_count / 2
-        );
-      }
-      ELSE IF (secondary_entries == address_cache_count / 2)
-      {
-        VAR previous_active MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.node;
-        layer1_cache_control.node := layer1_cache_control.secondary_node;
-        layer1_cache_control.secondary_node := previous_active;
-      }
-      ELSE
-      {
-        INVARIANT(secondary_entries == address_cache_count, "A secondary address cache has an invalid state.");
+      IF (secondary_entries == address_cache_count) {
         VAR empty_cache MUT->addr_cache_node#(@count address_cache_count) := layer2_acquire_empty_cache_node#(@count address_cache_count)();
-        IF (empty_cache!?)
-        {
+        IF (empty_cache!?) {
           layer3_deallocate_without_thread_cache(@ptr ptr);
           RETURN;
         }
         VAR full_cache MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.secondary_node;
-        layer1_cache_control.secondary_node := empty_cache;
+        layer1_cache_control.secondary_node := layer1_cache_control.node;
+        layer1_cache_control.node := empty_cache;
         layer2_release_cache(@node full_cache);
+      }
+      ELSE IF (secondary_entries == 0 && layer1_cursor().state < allocator_cursor_recenter_limit) {
         layer1_cache_control.node->.cache.move_entries_to(
           @destination layer1_cache_control.secondary_node->.cache,
           @entry_count address_cache_count / 2
         );
       }
+      ELSE {
+        VAR previous_active MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.node;
+        layer1_cache_control.node := layer1_cache_control.secondary_node;
+        layer1_cache_control.secondary_node := previous_active;
+      }
     }
 
     layer1_activate_thread_cache();
-    PLACE AT(layer1_cursor().entry->) ADDRESS := ptr;
-    layer1_cursor().entry++;
+    VAR entry =>>TYPED_STORAGE(ADDRESS) := layer1_cursor().bottom + layer1_cursor().state;
+    PLACE AT(entry->) ADDRESS := ptr;
+    layer1_cursor().state++;
   }
 
   DOC <$
@@ -1059,18 +1059,17 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
     $>
   PRIVATE(MODULE) ::layer1_release_thread_cache FUNCTION()
   {
-    IF ((layer1_cache_control.node??) == FALSE)
-    {
+    IF ((layer1_cache_control.node??) == FALSE) {
       ASSERT((layer1_cache_control.secondary_node??) == FALSE, "A thread cache owns only one cache object.");
       RETURN;
     }
     ASSERT(layer1_cache_control.secondary_node??, "A thread cache is missing its secondary cache object.");
     VAR active MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.node;
     VAR secondary MUT->addr_cache_node#(@count address_cache_count) := layer1_cache_control.secondary_node;
-    active->.cache.used := (layer1_cursor().entry - layer1_cursor().bottom) AS CHECKED SZ;
+    active->.cache.used := (layer1_cursor().state #&& allocator_cursor_position_mask);
     VAR no_entry =>>TYPED_STORAGE(ADDRESS);
-    layer1_cursor().entry := no_entry;
-    layer1_cursor().top := no_entry;
+    layer1_cursor().state := 0;
+    layer1_cursor().top := 0;
     layer1_cursor().bottom := no_entry;
     VAR no_cache MUT->addr_cache_node#(@count address_cache_count);
     layer1_cache_control.node := no_cache;
@@ -1084,11 +1083,10 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
     $>
   PRIVATE(MODULE) ::thread_cached_block_count FUNCTION(): SZ
   {
-    IF ((layer1_cache_control.node??) == FALSE)
-    {
+    IF ((layer1_cache_control.node??) == FALSE) {
       RETURN 0;
     }
-    RETURN (layer1_cursor().entry - layer1_cursor().bottom) AS CHECKED SZ
+    RETURN (layer1_cursor().state #&& allocator_cursor_position_mask)
       + layer1_cache_control.secondary_node->.cache.used;
   }
 }
@@ -1267,20 +1265,19 @@ DOC <$
 PRIVATE(MODULE) ::allocator_allocate_dynamic FUNCTION(@bytes SZ, @align SZ): ADDRESS
 {
   allocator_validate_alignment(@align align);
-  IF (bytes <= allocator_slab_maximum_block_size)
-  {
+  IF (bytes <= allocator_slab_maximum_block_size) {
     VAR class_bytes SZ := allocator_slab_class_bytes(@bytes bytes, @align align);
-    IF (class_bytes <= allocator_slab_maximum_block_size)
-    {
+    IF (class_bytes <= allocator_slab_maximum_block_size) {
       VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
       VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
-      VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.entry;
-      IF LIKELY (entry != cursor.bottom)
-      {
-        entry--;
+      VAR state SZ := cursor.state;
+      VAR position SZ := state #&& allocator_cursor_position_mask;
+      IF LIKELY (position != 0) {
+        VAR next_state SZ := state + allocator_cursor_allocate_step;
+        VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + (next_state #&& allocator_cursor_position_mask);
         VAR result ADDRESS := PUN entry-> AS ADDRESS;
         DESTROY AT(entry->) ADDRESS;
-        cursor.entry := entry;
+        cursor.state := next_state;
         RETURN result;
       }
       RETURN allocator_slab_allocate_procedures[index]();
@@ -1295,19 +1292,17 @@ DOC <$
 PRIVATE(MODULE) ::allocator_deallocate_dynamic FUNCTION(@bytes SZ, @align SZ, @ptr ADDRESS)
 {
   allocator_validate_alignment(@align align);
-  IF (bytes <= allocator_slab_maximum_block_size)
-  {
+  IF (bytes <= allocator_slab_maximum_block_size) {
     VAR class_bytes SZ := allocator_slab_class_bytes(@bytes bytes, @align align);
-    IF (class_bytes <= allocator_slab_maximum_block_size)
-    {
+    IF (class_bytes <= allocator_slab_maximum_block_size) {
       VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
       VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
-      VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.entry;
-      IF LIKELY (entry != cursor.top)
-      {
+      VAR state SZ := cursor.state;
+      VAR position SZ := state #&& allocator_cursor_position_mask;
+      IF LIKELY (position != cursor.top) {
+        VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + position;
         PLACE AT(entry->) ADDRESS := ptr;
-        entry++;
-        cursor.entry := entry;
+        cursor.state := state + allocator_cursor_deallocate_step;
         RETURN;
       }
       allocator_slab_deallocate_procedures[index](@ptr ptr);
