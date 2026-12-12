@@ -112,7 +112,7 @@ namespace quxlang::parsers
                 output.loop_block = parse_function_block(ctx);
                 if (code_alignment.has_value())
                 {
-                    code_alignment->loop_body = true;
+                    code_alignment->target = code_alignment_target::loop_body;
                     output.loop_block.statements.insert(output.loop_block.statements.begin(), std::move(*code_alignment));
                 }
                 skip_whitespace_and_comments(pos, end);

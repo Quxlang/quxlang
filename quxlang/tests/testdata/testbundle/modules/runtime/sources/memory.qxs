@@ -189,15 +189,16 @@ DOC <$
 ::allocator_allocation_region_bits OPTION NUMBER DEFAULT_VALUE(16);
 
 DOC <$
-  Selects dense side tables for allocation-region bitmaps. By default, each region stores its
-  bitmap in its header. With side tables, each allocation class stores the bitmaps of its regions
-  in shared record chunks, and a directory maps each region to its record. A return then reads no
-  memory of the region, which reduces the cost of returning allocations in an order unrelated to
-  their allocation order. Each return that reaches a region performs two additional directory
-  loads. Record chunks are allocation regions and are released with the regions they describe;
-  directory leaves are unmapped with the backing extents they cover.
+  Selects dense side tables for allocation-region bitmaps. The option is enabled by default. With
+  side tables, each allocation class stores the bitmaps of its regions in shared record chunks,
+  and a directory maps each region to its record. A return then reads no memory of the region,
+  which reduces the cost of returning allocations in an order unrelated to their allocation
+  order. Each return that reaches a region performs two additional directory loads. Record chunks
+  are allocation regions and are released with the regions they describe; directory leaves are
+  unmapped with the backing extents they cover. When the option is disabled, each region stores
+  its bitmap in its header and the allocator maintains no directory.
   $>
-::allocator_use_dense_side_tables OPTION BOOL DEFAULT_VALUE(FALSE);
+::allocator_use_dense_side_tables OPTION BOOL DEFAULT_VALUE(TRUE);
 
 PRIVATE(MODULE) ::allocator_slab_region_size STATIC SZ :=
   (1 AS SZ) #++ allocator_allocation_region_bits;

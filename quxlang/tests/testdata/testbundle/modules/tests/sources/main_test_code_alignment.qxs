@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::code_alignment_tests NAMESPACE
 {
-  ::count_aligned TEMPLATE(@alignment VALUE SZ) FUNCTION(@limit I32): I32
+  ::count_aligned TEMPLATE(@alignment VALUE SZ) FUNCTION(@limit I32) HINT_CODE_ALIGN(alignment): I32
   {
     VAR total I32 := 0;
     VAR initialized I32 := 0;
@@ -18,6 +18,28 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(initialized == 1);
     RETURN total;
   }
+
+  ::aligned_identity TEMPLATE(@alignment VALUE SZ) FUNCTION(@value I32) HINT_CODE_ALIGN(alignment) NOEXCEPT: I32
+  {
+    RETURN value;
+  }
+
+  ::aligned_default INTERFACE DEFAULTABLE
+  {
+    .value FUNCTION() SYNC HINT_CODE_ALIGN(64): I32 { RETURN 42; }
+  }
+
+  ::function_entry DUAL_TEST
+  {
+    VAR pointer CONST->PROCEDURE NOEXCEPT(@value I32: I32) := aligned_identity#(@alignment 128)<-;
+    TEST_ASSERT(pointer(@value 27) == 27);
+    TEST_ASSERT(aligned_identity#(@alignment 1)(@value 9) == 9);
+    VAR handle aligned_default;
+    TEST_ASSERT(handle.value() == 42);
+  }
+
+  ::invalid_function_alignment STATIC_TEST EXPECT_COMPILATION_FAILURE
+  { TEST_ASSERT(aligned_identity#(@alignment 3)(@value 1) == 1); }
 
   ::control_flow DUAL_TEST
   {

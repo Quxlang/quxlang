@@ -9,6 +9,7 @@
 #include <optional>
 
 #include <quxlang/ast2/ast2_function_delegate.hpp>
+#include <quxlang/parsers/parse_code_align.hpp>
 #include <quxlang/parsers/parse_function_args.hpp>
 #include <quxlang/parsers/parse_function_block.hpp>
 #include <quxlang/parsers/keyword.hpp>
@@ -113,6 +114,7 @@ namespace quxlang::parsers
 
         bool has_this_parameter = false;
         bool has_execution_suffix = false;
+        std::optional< function_code_align_statement > code_alignment;
         while (true)
         {
             if (try_parse_overload_priority(ctx, out->header.priority, out->header.weak_priority))
@@ -145,6 +147,10 @@ namespace quxlang::parsers
             }
 
             skip_whitespace_and_comments(pos, end);
+            if (try_parse_function_code_alignment(ctx, code_alignment))
+            {
+                continue;
+            }
             if (try_parse_function_execution_suffix(ctx, out->header, has_execution_suffix))
             {
                 has_execution_suffix = true;
@@ -263,6 +269,10 @@ namespace quxlang::parsers
         out->definition.delegates = parse_function_delegates(ctx);
         if (out->header.virtual_specifier.has_value() && out->header.virtual_specifier->is_pure)
         {
+            if (code_alignment.has_value())
+            {
+                throw syntax_compilation_error("HINT_CODE_ALIGN requires a function body");
+            }
             if (!out->definition.delegates.empty())
             {
                 throw syntax_compilation_error("A VIRTUAL(PURE) function cannot declare constructor delegates");
@@ -276,6 +286,11 @@ namespace quxlang::parsers
         else
         {
             out->definition.body = parse_function_block(ctx);
+            if (code_alignment.has_value())
+            {
+                function_block& body = out->definition.body;
+                body.statements.insert(body.statements.begin(), std::move(*code_alignment));
+            }
         }
         out->location = ctx.get_location_optional(begin, pos);
         return out;

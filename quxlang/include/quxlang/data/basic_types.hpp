@@ -80,6 +80,8 @@ RPNX_ENUM(quxlang, function_delegate_kind, std::uint8_t, ordinary, virtual_base)
 RPNX_ENUM(quxlang, runtime_condition, std::uint16_t, CONSTEXPR, NATIVE);
 /** Predicts the truth value of a runtime branch condition without changing its semantics. */
 RPNX_ENUM(quxlang, branch_likelihood, std::uint8_t, unspecified, likely, unlikely);
+/** Identifies the native code location selected by HINT_CODE_ALIGN. */
+RPNX_ENUM(quxlang, code_alignment_target, std::uint8_t, statement, loop_body, function_entry);
 /// Function-local compile-time storage class for STATIC and STATIC_VAR declarations.
 RPNX_ENUM(quxlang, function_static_kind, std::uint16_t, constant, mutable_);
 /** Identifies one of the five source forms of a VISIT statement. */
@@ -1688,9 +1690,8 @@ namespace quxlang
     struct function_code_align_statement
     {
         expression alignment;
-        /** Identifies an alignment clause attached to a LOOP body. */
-        bool loop_body = false;
-        QUX_AST_METADATA(function_code_align_statement, alignment, loop_body);
+        code_alignment_target target = code_alignment_target::statement;
+        QUX_AST_METADATA(function_code_align_statement, alignment, target);
     };
 
     struct function_static_eval_statement

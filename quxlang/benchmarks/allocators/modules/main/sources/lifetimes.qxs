@@ -33,20 +33,20 @@ DOC <$ The benchmark measures bulk FIFO, bulk LIFO, and rolling retained-set all
   }
 
   DOC <$ The allocation loop returns the sum of payload words after exactly n allocation/free pairs. $>
-  ::allocate_batches FUNCTION(@n SZ, @batch SZ, @pointers MUT& pointer_window): U64
+  ::allocate_batches FUNCTION(@n SZ, @batch SZ, @pointers MUT& pointer_window) HINT_CODE_ALIGN(32): U64
   {
     VAR checksum U64 := 0;
     STATIC_IF(pattern == 2)
     {
       VAR count SZ := batch;
       IF (count > n) { count := n; }
-      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+      LOOP HINT_CODE_ALIGN(32) VALUE(index SZ) FROM(0) UNTIL(count) DO
       {
         pointers[index] := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(block)::ALLOC();
         benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointers[index]), @value (index + 1) AS U64);
       }
       VAR position SZ := 0;
-      LOOP VALUE(completed) FROM(count) UNTIL(n) DO
+      LOOP HINT_CODE_ALIGN(32) VALUE(completed) FROM(count) UNTIL(n) DO
       {
         checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointers[position])) AS U64;
         RUNTIME_MODULE::DEFAULT_ALLOCATOR#(block)::DEALLOC(@PTR pointers[position]);
@@ -55,7 +55,7 @@ DOC <$ The benchmark measures bulk FIFO, bulk LIFO, and rolling retained-set all
         position++;
         IF (position == count) { position := 0; }
       }
-      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+      LOOP HINT_CODE_ALIGN(32) VALUE(index SZ) FROM(0) UNTIL(count) DO
       {
         checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointers[index])) AS U64;
         RUNTIME_MODULE::DEFAULT_ALLOCATOR#(block)::DEALLOC(@PTR pointers[index]);
@@ -63,16 +63,16 @@ DOC <$ The benchmark measures bulk FIFO, bulk LIFO, and rolling retained-set all
     }
     STATIC_ELSE
     {
-      LOOP INIT { VAR completed SZ := 0; } WHILE (completed < n) DO
+      LOOP HINT_CODE_ALIGN(32) INIT { VAR completed SZ := 0; } WHILE (completed < n) DO
       {
         VAR count SZ := batch;
         IF (count > n - completed) { count := n - completed; }
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+        LOOP HINT_CODE_ALIGN(32) VALUE(index SZ) FROM(0) UNTIL(count) DO
         {
           pointers[index] := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(block)::ALLOC();
           benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointers[index]), @value (completed + index + 1) AS U64);
         }
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+        LOOP HINT_CODE_ALIGN(32) VALUE(index SZ) FROM(0) UNTIL(count) DO
         {
           VAR slot SZ := index;
           STATIC_IF(pattern == 1) { slot := count - 1 - index; }

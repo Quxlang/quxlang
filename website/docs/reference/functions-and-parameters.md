@@ -191,6 +191,33 @@ and `NOEXCEPT_IF` are invalid. The evaluated specification determines the
 An invalid condition is a compilation error. Destructors are implicitly
 non-throwing; an explicit `NOEXCEPT_IF(FALSE)` disables that implicit contract.
 
+## Function entry alignment
+
+The `HINT_CODE_ALIGN(bytes)` suffix requests a byte alignment for the native
+entry point of a function definition. The suffix appears after the parameter
+list and before `ENABLE_IF` or the return type. A definition accepts at most
+one entry alignment. An interface method can specify the hint when it supplies
+a default body.
+
+```quxlang
+::sum TEMPLATE(@alignment VALUE SZ)
+  FUNCTION(@left U32, @right U32) HINT_CODE_ALIGN(alignment) NOEXCEPT: U32
+{
+  RETURN left + right;
+}
+```
+
+The compiler evaluates the operand for each instantiation. The value must be
+a power of two from 1 through 2,147,483,648. A value of 1 requests the default
+alignment. The hint has no effect on overload selection, procedure pointer
+types, or constant evaluation.
+
+The LLVM backend attaches the alignment to the function definition. Native
+code placement depends on the target and the linker. Inlining can eliminate
+the separate entry point. The position of a loop within the function also
+depends on the instructions that precede the loop. A `LOOP HINT_CODE_ALIGN(bytes)`
+clause requests alignment for that loop independently.
+
 ## Named parameters
 
 `@api_name Type` declares a named parameter. The API name is written explicitly

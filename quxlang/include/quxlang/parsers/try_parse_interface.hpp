@@ -12,6 +12,7 @@
 
 #include <quxlang/ast2/ast2_entity.hpp>
 #include <quxlang/parsers/doc.hpp>
+#include <quxlang/parsers/parse_code_align.hpp>
 #include <quxlang/parsers/parse_function_args.hpp>
 #include <quxlang/parsers/parse_function_block.hpp>
 #include <quxlang/parsers/parse_privacy_scope.hpp>
@@ -67,6 +68,7 @@ namespace quxlang::parsers
         out.header.execution_kind = function_execution_kind::normal;
         bool has_this_parameter = false;
         bool has_execution_suffix = false;
+        std::optional< function_code_align_statement > code_alignment;
         while (true)
         {
             if (try_parse_function_execution_suffix(ctx, out.header, has_execution_suffix, true))
@@ -83,6 +85,10 @@ namespace quxlang::parsers
                 continue;
             }
             skip_whitespace_and_comments(pos, end);
+            if (try_parse_function_code_alignment(ctx, code_alignment))
+            {
+                continue;
+            }
             if (skip_keyword_if_is(pos, end, "NOEXCEPT"))
             {
                 if (out.header.is_noexcept)
@@ -102,12 +108,20 @@ namespace quxlang::parsers
         skip_whitespace_and_comments(pos, end);
         if (auto body = try_parse_function_block(ctx); body.has_value())
         {
+            if (code_alignment.has_value())
+            {
+                body->statements.insert(body->statements.begin(), std::move(*code_alignment));
+            }
             out.definition.body = std::move(*body);
             out.has_default_body = true;
             out.location = ctx.get_location_optional(begin, pos);
             return out;
         }
 
+        if (code_alignment.has_value())
+        {
+            throw syntax_compilation_error("HINT_CODE_ALIGN requires a function body");
+        }
         for (ast2_function_parameter const& parameter : out.header.call_parameters)
         {
             if (parameter.api_name.has_value() && parameter.name.has_value())

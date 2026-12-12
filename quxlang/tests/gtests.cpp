@@ -497,6 +497,8 @@ TEST(parsing, parse_interface_declaration)
 
     EXPECT_NO_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32) SYNC: I32 { RETURN x; } }"));
     EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(@ARG:x I32) SYNC: I32; }"), std::logic_error);
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() SYNC HINT_CODE_ALIGN(32): I32; }"), quxlang::compilation_error);
+    EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() HINT_CODE_ALIGN(32) SYNC HINT_CODE_ALIGN(64) {} }"), quxlang::compilation_error);
     EXPECT_NO_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() ASYNC(controller &): I32; }"));
     EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION(): I32; }"), quxlang::compilation_error);
     EXPECT_THROW(try_parse_interface_text("INTERFACE { .value FUNCTION() ASYNC: I32; }"), quxlang::compilation_error);
@@ -6906,6 +6908,31 @@ TEST(llvm_backend, code_alignment_uses_native_loop_metadata)
             EXPECT_LT(contents->size(), 64U);
         }
         EXPECT_TRUE(found_code);
+        // The entry alignment belongs to the native definition even when the
+        // body also contains an unrelated statement hint.
+        quxlang::vmir2::functanoid_routine3 aligned_routine = routine;
+        std::vector< quxlang::vmir2::vm_instruction >& instructions = aligned_routine.blocks[0].instructions;
+        instructions.insert(instructions.begin(), quxlang::vmir2::code_align{
+            .alignment = 128, .target = quxlang::code_alignment_target::function_entry,
+        });
+        packet.target_code = &aligned_routine;
+        llvm_compilation_inspection aligned_result = compile_llvm_packet_for_test(backend, packet);
+        EXPECT_NE(aligned_result.llvm_ir_text.find(" align 128"), std::string::npos);
+        EXPECT_EQ(aligned_result.llvm_ir_text.find("llvm.loop.align"), std::string::npos);
+        llvm::StringRef aligned_bytes(reinterpret_cast< char const* >(aligned_result.object_file.data()), aligned_result.object_file.size());
+        llvm::Expected< std::unique_ptr< llvm::object::ObjectFile > > aligned_object =
+            llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(aligned_bytes, "aligned_function"));
+        ASSERT_TRUE(static_cast< bool >(aligned_object)) << llvm::toString(aligned_object.takeError());
+        bool found_entry = false;
+        for (llvm::object::SectionRef section : (*aligned_object)->sections())
+        {
+            if (section.isText() && section.getSize() != 0)
+            {
+                EXPECT_GE(section.getAlignment().value(), 128U);
+                found_entry = true;
+            }
+        }
+        EXPECT_TRUE(found_entry);
         if (target.cpu_type == quxlang::cpu::arm_64)
         {
             quxlang::vmir2::functanoid_routine3 loop_routine = routine;
@@ -6914,7 +6941,7 @@ TEST(llvm_backend, code_alignment_uses_native_loop_metadata)
             loop_routine.blocks[0].terminator = quxlang::vmir2::jump{.target = quxlang::vmir2::block_index(1)};
             loop_routine.blocks[1].entry_state[quxlang::vmir2::local_index(1)] = quxlang::vmir2::slot_state{.stage = quxlang::vmir2::slot_stage::full, .storage_valid = true};
             loop_routine.blocks[1].instructions = {
-                quxlang::vmir2::code_align{.alignment = 128, .loop_body = true},
+                quxlang::vmir2::code_align{.alignment = 128, .target = quxlang::code_alignment_target::loop_body},
                 routine.blocks[0].instructions[0],
                 routine.blocks[0].instructions[1],
                 routine.blocks[0].instructions[2],

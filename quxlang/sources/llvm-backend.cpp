@@ -9636,11 +9636,19 @@ namespace quxlang::llvm_backend::detail
             return;
         }
 
-        /** Records loop alignment without emitting executable LLVM instructions. */
+        /** Applies function entry alignment and records loop alignment without emitting instructions. */
         void emit_instruction_ovl(function_codegen_state& state, llvm::BasicBlock*& current_block, quxlang::vmir2::code_align const& instruction)
         {
             validate_code_alignment(instruction.alignment);
-            if (instruction.loop_body && instruction.alignment > 1)
+            if (instruction.alignment == 1)
+            {
+                return;
+            }
+            if (instruction.target == code_alignment_target::function_entry)
+            {
+                state.function->setAlignment(llvm::Align(instruction.alignment));
+            }
+            else if (instruction.target == code_alignment_target::loop_body)
             {
                 llvm::BasicBlock* exit = nullptr;
                 if (instruction.loop_exit.has_value())

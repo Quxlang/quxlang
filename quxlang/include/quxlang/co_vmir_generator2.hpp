@@ -12731,11 +12731,11 @@ namespace quxlang
             std::uint64_t alignment = co_await this->co_constexpr_u64(current_block, st.alignment);
             validate_code_alignment(alignment);
             std::optional< block_index > loop_exit;
-            if (st.loop_body)
+            if (st.target == code_alignment_target::loop_body)
             {
                 loop_exit = this->state.loop_controls.back().break_target;
             }
-            this->emit(current_block, vmir2::code_align{.alignment = alignment, .loop_body = st.loop_body, .loop_exit = loop_exit, .location = st.location});
+            this->emit(current_block, vmir2::code_align{.alignment = alignment, .target = st.target, .loop_exit = loop_exit, .location = st.location});
             co_return;
         }
 

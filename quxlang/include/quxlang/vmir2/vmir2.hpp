@@ -835,11 +835,10 @@ namespace quxlang
         struct code_align
         {
             std::uint64_t alignment = 1;
-            /** Identifies an alignment clause attached to a LOOP body. */
-            bool loop_body = false;
+            code_alignment_target target = code_alignment_target::statement;
             /** Exit of the source loop, used to exclude enclosing loops. */
             std::optional< block_index > loop_exit;
-            QUXLANG_WITH_SOURCE_LOCATION_METADATA(code_align, alignment, loop_body, loop_exit);
+            QUXLANG_WITH_SOURCE_LOCATION_METADATA(code_align, alignment, target, loop_exit);
         };
 
         /** Requires a true Boolean condition without introducing a runtime failure branch. */

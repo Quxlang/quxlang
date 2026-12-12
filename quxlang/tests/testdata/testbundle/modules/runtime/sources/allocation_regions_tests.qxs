@@ -133,6 +133,10 @@ PRIVATE(MODULE) ::allocation_region_extent_lifetime_test INCLUDE_IF(ARCH_IS_LAYO
     TEST_ASSERT(extent->.next % allocator_slab_region_size == 0);
     VAR span SZ := extent->.mapping_bytes / 2;
     TEST_ASSERT(extent->.next % span == 0);
+    TEST_ASSERT(extent->.first >= extent->.mapping);
+    TEST_ASSERT(extent->.first + span <= extent->.mapping + extent->.mapping_bytes);
+    VAR descriptor ADDRESS := IBC_GETADDR(@PTR extent);
+    TEST_ASSERT(descriptor + SIZEOF(layer4_backing_extent) <= extent->.first || descriptor >= extent->.first + span);
     TEST_ASSERT(extent->.unissued * allocator_slab_region_size == span);
     TEST_ASSERT(extent->.region_count == extent->.unissued);
     TEST_ASSERT(extent->.issued == 0);
@@ -143,6 +147,7 @@ PRIVATE(MODULE) ::allocation_region_extent_lifetime_test INCLUDE_IF(ARCH_IS_LAYO
     TEST_ASSERT(IBC_LOAD#U64(@ADDR address) == 123);
     DESTROY AT(storage->) U64;
     layer5_purge_region(@address extent->.first, @bytes span);
+    TEST_ASSERT(extent->.first == address && extent->.unissued * allocator_slab_region_size == span);
     PLACE AT(storage->) U64 := 456;
     TEST_ASSERT(IBC_LOAD#U64(@ADDR address) == 456);
     DESTROY AT(storage->) U64;
@@ -264,6 +269,51 @@ PRIVATE(MODULE) ::layer3_region_batch_return_test INCLUDE_IF(ARCH_IS_LAYOUTLESS 
 }
 
 DOC <$
+    Two runs of returned slots span several bitmap words. A refill must preserve the
+    allocations at both ends and between the runs, and the last return retires the region.
+    $>
+PRIVATE(MODULE) ::layer3_region_return_with_gap_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR root layer3_region_class;
+  root.initialize(@size 12, @align 4);
+  VAR issued addr_cache#(@count (layer3_bitmap_word_bits * 3 + 17));
+  VAR lower addr_cache#(@count (layer3_bitmap_word_bits * 2 + 8));
+  VAR upper addr_cache#(@count (layer3_bitmap_word_bits + 6));
+  VAR held addr_cache#(@count 3);
+  TEST_ASSERT(layer3_region_refill#(@count (layer3_bitmap_word_bits * 3 + 17))(@root root, @cache issued));
+  LOOP WHILE (issued.used > 0) DO {
+    VAR address ADDRESS := issued.pop();
+    IF (issued.used == 0 || issued.used == layer3_bitmap_word_bits * 2 + 9 || issued.used == layer3_bitmap_word_bits * 3 + 16) {
+      held.push(address);
+    } ELSE IF (issued.used < layer3_bitmap_word_bits * 2 + 9) {
+      lower.push(address);
+    } ELSE {
+      upper.push(address);
+    }
+  }
+  layer3_region_return_plate#(@count (layer3_bitmap_word_bits * 2 + 8), @block_size 12, @block_align 4)(@cache lower);
+  layer3_region_return_plate#(@count (layer3_bitmap_word_bits + 6), @block_size 12, @block_align 4)(@cache upper);
+  TEST_ASSERT(lower.used == 0 && upper.used == 0 && held.used == 3);
+
+  VAR released addr_cache#(@count (layer3_bitmap_word_bits * 3 + 14));
+  TEST_ASSERT(layer3_region_refill#(@count (layer3_bitmap_word_bits * 3 + 14))(@root root, @cache released));
+  LOOP VALUE(index SZ) FROM(0) UNTIL(released.used) DO {
+    VAR address ADDRESS := PUN released.entries[index] AS ADDRESS;
+    LOOP VALUE(retained SZ) FROM(0) UNTIL(held.used) DO {
+      TEST_ASSERT(address != (PUN held.entries[retained] AS ADDRESS));
+    }
+    LOOP VALUE(previous SZ) FROM(0) UNTIL(index) DO {
+      TEST_ASSERT(address != (PUN released.entries[previous] AS ADDRESS));
+    }
+  }
+  layer3_region_return_plate#(@count (layer3_bitmap_word_bits * 3 + 14), @block_size 12, @block_align 4)(@cache released);
+  TEST_ASSERT(root.available.next != root.available<-);
+  layer3_region_return_plate#(@count 3, @block_size 12, @block_align 4)(@cache held);
+  TEST_ASSERT(root.available.next == root.available<-);
+  TEST_ASSERT(root.issued.next == root.issued<-);
+}
+
+DOC <$
     A return that leaves its bitmap word neither full beforehand nor empty afterwards
     completes while another owner holds exclusive region access. A return that empties
     the word afterwards requires region access and retires the region.
@@ -305,29 +355,37 @@ PRIVATE(MODULE) ::layer3_region_return_without_access_test INCLUDE_IF(ARCH_IS_LA
 }
 
 DOC <$
-    A single return to a fully issued region republishes the region as available. The
-    largest class has one partial bitmap word, so the test covers the partial valid mask.
+    A refill that consumes exactly one new region publishes it as fully issued.
+    Returning a single slot makes the region available for a partial plate refill.
     $>
 PRIVATE(MODULE) ::layer3_region_return_republishes_full_region_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
+  STATIC_VAR slots SZ := layer3_region_slot_count(@size allocator_slab_maximum_block_size,
+    @align allocation_region_test_maximum_alignment);
   VAR root layer3_region_class;
-  root.initialize(@size allocator_slab_maximum_block_size, @align allocator_slab_maximum_block_size);
-  TEST_ASSERT(root.slot_count < layer3_bitmap_word_bits && root.slot_count < 32);
-  VAR cache addr_cache#(@count 32);
-  TEST_ASSERT(layer3_region_refill#(@count 32)(@root root, @cache cache));
-  // The first claimed address belongs to a region that the refill exhausted.
-  VAR first ADDRESS := PUN cache.entries[0] AS ADDRESS;
-  VAR base ADDRESS := first - (first % allocator_slab_region_size);
-  VAR region MUT->layer3_region := ADDRESS_LAUNDER_DISCOVER_EXISTING base TO MUT->layer3_region;
-  TEST_ASSERT(layer3_region_available(@region region, @control region->.control)->.LOAD#ATOMIC_ACQUIRE() == 0);
-  VAR last ADDRESS := cache.pop();
-  VAR replaced MUT& ADDRESS := PUN cache.entries[0] AS ADDRESS;
-  replaced := last;
+  root.initialize(@size allocator_slab_maximum_block_size, @align allocation_region_test_maximum_alignment);
+  VAR cache addr_cache#(@count SNAPSHOT(slots));
+  TEST_ASSERT(layer3_region_refill#(@count SNAPSHOT(slots))(@root root, @cache cache));
+  TEST_ASSERT(cache.used == root.slot_count);
+  TEST_ASSERT(root.available.next == root.available<-);
+  TEST_ASSERT(root.issued.next != root.issued<-);
+
+  VAR control MUT->layer3_region_control := root.issued.next;
+  TEST_ASSERT(layer3_region_available(@region control->.region, @control control)->.LOAD#ATOMIC_ACQUIRE() == 0);
+  VAR returned ADDRESS := cache.pop();
   VAR single addr_cache#(@count 1);
-  single.push(first);
-  layer3_region_return_batch#(@count 1, @block_size allocator_slab_maximum_block_size, @block_align allocator_slab_maximum_block_size)(@cache single);
-  TEST_ASSERT(layer3_region_available(@region region, @control region->.control)->.LOAD#ATOMIC_ACQUIRE() == 1);
-  layer3_region_return_plate#(@count 32, @block_size allocator_slab_maximum_block_size, @block_align allocator_slab_maximum_block_size)(@cache cache);
+  single.push(returned);
+  layer3_region_return_plate#(@count 1, @block_size allocator_slab_maximum_block_size,
+    @block_align allocation_region_test_maximum_alignment)(@cache single);
+  TEST_ASSERT(root.available.next == control);
+  TEST_ASSERT(root.issued.next == root.issued<-);
+  TEST_ASSERT(layer3_region_available(@region control->.region, @control control)->.LOAD#ATOMIC_ACQUIRE() == 1);
+  TEST_ASSERT(layer3_region_refill#(@count SNAPSHOT(slots))(@root root, @cache cache));
+  TEST_ASSERT(cache.used == root.slot_count);
+  TEST_ASSERT((PUN cache.entries[cache.used - 1] AS ADDRESS) == returned);
+
+  layer3_region_return_plate#(@count SNAPSHOT(slots), @block_size allocator_slab_maximum_block_size,
+    @block_align allocation_region_test_maximum_alignment)(@cache cache);
   TEST_ASSERT(cache.used == 0);
   TEST_ASSERT(root.available.next == root.available<-);
   TEST_ASSERT(root.issued.next == root.issued<-);
@@ -484,6 +542,39 @@ PRIVATE(MODULE) ::layer3_refill_across_full_regions_test INCLUDE_IF(ARCH_IS_LAYO
   TEST_ASSERT(cache.used == 0);
   TEST_ASSERT(root.available.next == root.available<-);
   TEST_ASSERT(root.issued.next == root.issued<-);
+}
+
+DOC <$
+    A plate can hold complete regions from different homes of the same size class.
+    Each home must recover its own controls and side records when the plate drains.
+    $>
+PRIVATE(MODULE) ::layer3_region_return_across_homes_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  STATIC_VAR group_size SZ := 2 * layer3_region_slot_count(@size allocator_slab_maximum_block_size,
+    @align allocation_region_test_maximum_alignment);
+  VAR first layer3_region_class;
+  VAR second layer3_region_class;
+  first.initialize(@size allocator_slab_maximum_block_size, @align allocation_region_test_maximum_alignment);
+  second.initialize(@size allocator_slab_maximum_block_size, @align allocation_region_test_maximum_alignment);
+  VAR group addr_cache#(@count SNAPSHOT(group_size));
+  VAR plate addr_cache#(@count (2 * SNAPSHOT(group_size)));
+  TEST_ASSERT(layer3_region_refill#(@count SNAPSHOT(group_size))(@root first, @cache group));
+  VAR first_control MUT->layer3_region_control := first.issued.next;
+  LOOP WHILE (group.used > 0) DO { plate.push(group.pop()); }
+  TEST_ASSERT(layer3_region_refill#(@count SNAPSHOT(group_size))(@root second, @cache group));
+  VAR second_control MUT->layer3_region_control := second.issued.next;
+  LOOP WHILE (group.used > 0) DO { plate.push(group.pop()); }
+
+  layer3_region_return_plate#(@count (2 * SNAPSHOT(group_size)), @block_size allocator_slab_maximum_block_size,
+    @block_align allocation_region_test_maximum_alignment)(@cache plate);
+  TEST_ASSERT(plate.used == 0);
+  TEST_ASSERT(first.issued.next == first.issued<- && first.available.next == first.available<-);
+  TEST_ASSERT(second.issued.next == second.issued<- && second.available.next == second.available<-);
+  TEST_ASSERT(first_control->.region!? && second_control->.region!?);
+  STATIC_IF(allocator_use_dense_side_tables) {
+    TEST_ASSERT(first.side_chunks?? && first.side_chunks->.live == 0);
+    TEST_ASSERT(second.side_chunks?? && second.side_chunks->.live == 0);
+  }
 }
 
 DOC <$ The promotion policy scales with physical memory, clamps native counts, and switches spans at the selected threshold. $>

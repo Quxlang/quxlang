@@ -2350,7 +2350,7 @@ TEST(querygraph_queries, subdeclarations_of_does_not_synthesize_generic_interfac
     rpnx::querygraph::scheduler scheduler;
     quxlang::source_bundle bundle = make_single_main_source_bundle(R"(
 ::invalid GENERIC_REF { IMPLEMENTS missing_contract; }
-::contract GENERIC_REF { .read FUNCTION() CONST: I32; }
+::contract GENERIC_REF { .read FUNCTION() SYNC CONST: I32; }
 )");
     quxlang::compiler_querygraph graph = make_x64_graph(scheduler, bundle);
     quxlang::type_symbol main = quxlang::absolute_module_reference{"main"};
@@ -3141,10 +3141,10 @@ TEST(querygraph_queries, interface_symbols_slots_and_implementation_map)
     rpnx::querygraph::scheduler scheduler;
     auto bundle = make_single_main_source_bundle(R"(
 ::iface INTERFACE DEFAULTABLE {
-    .value FUNCTION(%x I32): I32;
-    .fallback FUNCTION(%x I32): I32 { RETURN x + 10; }
-    .pick FUNCTION(%x I32): I32;
-    .pick FUNCTION(%x I64): I64;
+    .value FUNCTION(%x I32) SYNC: I32;
+    .fallback FUNCTION(%x I32) SYNC: I32 { RETURN x + 10; }
+    .pick FUNCTION(%x I32) SYNC: I32;
+    .pick FUNCTION(%x I64) SYNC: I64;
 }
 ::impl IMPLEMENTATION(iface) {
     ::value FUNCTION(%x I32): I32 { RETURN x + 1; }

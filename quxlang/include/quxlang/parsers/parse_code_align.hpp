@@ -3,8 +3,10 @@
 #define QUXLANG_PARSERS_PARSE_CODE_ALIGN_HEADER_GUARD
 
 #include <quxlang/data/function_statement.hpp>
+#include <quxlang/parsers/keyword.hpp>
 #include <quxlang/parsers/parse_expression.hpp>
 #include <quxlang/parsers/parse_whitespace_and_comments.hpp>
+#include <optional>
 
 namespace quxlang::parsers
 {
@@ -31,6 +33,22 @@ namespace quxlang::parsers
         }
         result.location = ctx.get_location_optional(begin, ctx.iter_pos);
         return result;
+    }
+
+    /** Parses one function entry hint among the declaration suffixes. */
+    inline auto try_parse_function_code_alignment(parsing_context& ctx, std::optional< function_code_align_statement >& alignment) -> bool
+    {
+        if (next_keyword(ctx.iter_pos, ctx.iter_end) != "HINT_CODE_ALIGN")
+        {
+            return false;
+        }
+        if (alignment.has_value())
+        {
+            throw syntax_compilation_error("A function cannot declare HINT_CODE_ALIGN more than once");
+        }
+        alignment = parse_code_align(ctx);
+        alignment->target = code_alignment_target::function_entry;
+        return true;
     }
 }
 #endif

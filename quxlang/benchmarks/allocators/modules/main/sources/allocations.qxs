@@ -89,7 +89,7 @@ IMPORT std;
 {
   ::block STRUCT { .words VAR [bytes / 8]U64; }
 
-  ::allocate_batches FUNCTION(@n SZ, @batch SZ)
+  ::allocate_batches FUNCTION(@n SZ, @batch SZ) HINT_CODE_ALIGN(16)
   {
     VAR pointers [20]->TYPED_STORAGE(block);
     LOOP INIT { VAR completed SZ := 0; } WHILE (completed < n) DO

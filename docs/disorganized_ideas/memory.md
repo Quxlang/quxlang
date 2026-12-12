@@ -87,7 +87,7 @@ The plate-exchange algorithm is intended to minimize time spent holding global l
 
 Occasionally the number of full or empty plates stored in the global plate exchange may grow too large or few for the configuration of the allocator. Layer 3 consists of the allocation region manager.
 
-An allocation region stores a header before its payload slots. The header identifies the region's control block and allocation class. The allocation bitmap of the region is stored in the header by default and in a side record when `allocator_use_dense_side_tables` is selected. Layer 3 acquires temporary access through the control block before allocating or returning slots.
+An allocation region stores a header before its payload slots. The header identifies the region's control block and allocation class. The allocation bitmap of the region is stored in a side record by default and in the header when `allocator_use_dense_side_tables` is disabled. Layer 3 acquires temporary access through the control block before allocating or returning slots.
 
 #### Layer 3 - Region Metadata
 
@@ -97,8 +97,8 @@ The region header contains the following metadata:
 |-------|-------------|
 | `region_control_pointer` | Points to the independently stored allocation region control block. |
 | `class_control_pointer` | Points to immutable metadata describing the allocation class. This pointer remains unchanged while the region is assigned to that class. |
-| `allocation_bitmap` | Contains atomic bitmap words identifying outstanding payload slots. Header storage and alignment padding are excluded from the allocatable slots. The header omits this field when dense side tables are selected. |
-| `availability_state` | Contains an atomic value indicating whether the assigned region is advertised on the available list. The values are `AVAILABLE` and `UNAVAILABLE`. The control block stores this field when dense side tables are selected. |
+| `allocation_bitmap` | Contains atomic bitmap words identifying outstanding payload slots. Header storage and alignment padding are excluded from the allocatable slots. The header contains this field only when dense side tables are disabled. |
+| `availability_state` | Contains an atomic value indicating whether the assigned region is advertised on the available list. The values are `AVAILABLE` and `UNAVAILABLE`. The control block stores this field by default; the region header stores it when dense side tables are disabled. |
 
 Each control block remains allocated for the allocator's lifetime and remains associated with one allocation class. Control blocks are allocated in fixed chunks whose addresses remain stable. The class's availability lists index individual control blocks independently of their placement within those chunks. An allocating thread can retain a control-block pointer while another thread retires or replaces the associated region. Control-block storage remains accessible after the region is returned to layer 4 or its backing is released by layer 5.
 
@@ -111,7 +111,7 @@ The control block contains the following fields:
 | `next` | Points to the next control block or sentinel in the containing availability list. |
 | `prev` | Points to the previous control block or sentinel in the containing availability list. |
 
-The implementation uses a 32-bit semaphore and three pointers, with target-dependent alignment padding. The atomic availability state remains in the region header by default. When dense side tables are selected, the control block stores the availability state next to the semaphore, and the region header omits it. Control-block storage chunks provide stable addresses and locality, while the intrusive links provide direct removal from availability lists.
+The implementation uses a 32-bit semaphore and three pointers, with target-dependent alignment padding. The control block stores the atomic availability state next to the semaphore by default. When dense side tables are disabled, the region header stores the availability state. Control-block storage chunks provide stable addresses and locality, while the intrusive links provide direct removal from availability lists.
 
 Shared or exclusive ownership protects every access to `region_pointer`. The pointer changes only under exclusive ownership. The pointer and semaphore can therefore occupy separate fields without requiring a double-width atomic operation.
 
@@ -126,7 +126,7 @@ An outstanding slot includes an allocation held by an application, a pointer cac
 
 #### Layer 3 - Dense Side Tables
 
-The `allocator_use_dense_side_tables` option stores the allocation bitmap of each region outside the region. The option is disabled by default. The region header then contains no bitmap, and the payload begins after the remaining header fields.
+The `allocator_use_dense_side_tables` option stores the allocation bitmap of each region outside the region. The option is enabled by default. The region header then contains no bitmap, and the payload begins after the remaining header fields. Disabling the option stores each bitmap and the availability state in the region header and removes the directory.
 
 Header bitmaps occupy the same offset in every region. Regions are aligned to the region size, so the bitmap lines of all regions compete for a small fraction of the cache sets, and each region header lies on a separate page. A return in an order unrelated to allocation order then misses the cache and the translation buffer for nearly every slot. Side tables place the bitmaps of one allocation class in consecutive records, which removes both effects. The cost is two additional loads through the region directory for each return that reaches a region.
 
