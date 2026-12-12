@@ -20,6 +20,8 @@ SYMBOL(ALLOCATION_WRITE_BYTE):
     strb w1, [x0]
 #elif defined(__x86_64__) && defined(__linux__)
     movb $1, (%rdi)
+#elif defined(__x86_64__) && defined(_WIN32)
+    movb $1, (%rcx)
 #else
 #error Unsupported allocator benchmark host
 #endif
@@ -32,6 +34,8 @@ SYMBOL(ALLOCATION_WRITE_WORD):
     str x1, [x0]
 #elif defined(__x86_64__) && defined(__linux__)
     movq %rsi, (%rdi)
+#elif defined(__x86_64__) && defined(_WIN32)
+    movq %rdx, (%rcx)
 #else
 #error Unsupported allocator benchmark host
 #endif
@@ -54,6 +58,23 @@ SYMBOL(ALLOCATION_TICKS):
     imulq $1000000000, %rax
     addq 8(%rsp), %rax
     addq $16, %rsp
+#elif defined(__x86_64__) && defined(_WIN32)
+    /* The performance counter is converted to nanoseconds, matching the Quxlang benchmark clock. */
+    subq $56, %rsp
+    leaq 40(%rsp), %rcx
+    call QueryPerformanceCounter
+    leaq 48(%rsp), %rcx
+    call QueryPerformanceFrequency
+    movq 40(%rsp), %rax
+    xorl %edx, %edx
+    movq 48(%rsp), %rcx
+    divq %rcx
+    imulq $1000000000, %rax, %r8
+    imulq $1000000000, %rdx, %rax
+    xorl %edx, %edx
+    divq %rcx
+    addq %r8, %rax
+    addq $56, %rsp
 #endif
     ret
 
@@ -62,7 +83,7 @@ SYMBOL(ALLOCATION_TICKS):
 SYMBOL(ALLOCATION_FREQUENCY):
 #if defined(__aarch64__)
     mrs x0, cntfrq_el0
-#elif defined(__x86_64__) && defined(__linux__)
+#elif defined(__x86_64__) && (defined(__linux__) || defined(_WIN32))
     movl $1000000000, %eax
 #endif
     ret

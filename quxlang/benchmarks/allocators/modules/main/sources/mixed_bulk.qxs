@@ -1,0 +1,384 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Stores separate pointer arrays for each compile-time allocation size. $>
+::mixed_bulk_schedule STRUCT
+{
+  ::array_pointer ALIAS =>>TYPED_STORAGE(U64);
+  .b8 VAR =>>TYPED_STORAGE(array_pointer);
+  .b16 VAR =>>TYPED_STORAGE(array_pointer);
+  .b32 VAR =>>TYPED_STORAGE(array_pointer);
+  .b64 VAR =>>TYPED_STORAGE(array_pointer);
+  .b128 VAR =>>TYPED_STORAGE(array_pointer);
+  .groups VAR SZ;
+  .count VAR SZ;
+  .bytes VAR SZ;
+  .fingerprint VAR U64;
+  .class_counts VAR [5]SZ;
+
+  DOC <$ Sizes the pointer arrays for full 248-byte groups and the exact remainder. $>
+  .CONSTRUCTOR FUNCTION(@memory SZ)
+  {
+    .groups := memory / 248;
+    .bytes := memory;
+    .count := 0;
+    .fingerprint := 14695981039346656037;
+    VAR remainder SZ := memory % 248;
+    LOOP VALUE(level) FROM(0 AS SZ) UNTIL(5 AS SZ) DO
+    {
+      .class_counts[level] := .groups;
+      IF ((remainder #&& ((8 AS SZ) #++ level)) != 0) {
+        .class_counts[level]++;
+      }
+      .count += .class_counts[level];
+      .fingerprint := (.fingerprint #^^ (.class_counts[level] AS U64)) * 1099511628211;
+    }
+    .b8 := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_ALLOC(@COUNT .class_counts[0]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[0]) DO
+    {
+      PLACE AT(.b8[index]) array_pointer;
+    }
+    .b16 := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_ALLOC(@COUNT .class_counts[1]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[1]) DO
+    {
+      PLACE AT(.b16[index]) array_pointer;
+    }
+    .b32 := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_ALLOC(@COUNT .class_counts[2]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[2]) DO
+    {
+      PLACE AT(.b32[index]) array_pointer;
+    }
+    .b64 := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_ALLOC(@COUNT .class_counts[3]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[3]) DO
+    {
+      PLACE AT(.b64[index]) array_pointer;
+    }
+    .b128 := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_ALLOC(@COUNT .class_counts[4]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[4]) DO
+    {
+      PLACE AT(.b128[index]) array_pointer;
+    }
+  }
+
+  DOC <$ Shuffles each size class independently with a reproducible xorshift64 Fisher-Yates sequence. $>
+  .randomize FUNCTION()
+  {
+    VAR buffers [5]=>>TYPED_STORAGE(array_pointer);
+    buffers[0] := .b8;
+    buffers[1] := .b16;
+    buffers[2] := .b32;
+    buffers[3] := .b64;
+    buffers[4] := .b128;
+    VAR state U64 := 20261211;
+    LOOP VALUE(level SZ) FROM(0) UNTIL(5) DO
+    {
+      VAR entries =>>TYPED_STORAGE(array_pointer) := buffers[level];
+      VAR remaining SZ := .class_counts[level];
+      LOOP WHILE (remaining > 1) DO
+      {
+        state := state #^^ (state #++ 13);
+        state := state #^^ (state #-- 7);
+        state := state #^^ (state #++ 17);
+        VAR selected SZ := (state % (remaining AS U64)) AS SZ;
+        remaining--;
+        VAR saved array_pointer := PUN entries[remaining] AS array_pointer;
+        (PUN entries[remaining] AS array_pointer) := PUN entries[selected] AS array_pointer;
+        (PUN entries[selected] AS array_pointer) := saved;
+        .fingerprint := (.fingerprint #^^ (selected AS U64)) * 1099511628211;
+      }
+    }
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[0]) DO
+    {
+      DESTROY AT(.b8[index]) array_pointer;
+    }
+    RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_DEALLOC(@PTR .b8, @COUNT .class_counts[0]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[1]) DO
+    {
+      DESTROY AT(.b16[index]) array_pointer;
+    }
+    RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_DEALLOC(@PTR .b16, @COUNT .class_counts[1]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[2]) DO
+    {
+      DESTROY AT(.b32[index]) array_pointer;
+    }
+    RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_DEALLOC(@PTR .b32, @COUNT .class_counts[2]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[3]) DO
+    {
+      DESTROY AT(.b64[index]) array_pointer;
+    }
+    RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_DEALLOC(@PTR .b64, @COUNT .class_counts[3]);
+    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.class_counts[4]) DO
+    {
+      DESTROY AT(.b128[index]) array_pointer;
+    }
+    RUNTIME_MODULE::DEFAULT_ALLOCATOR#(array_pointer)::MULTI_DEALLOC(@PTR .b128, @COUNT .class_counts[4]);
+  }
+}
+
+DOC <$ Allocates the entire mixed-size live set before releasing any allocation. $>
+::mixed_bulk_workload TEMPLATE(@reverse VALUE BOOL) STRUCT
+{
+  DOC <$ Times both phases, including the first pass, and verifies allocation payloads. $>
+  ::run FUNCTION(@cycles SZ, @memory SZ, @random_order BOOL)
+  {
+    VAR schedule mixed_bulk_schedule :(@memory memory);
+    VAR allocation_ticks U64 := 0;
+    VAR release_ticks U64 := 0;
+    VAR first_allocation_ticks U64 := 0;
+    VAR first_release_ticks U64 := 0;
+    VAR checksum U64 := 0;
+    LOOP VALUE(cycle) FROM(0 AS SZ) UNTIL(cycles) DO
+    {
+      VAR start U64 := benchmark_barrier::ticks();
+      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(schedule.groups) DO
+      {
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 1);
+          (PUN schedule.b8[index] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (index * 5 + 1) AS U64);
+        }
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 2);
+          (PUN schedule.b16[index] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (index * 5 + 2) AS U64);
+        }
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 4);
+          (PUN schedule.b32[index] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (index * 5 + 3) AS U64);
+        }
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 8);
+          (PUN schedule.b64[index] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (index * 5 + 4) AS U64);
+        }
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 16);
+          (PUN schedule.b128[index] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (index * 5 + 5) AS U64);
+        }
+      }
+      VAR identity SZ := schedule.groups * 5;
+      IF (schedule.class_counts[0] > schedule.groups) {
+        identity++;
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 1);
+          (PUN schedule.b8[schedule.groups] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (identity) AS U64);
+        }
+      }
+      IF (schedule.class_counts[1] > schedule.groups) {
+        identity++;
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 2);
+          (PUN schedule.b16[schedule.groups] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (identity) AS U64);
+        }
+      }
+      IF (schedule.class_counts[2] > schedule.groups) {
+        identity++;
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 4);
+          (PUN schedule.b32[schedule.groups] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (identity) AS U64);
+        }
+      }
+      IF (schedule.class_counts[3] > schedule.groups) {
+        identity++;
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 8);
+          (PUN schedule.b64[schedule.groups] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (identity) AS U64);
+        }
+      }
+      IF (schedule.class_counts[4] > schedule.groups) {
+        identity++;
+        {
+          VAR pointer mixed_bulk_schedule::array_pointer := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_ALLOC(@COUNT 16);
+          (PUN schedule.b128[schedule.groups] AS mixed_bulk_schedule::array_pointer) := pointer;
+          benchmark_barrier::write_word(@address IBC_GETADDR(@PTR pointer), @value (identity) AS U64);
+        }
+      }
+      VAR allocated U64 := benchmark_barrier::ticks();
+      VAR release_start U64 := allocated;
+      IF (random_order) {
+        schedule.randomize();
+        release_start := benchmark_barrier::ticks();
+      }
+      STATIC_IF(reverse) {
+        IF (schedule.class_counts[4] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b128[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 16);
+          }
+        }
+        IF (schedule.class_counts[3] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b64[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 8);
+          }
+        }
+        IF (schedule.class_counts[2] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b32[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 4);
+          }
+        }
+        IF (schedule.class_counts[1] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b16[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 2);
+          }
+        }
+        IF (schedule.class_counts[0] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b8[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 1);
+          }
+        }
+        VAR remaining SZ := schedule.groups;
+        LOOP WHILE (remaining > 0) DO
+        {
+          remaining--;
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b128[remaining] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 16);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b64[remaining] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 8);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b32[remaining] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 4);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b16[remaining] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 2);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b8[remaining] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 1);
+          }
+        }
+      } STATIC_ELSE {
+        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(schedule.groups) DO
+        {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b8[index] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 1);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b16[index] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 2);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b32[index] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 4);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b64[index] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 8);
+          }
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b128[index] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 16);
+          }
+        }
+        IF (schedule.class_counts[0] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b8[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 1);
+          }
+        }
+        IF (schedule.class_counts[1] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b16[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 2);
+          }
+        }
+        IF (schedule.class_counts[2] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b32[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 4);
+          }
+        }
+        IF (schedule.class_counts[3] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b64[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 8);
+          }
+        }
+        IF (schedule.class_counts[4] > schedule.groups) {
+          {
+            VAR pointer mixed_bulk_schedule::array_pointer := PUN schedule.b128[schedule.groups] AS mixed_bulk_schedule::array_pointer;
+            checksum += IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR pointer));
+            RUNTIME_MODULE::DEFAULT_ALLOCATOR#(U64)::MULTI_DEALLOC(@PTR pointer, @COUNT 16);
+          }
+        }
+      }
+      VAR finished U64 := benchmark_barrier::ticks();
+      allocation_ticks += allocated - start;
+      release_ticks += finished - release_start;
+      IF (cycle == 0) {
+        first_allocation_ticks := allocated - start;
+        first_release_ticks := finished - release_start;
+      }
+    }
+    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    output.write_unsigned(allocation_ticks); output.write_byte(32);
+    output.write_unsigned(release_ticks); output.write_byte(32);
+    output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);
+    output.write_unsigned(checksum); output.write_byte(32);
+    output.write_unsigned((cycles * schedule.count) AS U64); output.write_byte(32);
+    output.write_unsigned(schedule.count AS U64); output.write_byte(32);
+    output.write_unsigned(schedule.bytes AS U64); output.write_byte(32);
+    output.write_unsigned(schedule.fingerprint); output.write_byte(32);
+    output.write_unsigned(first_allocation_ticks); output.write_byte(32);
+    output.write_unsigned(first_release_ticks);
+    LOOP VALUE(level) FROM(0 AS SZ) UNTIL(5 AS SZ) DO
+    {
+      output.write_byte(32);
+      output.write_unsigned(schedule.class_counts[level] AS U64);
+    }
+    output.write_byte(10);
+    output.flush();
+  }
+}
+
+DOC <$ Selects the live-object byte budget and free order for complete mixed-size passes. $>
+::mixed_bulk BENCHMARK(@n SZ, @memory SZ, @order SZ) ONESHOT
+{
+  IF (n == 0 || memory < 8 || memory % 8 != 0 || order > 2) {
+    THROW (1 AS I32);
+  }
+  IF (order != 1) {
+    mixed_bulk_workload#(@reverse FALSE)::run(@cycles n, @memory memory, @random_order order == 2);
+    RETURN;
+  }
+  mixed_bulk_workload#(@reverse TRUE)::run(@cycles n, @memory memory, @random_order order == 2);
+}

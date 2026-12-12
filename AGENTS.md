@@ -34,3 +34,9 @@ Both sections use the same formal technical voice. The sections differ by covera
 ```
 
 20. Keep tests focused on modified areas until the very end when your goal seems complete, then run `qxc check` on the whole test bundle or `qxc build` instead if you modified lowering/llvm codegen code. (qxc check only exercises the frontend).
+21. 
+
+Prefer: `LOOP VALUE(cycle SZ) FROM(0) UNTIL(cycles) DO`
+Over: `LOOP VALUE(cycle) FROM(0 AS SZ) UNTIL(cycles) DO`
+
+22. `qxc` currently has in-memory caching only, avoid generating many small separate bundles or running multiple different `qxc` commands to build different binaries that share code, prefer a single invocation of `qxc` configured to build multiple outputs, especially from the same target configuration. Exception: Low ram systems that OOM.

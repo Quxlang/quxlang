@@ -13,6 +13,13 @@ PRIVATE(MODULE) ::layer3_region_exclusive STATIC U32 := 2147483648;
 PRIVATE(MODULE) ::layer3_region_requested STATIC U32 := 1073741824;
 PRIVATE(MODULE) ::layer3_region_readers STATIC U32 := 1073741823;
 
+DOC <$ The control block stores the availability state only when dense side tables are selected. $>
+PRIVATE(MODULE) ::layer3_control_available_count FUNCTION(): SZ
+{
+  STATIC_IF(allocator_use_dense_side_tables) { RETURN 1; }
+  STATIC_ELSE { RETURN 0; }
+}
+
 DOC <$
   Retains stable identity after backing retirement. Region access requires shared
   or exclusive ownership. Intrusive links require the allocation-class mutex.
@@ -21,6 +28,12 @@ DOC <$
 PRIVATE(MODULE) ::layer3_region_control STRUCT
 {
   .semaphore VAR ATOMIC#U32;
+  DOC <$
+    Holds the availability state of the assigned region when dense side tables are selected. The
+    state then shares a cache line with the semaphore, so a return under region access reads no
+    memory of the region.
+    $>
+  .available VAR [layer3_control_available_count()]ATOMIC#U32;
   .region VAR MUT->layer3_region;
   .next VAR MUT->layer3_region_control;
   .prev VAR MUT->layer3_region_control;
@@ -92,19 +105,282 @@ PRIVATE(MODULE) ::layer3_region_control STRUCT
   }
 }
 
+DOC <$ Points to the first bitmap word of one region. $>
+PRIVATE(MODULE) ::layer3_bitmap_words ALIAS MUT=>>ATOMIC#layer3_bitmap_word;
+
+DOC <$ The header stores the availability state only when the bitmap is stored in the region. $>
+PRIVATE(MODULE) ::layer3_region_header_available_count FUNCTION(): SZ
+{
+  STATIC_IF(allocator_use_dense_side_tables) { RETURN 0; }
+  STATIC_ELSE { RETURN 1; }
+}
+
+DOC <$ The header reserves bitmap words only when the bitmap is stored in the region. $>
+PRIVATE(MODULE) ::layer3_region_header_bitmap_word_count FUNCTION(): SZ
+{
+  STATIC_IF(allocator_use_dense_side_tables) { RETURN 0; }
+  STATIC_ELSE { RETURN allocator_region_bitmap_word_count; }
+}
+
 DOC <$
   Stores metadata before aligned payload slots. Set bitmap bits include all
   pointers cached in plates and all live application allocations. Unused bits
-  stay clear and are excluded from fullness checks.
+  stay clear and are excluded from fullness checks. The bitmap and the availability
+  state are stored in the header by default. When dense side tables are selected, the
+  bitmap is stored in a side record and the availability state in the control block.
   $>
 PRIVATE(MODULE) ::layer3_region STRUCT
 {
   .control VAR MUT->layer3_region_control;
   .class_control VAR MUT->layer3_region_class;
-  .available VAR ATOMIC#U32;
-  .bitmap VAR [allocator_region_bitmap_word_count]ATOMIC#layer3_bitmap_word;
+  .available VAR [layer3_region_header_available_count()]ATOMIC#U32;
+  .bitmap VAR [layer3_region_header_bitmap_word_count()]ATOMIC#layer3_bitmap_word;
   .backing VAR MUT->layer4_backing_extent;
   .next_free VAR MUT->layer3_region;
+}
+
+DOC <$ Maps one region to the first bitmap word of its side record. $>
+PRIVATE(MODULE) ::layer3_directory_record ALIAS ATOMIC#(MUT->ATOMIC#layer3_bitmap_word);
+
+DOC <$
+  Heads one directory leaf. The directory records of the regions that the leaf covers follow the
+  header. The count holds the mapped backing extents inside the range of the leaf and is
+  protected by the directory mutex.
+  $>
+PRIVATE(MODULE) ::layer3_directory_leaf STRUCT
+{
+  .extents VAR SZ;
+}
+
+PRIVATE(MODULE) ::layer3_directory_leaf_pointer ALIAS ATOMIC#(MUT->layer3_directory_leaf);
+
+DOC <$ Each leaf covers two raised to this count of consecutive region numbers. $>
+PRIVATE(MODULE) ::layer3_directory_leaf_bits STATIC SZ := 20;
+PRIVATE(MODULE) ::layer3_directory_leaf_entries STATIC SZ := (1 AS SZ) #++ layer3_directory_leaf_bits;
+DOC <$ Directory records begin at this offset, which keeps the leaf header on a separate cache line. $>
+PRIVATE(MODULE) ::layer3_directory_leaf_header_bytes STATIC SZ := 64;
+
+DOC <$
+  The count function returns the number of leaves that cover the usable address range. Native
+  64-bit targets place mappings below two raised to forty-eight. A region above the covered
+  range fails registration.
+  $>
+PRIVATE(MODULE) ::layer3_directory_leaf_count FUNCTION(): SZ
+{
+  VAR address_bits SZ := 48;
+  STATIC_IF(CELLSIZEOF(SZ) != CELLSIZEOF(U64)) { address_bits := 32; }
+  IF (address_bits <= allocator_allocation_region_bits + layer3_directory_leaf_bits) { RETURN 1; }
+  RETURN (1 AS SZ) #++ (address_bits - allocator_allocation_region_bits - layer3_directory_leaf_bits);
+}
+
+DOC <$
+  Maps region numbers to side records through an array of leaf pointers. The array is mapped at
+  the first registration and remains mapped. A leaf is mapped when the first backing extent in
+  its range is registered and is unmapped when the last one is removed. Readers hold an issued
+  slot of a registered region, which keeps the leaf of that region mapped.
+  $>
+PRIVATE(MODULE) ::layer3_directory STRUCT
+{
+  .mtx VAR mutex;
+  .leaves VAR ATOMIC#(MUT->layer3_directory_leaf_pointer);
+}
+PRIVATE(MODULE) ::layer3_region_directory VAR layer3_directory;
+
+DOC <$ Returns the position of one leaf pointer in the leaf array. $>
+PRIVATE(MODULE) ::layer3_directory_leaf_slot FUNCTION(@leaves ADDRESS, @leaf SZ): MUT->layer3_directory_leaf_pointer
+{
+  RETURN ADDRESS_LAUNDER_DISCOVER_EXISTING (leaves + leaf * SIZEOF(ADDRESS)) TO MUT->layer3_directory_leaf_pointer;
+}
+
+DOC <$ Returns the address of the directory record of a region number inside a leaf. $>
+PRIVATE(MODULE) ::layer3_directory_record_address FUNCTION(@leaf MUT->layer3_directory_leaf, @number SZ): ADDRESS
+{
+  RETURN IBC_GETADDR(@PTR leaf) + layer3_directory_leaf_header_bytes
+    + (number #&& (layer3_directory_leaf_entries - 1)) * SIZEOF(ADDRESS);
+}
+
+DOC <$
+  Returns the directory record of a region whose backing extent is registered. Registration and
+  record assignment complete before any slot of the region is issued, and an issued slot reaches
+  another thread only through synchronizing operations, so relaxed loads observe both.
+  $>
+PRIVATE(MODULE) ::layer3_directory_entry FUNCTION(@ARG:base ADDRESS): MUT->layer3_directory_record
+{
+  VAR number SZ := ((base - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR leaves ADDRESS := IBC_GETADDR(@PTR layer3_region_directory.leaves.LOAD#ATOMIC_RELAXED());
+  VAR leaf MUT->layer3_directory_leaf := layer3_directory_leaf_slot(@leaves leaves,
+    @leaf number #-- layer3_directory_leaf_bits)->.LOAD#ATOMIC_RELAXED();
+  RETURN ADDRESS_LAUNDER_DISCOVER_EXISTING layer3_directory_record_address(@leaf leaf, @number number)
+    TO MUT->layer3_directory_record;
+}
+
+DOC <$
+  Registers the regions of a mapped backing extent before any of them is issued. Registration
+  maps the leaf array and the leaf on first use and constructs one directory record per region.
+  The result is false when a mapping fails or the extent lies above the covered address range.
+  $>
+PRIVATE(MODULE) ::layer3_directory_register FUNCTION(@first ADDRESS, @region_count SZ): BOOL
+{
+  VAR number SZ := ((first - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR leaf_index SZ := number #-- layer3_directory_leaf_bits;
+  ASSERT(((number + region_count - 1) #-- layer3_directory_leaf_bits) == leaf_index, "A backing extent spans two directory leaves.");
+  IF (leaf_index >= layer3_directory_leaf_count()) { RETURN FALSE; }
+  layer3_region_directory.mtx.lock();
+  VAR leaves ADDRESS := IBC_GETADDR(@PTR layer3_region_directory.leaves.LOAD#ATOMIC_RELAXED());
+  IF (leaves!?)
+  {
+    leaves := layer5_map_region(@bytes layer3_directory_leaf_count() * SIZEOF(ADDRESS));
+    IF (leaves!?) { layer3_region_directory.mtx.unlock(); RETURN FALSE; }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(layer3_directory_leaf_count()) DO
+    {
+      VAR storage MUT->TYPED_STORAGE(layer3_directory_leaf_pointer) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+        (leaves + index * SIZEOF(ADDRESS)) TO MUT->TYPED_STORAGE(layer3_directory_leaf_pointer);
+      PLACE AT(storage->) layer3_directory_leaf_pointer;
+    }
+    layer3_region_directory.leaves.STORE#ATOMIC_RELEASE(layer3_directory_leaf_slot(@leaves leaves, @leaf 0));
+  }
+  VAR slot MUT->layer3_directory_leaf_pointer := layer3_directory_leaf_slot(@leaves leaves, @leaf leaf_index);
+  VAR leaf MUT->layer3_directory_leaf := slot->.LOAD#ATOMIC_RELAXED();
+  IF (leaf!?)
+  {
+    VAR mapping ADDRESS := layer5_map_region(@bytes layer3_directory_leaf_header_bytes + layer3_directory_leaf_entries * SIZEOF(ADDRESS));
+    IF (mapping!?) { layer3_region_directory.mtx.unlock(); RETURN FALSE; }
+    VAR storage MUT->TYPED_STORAGE(layer3_directory_leaf) := ADDRESS_LAUNDER_DISCOVER_EXISTING mapping
+      TO MUT->TYPED_STORAGE(layer3_directory_leaf);
+    leaf := PLACE AT(storage->) layer3_directory_leaf;
+    slot->.STORE#ATOMIC_RELEASE(leaf);
+  }
+  leaf->.extents++;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(region_count) DO
+  {
+    VAR storage MUT->TYPED_STORAGE(layer3_directory_record) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      layer3_directory_record_address(@leaf leaf, @number number + index) TO MUT->TYPED_STORAGE(layer3_directory_record);
+    PLACE AT(storage->) layer3_directory_record;
+  }
+  layer3_region_directory.mtx.unlock();
+  RETURN TRUE;
+}
+
+DOC <$
+  Removes the regions of a backing extent without issued regions before the extent is unmapped.
+  The leaf is unmapped when no registered extent remains in its range.
+  $>
+PRIVATE(MODULE) ::layer3_directory_unregister FUNCTION(@first ADDRESS, @region_count SZ)
+{
+  VAR number SZ := ((first - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  layer3_region_directory.mtx.lock();
+  VAR leaves ADDRESS := IBC_GETADDR(@PTR layer3_region_directory.leaves.LOAD#ATOMIC_RELAXED());
+  VAR slot MUT->layer3_directory_leaf_pointer := layer3_directory_leaf_slot(@leaves leaves,
+    @leaf number #-- layer3_directory_leaf_bits);
+  VAR leaf MUT->layer3_directory_leaf := slot->.LOAD#ATOMIC_RELAXED();
+  LOOP VALUE(index SZ) FROM(0) UNTIL(region_count) DO
+  {
+    VAR storage MUT->TYPED_STORAGE(layer3_directory_record) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      layer3_directory_record_address(@leaf leaf, @number number + index) TO MUT->TYPED_STORAGE(layer3_directory_record);
+    DESTROY AT(storage->) layer3_directory_record;
+  }
+  leaf->.extents--;
+  IF (leaf->.extents > 0) { layer3_region_directory.mtx.unlock(); RETURN; }
+  VAR no_leaf MUT->layer3_directory_leaf;
+  slot->.STORE#ATOMIC_RELEASE(no_leaf);
+  layer3_region_directory.mtx.unlock();
+  // Every directory record of the leaf was destroyed with its extent. The header is destroyed before the mapping is released.
+  VAR mapping ADDRESS := IBC_GETADDR(@PTR leaf);
+  VAR header MUT->TYPED_STORAGE(layer3_directory_leaf) := ADDRESS_LAUNDER_DISCOVER_EXISTING mapping
+    TO MUT->TYPED_STORAGE(layer3_directory_leaf);
+  DESTROY AT(header->) layer3_directory_leaf;
+  layer5_unmap_region(@address mapping,
+    @bytes layer3_directory_leaf_header_bytes + layer3_directory_leaf_entries * SIZEOF(ADDRESS));
+}
+
+DOC <$
+  Returns the bitmap of a region. The header bitmap is located by address arithmetic alone. The
+  side record is located through the directory, which reads no memory of the region.
+  $>
+PRIVATE(MODULE) ::layer3_region_bitmap FUNCTION(@ARG:region MUT->layer3_region): layer3_bitmap_words
+{
+  STATIC_IF(allocator_use_dense_side_tables)
+  {
+    RETURN ADDRESS_LAUNDER_DISCOVER_EXISTING
+      IBC_GETADDR(@PTR layer3_directory_entry(IBC_GETADDR(@PTR region))->.LOAD#ATOMIC_RELAXED()) TO layer3_bitmap_words;
+  }
+  STATIC_ELSE { RETURN region->.bitmap[&0]; }
+}
+
+DOC <$
+  Heads one side record. The bitmap words of the region follow the header. The control pointer is
+  assigned under exclusive access before the record is published and is constant while the region
+  is assigned, so a thread that holds a slot of the region reads it without synchronization.
+  $>
+PRIVATE(MODULE) ::layer3_side_record_header STRUCT
+{
+  .control VAR MUT->layer3_region_control;
+}
+
+DOC <$
+  Returns the control block of a region whose slot the caller holds. With dense side tables the
+  pointer is read from the side record, which the caller located through the directory, so the
+  region header is not read.
+  $>
+PRIVATE(MODULE) ::layer3_region_control_of FUNCTION(@region MUT->layer3_region, @bitmap layer3_bitmap_words): MUT->layer3_region_control
+{
+  STATIC_IF(allocator_use_dense_side_tables)
+  {
+    VAR header MUT->layer3_side_record_header := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      (IBC_GETADDR(@PTR bitmap[0]<-) - SIZEOF(layer3_side_record_header)) TO MUT->layer3_side_record_header;
+    RETURN header->.control;
+  }
+  STATIC_ELSE { RETURN region->.control; }
+}
+
+DOC <$ Returns the availability state of a region that is assigned to the control block. $>
+PRIVATE(MODULE) ::layer3_region_available FUNCTION(@region MUT->layer3_region, @control MUT->layer3_region_control): MUT->ATOMIC#U32
+{
+  STATIC_IF(allocator_use_dense_side_tables) { RETURN control->.available[0]<-; }
+  STATIC_ELSE { RETURN region->.available[0]<-; }
+}
+
+DOC <$
+  Heads one chunk of side records. A chunk occupies one allocation region after the region
+  header, so chunks are recycled, purged, and unmapped through the backing pool. Records that
+  were never issued follow the issued prefix, and the indices of returned records form a stack.
+  The class mutex protects every field.
+  $>
+PRIVATE(MODULE) ::layer3_side_chunk STRUCT
+{
+  .next VAR MUT->layer3_side_chunk;
+  .prev VAR MUT->layer3_side_chunk;
+  .issued VAR SZ;
+  .live VAR SZ;
+  .returned VAR SZ;
+  .returned_records VAR [allocator_slab_region_size / 64]U16;
+}
+
+DOC <$ The chunk header follows the region header at the next cache line boundary. $>
+PRIVATE(MODULE) ::layer3_side_chunk_offset FUNCTION(): SZ
+{ RETURN ((SIZEOF(layer3_region) + 63) / 64) * 64; }
+
+DOC <$ Side records follow the chunk header at the next cache line boundary. $>
+PRIVATE(MODULE) ::layer3_side_records_offset FUNCTION(): SZ
+{ RETURN ((layer3_side_chunk_offset() + SIZEOF(layer3_side_chunk) + 63) / 64) * 64; }
+
+DOC <$ The offset function places the first payload slot at the first aligned address after the region metadata. $>
+PRIVATE(MODULE) ::layer3_region_payload_offset FUNCTION(@ARG:align SZ): SZ
+{ RETURN ((SIZEOF(layer3_region) + align - 1) / align) * align; }
+
+DOC <$ The count function returns the number of complete payload slots that follow the region metadata. $>
+PRIVATE(MODULE) ::layer3_region_slot_count FUNCTION(@size SZ, @align SZ): SZ
+{ RETURN (allocator_slab_region_size - layer3_region_payload_offset(align)) / size; }
+
+DOC <$
+  The mask function returns the bits of one bitmap word that correspond to payload slots. Only
+  the final word of a region whose slot count is not a multiple of the word width is partial.
+  $>
+PRIVATE(MODULE) ::layer3_region_valid_mask FUNCTION(@slot_count SZ, @word SZ): layer3_bitmap_word
+{
+  IF (slot_count - word * layer3_bitmap_word_bits < layer3_bitmap_word_bits)
+  { RETURN ((1 AS layer3_bitmap_word) #++ (slot_count - word * layer3_bitmap_word_bits)) - 1; }
+  RETURN (0 AS layer3_bitmap_word) #!!;
 }
 
 DOC <$
@@ -121,6 +397,10 @@ PRIVATE(MODULE) ::layer3_region_class STRUCT
   .block_size VAR SZ;
   .payload_offset VAR SZ;
   .slot_count VAR SZ;
+  DOC <$ Size of one side record, including its header, rounded to complete cache lines so that regions share no bitmap line. $>
+  .side_record_bytes VAR SZ;
+  DOC <$ Heads the list of side-record chunks that can supply a record. $>
+  .side_chunks VAR MUT->layer3_side_chunk;
 
   DOC <$ Establishes sentinel links and immutable slot geometry once. $>
   .initialize FUNCTION(@size SZ, @align SZ)
@@ -133,8 +413,10 @@ PRIVATE(MODULE) ::layer3_region_class STRUCT
     .detached.next := .detached<-;
     .detached.prev := .detached<-;
     .block_size := size;
-    .payload_offset := ((SIZEOF(layer3_region) + align - 1) / align) * align;
-    .slot_count := (allocator_slab_region_size - .payload_offset) / size;
+    .payload_offset := layer3_region_payload_offset(align);
+    .slot_count := layer3_region_slot_count(@size size, @align align);
+    .side_record_bytes := ((SIZEOF(layer3_side_record_header)
+      + ((.slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) * SIZEOF(layer3_bitmap_word) + 63) / 64) * 64;
   }
 }
 
@@ -273,6 +555,15 @@ PRIVATE(MODULE) ::layer4_extent_create FUNCTION(@span SZ): MUT->layer4_backing_e
   extent->.region_count := span / allocator_slab_region_size;
   extent->.next := start;
   extent->.unissued := extent->.region_count;
+  STATIC_IF(allocator_use_dense_side_tables)
+  {
+    IF (layer3_directory_register(@first start, @region_count extent->.region_count) == FALSE)
+    {
+      layer5_unmap_region(@address mapping, @bytes bytes);
+      layer5_unmap_region(@address metadata, @bytes allocator_page_size);
+      RETURN NULL;
+    }
+  }
   RETURN extent;
 }
 
@@ -281,6 +572,8 @@ PRIVATE(MODULE) ::layer4_extent_unmap FUNCTION(@extent MUT->layer4_backing_exten
 {
   VAR bytes SZ := extent->.mapping_bytes;
   VAR mapping ADDRESS := extent->.mapping;
+  STATIC_IF(allocator_use_dense_side_tables)
+  { layer3_directory_unregister(@first extent->.first, @region_count extent->.region_count); }
   layer5_unmap_region(@address mapping, @bytes bytes);
   layer5_unmap_region(@address IBC_GETADDR(@PTR extent), @bytes allocator_page_size);
 }
@@ -419,24 +712,178 @@ PRIVATE(MODULE) ::layer3_region_controls FUNCTION(@root MUT& layer3_region_class
   RETURN TRUE;
 }
 
+DOC <$ Removes a chunk from the list of chunks that can supply a record. The class mutex is held. $>
+PRIVATE(MODULE) ::layer3_side_chunk_unlink FUNCTION(@root MUT& layer3_region_class, @chunk MUT->layer3_side_chunk)
+{
+  IF (chunk->.prev??) { chunk->.prev->.next := chunk->.next; }
+  ELSE { root.side_chunks := chunk->.next; }
+  IF (chunk->.next??) { chunk->.next->.prev := chunk->.prev; }
+  VAR no_chunk MUT->layer3_side_chunk;
+  chunk->.next := no_chunk;
+  chunk->.prev := no_chunk;
+}
+
+DOC <$ Reports whether every bitmap word of a side record is zero. $>
+PRIVATE(MODULE) ::layer3_side_record_clear FUNCTION(@words ADDRESS, @word_count SZ): BOOL
+{
+  VAR bitmap layer3_bitmap_words := ADDRESS_LAUNDER_DISCOVER_EXISTING words TO layer3_bitmap_words;
+  LOOP VALUE(word SZ) FROM(0) UNTIL(word_count) DO
+  { IF (bitmap[word].LOAD#ATOMIC_RELAXED() != 0) { RETURN FALSE; } }
+  RETURN TRUE;
+}
+
+DOC <$
+  Assigns a cleared side record to a region that is being initialized under exclusive access and
+  publishes the record in the directory. A class without a chunk that can supply a record
+  acquires one allocation region for a new chunk outside the class mutex. The result is false
+  when that acquisition fails.
+  $>
+PRIVATE(MODULE) ::layer3_side_record_assign FUNCTION(@root MUT& layer3_region_class, @region MUT->layer3_region,
+  @control MUT->layer3_region_control): BOOL
+{
+  VAR record_count SZ := (allocator_slab_region_size - layer3_side_records_offset()) / root.side_record_bytes;
+  VAR word_count SZ := (root.side_record_bytes - SIZEOF(layer3_side_record_header)) / SIZEOF(layer3_bitmap_word);
+  VAR record ADDRESS;
+  VAR reused BOOL := FALSE;
+  LOOP WHILE (record!?) DO
+  {
+    root.mtx.lock();
+    VAR chunk MUT->layer3_side_chunk := root.side_chunks;
+    IF (chunk??)
+    {
+      VAR records ADDRESS := IBC_GETADDR(@PTR chunk) - layer3_side_chunk_offset() + layer3_side_records_offset();
+      IF (chunk->.returned > 0)
+      {
+        chunk->.returned--;
+        record := records + (chunk->.returned_records[chunk->.returned] AS SZ) * root.side_record_bytes;
+        reused := TRUE;
+      }
+      ELSE
+      {
+        record := records + chunk->.issued * root.side_record_bytes;
+        chunk->.issued++;
+        VAR header_storage MUT->TYPED_STORAGE(layer3_side_record_header) := ADDRESS_LAUNDER_DISCOVER_EXISTING record
+          TO MUT->TYPED_STORAGE(layer3_side_record_header);
+        PLACE AT(header_storage->) layer3_side_record_header;
+        LOOP VALUE(word SZ) FROM(0) UNTIL(word_count) DO
+        {
+          VAR storage MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+            (record + SIZEOF(layer3_side_record_header) + word * SIZEOF(layer3_bitmap_word)) TO MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word);
+          PLACE AT(storage->) ATOMIC#layer3_bitmap_word;
+        }
+      }
+      chunk->.live++;
+      IF (chunk->.returned == 0 && chunk->.issued == record_count) { layer3_side_chunk_unlink(@root root, @chunk chunk); }
+      root.mtx.unlock();
+    }
+    ELSE
+    {
+      root.mtx.unlock();
+      // The chunk region is acquired and initialized outside the class mutex.
+      VAR backing MUT->layer3_region := layer4_region_acquire();
+      IF (backing!?) { RETURN FALSE; }
+      VAR storage MUT->TYPED_STORAGE(layer3_side_chunk) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+        (IBC_GETADDR(@PTR backing) + layer3_side_chunk_offset()) TO MUT->TYPED_STORAGE(layer3_side_chunk);
+      // Default construction clears the links and the counts of the chunk header.
+      VAR fresh MUT->layer3_side_chunk := PLACE AT(storage->) layer3_side_chunk;
+      root.mtx.lock();
+      fresh->.next := root.side_chunks;
+      IF (root.side_chunks??) { root.side_chunks->.prev := fresh; }
+      root.side_chunks := fresh;
+      root.mtx.unlock();
+    }
+  }
+  // A record issued for the first time holds newly constructed words, which are zero. A reused
+  // record holds the same live words, which are zero because its region was retired with an
+  // empty bitmap. Neither kind of record is written here.
+  VAR words ADDRESS := record + SIZEOF(layer3_side_record_header);
+  ASSERT(reused == FALSE || layer3_side_record_clear(@words words, @word_count word_count), "A returned side record holds an issued slot.");
+  VAR header MUT->layer3_side_record_header := ADDRESS_LAUNDER_DISCOVER_EXISTING record TO MUT->layer3_side_record_header;
+  header->.control := control;
+  layer3_directory_entry(IBC_GETADDR(@PTR region))->.STORE#ATOMIC_RELEASE(
+    ADDRESS_LAUNDER_DISCOVER_EXISTING words TO MUT->ATOMIC#layer3_bitmap_word);
+  RETURN TRUE;
+}
+
+DOC <$
+  Returns the side record of a retired region to its chunk. A chunk without assigned records
+  is released to the backing pool when another chunk of the class can supply a record, so each
+  class retains at most one unused chunk.
+  $>
+PRIVATE(MODULE) ::layer3_side_record_release FUNCTION(@root MUT& layer3_region_class, @region MUT->layer3_region)
+{
+  VAR entry MUT->layer3_directory_record := layer3_directory_entry(IBC_GETADDR(@PTR region));
+  VAR record ADDRESS := IBC_GETADDR(@PTR entry->.LOAD#ATOMIC_RELAXED()) - SIZEOF(layer3_side_record_header);
+  VAR no_record MUT->ATOMIC#layer3_bitmap_word;
+  entry->.STORE#ATOMIC_RELEASE(no_record);
+  VAR backing ADDRESS := record - (record % allocator_slab_region_size);
+  VAR chunk MUT->layer3_side_chunk := ADDRESS_LAUNDER_DISCOVER_EXISTING (backing + layer3_side_chunk_offset())
+    TO MUT->layer3_side_chunk;
+  VAR record_count SZ := (allocator_slab_region_size - layer3_side_records_offset()) / root.side_record_bytes;
+  root.mtx.lock();
+  IF (chunk->.returned == 0 && chunk->.issued == record_count)
+  {
+    chunk->.next := root.side_chunks;
+    IF (root.side_chunks??) { root.side_chunks->.prev := chunk; }
+    root.side_chunks := chunk;
+  }
+  chunk->.returned_records[chunk->.returned] := (((record - backing) - layer3_side_records_offset()) / root.side_record_bytes) AS PARTIAL U16;
+  chunk->.returned++;
+  chunk->.live--;
+  IF (chunk->.live == 0 && (chunk->.next?? || chunk->.prev??))
+  {
+    layer3_side_chunk_unlink(@root root, @chunk chunk);
+    root.mtx.unlock();
+    // The lifetime of every constructed record and of the chunk header ends before the region
+    // returns to the backing pool, which reuses the storage for other objects.
+    VAR word_count SZ := (root.side_record_bytes - SIZEOF(layer3_side_record_header)) / SIZEOF(layer3_bitmap_word);
+    LOOP VALUE(issued SZ) FROM(0) UNTIL(chunk->.issued) DO
+    {
+      VAR constructed ADDRESS := backing + layer3_side_records_offset() + issued * root.side_record_bytes;
+      LOOP VALUE(word SZ) FROM(0) UNTIL(word_count) DO
+      {
+        VAR storage MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+          (constructed + SIZEOF(layer3_side_record_header) + word * SIZEOF(layer3_bitmap_word)) TO MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word);
+        DESTROY AT(storage->) ATOMIC#layer3_bitmap_word;
+      }
+      VAR header_storage MUT->TYPED_STORAGE(layer3_side_record_header) := ADDRESS_LAUNDER_DISCOVER_EXISTING constructed
+        TO MUT->TYPED_STORAGE(layer3_side_record_header);
+      DESTROY AT(header_storage->) layer3_side_record_header;
+    }
+    VAR header MUT->TYPED_STORAGE(layer3_side_chunk) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      (backing + layer3_side_chunk_offset()) TO MUT->TYPED_STORAGE(layer3_side_chunk);
+    DESTROY AT(header->) layer3_side_chunk;
+    layer4_region_release(@region ADDRESS_LAUNDER_DISCOVER_EXISTING backing TO MUT->layer3_region);
+    RETURN;
+  }
+  root.mtx.unlock();
+}
+
+DOC <$ Checks whether every payload slot of a located bitmap has been returned while region access is held. $>
+PRIVATE(MODULE) ::layer3_bitmap_empty FUNCTION(@bitmap layer3_bitmap_words, @slot_count SZ): BOOL
+{
+  VAR words SZ := (slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits;
+  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(words) DO
+  { IF (bitmap[index].LOAD#ATOMIC_ACQUIRE() != 0) { RETURN FALSE; } }
+  RETURN TRUE;
+}
+
 DOC <$ Checks whether every payload slot has been returned while region access is held. $>
 PRIVATE(MODULE) ::layer3_region_empty FUNCTION(@region MUT->layer3_region): BOOL
 {
-  VAR words SZ := (region->.class_control->.slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits;
-  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(words) DO
-  { IF (region->.bitmap[index].LOAD#ATOMIC_ACQUIRE() != 0) { RETURN FALSE; } }
-  RETURN TRUE;
+  RETURN layer3_bitmap_empty(@bitmap layer3_region_bitmap(region), @slot_count region->.class_control->.slot_count);
 }
 
 DOC <$ Checks every valid slot while region access is held. $>
 PRIVATE(MODULE) ::layer3_region_full FUNCTION(@region MUT->layer3_region): BOOL
 {
   VAR slots SZ := region->.class_control->.slot_count;
+  VAR bitmap layer3_bitmap_words := layer3_region_bitmap(region);
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL((slots + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) DO
   {
     VAR mask layer3_bitmap_word := (0 AS layer3_bitmap_word) #!!;
     IF (slots - index * layer3_bitmap_word_bits < layer3_bitmap_word_bits) { mask := ((1 AS layer3_bitmap_word) #++ (slots - index * layer3_bitmap_word_bits)) - 1; }
-    IF (region->.bitmap[index].LOAD#ATOMIC_ACQUIRE() != mask) { RETURN FALSE; }
+    IF (bitmap[index].LOAD#ATOMIC_ACQUIRE() != mask) { RETURN FALSE; }
   }
   RETURN TRUE;
 }
@@ -450,115 +897,317 @@ PRIVATE(MODULE) ::layer3_region_retire FUNCTION(@control MUT->layer3_region_cont
   {
     VAR root MUT->layer3_region_class := region->.class_control;
     root->.mtx.lock();
-    region->.available.STORE#ATOMIC_RELEASE(0);
+    layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(0);
     VAR no_region MUT->layer3_region;
     control->.region := no_region;
     control->.unlink();
     layer3_region_insert(@node control, @before root->.detached<-);
     root->.mtx.unlock();
+    STATIC_IF(allocator_use_dense_side_tables) { layer3_side_record_release(@root root->, @region region); }
     layer4_region_release(@region region);
   }
   control->.release_exclusive();
 }
 
 DOC <$
-  The return function consumes the final run of same-region addresses without requiring slot
-  order within the run. One shared region access protects mask aggregation and all bitmap updates.
-  Availability publication and retirement checks occur once for the run. A nonzero block size
-  template argument must equal the block size of every region in the cache and converts slot
-  index computation into constant division; a zero argument selects the region's recorded size.
+  Clears returned slots in one bitmap word without region access. An issued slot keeps its region
+  mapped, because retirement requires an empty bitmap, so the caller's slots in the mask protect
+  the word until the update succeeds. The update succeeds only when the word was not full and
+  retains at least one issued slot afterwards. Such an update changes neither the availability nor
+  the emptiness of the region, which are the two conditions that require region access. A false
+  result leaves the word unchanged. After a true result the caller holds no slot in the word.
   $>
-PRIVATE(MODULE) ::layer3_region_return_batch TEMPLATE(@count VALUE SZ, @block_size VALUE SZ)
-  FUNCTION(@cache MUT& addr_cache#(@count count))
+PRIVATE(MODULE) ::layer3_bitmap_try_return FUNCTION(@target MUT->ATOMIC#layer3_bitmap_word, @observation layer3_bitmap_word,
+  @mask layer3_bitmap_word, @valid layer3_bitmap_word): BOOL
 {
-  ASSERT(cache.used > 0, "A region return batch requires at least one address.");
-  VAR address ADDRESS := PUN cache.entries[cache.used - 1] AS ADDRESS;
-  VAR base ADDRESS := address - (address % allocator_slab_region_size);
+  // The observation can be older than the word. A failed exchange replaces it with the current value.
+  VAR observed layer3_bitmap_word := observation;
+  LOOP WHILE (observed != valid && (observed #&& (mask #!!)) != 0) DO
+  {
+    ASSERT((observed #&& mask) == mask, "A region slot was returned twice.");
+    IF (target->.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_RELEASE, @FAILURE ATOMIC_RELAXED)(@EXPECTED observed, @DESIRED observed #&& (mask #!!)))
+    { RETURN TRUE; }
+  }
+  RETURN FALSE;
+}
+
+DOC <$ Loads one bitmap word and clears returned slots in it without region access under the conditions of the exchange above. $>
+PRIVATE(MODULE) ::layer3_region_try_return_without_access FUNCTION(@bitmap layer3_bitmap_words, @word SZ,
+  @mask layer3_bitmap_word, @valid layer3_bitmap_word): BOOL
+{
+  RETURN layer3_bitmap_try_return(@target bitmap[word]<-, @observation bitmap[word].LOAD#ATOMIC_RELAXED(), @mask mask, @valid valid);
+}
+
+DOC <$
+  Returns the half-open entry range [start, end) to one region. The block size and alignment
+  template arguments must equal those of the region's class, so that slot geometry is constant
+  and the return reads no region metadata. Each bitmap word is first updated without region
+  access. When every update succeeds, the region is not accessed again. Otherwise the remaining
+  words, whose slots still keep the region mapped, are updated under one shared acquisition that
+  also covers availability publication and the retirement check.
+  $>
+PRIVATE(MODULE) ::layer3_region_return_range TEMPLATE(@count VALUE SZ, @block_size VALUE SZ, @block_align VALUE SZ)
+  FUNCTION(@cache MUT& addr_cache#(@count count), @start SZ, @end SZ, @base ADDRESS)
+{
+  STATIC_VAR payload_offset SZ := layer3_region_payload_offset(block_align);
+  STATIC_VAR slot_count SZ := layer3_region_slot_count(@size block_size, @align block_align);
+  STATIC_VAR mask_word_count SZ := (slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits;
   VAR region MUT->layer3_region := ADDRESS_LAUNDER_DISCOVER_EXISTING base TO MUT->layer3_region;
-  VAR control MUT->layer3_region_control := region->.control;
-  control->.shared();
-  VAR root MUT->layer3_region_class := region->.class_control;
-  VAR masks [allocator_region_bitmap_word_count]layer3_bitmap_word;
-  VAR first_word SZ := allocator_region_bitmap_word_count;
-  VAR last_word SZ := 0;
-  VAR payload_offset SZ := root->.payload_offset;
-  VAR remaining SZ := cache.used;
-  // Consecutive addresses usually share a bitmap word. The mask of the current word is accumulated
-  // in a local variable and stored once per word change, so the loop carries no dependency through
-  // the mask array.
-  VAR run_word SZ := allocator_region_bitmap_word_count;
-  VAR run_mask layer3_bitmap_word := 0;
-  LOOP WHILE (remaining > 0) DO
-  {
-    address := PUN cache.entries[remaining - 1] AS ADDRESS;
-    IF (address - (address % allocator_slab_region_size) != base) { BREAK; }
-    VAR index SZ;
-    STATIC_IF(block_size == 0) { index := ((address - base) - payload_offset) / root->.block_size; }
-    STATIC_ELSE { index := ((address - base) - payload_offset) / block_size; }
-    VAR word SZ := index / layer3_bitmap_word_bits;
-    VAR bit layer3_bitmap_word := (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits);
-    IF (word != run_word)
-    {
-      IF (run_mask != 0) { masks[run_word] := masks[run_word] #|| run_mask; }
-      run_word := word;
-      run_mask := 0;
-      IF (word < first_word) { first_word := word; }
-      IF (word > last_word) { last_word := word; }
+  VAR bitmap layer3_bitmap_words := layer3_region_bitmap(region);
+  VAR control MUT->layer3_region_control;
+  IF (end - start <= 4) {
+    VAR position SZ := start;
+    LOOP WHILE (position < end) DO {
+      VAR address ADDRESS := PUN cache.entries[position] AS ADDRESS;
+      VAR index SZ := ((address - base) - SNAPSHOT(payload_offset)) / block_size;
+      VAR word SZ := index / layer3_bitmap_word_bits;
+      IF (layer3_region_try_return_without_access(@bitmap bitmap, @word word,
+        @mask (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits),
+        @valid layer3_region_valid_mask(@slot_count SNAPSHOT(slot_count), @word word)) == FALSE) {
+        BREAK;
+      }
+      DESTROY AT(cache.entries[position]) ADDRESS;
+      position++;
     }
-    ASSERT(((masks[word] #|| run_mask) #&& bit) == 0, "A region return batch contains a duplicate slot.");
-    run_mask := run_mask #|| bit;
-    remaining--;
-    DESTROY AT(cache.entries[remaining]) ADDRESS;
-  }
-  IF (run_mask != 0) { masks[run_word] := masks[run_word] #|| run_mask; }
-  cache.used := remaining;
-  LOOP VALUE(word) FROM(first_word) UNTIL(last_word + 1) DO
-  {
-    VAR mask layer3_bitmap_word := masks[word];
-    IF (mask != 0)
+    IF (position == end) { RETURN; }
+    control := layer3_region_control_of(@region region, @bitmap bitmap);
+    control->.shared();
+    LOOP WHILE (position < end) DO {
+      VAR address ADDRESS := PUN cache.entries[position] AS ADDRESS;
+      VAR index SZ := ((address - base) - SNAPSHOT(payload_offset)) / block_size;
+      VAR bit layer3_bitmap_word := (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits);
+      VAR previous layer3_bitmap_word := bitmap[index / layer3_bitmap_word_bits].FETCH_BIT_AND#ATOMIC_RELEASE(bit #!!);
+      ASSERT((previous #&& bit) != 0, "A region slot was returned twice.");
+      DESTROY AT(cache.entries[position]) ADDRESS;
+      position++;
+    }
+  } ELSE {
+    VAR masks [SNAPSHOT(mask_word_count)]layer3_bitmap_word;
+    VAR first_word SZ := SNAPSHOT(mask_word_count);
+    VAR last_word SZ := 0;
+    VAR remaining SZ := end;
+    // Consecutive addresses usually share a bitmap word. The mask of the current word is accumulated
+    // in a local variable and stored once per word change, so the loop carries no dependency through
+    // the mask array.
+    VAR run_word SZ := SNAPSHOT(mask_word_count);
+    VAR run_mask layer3_bitmap_word := 0;
+    LOOP WHILE (remaining > start) DO
     {
-      VAR previous layer3_bitmap_word := region->.bitmap[word].FETCH_BIT_AND#ATOMIC_RELEASE(mask #!!);
-      ASSERT((previous #&& mask) == mask, "A region slot was returned twice.");
+      VAR address ADDRESS := PUN cache.entries[remaining - 1] AS ADDRESS;
+      VAR index SZ := ((address - base) - SNAPSHOT(payload_offset)) / block_size;
+      VAR word SZ := index / layer3_bitmap_word_bits;
+      VAR bit layer3_bitmap_word := (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits);
+      IF (word != run_word)
+      {
+        IF (run_mask != 0) { masks[run_word] := masks[run_word] #|| run_mask; }
+        run_word := word;
+        run_mask := 0;
+        IF (word < first_word) { first_word := word; }
+        IF (word > last_word) { last_word := word; }
+      }
+      ASSERT(((masks[word] #|| run_mask) #&& bit) == 0, "A region return batch contains a duplicate slot.");
+      run_mask := run_mask #|| bit;
+      remaining--;
+      DESTROY AT(cache.entries[remaining]) ADDRESS;
+    }
+    IF (run_mask != 0) { masks[run_word] := masks[run_word] #|| run_mask; }
+    VAR access_required BOOL := FALSE;
+    LOOP VALUE(word SZ) FROM(first_word) UNTIL(last_word + 1) DO
+    {
+      IF (masks[word] != 0)
+      {
+        IF (layer3_region_try_return_without_access(@bitmap bitmap, @word word, @mask masks[word],
+          @valid layer3_region_valid_mask(@slot_count SNAPSHOT(slot_count), @word word))) {
+          masks[word] := 0;
+        } ELSE {
+          access_required := TRUE;
+        }
+      }
+    }
+    IF (access_required == FALSE) { RETURN; }
+    control := layer3_region_control_of(@region region, @bitmap bitmap);
+    control->.shared();
+    LOOP VALUE(word SZ) FROM(first_word) UNTIL(last_word + 1) DO
+    {
+      VAR mask layer3_bitmap_word := masks[word];
+      IF (mask != 0)
+      {
+        VAR previous layer3_bitmap_word := bitmap[word].FETCH_BIT_AND#ATOMIC_RELEASE(mask #!!);
+        ASSERT((previous #&& mask) == mask, "A region slot was returned twice.");
+      }
     }
   }
-  IF (region->.available.LOAD#ATOMIC_ACQUIRE() == 0)
+  ASSERT(region->.class_control->.payload_offset == SNAPSHOT(payload_offset) && region->.class_control->.slot_count == SNAPSHOT(slot_count),
+    "A region return uses the slot geometry of a different allocation class.");
+  VAR available MUT->ATOMIC#U32 := layer3_region_available(@region region, @control control);
+  IF (available->.LOAD#ATOMIC_ACQUIRE() == 0)
   {
+    // Publication is the only step of a return that reads the class of the region.
+    VAR root MUT->layer3_region_class := region->.class_control;
     root->.mtx.lock();
-    IF (region->.available.LOAD#ATOMIC_RELAXED() == 0)
+    IF (available->.LOAD#ATOMIC_RELAXED() == 0)
     {
       control->.unlink();
       layer3_region_insert(@node control, @before root->.available.next);
-      region->.available.STORE#ATOMIC_RELEASE(1);
+      available->.STORE#ATOMIC_RELEASE(1);
     }
     root->.mtx.unlock();
   }
-  VAR empty BOOL := layer3_region_empty(@region region);
+  VAR empty BOOL := layer3_bitmap_empty(@bitmap bitmap, @slot_count SNAPSHOT(slot_count));
   control->.release_shared();
   IF (empty) { layer3_region_retire(@control control); }
 }
 
-DOC <$
-  The plate return function returns a privately owned plate to its allocation regions, one run of
-  same-region addresses per batch, with one atomic update per occupied bitmap word. A plate
-  whose addresses change region more than once per sixteen entries is grouped by region first;
-  a plate that is already mostly grouped is returned in its existing order. The empty plate
-  remains owned by the caller. A zero block size selects the block size recorded by each region.
-  $>
-PRIVATE(MODULE) ::layer3_region_return_plate TEMPLATE(@count VALUE SZ, @block_size VALUE SZ)
+DOC <$ Finds and consumes the final consecutive range belonging to one region. $>
+PRIVATE(MODULE) ::layer3_region_return_batch TEMPLATE(@count VALUE SZ, @block_size VALUE SZ, @block_align VALUE SZ)
   FUNCTION(@cache MUT& addr_cache#(@count count))
 {
-  IF (cache.region_changes_exceed(@limit (count / 16) + 1)) { cache.group_regions(); }
-  LOOP WHILE (cache.used > 0) DO { layer3_region_return_batch#(@count count, @block_size block_size)(@cache cache); }
+  ASSERT(cache.used > 0, "A region return batch requires at least one address.");
+  VAR end SZ := cache.used;
+  VAR start SZ := end - 1;
+  VAR address ADDRESS := PUN cache.entries[start] AS ADDRESS;
+  VAR base ADDRESS := address - (address % allocator_slab_region_size);
+  LOOP WHILE (start > 0) DO {
+    address := PUN cache.entries[start - 1] AS ADDRESS;
+    IF (address - (address % allocator_slab_region_size) != base) { BREAK; }
+    start--;
+  }
+  layer3_region_return_range#(@count count, @block_size block_size, @block_align block_align)(@cache cache, @start start, @end end, @base base);
+  cache.used := start;
+}
+
+DOC <$ The scattered drain locates and loads the bitmap words of this many entries before returning them. $>
+PRIVATE(MODULE) ::layer3_scattered_chunk_entries STATIC SZ := 64;
+
+DOC <$
+  Reports whether the final entries of a plate address at least eight distinct regions. The scan
+  examines at most sixteen entries, so a plate that alternates between a few regions and a plate
+  in allocation order are both reported as not scattered.
+  $>
+PRIVATE(MODULE) ::layer3_plate_scattered TEMPLATE(@count VALUE SZ) FUNCTION(@cache MUT& addr_cache#(@count count)): BOOL
+{
+  VAR regions [8]SZ;
+  VAR distinct SZ := 0;
+  VAR examined SZ := 0;
+  LOOP WHILE (examined < 16 && examined < cache.used) DO
+  {
+    VAR key SZ := (((PUN cache.entries[cache.used - 1 - examined] AS ADDRESS) - NULL) AS SZ) #-- allocator_allocation_region_bits;
+    VAR known BOOL := FALSE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(distinct) DO
+    {
+      IF (regions[index] == key) { known := TRUE; BREAK; }
+    }
+    IF (known == FALSE)
+    {
+      IF (distinct == 7) { RETURN TRUE; }
+      regions[distinct] := key;
+      distinct++;
+    }
+    examined++;
+  }
+  RETURN FALSE;
 }
 
 DOC <$
-  Returns a single slot through the region batch protocol during uncached deallocation.
+  Drains a plate whose entries address unrelated regions. Each chunk of entries is processed in
+  two passes. The first pass locates and loads the bitmap word of every entry, so the cache misses
+  of the chunk are outstanding together. The second pass returns the entries and uses the loaded
+  words as the initial observations of the exchanges. An entry keeps its region mapped until its
+  own exchange succeeds, so the located words remain valid throughout the chunk. The two passes
+  benefit targets on which an atomic update delays the cache misses of later updates.
   $>
-PRIVATE(MODULE) ::layer3_region_return FUNCTION(@address ADDRESS)
+PRIVATE(MODULE) ::layer3_region_return_scattered_plate TEMPLATE(@count VALUE SZ, @block_size VALUE SZ, @block_align VALUE SZ)
+  FUNCTION(@cache MUT& addr_cache#(@count count))
 {
-  VAR cache addr_cache#(@count 1);
-  cache.push(address);
-  layer3_region_return_batch#(@count 1, @block_size 0)(@cache cache);
+  STATIC_VAR payload_offset SZ := layer3_region_payload_offset(block_align);
+  STATIC_VAR slot_count SZ := layer3_region_slot_count(@size block_size, @align block_align);
+  VAR targets [layer3_scattered_chunk_entries]MUT->ATOMIC#layer3_bitmap_word;
+  VAR observations [layer3_scattered_chunk_entries]layer3_bitmap_word;
+  LOOP WHILE (cache.used > 0) DO
+  {
+    VAR low SZ := 0;
+    IF (cache.used > layer3_scattered_chunk_entries) { low := cache.used - layer3_scattered_chunk_entries; }
+    LOOP VALUE(position SZ) FROM(low) UNTIL(cache.used) DO
+    {
+      VAR address ADDRESS := PUN cache.entries[position] AS ADDRESS;
+      VAR base ADDRESS := address - (address % allocator_slab_region_size);
+      VAR word SZ := (((address - base) - SNAPSHOT(payload_offset)) / block_size) / layer3_bitmap_word_bits;
+      VAR bitmap layer3_bitmap_words := layer3_region_bitmap(ADDRESS_LAUNDER_DISCOVER_EXISTING base TO MUT->layer3_region);
+      targets[position - low] := bitmap[word]<-;
+      observations[position - low] := bitmap[word].LOAD#ATOMIC_RELAXED();
+    }
+    LOOP WHILE (cache.used > low) DO
+    {
+      VAR top SZ := cache.used - 1;
+      VAR address ADDRESS := PUN cache.entries[top] AS ADDRESS;
+      VAR base ADDRESS := address - (address % allocator_slab_region_size);
+      VAR single BOOL := top == 0;
+      IF (single == FALSE)
+      {
+        VAR neighbor ADDRESS := PUN cache.entries[top - 1] AS ADDRESS;
+        single := neighbor - (neighbor % allocator_slab_region_size) != base;
+      }
+      IF (single)
+      {
+        VAR index SZ := ((address - base) - SNAPSHOT(payload_offset)) / block_size;
+        IF (layer3_bitmap_try_return(@target targets[top - low], @observation observations[top - low],
+          @mask (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits),
+          @valid layer3_region_valid_mask(@slot_count SNAPSHOT(slot_count), @word index / layer3_bitmap_word_bits)))
+        {
+          DESTROY AT(cache.entries[top]) ADDRESS;
+          cache.used := top;
+          CONTINUE;
+        }
+      }
+      // The batch path can consume entries below the chunk, which ends the chunk.
+      layer3_region_return_batch#(@count count, @block_size block_size, @block_align block_align)(@cache cache);
+    }
+  }
+}
+
+DOC <$
+  Drains a privately owned plate. An entry whose neighbor belongs to another region is returned
+  without region access in place, which keeps the common case of unrelated addresses free of
+  calls. Longer runs and returns that require region access use the batch path. On x64, a locked
+  bitmap update delays the cache misses of the updates that follow it, so a scattered plate is
+  drained in two passes.
+  $>
+PRIVATE(MODULE) ::layer3_region_return_plate TEMPLATE(@count VALUE SZ, @block_size VALUE SZ, @block_align VALUE SZ)
+  FUNCTION(@cache MUT& addr_cache#(@count count))
+{
+  STATIC_IF(ARCH_IS_X64)
+  {
+    IF (layer3_plate_scattered#(@count count)(@cache cache))
+    {
+      layer3_region_return_scattered_plate#(@count count, @block_size block_size, @block_align block_align)(@cache cache);
+      RETURN;
+    }
+  }
+  STATIC_VAR payload_offset SZ := layer3_region_payload_offset(block_align);
+  STATIC_VAR slot_count SZ := layer3_region_slot_count(@size block_size, @align block_align);
+  LOOP WHILE (cache.used > 0) DO {
+    VAR end SZ := cache.used;
+    VAR address ADDRESS := PUN cache.entries[end - 1] AS ADDRESS;
+    VAR base ADDRESS := address - (address % allocator_slab_region_size);
+    VAR single BOOL := end == 1;
+    IF (single == FALSE) {
+      VAR neighbor ADDRESS := PUN cache.entries[end - 2] AS ADDRESS;
+      single := neighbor - (neighbor % allocator_slab_region_size) != base;
+    }
+    IF (single) {
+      VAR index SZ := ((address - base) - SNAPSHOT(payload_offset)) / block_size;
+      VAR word SZ := index / layer3_bitmap_word_bits;
+      IF (layer3_region_try_return_without_access(
+        @bitmap layer3_region_bitmap(ADDRESS_LAUNDER_DISCOVER_EXISTING base TO MUT->layer3_region), @word word,
+        @mask (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits),
+        @valid layer3_region_valid_mask(@slot_count SNAPSHOT(slot_count), @word word))) {
+        DESTROY AT(cache.entries[end - 1]) ADDRESS;
+        cache.used := end - 1;
+        CONTINUE;
+      }
+    }
+    layer3_region_return_batch#(@count count, @block_size block_size, @block_align block_align)(@cache cache);
+  }
 }
 
 DOC <$
@@ -599,14 +1248,26 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
         IF (region!?) { control->.release_exclusive(); RETURN FALSE; }
         region->.control := control;
         region->.class_control := root<-;
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(allocator_region_bitmap_word_count) DO
-        { region->.bitmap[index].STORE#ATOMIC_RELAXED(0); }
-        region->.available.STORE#ATOMIC_RELAXED(0);
+        STATIC_IF(allocator_use_dense_side_tables)
+        {
+          IF (layer3_side_record_assign(@root root, @region region, @control control) == FALSE)
+          {
+            layer4_region_release(@region region);
+            control->.release_exclusive();
+            RETURN FALSE;
+          }
+        }
+        STATIC_ELSE
+        {
+          LOOP VALUE(index) FROM(0 AS SZ) UNTIL(allocator_region_bitmap_word_count) DO
+          { region->.bitmap[index].STORE#ATOMIC_RELAXED(0); }
+        }
+        layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELAXED(0);
         root.mtx.lock();
         control->.region := region;
         control->.unlink();
         layer3_region_insert(@node control, @before root.available.next);
-        region->.available.STORE#ATOMIC_RELEASE(1);
+        layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(1);
         root.mtx.unlock();
       }
       control->.release_exclusive();
@@ -618,12 +1279,13 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
     IF ((region??) == FALSE) { control->.release_shared(); CONTINUE; }
     VAR initial_count SZ := cache.used;
     VAR base ADDRESS := IBC_GETADDR(@PTR region);
+    VAR bitmap layer3_bitmap_words := layer3_region_bitmap(region);
     LOOP VALUE(word) FROM(0 AS SZ) UNTIL((root.slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) DO
     {
       VAR valid layer3_bitmap_word := (0 AS layer3_bitmap_word) #!!;
       IF (root.slot_count - word * layer3_bitmap_word_bits < layer3_bitmap_word_bits)
       { valid := ((1 AS layer3_bitmap_word) #++ (root.slot_count - word * layer3_bitmap_word_bits)) - 1; }
-      VAR observed layer3_bitmap_word := region->.bitmap[word].LOAD#ATOMIC_RELAXED();
+      VAR observed layer3_bitmap_word := bitmap[word].LOAD#ATOMIC_RELAXED();
       LOOP WHILE (cache.used < count && (observed #&& valid) != valid) DO
       {
         VAR clear layer3_bitmap_word := (observed #!!) #&& valid;
@@ -642,7 +1304,7 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
             selected_count++;
           }
         }
-        IF (region->.bitmap[word].COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_RELAXED)(@EXPECTED observed, @DESIRED observed #|| selected))
+        IF (bitmap[word].COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_RELAXED)(@EXPECTED observed, @DESIRED observed #|| selected))
         {
           observed := observed #|| selected;
           // The slot address advances by one block per bit, and the plate length is stored once per word.
@@ -667,7 +1329,7 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
     IF (cache.used == initial_count)
     {
       root.mtx.lock();
-      IF (region->.available.LOAD#ATOMIC_RELAXED() != 0)
+      IF (layer3_region_available(@region region, @control control)->.LOAD#ATOMIC_RELAXED() != 0)
       { control->.unlink(); layer3_region_insert(@node control, @before root.available<-); }
       root.mtx.unlock();
     }
@@ -681,7 +1343,7 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
         root.mtx.lock();
         control->.unlink();
         layer3_region_insert(@node control, @before root.issued<-);
-        region->.available.STORE#ATOMIC_RELEASE(0);
+        layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(0);
         root.mtx.unlock();
       }
       control->.release_exclusive();

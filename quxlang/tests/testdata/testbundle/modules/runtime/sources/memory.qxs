@@ -188,6 +188,17 @@ DOC <$
   $>
 ::allocator_allocation_region_bits OPTION NUMBER DEFAULT_VALUE(16);
 
+DOC <$
+  Selects dense side tables for allocation-region bitmaps. By default, each region stores its
+  bitmap in its header. With side tables, each allocation class stores the bitmaps of its regions
+  in shared record chunks, and a directory maps each region to its record. A return then reads no
+  memory of the region, which reduces the cost of returning allocations in an order unrelated to
+  their allocation order. Each return that reaches a region performs two additional directory
+  loads. Record chunks are allocation regions and are released with the regions they describe;
+  directory leaves are unmapped with the backing extents they cover.
+  $>
+::allocator_use_dense_side_tables OPTION BOOL DEFAULT_VALUE(FALSE);
+
 PRIVATE(MODULE) ::allocator_slab_region_size STATIC SZ :=
   (1 AS SZ) #++ allocator_allocation_region_bits;
 PRIVATE(MODULE) ::allocator_region_bitmap_word_count STATIC SZ :=
@@ -796,7 +807,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
       {
         IF (root.partial.try_push(@node partial) == FALSE)
         {
-          layer3_region_return_plate#(@count address_cache_count, @block_size block_size)(@cache partial->.cache);
+          layer3_region_return_plate#(@count address_cache_count, @block_size block_size, @block_align block_align)(@cache partial->.cache);
           layer2_release_empty_cache_node#(@count address_cache_count)(@node partial);
         }
       }
@@ -806,7 +817,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
       VAR regions MUT->layer3_region_class := layer3_regions.get(@home layer2_allocation_home());
       IF (regions!?)
       {
-        layer3_region_return_plate#(@count address_cache_count, @block_size block_size)(@cache result->.cache);
+        layer3_region_return_plate#(@count address_cache_count, @block_size block_size, @block_align block_align)(@cache result->.cache);
         layer2_release_empty_cache_node#(@count address_cache_count)(@node result);
         RETURN NULL;
       }
@@ -815,7 +826,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
       regions->.mtx.unlock();
       IF (layer3_region_refill#(@count address_cache_count)(@root regions->, @cache result->.cache) == FALSE)
       {
-        layer3_region_return_plate#(@count address_cache_count, @block_size block_size)(@cache result->.cache);
+        layer3_region_return_plate#(@count address_cache_count, @block_size block_size, @block_align block_align)(@cache result->.cache);
         layer2_release_empty_cache_node#(@count address_cache_count)(@node result);
         VAR empty MUT->addr_cache_node#(@count address_cache_count);
         RETURN empty;
@@ -851,7 +862,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
         { layer2_release_empty_cache_node#(@count address_cache_count)(@node partial); }
         ELSE IF (root.partial.try_push(@node partial) == FALSE)
         {
-          layer3_region_return_plate#(@count address_cache_count, @block_size block_size)(@cache partial->.cache);
+          layer3_region_return_plate#(@count address_cache_count, @block_size block_size, @block_align block_align)(@cache partial->.cache);
           layer2_release_empty_cache_node#(@count address_cache_count)(@node partial);
         }
       }
@@ -864,7 +875,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
     {
       IF (root.partial.try_push(@node node)) { RETURN; }
     }
-    layer3_region_return_plate#(@count address_cache_count, @block_size block_size)(@cache node->.cache);
+    layer3_region_return_plate#(@count address_cache_count, @block_size block_size, @block_align block_align)(@cache node->.cache);
     layer2_release_empty_cache_node#(@count address_cache_count)(@node node);
   }
 
@@ -920,7 +931,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
   {
     VAR cache addr_cache#(@count 1);
     cache.push(ptr);
-    layer3_region_return_batch#(@count 1, @block_size block_size)(@cache cache);
+    layer3_region_return_batch#(@count 1, @block_size block_size, @block_align block_align)(@cache cache);
   }
 
   DOC <$ Allocates one block from this slab allocator or returns null on allocation failure. $>
@@ -952,7 +963,7 @@ PRIVATE(MODULE) ::slab_allocator TEMPLATE(@block_size VALUE SZ, @block_align VAL
       RETURN layer2_allocate_without_thread_cache();
     }
 
-    IF ((layer1_cache_control.node??) == FALSE) {
+    IF UNLIKELY ((layer1_cache_control.node??) == FALSE) {
       IF (layer1_initialize_thread_cache() == FALSE) {
         RETURN NULL;
       }

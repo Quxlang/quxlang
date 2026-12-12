@@ -1,0 +1,106 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Accumulates privately owned return bits for one region without clearing its live bitmap. $>
+PRIVATE(MODULE) ::layer3_return_accumulator TEMPLATE(@words VALUE SZ) STRUCT
+{
+  .base VAR ADDRESS;
+  .masks VAR [words]layer3_bitmap_word;
+  .first_word VAR SZ;
+  .last_word VAR SZ;
+  .payload_offset VAR SZ;
+
+  DOC <$ Publishes accumulated returns under shared region access and resets the occupied mask words. $>
+  .flush FUNCTION()
+  {
+    VAR region MUT->layer3_region := ADDRESS_LAUNDER_DISCOVER_EXISTING .base TO MUT->layer3_region;
+    VAR control MUT->layer3_region_control := region->.control;
+    control->.shared();
+    VAR root MUT->layer3_region_class := region->.class_control;
+    LOOP VALUE(word SZ) FROM(.first_word) UNTIL(.last_word + 1) DO
+    {
+      VAR mask layer3_bitmap_word := .masks[word];
+      IF (mask != 0) {
+        VAR previous layer3_bitmap_word := region->.bitmap[word].FETCH_BIT_AND#ATOMIC_RELEASE(mask #!!);
+        ASSERT((previous #&& mask) == mask, "A region slot was returned twice.");
+        .masks[word] := 0;
+      }
+    }
+    IF (region->.available.LOAD#ATOMIC_ACQUIRE() == 0) {
+      root->.mtx.lock();
+      IF (region->.available.LOAD#ATOMIC_RELAXED() == 0) {
+        control->.unlink();
+        layer3_region_insert(@node control, @before root->.available.next);
+        region->.available.STORE#ATOMIC_RELEASE(1);
+      }
+      root->.mtx.unlock();
+    }
+    VAR empty BOOL := layer3_region_empty(@region region);
+    control->.release_shared();
+    IF (empty) { layer3_region_retire(@control control); }
+    .base := NULL;
+  }
+}
+
+DOC <$
+  Consumes a private plate through a bounded set of region accumulators. Pending
+  return bits retain region backing until flush. Immutable class geometry can
+  therefore be read while the accumulator owns those outstanding pointers.
+  $>
+PRIVATE(MODULE) ::layer3_region_return_accumulated TEMPLATE(@count VALUE SZ, @block_size VALUE SZ, @slots VALUE SZ)
+  FUNCTION(@cache MUT& addr_cache#(@count count))
+{
+  STATIC_VAR words SZ := ((allocator_slab_region_size / block_size) + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits;
+  VAR accumulators [slots]layer3_return_accumulator#(@words SNAPSHOT(words));
+  VAR active SZ := 0;
+  VAR replacement SZ := 0;
+  VAR run_word SZ := 0;
+  VAR run_mask layer3_bitmap_word := 0;
+  LOOP WHILE (cache.used > 0) DO
+  {
+    VAR address ADDRESS := PUN cache.entries[cache.used - 1] AS ADDRESS;
+    VAR base ADDRESS := address - (address % allocator_slab_region_size);
+    IF (accumulators[active].base != base) {
+      IF (run_mask != 0) {
+        accumulators[active].masks[run_word] := accumulators[active].masks[run_word] #|| run_mask;
+        run_mask := 0;
+      }
+      VAR selected SZ := slots;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(slots) DO {
+        IF (accumulators[index].base == base) { selected := index; BREAK; }
+      }
+      IF (selected == slots) {
+        selected := replacement;
+        replacement := (replacement + 1) % slots;
+        IF (accumulators[selected].base??) { accumulators[selected].flush(); }
+        accumulators[selected].base := base;
+        accumulators[selected].first_word := SNAPSHOT(words);
+        accumulators[selected].last_word := 0;
+        VAR region MUT->layer3_region := ADDRESS_LAUNDER_DISCOVER_EXISTING base TO MUT->layer3_region;
+        accumulators[selected].payload_offset := region->.class_control->.payload_offset;
+      }
+      active := selected;
+    }
+    VAR index SZ := ((address - base) - accumulators[active].payload_offset) / block_size;
+    VAR word SZ := index / layer3_bitmap_word_bits;
+    VAR bit layer3_bitmap_word := (1 AS layer3_bitmap_word) #++ (index % layer3_bitmap_word_bits);
+    IF (word != run_word || run_mask == 0) {
+      IF (run_mask != 0) {
+        accumulators[active].masks[run_word] := accumulators[active].masks[run_word] #|| run_mask;
+      }
+      run_word := word;
+      run_mask := 0;
+      IF (word < accumulators[active].first_word) { accumulators[active].first_word := word; }
+      IF (word > accumulators[active].last_word) { accumulators[active].last_word := word; }
+    }
+    ASSERT(((accumulators[active].masks[word] #|| run_mask) #&& bit) == 0, "A region return batch contains a duplicate slot.");
+    run_mask := run_mask #|| bit;
+    cache.used--;
+    DESTROY AT(cache.entries[cache.used]) ADDRESS;
+  }
+  IF (run_mask != 0) {
+    accumulators[active].masks[run_word] := accumulators[active].masks[run_word] #|| run_mask;
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(slots) DO {
+    IF (accumulators[index].base??) { accumulators[index].flush(); }
+  }
+}

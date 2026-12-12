@@ -1,0 +1,158 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$
+  The key function maps consecutive insertion indices to distinct pseudo-random keys. Every step
+  of the mapping is a bijection on 64-bit words, so distinct indices produce distinct keys.
+  $>
+::bulk_balanced_tree_key FUNCTION(@ARG:index U64): U64
+{
+  VAR value U64 := (index + 1) * 11400714819323198485;
+  value := (value #^^ (value #-- 30)) * 13787848793156543929;
+  value := (value #^^ (value #-- 27)) * 10723151780598845931;
+  RETURN value #^^ (value #-- 31);
+}
+
+DOC <$
+  The workload inserts separately allocated nodes into a height-balanced binary search tree in
+  pseudo-random key order and then releases the complete tree in postorder. Insertion order
+  determines allocation order and key order determines release order, so consecutive releases
+  address unrelated allocations.
+  $>
+::bulk_balanced_tree_workload TEMPLATE(@bytes VALUE SZ) STRUCT
+{
+  ::node STRUCT
+  {
+    .left VAR MUT->node;
+    .right VAR MUT->node;
+    .key VAR U64;
+    .height VAR SZ;
+    .payload VAR [(bytes / 8) - 4]U64;
+  }
+
+  DOC <$ The height of an empty subtree is zero. $>
+  ::height FUNCTION(@ARG:tree MUT->node): SZ
+  {
+    IF (tree!?) { RETURN 0; }
+    RETURN tree->.height;
+  }
+
+  DOC <$ The update function recomputes the height of a node from the heights of its subtrees. $>
+  ::update FUNCTION(@ARG:tree MUT->node)
+  {
+    VAR left SZ := height(tree->.left);
+    VAR right SZ := height(tree->.right);
+    IF (left > right) { tree->.height := left + 1; }
+    ELSE { tree->.height := right + 1; }
+  }
+
+  DOC <$ The right rotation makes the left child the root of the subtree. $>
+  ::rotate_right FUNCTION(@ARG:tree MUT->node): MUT->node
+  {
+    VAR pivot MUT->node := tree->.left;
+    tree->.left := pivot->.right;
+    pivot->.right := tree;
+    update(tree);
+    update(pivot);
+    RETURN pivot;
+  }
+
+  DOC <$ The left rotation makes the right child the root of the subtree. $>
+  ::rotate_left FUNCTION(@ARG:tree MUT->node): MUT->node
+  {
+    VAR pivot MUT->node := tree->.right;
+    tree->.right := pivot->.left;
+    pivot->.left := tree;
+    update(tree);
+    update(pivot);
+    RETURN pivot;
+  }
+
+  DOC <$
+    The insertion places a constructed node below the subtree and restores the height balance of
+    every node on the search path. The result is the root of the rebalanced subtree.
+    $>
+  ::insert FUNCTION(@tree MUT->node, @fresh MUT->node): MUT->node
+  {
+    IF (tree!?) { RETURN fresh; }
+    IF (fresh->.key < tree->.key) { tree->.left := insert(@tree tree->.left, @fresh fresh); }
+    ELSE { tree->.right := insert(@tree tree->.right, @fresh fresh); }
+    VAR left SZ := height(tree->.left);
+    VAR right SZ := height(tree->.right);
+    IF (left > right + 1) {
+      IF (height(tree->.left->.left) < height(tree->.left->.right)) { tree->.left := rotate_left(tree->.left); }
+      RETURN rotate_right(tree);
+    }
+    IF (right > left + 1) {
+      IF (height(tree->.right->.right) < height(tree->.right->.left)) { tree->.right := rotate_right(tree->.right); }
+      RETURN rotate_left(tree);
+    }
+    IF (left > right) { tree->.height := left + 1; }
+    ELSE { tree->.height := right + 1; }
+    RETURN tree;
+  }
+
+  DOC <$ The postorder traversal reads the identity of every node and deletes every node once. $>
+  ::dispose FUNCTION(@tree MUT->node, @freed MUT& U64): U64
+  {
+    IF (tree!?) { RETURN 0; }
+    VAR checksum U64 := dispose(@tree tree->.left, @freed freed);
+    checksum += dispose(@tree tree->.right, @freed freed);
+    checksum += tree->.payload[(bytes / 8) - 5];
+    freed++;
+    DELETE tree;
+    RETURN checksum;
+  }
+
+  DOC <$ Each cycle measures insertion and recursive release separately at a fixed live-node budget. $>
+  ::run FUNCTION(@cycles SZ, @memory SZ)
+  {
+    IF (CELLSIZEOF(node) != bytes) { THROW (1 AS I32); }
+    VAR count SZ := memory / bytes;
+    VAR inserted_ticks U64 := 0;
+    VAR released_ticks U64 := 0;
+    VAR checksum U64 := 0;
+    VAR freed U64 := 0;
+    VAR root_height SZ := 0;
+    LOOP VALUE(cycle SZ) FROM(0) UNTIL(cycles) DO
+    {
+      VAR start U64 := benchmark_barrier::ticks();
+      VAR root MUT->node;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO
+      {
+        VAR fresh MUT->node := NEW node;
+        fresh->.key := bulk_balanced_tree_key(index AS U64);
+        fresh->.height := 1;
+        benchmark_barrier::write_word(@address IBC_GETADDR(@PTR fresh->.payload[(bytes / 8) - 5]<-), @value (index AS U64) + 1);
+        root := insert(@tree root, @fresh fresh);
+      }
+      benchmark_barrier::do_not_optimize(IBC_GETADDR(@PTR root));
+      root_height := height(root);
+      VAR inserted U64 := benchmark_barrier::ticks();
+      checksum += dispose(@tree root, @freed freed);
+      VAR finished U64 := benchmark_barrier::ticks();
+      inserted_ticks += inserted - start;
+      released_ticks += finished - inserted;
+    }
+    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    output.write_unsigned(inserted_ticks); output.write_byte(32);
+    output.write_unsigned(released_ticks); output.write_byte(32);
+    output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);
+    output.write_unsigned(checksum); output.write_byte(32);
+    output.write_unsigned(freed); output.write_byte(32);
+    output.write_unsigned(root_height AS U64); output.write_byte(10);
+    output.flush();
+  }
+}
+
+DOC <$ The entry point selects a node size and a live-node object-byte budget on a 64-bit native host. $>
+::bulk_balanced_trees BENCHMARK(@n SZ, @size SZ, @memory SZ) ONESHOT
+{
+  IF (n == 0 || memory < size || CELLSIZEOF(SZ) != 8) { THROW (1 AS I32); }
+  IF (size == 48) { bulk_balanced_tree_workload#(@bytes 48)::run(@cycles n, @memory memory); RETURN; }
+  IF (size == 64) { bulk_balanced_tree_workload#(@bytes 64)::run(@cycles n, @memory memory); RETURN; }
+  IF (size == 128) { bulk_balanced_tree_workload#(@bytes 128)::run(@cycles n, @memory memory); RETURN; }
+  IF (size == 256) { bulk_balanced_tree_workload#(@bytes 256)::run(@cycles n, @memory memory); RETURN; }
+  THROW (1 AS I32);
+}
