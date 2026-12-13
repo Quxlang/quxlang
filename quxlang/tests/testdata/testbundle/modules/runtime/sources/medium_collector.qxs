@@ -1,0 +1,135 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Selects the nonempty half-open interval of discard units in a single extent. $>
+PRIVATE(MODULE) ::medium_discard_mask FUNCTION(@begin SZ, @end SZ): U64
+{
+  VAR all U64 := (0 AS U64) #!!;
+  RETURN (all #++ begin) #&& (all #-- (64 - end));
+}
+
+DOC <$
+  The caller holds the shard mutex and has removed the entire free run. A discarded
+  unit lies wholly within one free run. The allocator keeps the suffix private until
+  activation completes so that another thread cannot claim part of the same unit.
+  Releasing the lock allows adjacent runs to change before the suffix is returned.
+  $>
+PRIVATE(MODULE) ::medium_allocate_after_discard
+  FUNCTION(@extent MUT->medium_extent, @start SZ, @length SZ, @pages SZ): ADDRESS
+{
+  VAR owner MUT->medium_shard := extent->.owner;
+  VAR first ADDRESS := IBC_GETADDR(@PTR extent) + SIZEOF(medium_extent);
+  VAR begin SZ := (start + medium_purge_pages - 1) / medium_purge_pages;
+  VAR end SZ := (start + pages + medium_purge_pages - 1) / medium_purge_pages;
+  VAR limit SZ := (start + length) / medium_purge_pages;
+  IF (end > limit) { end := limit; }
+  IF (begin < end) {
+    VAR mask U64 := medium_discard_mask(@begin begin, @end end);
+    IF ((extent->.discarded #&& mask) != 0) {
+      owner->.mtx.unlock();
+      VAR unit SZ := medium_purge_pages * allocator_page_size;
+      VAR active BOOL := layer5_activate_region(@address first + (begin * unit), @bytes (end - begin) * unit, @discarded TRUE);
+      owner->.mtx.lock();
+      IF (active == FALSE) {
+        VAR merged SZ := owner->.merge(@extent extent, @start start, @pages length);
+        owner->.mtx.unlock();
+        IF (merged == allocator_medium_geometry.extent_bytes / allocator_page_size) {
+          medium_unmap_extents(@head extent);
+        }
+        RETURN NULL;
+      }
+      extent->.discarded := extent->.discarded #&& (mask #!!);
+    }
+  }
+  IF (length > pages) { owner->.merge(@extent extent, @start start + pages, @pages length - pages); }
+  owner->.mtx.unlock();
+  RETURN first + (start * allocator_page_size);
+}
+
+DOC <$ A detached run protects its extent and excludes allocation during a page discard. $>
+PRIVATE(MODULE) ::medium_purge_run STRUCT
+{
+  .start VAR SZ;
+  .pages VAR SZ;
+}
+
+DOC <$
+  The collector temporarily removes free runs that contain whole discard intervals.
+  A pass visits at most the initial number of pending extents in the shard. Releasing
+  the lock while discarding pages allows other runs in the same extent to change
+  ownership. Each detached run merges with its current neighbors on return.
+  $>
+PRIVATE(MODULE) ::medium_collect_shard FUNCTION(@owner MUT& medium_shard)
+{
+  VAR capacity SZ := allocator_medium_geometry.extent_bytes / allocator_page_size;
+  VAR runs [medium_extent_maximum_pages / medium_purge_pages]medium_purge_run;
+  owner.mtx.lock();
+  owner.collection_requested := FALSE;
+  VAR remaining SZ := owner.pending_count;
+  VAR idle MUT->medium_extent := owner.idle.detach(@reservations medium_idle_reservations);
+  owner.mtx.unlock();
+  medium_unmap_extents(@head idle);
+  LOOP WHILE (remaining != 0) DO {
+    remaining--;
+    owner.mtx.lock();
+    VAR extent MUT->medium_extent := owner.pending;
+    IF (extent!?) {
+      owner.mtx.unlock();
+      RETURN;
+    }
+    owner.cancel_purge(@extent extent);
+    VAR count SZ;
+    VAR index SZ;
+    LOOP WHILE (index < capacity) DO {
+      VAR pages SZ := extent->.pages[index] AS SZ;
+      IF (pages == 0) {
+        index++;
+      } ELSE {
+        // Advancing by the entire length also skips the trailing boundary tag.
+        IF (pages >= medium_purge_pages) {
+          owner.remove(@extent extent, @start index);
+          runs[count].start := index;
+          runs[count].pages := pages;
+          count++;
+        }
+        index += pages;
+      }
+    }
+    owner.mtx.unlock();
+    IF (count != 0) {
+      VAR first ADDRESS := IBC_GETADDR(@PTR extent) + SIZEOF(medium_extent);
+      VAR discarded U64;
+      LOOP VALUE(position SZ) FROM(0) UNTIL(count) DO {
+        VAR start SZ := runs[position].start;
+        VAR end SZ := start + runs[position].pages;
+        VAR mask SZ := (medium_purge_pages - 1) #!!;
+        start := (start + medium_purge_pages - 1) #&& mask;
+        end := end #&& mask;
+        IF (end > start) {
+          IF (layer5_discard_region(@address first + (start * allocator_page_size), @bytes (end - start) * allocator_page_size)) {
+            discarded := discarded #|| medium_discard_mask(@begin start / medium_purge_pages, @end end / medium_purge_pages);
+          }
+        }
+      }
+      owner.mtx.lock();
+      extent->.discarded := extent->.discarded #|| discarded;
+      VAR length SZ;
+      LOOP VALUE(position SZ) FROM(0) UNTIL(count) DO {
+        length := owner.merge(@extent extent, @start runs[position].start, @pages runs[position].pages);
+      }
+      owner.mtx.unlock();
+      // The last detached run can be the last outstanding owner.
+      IF (length == capacity) {
+        medium_unmap_extents(@head extent);
+      }
+    }
+  }
+}
+
+DOC <$ Collects idle and partially free extents from all initialized shards. $>
+PRIVATE(MODULE) ::medium_collect FUNCTION()
+{
+  LOOP ITEM(slot) IN(medium_shards) DO {
+    VAR shard MUT->medium_shard := slot.LOAD#ATOMIC_ACQUIRE();
+    IF (shard??) { medium_collect_shard(@owner shard->); }
+  }
+}

@@ -4,40 +4,109 @@
 
 ### Configuration and Implementation
 
-The native allocator implementation resides in `memory.qxs` and
-`allocation_regions.qxs` in the runtime module. `DEFAULT_ALLOCATOR` exposes
-single-object, multiple-object, compile-time size/alignment, and virtual
-size/alignment allocation interfaces. Allocation and deallocation use the same
-size-class selection rule and require the original layout.
+The runtime module implements native allocation in `memory.qxs`,
+`allocation_regions.qxs`, `medium_allocator.qxs`, and the backing collectors.
+`DEFAULT_ALLOCATOR` exposes single-object, multiple-object, compile-time
+size/alignment, and virtual size/alignment allocation interfaces. Allocation
+and deallocation use the same size-class selection rule and require the
+original layout.
 
 `allocator_allocation_region_bits` configures the address-bit count defining the
 region size as `1 << allocator_allocation_region_bits` bytes. The default is
 sixteen bits, giving a 64 KiB region. Native configurations require at least
 twelve bits and sufficient address width for a mapping twice the region size.
 The bitmap contains enough 32-bit words to describe the entire region at the
-minimum eight-byte slot size; header storage remains excluded from slot counts.
+minimum eight-byte slot size. Slot counts exclude header storage.
 
-Small allocation classes are limited to one eighth of the region size. The
-default cutoff is therefore 8 KiB. Larger layouts use direct mappings. The
-complete header and class-specific alignment padding occupy at most one eighth
+Small allocation classes are limited to 8 KiB and one eighth of the region
+size, whichever is smaller. The default cutoff is 8 KiB. The complete header
+and class-specific alignment padding occupy at most one eighth
 of the region, leaving at least seven eighths available for payload slots. A
 maximum-sized class has room for at least seven slots after metadata.
 
 The generated class progression is 8, 12, 16, 24, 32, 48, and successive doublings
 of the power-of-two and intermediate classes. Each class alignment is its largest
 power-of-two divisor, capped at the 4096-byte mapping alignment. `STATIC_VAR`
-tracks the block size and increment; `STATIC_WHILE` expands the classes during
+tracks the block size and increment. `STATIC_WHILE` expands the classes during
 compilation. Static routing, dynamic routing, and thread-cache cleanup use this
 same progression. Compile-time layouts select a specialization without a runtime
 size search. Runtime layouts select the first class satisfying both size and
-alignment. Layouts exceeding the generated classes use page-rounded mappings.
+alignment. Layouts exceeding the generated classes use the page allocator.
 
-The allocator supports nonzero power-of-two alignments through 4096 bytes.
-Multiple-object allocation checks size multiplication for overflow. Region
-backing uses storage aligned to the configured region size within a mapping
-twice that size and retains the original mapping address for release. The shared backing pool retains at most
-sixteen empty regions. Stable control chunks and address-cache metadata remain
-allocated for the process lifetime.
+The allocator accepts nonzero power-of-two alignments. An alignment above
+4096 bytes takes the page path even for a small payload. The allocator reserves
+one extra alignment interval, rounds the payload address up to the next aligned
+address, and records the original address in the preceding word. An empty
+payload occupies at least one byte. The padded byte count selects the allocation
+path on both allocation and deallocation. Multiplication overflow, padding
+overflow, and mapping failure propagate through the allocation-failure path.
+
+### Medium and large allocations
+
+The runtime samples physical memory once at allocator initialization. It divides
+the byte count by the nonzero `allocator_medium_memory_divisor` option, clamps
+the result to 64 KiB through 2 MiB, and rounds down to a multiple of 4 KiB.
+The default divisor of 65,536 gives an inclusive medium limit of 256 KiB on
+a 16 GiB host and 1 MiB on a 64 GiB host. If memory detection fails, the
+limit is 256 KiB. A fixed process limit lets every thread reproduce the same
+decision from the original layout. Each larger allocation owns a dedicated OS
+mapping that the allocator releases on deallocation.
+
+Medium allocations use runs of contiguous 4 KiB units. An extent has a
+power-of-two payload size chosen to accommodate four maximum-sized runs,
+subject to a 4 MiB cap. The allocator reserves twice the payload size plus
+the descriptor size to align the payload to its own size. The descriptor
+immediately precedes the payload and stores the owning shard, boundary
+lengths and free-list links. The allocator locates the descriptor by rounding
+the run address down to an extent boundary. Windows commits the descriptor
+and payload within the reservation.
+
+Each thread can cache up to 32 runs from a single extent. Their combined
+rounded size cannot exceed the medium limit. A 32-bit occupancy mask indexes
+the slots. Each length has a list of slots for exact-size reuse. On overflow,
+the thread returns a duplicate directly to the shared allocator. For a new
+length, it evicts one cached run and caches the incoming run if it fits the
+byte and extent limits. Otherwise it returns the incoming run to its shard.
+A free therefore returns at most two runs to shared storage. Thread shutdown
+drains all occupied slots under one acquisition of the owning shard mutex.
+Cached runs count as issued until they reach the shared allocator.
+
+Threads select one of 16 shards in round-robin order on their first medium
+allocation. Each shard initializes its bin table on first use. Two levels of
+bitmaps select the shortest fitting free run. Allocation splits off the
+requested prefix. Deallocation merges at most two neighboring runs using the
+boundary lengths. These operations have bounded work independent of heap
+size, excluding lock waits and OS calls.
+
+Each shard keeps idle extents under its own mutex. The shards initially share
+an allowance of four empty extents and unmap surplus extents immediately.
+If a burst exceeds this allowance and another burst exhausts the same shard,
+each additional miss permits one extra return in the same collection interval.
+Only growth of a shard's reservation requires a new charge to the process-wide
+counter. All shards together can reserve at most 128 extents. Their total idle
+payload capacity is also bounded by 1/64 of physical memory (32 MiB if detection
+fails) and 1/32 of the address space. Each collector pass unmaps idle extents
+and releases the reservations. The default interval is 250 ms. The allocator
+retains idle mappings only after the collector thread starts. During startup
+or when collection is disabled or unavailable, it unmaps each empty extent
+on return. Collector startup failure requires no cleanup of other shards.
+
+The collector temporarily removes free runs from partially occupied extents
+to discard fully contained 64 KiB intervals, including the unused suffix of
+a fresh extent. It releases the shard lock during OS calls. A subsequent
+allocation reactivates discarded pages as required before it publishes any
+part of the run. Windows [decommits the intervals](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualfree).
+Linux discards their contents with [`MADV_DONTNEED`](https://man7.org/linux/man-pages/man2/madvise.2.html).
+macOS [marks them reusable](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_map.c#L16024-L16274),
+so the physical footprint can fall while the pages appear in the resident set.
+
+### Small allocation regions
+
+The small allocator obtains aligned spans of one or more regions from the
+shared backing pool. Each mapping reserves twice the span size to provide
+alignment space. The extent records the original mapping address for release.
+Stable control blocks can serve successive regions as the pool reuses or
+unmaps backing storage.
 
 The region semaphore is 32 bits so the complete value can be compared by the
 supported native address-wait APIs. Its two high bits record exclusive ownership
@@ -77,11 +146,9 @@ Layer 1 uses a stack to store recent allocations. The active plate can contain a
 
 ### Layer 2 - Global Plate Exchange
 
-Layer 2 is the first global, non thread-local layer, and consists of a set of plates to be exchanged between threads. This layer consists of empty plates organized by size, plus full plates, organized by allocation class and size.
+Layer 2 transfers full and partial plates through the allocation class's home shard. An empty metadata request probes its preferred shard and at most one other shard. The thread rotates the second probe across successive misses. A miss permits creation of a fixed-size batch of empty plates.
 
-Conceptully, the typical workflow consists of taking a full or empty plate and exchanging it for one of the alternative occupancy, this usually consists of only a few modifications to the global state.
-
-The plate-exchange algorithm is intended to minimize time spent holding global locks. For example, in the 16 byte size-class case, the default plate configuration can hold 256 allocations, meaning a single empty to full plate pointer exchange can prepare the receving thread for an additional 256 allocations before it has to retake any global locks.
+Each transfer queue doubles its ring capacity up to a configured limit. With the default maximum of 256 cells, a lookup visits at most seven generations for partial plates, five for full plates and four for empty plates. Each generation permits four attempts to claim a cell. A failed payload reservation or publication sends the plate back to the region allocator. A partial plate contributes at least one address to a refill, which bounds the number of transfers by the plate capacity.
 
 ### Layer 3 - Allocation Regions Manager
 
@@ -150,21 +217,15 @@ Each allocation class owns one list mutex and three intrusive doubly linked list
 | Fully issued | Contains control blocks whose assigned regions have been withdrawn from allocation search after a protected check found every valid slot outstanding. |
 | Detached | Contains control blocks whose region pointers are null and which can receive replacement backing from layer 4. |
 
-Each published control block belongs to exactly one list except during a move protected by the list mutex. New control blocks are initialized with a null region pointer and a zero semaphore, then inserted into the detached list under that mutex. List sentinels identify list boundaries and are excluded from region selection.
+Each published control block belongs to one list. A refiller reserves the first available control under the class mutex by unlinking it and clearing both links. If the available list is empty, the refiller reserves the first detached control instead. If both lists are empty, the refiller creates a fixed-size chunk of controls, keeps the first control and publishes the others on the detached list.
 
-Every read or modification of a list head, `next`, or `prev` requires the class's list mutex. A known control block can be unlinked by updating its immediate neighbors and inserted at another list's head in O(1) work. Circular sentinels allow the same operations for the first, last, and sole entries. Allocation discovery searches from the available list's head. While holding the list mutex, the selecting thread examines control-block semaphores and skips candidates with `EXCLUSIVE_REQUESTED` set or a maximum reader count. The semaphore observation does not acquire region access; acquisition is attempted after releasing the mutex. Selection of a control block for replacement backing uses the detached list's head.
+The class mutex protects all list links and the reservation check. The refiller releases the mutex before waiting for exclusive access to the reserved control. Other refillers can reserve the next head independently. The refiller reads the region pointer only after acquiring exclusive access.
 
-The list mutex is released before acquiring or waiting for shared or exclusive region access. A selecting thread copies only the stable control-block pointer while the mutex is held; it reads the region pointer after acquiring region access. Operations that change membership first acquire region access, then acquire the list mutex for the move. Bitmap scans, slot claims and returns, layer-4 handoffs, and OS mapping operations occur outside the list mutex.
+A reserved region retains its `AVAILABLE` state until publication. A return that completes during the reservation can clear slots without linking the control a second time. If the last return attempts retirement, the retiring thread checks the links under the class mutex and leaves the backing assigned when the refiller holds a reservation.
 
-The region bitmap remains authoritative for slot claims. Available-list membership advertises a candidate whose slots may be consumed by another thread before access is acquired. The fully issued list may temporarily contain a region with newly returned slots while the returning operation completes its publication. An availability transition updates the links and `availability_state` together under the list mutex. State updates use release semantics, and state reads outside the list mutex use acquire semantics while region access is held.
+After claiming slots, the refiller publishes the control on the fully issued list if all valid bits are set or at the head of the available list otherwise. It updates `availability_state` with release semantics under the class mutex and releases exclusive access after unlocking. A return that opens capacity in a fully issued region moves the control to the available list before releasing shared access.
 
-A transition from `AVAILABLE` to `UNAVAILABLE` requires exclusive region ownership and a current bitmap check. A return operation can perform the reverse transition while holding shared region access and the list mutex. This ordering allows a return to an already-advertised region to complete without acquiring the class mutex, while preventing a concurrent withdrawal from overlooking that return.
-
-After a bitmap scan finds no available slots, the allocating thread retains shared access, acquires the list mutex, and rechecks the region's availability state. If the region remains `AVAILABLE`, the thread moves its control block to the available list's tail. The thread releases the list mutex and shared access before requesting exclusive access for withdrawal. Successful allocation batches retain the candidate's list position.
-
-If shared acquisition fails because the selected candidate becomes busy, allocation discovery searches again and skips currently busy candidates. If a complete search under the list mutex finds a nonempty available list with every candidate busy, the thread retains one stable control-block pointer, releases the mutex, backs off, and retries discovery. If the selected control block has `EXCLUSIVE_REQUESTED` set, the thread may instead use the shared-request and notification protocol before retrying discovery. Temporary contention does not authorize acquisition of additional backing. An empty available list permits the allocation path to request backing through layer 4.
-
-List insertion, removal, and movement require O(1) index work. Candidate discovery requires O(k) index work for k examined entries. Region bitmap processing and synchronization retries have separate costs. Rotation permits searches to reach other regions after an unsuccessful scan. The lists do not establish a bound on allocation latency under contention.
+Selection takes O(1) work per region. Each successful reservation supplies at least one slot or the refill reports allocation failure. Filling P vacant plate entries examines at most P regions and at most W bitmap words per region. For fixed plate capacity, word width and region geometry, this bounds the work independently of the number of regions in the class. The bound excludes synchronization delays and operating system work.
 
 #### Layer 3 - Shared Access
 
@@ -172,13 +233,11 @@ A thread acquires one shared use by performing a compare-and-exchange from an ob
 
 A successful shared acquisition uses acquire semantics. The thread reads `region_pointer` only after acquisition. The thread completes all accesses to the region before releasing its shared use through an atomic decrement with release semantics. A decrement preserves both flag bits. Exclusive access begins only after the requesting thread observes a zero reader count with acquire semantics, and exclusive release exchanges the semaphore with zero using release semantics and returns the previous flag values. These operations synchronize region initialization and completed shared accesses with subsequent ownership acquisitions.
 
-An allocating thread selects a stable control block from its allocation class's available list under the list mutex, releases that mutex, and then attempts shared access. A busy candidate causes the allocation search to continue through the discovery protocol. If the protected `region_pointer` is null, the thread releases its shared use and selects another control block. Each successful acquisition reads the current region pointer; a previously observed region address is not retained across shared uses.
-
 A thread returning an outstanding allocation can obtain the control-block pointer from that allocation's region header. The allocation's set bitmap bit prevents retirement while the thread reads the header and acquires shared access. If the exclusive-request flag prevents shared acquisition, the returning thread follows the shared-request and notification protocol while retaining ownership of the outstanding slot. The bit remains set until the slot is returned, either through a return without region access as specified for the in-region deallocator or after shared access has been acquired. The protected region pointer therefore continues to identify the region containing that valid outstanding allocation.
 
 #### Layer 3 - Shared Requests and Notification
 
-A shared-access attempt blocked by `EXCLUSIVE_REQUESTED` sets `SHARED_REQUESTED` before waiting. The thread performs a compare-and-exchange from the observed semaphore value to that value with `SHARED_REQUESTED` set, preserving the exclusive-request flag and reader count. This operation uses relaxed memory ordering and does not acquire region access. If both flags are already set, no additional write is required. Allocation discovery that skips a busy candidate does not register a shared request unless it subsequently waits for shared access on that control block.
+A shared-access attempt blocked by `EXCLUSIVE_REQUESTED` sets `SHARED_REQUESTED` before waiting. The thread performs a compare-and-exchange from the observed semaphore value to that value with `SHARED_REQUESTED` set, preserving the exclusive-request flag and reader count. This operation uses relaxed memory ordering and does not acquire region access. If both flags are already set, no additional write is required.
 
 A failed compare-and-exchange rechecks the newly observed value. If `EXCLUSIVE_REQUESTED` remains set, the attempt retries or observes an already-registered shared request. If the exclusive-request flag has cleared, the thread retries shared acquisition. An unconditional atomic OR is not permitted because it could set `SHARED_REQUESTED` after exclusive release. The shared-request flag remains set until exclusive release, even if a requesting thread abandons its wait.
 
@@ -192,19 +251,17 @@ Exclusive release atomically exchanges the semaphore with zero using release sem
 
 #### Layer 3 - In-Region Allocator
 
-The in-region allocator operates while holding shared access. It selects clear bits representing payload slots and claims them with an atomic compare-and-exchange on the containing bitmap word. A successful claim uses acquire-release semantics and preserves unrelated bits. If the word changes before the claim succeeds, the allocator retries against the updated word. Only successfully claimed slots are published to a plate or another recipient.
+The in-region allocator operates while holding exclusive access to the reserved control. It selects clear bits representing payload slots and claims them with an atomic compare-and-exchange on the containing bitmap word. A successful claim uses acquire-release semantics and preserves unrelated bits. If the word changes before the claim succeeds, the allocator retries against the updated word. Only successfully claimed slots are published to a plate or another recipient.
 
-One shared use can cover multiple slot claims from the same region. Every published slot has its bitmap bit set before the allocator releases shared access. If an operation abandons a claim before publishing the slot, it returns the claimed slot through the in-region deallocation protocol while access is still held, including publication of availability when required.
-
-An allocator that observes no available slots rotates the candidate as described above, releases shared access, and requests exclusive access through the control block. If another requester already owns the request, the allocator resumes candidate discovery. After obtaining exclusive access, it rechecks the current region pointer. If the pointer is null, the owner releases exclusive ownership without accessing a region. Otherwise, it rechecks the bitmap. If every valid slot remains outstanding, the owner acquires the list mutex, moves the control block to the fully issued list if necessary, and stores `UNAVAILABLE` in the region's availability state. The owner releases the list mutex before releasing exclusive ownership. If the region has available slots, it remains eligible for allocation. A pending request prevents new readers from delaying the withdrawal check. The exclusive owner releases ownership even when the recheck finds available slots.
+When the last claim fills the plate, the refiller checks the remaining valid bits until it finds a vacancy or establishes that the region is full. This check covers an exact fit between the plate and the available slots. A return that bypasses shared access can only clear bits in a partially occupied word and must leave that word nonempty.
 
 #### Layer 3 - In-Region Deallocator
 
 The caller owns every returned slot exclusively, including removal of its pointer from any cache or plate that could otherwise issue it. The in-region deallocator groups the returned slots by bitmap word and first attempts to return each group without region access. The remaining groups are returned under one shared access.
 
-A return without region access is a compare-and-exchange on one bitmap word that clears the returned bits with release semantics and preserves unrelated bits. The exchange is attempted only when the observed word is not full and at least one bit of the word remains set after the return. A full word has every bit that corresponds to a payload slot set; the final word of a region can contain fewer payload slots than bits. A failed exchange repeats the test against the newly observed word. The returning thread reads no other region metadata on this path. Slot geometry is a compile-time property of the allocation class, so the word and bit of a slot are computed from the slot address alone.
+A return without region access is a compare-and-exchange on one bitmap word that clears the returned bits with release semantics and preserves unrelated bits. The exchange is attempted only when the observed word is not full and at least one bit of the word remains set after the return. A full word has every bit that corresponds to a payload slot set; the final word of a region can contain fewer payload slots than bits. The deallocator retries a failed exchange once with the updated word before acquiring shared access. The returning thread reads no other region metadata on this path. Slot geometry is a compile-time property of the allocation class, so the word and bit of a slot are computed from the slot address alone.
 
-The return without region access is valid for the following reasons. The returned slots keep their bits set until the exchange succeeds, an occupied slot prevents retirement, and the successful exchange is the final access of the returning thread to that word. A returning thread that still owns slots in other words of the region remains protected by those slots. A fully issued region has every word full, so a return that does not start from a full word cannot require availability publication. A word that retains a set bit keeps the region nonempty, so the return cannot require retirement. The exchange establishes both conditions atomically with the update. Fullness and emptiness therefore change only through returns under shared access and claims under shared access, which exclusive access excludes. A return without region access can proceed while another thread holds exclusive access, and the exclusive owner's fullness and emptiness determinations remain stable, because a full word stays full and an empty word stays empty.
+The return without region access is valid for the following reasons. The returned slots keep their bits set until the exchange succeeds, an occupied slot prevents retirement, and the successful exchange is the final access of the returning thread to that word. A returning thread that still owns slots in other words of the region remains protected by those slots. A fully issued region has every word full, so a return that does not start from a full word cannot require availability publication. A word that retains a set bit keeps the region nonempty, so the return cannot require retirement. The exchange establishes both conditions atomically with the update. A return without region access preserves both the fullness and the emptiness of the word, so the refiller can use the result of its final observation for publication.
 
 A group whose word is full, or whose return would clear the last set bit of its word, is returned under shared access. The deallocator clears the corresponding bits with atomic read-modify-write operations using release semantics and preserving unrelated bits. Slot claims that observe cleared bits acquire the preceding return operation's writes.
 
@@ -212,7 +269,7 @@ After clearing bits under shared access, the deallocator reads `availability_sta
 
 A plate is drained from its final entry. An entry whose neighbor in the plate belongs to another region is returned individually without region access when the conditions above hold. Consecutive entries of one region, and entries that require region access, are returned as one group.
 
-On x64 targets, a locked bitmap update delays the cache misses of the updates that follow it. The drain therefore examines at most sixteen final entries of a plate and treats the plate as scattered when they address at least eight distinct regions. A scattered plate is drained in chunks of sixty-four entries with two passes per chunk. The first pass locates and loads the bitmap word of every entry in the chunk, so the cache misses of the chunk are outstanding together. The second pass returns the entries and uses each loaded word as the initial observation of its compare-and-exchange. An observation that has become stale fails the exchange, which then continues with the current value. Each entry keeps its region assigned until its own exchange succeeds, so the located words remain valid for the whole chunk. Plates in allocation order and plates that alternate between a few regions are not scattered and use the single-pass drain. Other targets always use the single-pass drain.
+On x64 targets, a locked bitmap update delays the cache misses of the updates that follow it. The drain therefore examines at most sixteen final entries of a plate and treats the plate as scattered when they address at least eight distinct regions. A scattered plate is drained in chunks of sixty-four entries with two passes per chunk. The first pass locates and loads the bitmap word of every entry in the chunk, so the cache misses of the chunk are outstanding together. The second pass returns the entries and uses each loaded word as the initial observation of its compare-and-exchange. A stale observation permits one retry with the current value. Each entry keeps its region assigned until its own exchange succeeds, so the located words remain valid for the whole chunk. Plates in allocation order and plates that alternate between a few regions are not scattered and use the single-pass drain. Other targets always use the single-pass drain.
 
 One shared use can cover multiple returns to the same region. Shared access protects the region while the deallocator finishes its metadata accesses, including after the last outstanding bit is cleared. The deallocator checks for an empty region only after a return under shared access, because a return without region access cannot empty a word. The deallocator completes those accesses before releasing its shared use. A subsequent retirement request uses the same exclusive-access protocol as withdrawal and backing assignment.
 
@@ -226,7 +283,7 @@ The semaphore reserves its high bit for `EXCLUSIVE_REQUESTED` and its next-highe
 | Set | Greater than zero | One exclusive requester owns the request; existing readers are draining. |
 | Set | Zero | The requester may begin exclusive access after an acquire observation. |
 
-A thread releases every shared use it holds on the control block before requesting exclusive access. It requests access by performing a compare-and-exchange from a flag-clear value `n` to `EXCLUSIVE_REQUESTED | n`, preserving the observed reader count. A failed compare-and-exchange retries against the newly observed value. If the flag is already set, the thread does not own the request and cannot enter exclusive access or release the semaphore. Allocation searches resume discovery in this case; operations requiring that particular control block back off and retry outside the list mutex.
+A thread releases every shared use it holds on the control block before requesting exclusive access. It requests access by performing a compare-and-exchange from a flag-clear value `n` to `EXCLUSIVE_REQUESTED | n`, preserving the observed reader count. A failed compare-and-exchange retries against the newly observed value. If the flag is already set, the thread does not own the request and cannot enter exclusive access or release the semaphore. A refiller retries acquisition on its reserved control outside the list mutex.
 
 The successful requester owns the request until exclusive release. Setting the flag uses acquire semantics. Once the flag is set, new shared acquisitions fail and existing readers complete their accesses and decrement the count with release semantics. The requester polls outside the list mutex, with backoff, until an acquire load observes a zero count. Shared-release decrements do not provide OS notification for this drain. A successful request compare-and-exchange that observes zero readers provides the required acquire observation immediately. Only the requesting thread may proceed with exclusive access; another thread observing a set flag and zero readers does not acquire ownership.
 
@@ -237,25 +294,27 @@ Exclusive ownership prevents new shared acquisitions and establishes that no sha
 1. The exclusive owner reads `region_pointer`. If the pointer is null, the owner releases exclusive ownership without a region handoff.
 2. The owner rechecks all valid bitmap entries. If any slot remains outstanding, the owner aborts retirement and releases exclusive ownership.
 3. The owner saves the region address and all information required for the layer-4 handoff in storage outside the region.
-4. The owner acquires the list mutex, sets the region's availability state to `UNAVAILABLE`, sets `region_pointer` to null, and moves the control block to the detached list. The owner then releases the list mutex while retaining exclusive region ownership.
+4. The owner acquires the list mutex and checks the control block's links. If a refiller has reserved the control, the owner releases the mutex and exclusive access and ends retirement. Otherwise, the owner sets the availability state to `UNAVAILABLE`, clears `region_pointer`, moves the control to the detached list and releases the mutex.
 5. The owner returns the saved region to layer 4 outside the list mutex. The handoff permits immediate reuse or release of the region's storage.
 6. The owner releases exclusive ownership and performs any required OS notification through the independently stored control block. The owner performs no further accesses to the returned region. A thread that selected the detached control block during the handoff acquires exclusive ownership before attempting to assign new backing.
 
-An earlier empty-bitmap observation does not replace the exclusive recheck. Concurrent shared users may claim or return slots before exclusive acquisition succeeds. An unsuccessful retirement attempt leaves the region subject to subsequent retirement attempts under the allocator's reclamation policy.
+The exclusive recheck accounts for claims and returns that complete between the initial empty-bitmap observation and exclusive acquisition.
 
 ### Layer 4 - Allocation Region Control Layer
 
-The allocation region control layer accounts for allocating and freeing allocation regions. At layer 3 and below, allocation are typically typed according to specific size classes, at layer 4, allocation regions themselves are re-used accross multiple size classes. Layer 4 acts on a global stack of allocation regions, allowing freed allocation regions to be repurposed as another size class.
+Layer 4 supplies regions from partial, retained and purged extents. On return, each newly idle extent can displace at most one retained extent for purging. Each purged extent can displace at most one purged mapping for release. Each list admits an extent if it fits within the byte limit or replacing the oldest member creates enough space. Otherwise the incoming extent bypasses that list. Each admission restores the byte bound before releasing the pool mutex. The caller performs OS work on private extents outside the mutex.
+
+For a fixed allocator configuration and host topology, small and medium allocation and deallocation perform O(1) allocator work with respect to heap size. This bound excludes lock waits and the time spent inside OS calls. First use initializes topology and per-shard storage. Collector passes and thread shutdown perform separate maintenance work.
 
 Layer 4 receives a region after its previous control block has been detached by setting that block's region pointer to null. The previous control block retains its original class association and lifetime. Reassigning the region to another class replaces the region header's control-block and class-control pointers with those of the destination class.
 
 #### Layer 4 - Region Assignment and Publication
 
-Assigning backing to a control block requires exclusive ownership of that block and a null `region_pointer`. The assigning thread selects a control block from the detached list under the list mutex and releases the mutex before acquiring exclusive ownership. It then rechecks the region pointer. If another thread has already assigned backing, the thread releases exclusive ownership and selects another detached control block. Otherwise, it obtains a region from layer 4 outside the list mutex and completes initialization before publishing it:
+A refiller with exclusive access to a reserved control whose `region_pointer` is null requests backing from layer 4 outside the list mutex. If assignment fails, the refiller restores the control to the detached list before releasing exclusive access. Successful assignment proceeds as follows.
 
 1. The thread initializes the region header with the destination control-block pointer and class-control pointer.
-2. The thread establishes the destination class's payload layout, initializes every valid bitmap entry to zero, and initializes `availability_state` to `UNAVAILABLE`. Only payload slots represented by valid entries are eligible for allocation.
-3. The thread acquires the list mutex, stores the initialized region address in the protected `region_pointer` field, moves the control block from the detached list to the available list, and stores `AVAILABLE` in the region's availability state.
+2. The thread initializes the bitmap with the slots claimed for the requesting plate and writes their addresses into the plate.
+3. The thread stores the region pointer and publishes the control under the class mutex on the fully issued or available list according to the number of slots claimed.
 4. The thread releases the list mutex, then releases exclusive ownership with release semantics.
 
 A subsequent shared acquisition observes the initialized region through the control block. A thread delayed before acquisition therefore observes either a null pointer or a currently assigned region of the same class. The class association of the control block remains unchanged even when successive backing regions have different addresses.

@@ -354,12 +354,15 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::overaligned_exception STRUCT ALIGN(8192) {}
 
-  DOC <$ Unsupported exception storage alignment raises the allocation-failure sentinel. $>
+  DOC <$ An over-aligned exception reaches its typed handler at the declared alignment. $>
   ::overaligned_exception_storage INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
   {
     VAR caught BOOL;
     TRY { THROW overaligned_exception(); }
-    CATCH UNWIND_OUT_OF_MEMORY { caught := TRUE; }
+    CATCH error CONST& overaligned_exception {
+      TEST_ASSERT(IBC_GETADDR(@PTR error<-) % ALIGNOF(overaligned_exception) == 0);
+      caught := TRUE;
+    }
     TEST_ASSERT(caught);
   }
 

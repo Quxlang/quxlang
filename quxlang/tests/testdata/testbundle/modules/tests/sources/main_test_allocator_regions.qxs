@@ -2,6 +2,44 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
+DOC <$ Each element of a multi-allocation requires alignment beyond the allocator page size. $>
+PRIVATE(MODULE) ::aligned_array_element STRUCT ALIGN(8192)
+{
+  .identity VAR SZ;
+}
+
+DOC <$ A second thread can read and free over-aligned arrays after their allocating thread exits. $>
+::allocator_medium_thread_transfer INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR arrays [64]MUT=>>TYPED_STORAGE(aligned_array_element);
+  AUTO produce := -< {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+      VAR count SZ := 2 + (index % 5);
+      arrays[index] := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(aligned_array_element)::MULTI_ALLOC(@COUNT count);
+      LOOP VALUE(element SZ) FROM(0) UNTIL(count) DO {
+        VAR value MUT->aligned_array_element := PLACE AT(arrays[index][element]) aligned_array_element;
+        value->.identity := (index * 8) + element;
+      }
+    }
+  };
+  VAR producer std::thread := std::thread(produce);
+  producer.join();
+  AUTO consume := -< {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+      VAR count SZ := 2 + (index % 5);
+      LOOP VALUE(element SZ) FROM(0) UNTIL(count) DO {
+        VAR value MUT& aligned_array_element := PUN arrays[index][element] AS aligned_array_element;
+        TEST_ASSERT(IBC_GETADDR(@PTR value<-) % 8192 == 0);
+        TEST_ASSERT(value.identity == (index * 8) + element);
+        DESTROY AT(arrays[index][element]) aligned_array_element;
+      }
+      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(aligned_array_element)::MULTI_DEALLOC(@PTR arrays[index], @COUNT count);
+    }
+  };
+  VAR consumer std::thread := std::thread(consume);
+  consumer.join();
+}
+
 DOC <$
     Transfers page-aligned allocations between threads while allocation and
     return batches concurrently traverse the region and plate layers.

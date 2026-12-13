@@ -204,10 +204,14 @@ PRIVATE(MODULE) ::allocator_slab_region_size STATIC SZ :=
   (1 AS SZ) #++ allocator_allocation_region_bits;
 PRIVATE(MODULE) ::allocator_region_bitmap_word_count STATIC SZ :=
   allocator_slab_region_size / (8 * layer3_bitmap_word_bits);
-DOC <$
-  Limits small allocations to one eighth of the configured region size.
-  $>
-PRIVATE(MODULE) ::allocator_slab_maximum_block_size STATIC SZ := allocator_slab_region_size / 8;
+DOC <$ Caps a slab class size or alignment at one eighth of a region. $>
+PRIVATE(MODULE) ::allocator_slab_limit FUNCTION(@limit SZ): SZ
+{
+  IF (allocator_slab_region_size / 8 < limit) { RETURN allocator_slab_region_size / 8; }
+  RETURN limit;
+}
+PRIVATE(MODULE) ::allocator_slab_maximum_block_size STATIC SZ := allocator_slab_limit(@limit 8192);
+PRIVATE(MODULE) ::allocator_slab_maximum_alignment STATIC SZ := allocator_slab_limit(@limit allocator_page_size);
 
 DOC <$ The slot count specifies the initial capacity of each empty-plate transfer queue. $>
 PRIVATE(MODULE) ::layer2_plate_slot_count STATIC SZ := 32;
@@ -259,7 +263,7 @@ PRIVATE(MODULE) ::allocator_checked_bytes FUNCTION(@size SZ, @count SZ): SZ
 }
 
 DOC <$
-  Validates an alignment supported by page-aligned slab and direct mappings.
+  Requires a nonzero power of two for layout rounding.
   $>
 PRIVATE(MODULE) ::allocator_validate_alignment FUNCTION(@align SZ)
 {
@@ -267,14 +271,13 @@ PRIVATE(MODULE) ::allocator_validate_alignment FUNCTION(@align SZ)
   {
     PANIC "Allocator alignment must be a nonzero power of two.";
   }
-  IF (align > allocator_page_size)
-  {
-    PANIC "Allocator alignment exceeds the OS page alignment.";
-  }
 }
 
-DOC <$ Maps a page-rounded region or returns a null address on failure. $>
-PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ) NOEXCEPT: ADDRESS
+DOC <$
+  Maps a page-rounded region or returns a null address on failure. A reservation
+  requires activation of each usable range before its first access.
+  $>
+PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ, @reserve_only BOOL DEFAULT(FALSE)) NOEXCEPT: ADDRESS
 {
   VAR maximum_size SZ := (0 AS SZ) #!!;
   IF (bytes > maximum_size - (allocator_page_size - 1)) { RETURN NULL; }
@@ -291,17 +294,55 @@ PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ) NOEXCEPT: ADDRESS
   STATIC_IF(OS_WINDOWS)
   {
     VAR requested_address ADDRESS := NULL;
+    VAR allocation_type U32 := 8192; // MEM_RESERVE
+    IF (reserve_only == FALSE) { allocation_type := allocation_type #|| 4096; } // MEM_COMMIT
     mapping_address := syscall::windows::virtual_alloc(
       @address requested_address,
       @size mapping_size,
-      @allocation_type 12288,
+      @allocation_type allocation_type,
       @protect 4
     );
   }
   RETURN mapping_address;
 }
 
-DOC <$ Releases one page-rounded direct allocation. $>
+DOC <$ Makes a reserved or discarded range writable without changing its address. $>
+PRIVATE(MODULE) ::layer5_activate_region FUNCTION(@address ADDRESS, @bytes SZ, @discarded BOOL): BOOL
+{
+  STATIC_IF(OS_WINDOWS) {
+    // MEM_COMMIT leaves the reservation outside this interval untouched.
+    RETURN syscall::windows::virtual_alloc(@address address, @size bytes, @allocation_type 4096, @protect 4)??;
+  }
+  STATIC_IF(OS_MACOS) {
+    IF (discarded) {
+      RETURN syscall::macos::madvise(@address address, @size bytes,
+        @advice syscall::macos::memory_advice::resume_use) == 0;
+    }
+  }
+  RETURN TRUE;
+}
+
+DOC <$
+  Discards whole unused pages, preserving the address reservation. The result
+  indicates whether the allocator must reactivate the range before reuse.
+  $>
+PRIVATE(MODULE) ::layer5_discard_region FUNCTION(@address ADDRESS, @bytes SZ): BOOL
+{
+  STATIC_IF(OS_WINDOWS) {
+    // MEM_DECOMMIT releases the commit charge and preserves the address range.
+    RETURN syscall::windows::virtual_free(@address address, @size bytes, @free_type 16384) != 0;
+  }
+  STATIC_IF(OS_MACOS) {
+    RETURN syscall::macos::madvise(@address address, @size bytes,
+      @advice syscall::macos::memory_advice::mark_reusable) == 0;
+  }
+  STATIC_IF(OS_LINUX) {
+    syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately);
+  }
+  RETURN FALSE;
+}
+
+DOC <$ Releases a complete mapping using its original address and page-rounded size. $>
 PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
 {
   VAR mapping_size SZ := layer5_mapping_size(@size bytes);
@@ -647,33 +688,73 @@ PRIVATE(MODULE) ::layer2_acquire_empty_cache_node TEMPLATE(@count VALUE SZ)
 }
 
 DOC <$
-  Handles allocations above the slab limit with page-rounded direct mappings.
+  Selects shared medium runs or dedicated mappings for layouts that cannot use a slab.
+  A layout requiring more than page alignment reserves space for its original address
+  immediately before the aligned payload. The same padded size selects both routes.
   $>
-PRIVATE(MODULE) ::large_allocator STRUCT
+PRIVATE(MODULE) ::page_allocator STRUCT
 {
-  DOC <$ Maps one allocation with the requested layout. $>
-  PRIVATE(MODULE) ::allocate FUNCTION(@size SZ, @align SZ): ADDRESS
+  DOC <$ Includes space for a distinct aligned address even for a zero-sized layout. $>
+  PRIVATE(MODULE) ::storage_bytes FUNCTION(@size SZ, @align SZ): SZ
   {
-    allocator_validate_alignment(@align align);
     VAR bytes SZ := size;
-    IF (bytes < align)
-    {
-      bytes := align;
-    }
-    RETURN layer5_map_region(@bytes bytes);
+    IF (bytes == 0) { bytes := 1; }
+    IF (align <= allocator_page_size) { RETURN bytes; }
+    IF (bytes > ((0 AS SZ) #!!) - align) { RETURN 0; }
+    RETURN bytes + align;
   }
 
-  DOC <$ Unmaps one allocation with the original layout. $>
+  DOC <$ Allocates whole pages and constructs an address prefix only for extended alignment. $>
+  PRIVATE(MODULE) ::allocate FUNCTION(@size SZ, @align SZ): ADDRESS
+  {
+    VAR bytes SZ := storage_bytes(@size size, @align align);
+    IF (bytes == 0) { RETURN NULL; }
+    allocator_process_start();
+    VAR base ADDRESS;
+    IF (bytes <= allocator_medium_geometry.maximum_bytes) {
+      base := allocator_medium_cache.allocate(@pages (bytes + allocator_page_size - 1) / allocator_page_size);
+    } ELSE {
+      base := layer5_map_region(@bytes bytes, @reserve_only align > allocator_page_size);
+    }
+    IF (align <= allocator_page_size || base!?) { RETURN base; }
+    // Page alignment makes even the shortest nonzero prefix large enough for the address.
+    VAR result ADDRESS := base + (align - (base % align));
+    IF (bytes > allocator_medium_geometry.maximum_bytes) {
+      VAR used SZ := (bytes - align) + SIZEOF(ADDRESS);
+      IF (layer5_activate_region(@address result - SIZEOF(ADDRESS), @bytes used, @discarded FALSE) == FALSE) {
+        layer5_unmap_region(@address base, @bytes bytes);
+        RETURN NULL;
+      }
+    }
+    VAR prefix MUT->TYPED_STORAGE(ADDRESS) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      (result - SIZEOF(ADDRESS)) TO MUT->TYPED_STORAGE(ADDRESS);
+    PLACE AT(prefix->) ADDRESS := base;
+    RETURN result;
+  }
+
+  DOC <$ Recovers the original page address before returning the entire allocation. $>
   PRIVATE(MODULE) ::deallocate FUNCTION(@size SZ, @align SZ, @ptr ADDRESS)
   {
     ASSERT(ptr??);
-    allocator_validate_alignment(@align align);
-    VAR bytes SZ := size;
-    IF (bytes < align)
-    {
-      bytes := align;
+    IF UNLIKELY (align > allocator_page_size) {
+      VAR prefix MUT->TYPED_STORAGE(ADDRESS) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+        (ptr - SIZEOF(ADDRESS)) TO MUT->TYPED_STORAGE(ADDRESS);
+      VAR base ADDRESS := PUN prefix-> AS ADDRESS;
+      DESTROY AT(prefix->) ADDRESS;
+      release_pages(@base base, @bytes storage_bytes(@size size, @align align));
+      RETURN;
     }
-    layer5_unmap_region(@address ptr, @bytes bytes);
+    release_pages(@base ptr, @bytes storage_bytes(@size size, @align align));
+  }
+
+  DOC <$ Returns a page-aligned base with its nonzero backing size to the cache or the OS. $>
+  PRIVATE(MODULE) ::release_pages FUNCTION(@base ADDRESS, @bytes SZ)
+  {
+    IF (bytes <= allocator_medium_geometry.maximum_bytes) {
+      allocator_medium_cache.deallocate(@ptr base, @pages (bytes + allocator_page_size - 1) / allocator_page_size);
+    } ELSE {
+      layer5_unmap_region(@address base, @bytes bytes);
+    }
   }
 }
 
@@ -1124,7 +1205,7 @@ PRIVATE(MODULE) ::allocator_allocate_static TEMPLATE(@size VALUE SZ, @align VALU
     STATIC_IF(block_size / step == 4)
     { STATIC_EVAL step *= 2; }
   }
-  RETURN large_allocator::allocate(@size size, @align align);
+  RETURN page_allocator::allocate(@size size, @align align);
 }
 
 DOC <$
@@ -1149,7 +1230,7 @@ PRIVATE(MODULE) ::allocator_deallocate_static TEMPLATE(@size VALUE SZ, @align VA
     STATIC_IF(block_size / step == 4)
     { STATIC_EVAL step *= 2; }
   }
-  large_allocator::deallocate(@size size, @align align, @ptr ptr);
+  page_allocator::deallocate(@size size, @align align, @ptr ptr);
 }
 
 DOC <$
@@ -1189,8 +1270,8 @@ DOC <$
   class, so the smallest class holding the byte count rounded up to a multiple
   of the requested alignment is the smallest class satisfying both the byte
   count and the alignment. A zero-byte layout uses one alignment unit.
-  The byte count is at most
-  allocator_slab_maximum_block_size.
+  Both inputs are bounded by the maximum slab class. As that class is a power
+  of two, rounding up to any eligible alignment fits within the same limit.
   $>
 PRIVATE(MODULE) ::allocator_slab_class_bytes FUNCTION(@bytes SZ, @align SZ): SZ
 {
@@ -1277,25 +1358,23 @@ DOC <$
 PRIVATE(MODULE) ::allocator_allocate_dynamic FUNCTION(@bytes SZ, @align SZ): ADDRESS
 {
   allocator_validate_alignment(@align align);
-  IF (bytes <= allocator_slab_maximum_block_size) {
+  IF LIKELY (bytes <= allocator_slab_maximum_block_size && align <= allocator_slab_maximum_alignment) {
     VAR class_bytes SZ := allocator_slab_class_bytes(@bytes bytes, @align align);
-    IF (class_bytes <= allocator_slab_maximum_block_size) {
-      VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
-      VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
-      VAR state SZ := cursor.state;
-      VAR position SZ := state #&& allocator_cursor_position_mask;
-      IF LIKELY (position != 0) {
-        VAR next_state SZ := state + allocator_cursor_allocate_step;
-        VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + (next_state #&& allocator_cursor_position_mask);
-        VAR result ADDRESS := PUN entry-> AS ADDRESS;
-        DESTROY AT(entry->) ADDRESS;
-        cursor.state := next_state;
-        RETURN result;
-      }
-      RETURN allocator_slab_allocate_procedures[index]();
+    VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
+    VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
+    VAR state SZ := cursor.state;
+    VAR position SZ := state #&& allocator_cursor_position_mask;
+    IF LIKELY (position != 0) {
+      VAR next_state SZ := state + allocator_cursor_allocate_step;
+      VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + (next_state #&& allocator_cursor_position_mask);
+      VAR result ADDRESS := PUN entry-> AS ADDRESS;
+      DESTROY AT(entry->) ADDRESS;
+      cursor.state := next_state;
+      RETURN result;
     }
+    RETURN allocator_slab_allocate_procedures[index]();
   }
-  RETURN large_allocator::allocate(@size bytes, @align align);
+  RETURN page_allocator::allocate(@size bytes, @align align);
 }
 
 DOC <$
@@ -1304,24 +1383,26 @@ DOC <$
 PRIVATE(MODULE) ::allocator_deallocate_dynamic FUNCTION(@bytes SZ, @align SZ, @ptr ADDRESS)
 {
   allocator_validate_alignment(@align align);
-  IF (bytes <= allocator_slab_maximum_block_size) {
+  IF UNLIKELY (align > allocator_slab_maximum_alignment) {
+    page_allocator::deallocate(@size bytes, @align align, @ptr ptr);
+    RETURN;
+  }
+  IF LIKELY (bytes <= allocator_slab_maximum_block_size) {
     VAR class_bytes SZ := allocator_slab_class_bytes(@bytes bytes, @align align);
-    IF (class_bytes <= allocator_slab_maximum_block_size) {
-      VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
-      VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
-      VAR state SZ := cursor.state;
-      VAR position SZ := state #&& allocator_cursor_position_mask;
-      IF LIKELY (position != cursor.top) {
-        VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + position;
-        PLACE AT(entry->) ADDRESS := ptr;
-        cursor.state := state + allocator_cursor_deallocate_step;
-        RETURN;
-      }
-      allocator_slab_deallocate_procedures[index](@ptr ptr);
+    VAR index SZ := allocator_slab_class_indices[(class_bytes + 3) / 4];
+    VAR cursor MUT& allocator_thread_cursor := allocator_thread_cursors[index];
+    VAR state SZ := cursor.state;
+    VAR position SZ := state #&& allocator_cursor_position_mask;
+    IF LIKELY (position != cursor.top) {
+      VAR entry =>>TYPED_STORAGE(ADDRESS) := cursor.bottom + position;
+      PLACE AT(entry->) ADDRESS := ptr;
+      cursor.state := state + allocator_cursor_deallocate_step;
       RETURN;
     }
+    allocator_slab_deallocate_procedures[index](@ptr ptr);
+    RETURN;
   }
-  large_allocator::deallocate(@size bytes, @align align, @ptr ptr);
+  page_allocator::release_pages(@base ptr, @bytes bytes);
 }
 
 DOC <$
@@ -1335,7 +1416,7 @@ PRIVATE(MODULE) ::allocator_allocate_multiple FUNCTION(@size SZ, @align SZ, @cou
 }
 
 DOC <$
-  Reconstructs the multi allocation's slab-or-large routing from its count.
+  Reconstructs the allocation route from the element count and layout.
   $>
 PRIVATE(MODULE) ::allocator_deallocate_multiple FUNCTION(@size SZ, @align SZ, @ptr ADDRESS, @count SZ)
 {
@@ -1348,10 +1429,11 @@ PRIVATE(MODULE) ::allocator_deallocate_multiple FUNCTION(@size SZ, @align SZ, @p
 }
 
 DOC <$
-  Flushes every generated slab specialization used by the default allocator.
+  Flushes the medium cache and every generated slab specialization.
   $>
 PRIVATE(MODULE) ::allocator_release_all_thread_caches FUNCTION()
 {
+  allocator_medium_cache.drain();
   STATIC_VAR block_size SZ := 8;
   STATIC_VAR step SZ := 4;
   STATIC_WHILE (block_size <= allocator_slab_maximum_block_size)

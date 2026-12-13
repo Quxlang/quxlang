@@ -2,6 +2,9 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE) ::allocator_transfer_queue_maximum_capacity OPTION NUMBER DEFAULT_VALUE(256);
 
+DOC <$ A contested cell can cause a temporary transfer miss. $>
+PRIVATE(MODULE) ::layer2_cell_attempts STATIC SZ := 4;
+
 DOC <$ Each generation owns permanent sequence-number queue cells until process exit. $>
 PRIVATE(MODULE) ::layer2_ring_generation TEMPLATE(@count VALUE SZ) STRUCT
 {
@@ -39,8 +42,7 @@ PRIVATE(MODULE) ::layer2_ring_generation TEMPLATE(@count VALUE SZ) STRUCT
   .try_push FUNCTION(@node MUT->addr_cache_node#(@count count)) MUT: BOOL
   {
     VAR position SZ := .enqueue.LOAD#ATOMIC_RELAXED();
-    LOOP DO
-    {
+    LOOP VALUE(attempt SZ) FROM(0) UNTIL(layer2_cell_attempts) DO {
       VAR cell MUT& layer2_ring_cell#(@count count) := .cells[position #&& (.capacity - 1)];
       VAR sequence SZ := cell.sequence.LOAD#ATOMIC_ACQUIRE();
       VAR difference SZ := sequence - position;
@@ -52,13 +54,13 @@ PRIVATE(MODULE) ::layer2_ring_generation TEMPLATE(@count VALUE SZ) STRUCT
       ELSE IF (difference > (((0 AS SZ) #!!) / 2)) { RETURN FALSE; }
       ELSE { position := .enqueue.LOAD#ATOMIC_RELAXED(); }
     }
+    RETURN FALSE;
   }
 
   .try_pop FUNCTION() MUT: MUT->addr_cache_node#(@count count)
   {
     VAR position SZ := .dequeue.LOAD#ATOMIC_RELAXED();
-    LOOP DO
-    {
+    LOOP VALUE(attempt SZ) FROM(0) UNTIL(layer2_cell_attempts) DO {
       VAR cell MUT& layer2_ring_cell#(@count count) := .cells[position #&& (.capacity - 1)];
       VAR sequence SZ := cell.sequence.LOAD#ATOMIC_ACQUIRE();
       VAR difference SZ := sequence - (position + 1);
@@ -70,6 +72,7 @@ PRIVATE(MODULE) ::layer2_ring_generation TEMPLATE(@count VALUE SZ) STRUCT
       ELSE IF (difference > (((0 AS SZ) #!!) / 2)) { RETURN NULL; }
       ELSE { position := .dequeue.LOAD#ATOMIC_RELAXED(); }
     }
+    RETURN NULL;
   }
 }
 

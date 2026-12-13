@@ -1,0 +1,619 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$
+  Medium allocations use runs of 4 KiB units. The upper limit is physical memory divided by
+  this nonzero divisor, rounded down to whole units and bounded to 64 KiB through 2 MiB.
+  $>
+::allocator_medium_memory_divisor OPTION NUMBER DEFAULT_VALUE(65536);
+
+PRIVATE(MODULE) ::medium_maximum_pages STATIC SZ := 512;
+PRIVATE(MODULE) ::medium_extent_maximum_pages STATIC SZ := 2 * medium_maximum_pages;
+PRIVATE(MODULE) ::medium_shard_count STATIC SZ := 16;
+PRIVATE(MODULE) ::medium_cache_slots STATIC SZ := 8 * SIZEOF(U32);
+PRIVATE(MODULE) ::medium_initial_idle_limit STATIC SZ := 4;
+// A full 64 KiB interval is aligned for every supported native page size.
+PRIVATE(MODULE) ::medium_purge_pages STATIC SZ := 65536 / allocator_page_size;
+
+DOC <$
+  The topology initializer publishes the geometry once. A sized free on any thread must
+  make the same routing decision as the allocation, even if available memory changes.
+  $>
+PRIVATE(MODULE) ::medium_geometry STRUCT
+{
+  .maximum_bytes VAR SZ;
+  .extent_bytes VAR SZ;
+  .maximum_idle_extents VAR SZ;
+
+  DOC <$ Extents target four maximum-sized runs and fit within the two-level run index. $>
+  .initialize FUNCTION(@memory_bytes U64) MUT
+  {
+    STATIC_IF(allocator_medium_memory_divisor == 0) {
+      COMPILATION_ERROR "The medium allocation memory divisor must be positive.";
+    }
+    VAR bytes SZ := allocator_region_bytes_limit(@memory_bytes memory_bytes,
+      @divisor allocator_medium_memory_divisor, @fallback 262144);
+    IF (bytes < 65536) { bytes := 65536; }
+    IF (bytes > medium_maximum_pages * allocator_page_size) { bytes := medium_maximum_pages * allocator_page_size; }
+    .maximum_bytes := bytes - (bytes % allocator_page_size);
+    .extent_bytes := 262144;
+    LOOP WHILE (.extent_bytes < 4 * .maximum_bytes && .extent_bytes < medium_extent_maximum_pages * allocator_page_size) DO {
+      .extent_bytes *= 2;
+    }
+    // The reserve includes alignment slack. Bound idle payload separately by
+    // physical memory and by the process address space.
+    VAR idle_bytes SZ := allocator_region_bytes_limit(@memory_bytes memory_bytes, @divisor 64, @fallback 33554432);
+    VAR address_limit SZ := ((0 AS SZ) #!!) / 32;
+    IF (idle_bytes > address_limit) { idle_bytes := address_limit; }
+    .maximum_idle_extents := idle_bytes / .extent_bytes;
+    IF (.maximum_idle_extents > 128) { .maximum_idle_extents := 128; }
+  }
+}
+PRIVATE(MODULE) ::allocator_medium_geometry VAR medium_geometry;
+
+DOC <$ Each power-of-two span starts at an address divisible by its size. $>
+PRIVATE(MODULE) ::medium_span_base FUNCTION(@address ADDRESS): ADDRESS
+{
+  VAR offset SZ := ((address - NULL) AS SZ) #&& (allocator_medium_geometry.extent_bytes - 1);
+  RETURN address - offset;
+}
+
+DOC <$ Only a free run's first page has a live link in an exact-length bin. $>
+PRIVATE(MODULE) ::medium_run STRUCT
+{
+  .previous VAR MUT->medium_run;
+  .next VAR MUT->medium_run;
+}
+
+DOC <$
+  A descriptor immediately precedes the aligned payload. The first and last pages
+  of each free run record its length. All other lengths are zero. Allocations keep
+  their extent and its shard pointer alive, including while cached in a thread.
+  The separate link storage allows a fresh extent to initialize only the lengths.
+  $>
+PRIVATE(MODULE) ::medium_extent STRUCT
+{
+  .mapping VAR ADDRESS;
+  .owner VAR MUT->medium_shard;
+  // A set bit covers one complete discard interval that requires activation.
+  .discarded VAR U64;
+  .next_idle VAR MUT->medium_extent;
+  .previous_pending VAR MUT->medium_extent;
+  .next_pending VAR MUT->medium_extent;
+  .pages VAR [medium_extent_maximum_pages]U16;
+  .runs VAR [medium_extent_maximum_pages]TYPED_STORAGE(medium_run);
+}
+
+PRIVATE(MODULE) ::medium_idle_reservations VAR ATOMIC#SZ ALIGN(64);
+
+DOC <$
+  The shard mutex protects a stack of completely free extents. Each shard reserves
+  capacity under a process-wide limit only when its stack reaches a new high water
+  mark. Reuse within that capacity uses only the shard mutex. The first burst can
+  fill only the initial allowance. Each pass releases the entire reservation.
+  $>
+PRIVATE(MODULE) ::medium_idle_extents STRUCT
+{
+  .head VAR MUT->medium_extent;
+  .count VAR SZ;
+  .reserved VAR SZ;
+  .additional_capacity VAR SZ;
+  .overflowed VAR BOOL;
+
+  DOC <$ Keeps an empty extent when the current period has room for another return. $>
+  .try_retain FUNCTION(@extent MUT->medium_extent, @reservations MUT& ATOMIC#SZ) MUT: BOOL
+  {
+    IF (.count == .reserved) {
+      VAR limit SZ := allocator_medium_geometry.maximum_idle_extents;
+      IF (.additional_capacity == 0 && limit > medium_initial_idle_limit) { limit := medium_initial_idle_limit; }
+      IF (reservations.FETCH_ADD#ATOMIC_RELAXED(1) >= limit) {
+        reservations.FETCH_SUBTRACT#ATOMIC_RELAXED(1);
+        .overflowed := TRUE;
+        RETURN FALSE;
+      }
+      .reserved++;
+      IF (.additional_capacity != 0) { .additional_capacity--; }
+    }
+    extent->.next_idle := .head;
+    .head := extent;
+    .count++;
+    RETURN TRUE;
+  }
+
+  DOC <$ Each miss after exhausting a previously full stack permits one extra return in this period. $>
+  .pop FUNCTION() MUT: MUT->medium_extent
+  {
+    VAR extent MUT->medium_extent := .head;
+    IF (extent??) {
+      .head := extent->.next_idle;
+      extent->.next_idle := NULL;
+      .count--;
+    } ELSE IF (.overflowed &&
+        .reserved + .additional_capacity < allocator_medium_geometry.maximum_idle_extents) {
+      .additional_capacity++;
+    }
+    RETURN extent;
+  }
+
+  DOC <$ Transfers all idle mappings to a collector for release outside the lock. $>
+  .detach FUNCTION(@reservations MUT& ATOMIC#SZ) MUT: MUT->medium_extent
+  {
+    VAR head MUT->medium_extent := .head;
+    IF (.reserved != 0) { reservations.FETCH_SUBTRACT#ATOMIC_RELAXED(.reserved); }
+    .head := NULL;
+    .count := 0;
+    .reserved := 0;
+    .additional_capacity := 0;
+    .overflowed := FALSE;
+    RETURN head;
+  }
+}
+
+DOC <$ Releases a detached chain of empty extents without holding any allocator mutex. $>
+PRIVATE(MODULE) ::medium_unmap_extents FUNCTION(@head MUT->medium_extent)
+{
+  IF (head!?) { RETURN; }
+  VAR extent MUT->medium_extent := head;
+  VAR bytes SZ := (allocator_medium_geometry.extent_bytes * 2) + SIZEOF(medium_extent);
+  LOOP WHILE (extent??) DO {
+    VAR next MUT->medium_extent := extent->.next_idle;
+    layer5_unmap_region(@address extent->.mapping, @bytes bytes);
+    extent := next;
+  }
+}
+
+DOC <$ Returns the lowest set bit index of a nonzero bitmap word. $>
+PRIVATE(MODULE) ::medium_first_bit FUNCTION(@bits U32): SZ
+{
+  VAR word U32 := bits;
+  VAR position SZ;
+  IF ((word #&& 65535) == 0) { position += 16; word := word #-- 16; }
+  IF ((word #&& 255) == 0) { position += 8; word := word #-- 8; }
+  IF ((word #&& 15) == 0) { position += 4; word := word #-- 4; }
+  IF ((word #&& 3) == 0) { position += 2; word := word #-- 2; }
+  IF ((word #&& 1) == 0) { position++; }
+  RETURN position;
+}
+
+DOC <$
+  Each nonempty group bit represents 32 consecutive run lengths. Each length bit
+  represents one nonempty bin. The shard mutex protects the index and the boundary
+  tags of its extents. A lookup examines at most three length words and one group word.
+  $>
+PRIVATE(MODULE) ::medium_shard STRUCT ROOTED
+{
+  .mtx VAR mutex ALIGN(64);
+  .idle VAR medium_idle_extents;
+  .pending VAR MUT->medium_extent;
+  .pending_tail VAR MUT->medium_extent;
+  .pending_count VAR SZ;
+  .collection_requested VAR BOOL;
+  .recent_index VAR SZ;
+  .groups VAR U32;
+  .lengths VAR [32]U32;
+  .bins VAR [medium_extent_maximum_pages]MUT->medium_run;
+
+  DOC <$ Selects the shortest available run that satisfies the request. $>
+  .find FUNCTION(@pages SZ) MUT: MUT->medium_run
+  {
+    VAR index SZ := pages - 1;
+    IF (.bins[index]??) { RETURN .bins[index]; }
+    // Consecutive allocations often split the same suffix. Its length is already
+    // known, but the two bitmaps must confirm that it is the smallest free run.
+    VAR recent SZ := .recent_index;
+    IF (recent > index && (.groups #&& (((1 AS U32) #++ (recent / 32)) - 1)) == 0 &&
+        (.lengths[recent / 32] #&& (((1 AS U32) #++ (recent % 32)) - 1)) == 0 &&
+        .bins[recent]??) {
+      RETURN .bins[recent];
+    }
+    VAR group SZ := index / 32;
+    VAR candidates U32 := .lengths[group] #&& (((0 AS U32) #!!) #++ (index % 32));
+    IF (candidates == 0) {
+      // Requests occupy at most the lower half of the index.
+      VAR larger U32 := .groups #&& (((0 AS U32) #!!) #++ (group + 1));
+      IF (larger == 0) { RETURN NULL; }
+      group := medium_first_bit(@bits larger);
+      candidates := .lengths[group];
+    }
+    RETURN .bins[group * 32 + medium_first_bit(@bits candidates)];
+  }
+
+  DOC <$ Publishes the end tags and links the head at the front of its bin. $>
+  .insert FUNCTION(@extent MUT->medium_extent, @start SZ, @pages SZ) MUT
+  {
+    ASSERT(pages > 0 && start + pages <= allocator_medium_geometry.extent_bytes / allocator_page_size,
+      "A free run must fit in its extent.");
+    VAR index SZ := pages - 1;
+    extent->.pages[start] := pages AS PARTIAL U16;
+    extent->.pages[start + index] := pages AS PARTIAL U16;
+    VAR run MUT->medium_run := PLACE AT(extent->.runs[start]) medium_run;
+    run->.next := .bins[index];
+    IF (run->.next??) {
+      run->.next->.previous := run;
+    } ELSE {
+      .lengths[index / 32] := .lengths[index / 32] #|| ((1 AS U32) #++ (index % 32));
+      .groups := .groups #|| ((1 AS U32) #++ (index / 32));
+    }
+    .bins[index] := run;
+    .recent_index := index;
+  }
+
+  DOC <$ Removes a free run and clears both tags before splitting or merging it. $>
+  .remove FUNCTION(@extent MUT->medium_extent, @start SZ) MUT
+  {
+    VAR run MUT->medium_run := (PUN extent->.runs[start] AS medium_run)<-;
+    VAR index SZ := (extent->.pages[start] AS SZ) - 1;
+    IF (run->.next??) { run->.next->.previous := run->.previous; }
+    IF (run->.previous??) {
+      run->.previous->.next := run->.next;
+    } ELSE {
+      .bins[index] := run->.next;
+      IF (run->.next!?) {
+        .lengths[index / 32] := .lengths[index / 32] #^^ ((1 AS U32) #++ (index % 32));
+        IF (.lengths[index / 32] == 0) { .groups := .groups #^^ ((1 AS U32) #++ (index / 32)); }
+      }
+    }
+    DESTROY AT(extent->.runs[start]) medium_run;
+    extent->.pages[start] := 0;
+    extent->.pages[start + index] := 0;
+  }
+
+  DOC <$ Appends each candidate once so a busy extent cannot displace older candidates. $>
+  .queue_purge FUNCTION(@extent MUT->medium_extent) MUT
+  {
+    IF (extent->.previous_pending?? || .pending == extent) { RETURN; }
+    extent->.previous_pending := .pending_tail;
+    IF (.pending_tail??) {
+      .pending_tail->.next_pending := extent;
+    } ELSE {
+      .pending := extent;
+    }
+    .pending_tail := extent;
+    .pending_count++;
+  }
+
+  DOC <$ Removes a pending extent before collection or transfer to the idle pool. $>
+  .cancel_purge FUNCTION(@extent MUT->medium_extent) MUT
+  {
+    IF (extent->.previous_pending??) {
+      extent->.previous_pending->.next_pending := extent->.next_pending;
+    } ELSE {
+      IF (.pending != extent) { RETURN; }
+      .pending := extent->.next_pending;
+    }
+    IF (extent->.next_pending??) {
+      extent->.next_pending->.previous_pending := extent->.previous_pending;
+    } ELSE {
+      .pending_tail := extent->.previous_pending;
+    }
+    extent->.previous_pending := NULL;
+    extent->.next_pending := NULL;
+    .pending_count--;
+  }
+
+  DOC <$ Releases all idle mappings owned by this shard. $>
+  .release_idle FUNCTION() MUT
+  {
+    .mtx.lock();
+    VAR idle MUT->medium_extent := .idle.detach(@reservations medium_idle_reservations);
+    .mtx.unlock();
+    medium_unmap_extents(@head idle);
+  }
+
+  DOC <$
+    Only the first candidate per pass requests collection. The shard and pool
+    mutexes are never held together.
+    $>
+  .unlock_for_collection FUNCTION() MUT
+  {
+    IF (.collection_requested) {
+      .mtx.unlock();
+      RETURN;
+    }
+    .collection_requested := TRUE;
+    .mtx.unlock();
+    layer4_region_backing.mtx.lock();
+    IF (layer4_collector_activity.LOAD#ATOMIC_RELAXED() == layer4_collector_unavailable) {
+      layer4_region_backing.mtx.unlock();
+      RETURN;
+    }
+    layer4_region_backing.medium_purge_pending := TRUE;
+    VAR request layer4_collector_request := layer4_collector_request_locked(@pool layer4_region_backing);
+    layer4_region_backing.mtx.unlock();
+    layer4_collector_fulfill(@request request);
+  }
+
+  DOC <$
+    The longest merged run identifies a completely free extent or a candidate
+    for collection. The initial suffix of a fresh extent also needs collection
+    when the first run stays in a thread cache.
+    $>
+  .unlock_after_return FUNCTION(@extent MUT->medium_extent, @longest SZ) MUT
+  {
+    IF (longest == allocator_medium_geometry.extent_bytes / allocator_page_size) {
+      STATIC_IF(allocator_collector_period_milliseconds != 0) {
+        // Only a live collector can own idle mappings. A failed startup
+        // therefore requires no synchronous sweep of other shards.
+        VAR activity U32 := layer4_collector_activity.LOAD#ATOMIC_ACQUIRE();
+        IF (extent->.discarded == 0 &&
+            (activity == layer4_collector_active || activity == layer4_collector_parked) &&
+            .idle.try_retain(@extent extent, @reservations medium_idle_reservations)) {
+          .unlock_for_collection();
+          RETURN;
+        }
+      }
+      .mtx.unlock();
+      medium_unmap_extents(@head extent);
+      RETURN;
+    }
+    STATIC_IF(allocator_collector_period_milliseconds != 0) {
+      IF (longest >= medium_purge_pages) {
+        .queue_purge(@extent extent);
+        .unlock_for_collection();
+        RETURN;
+      }
+    }
+    .mtx.unlock();
+  }
+
+  DOC <$ Joins the immediate free neighbors and reports the length of the resulting run. $>
+  .merge FUNCTION(@extent MUT->medium_extent, @start SZ, @pages SZ) MUT: SZ
+  {
+    VAR capacity SZ := allocator_medium_geometry.extent_bytes / allocator_page_size;
+    VAR begin SZ := start;
+    VAR end SZ := start + pages;
+    ASSERT(end <= capacity && extent->.pages[start] == 0 && extent->.pages[end - 1] == 0,
+      "A medium return overlaps a free run or exceeds its extent.");
+    IF (start > 0 && extent->.pages[start - 1] != 0) {
+      begin -= extent->.pages[start - 1] AS SZ;
+      .remove(@extent extent, @start begin);
+    }
+    IF (end < capacity && extent->.pages[end] != 0) {
+      VAR following SZ := extent->.pages[end] AS SZ;
+      .remove(@extent extent, @start end);
+      end += following;
+    }
+    VAR length SZ := end - begin;
+    IF (length == capacity) {
+      .cancel_purge(@extent extent);
+    } ELSE {
+      .insert(@extent extent, @start begin, @pages length);
+    }
+    RETURN length;
+  }
+}
+PRIVATE(MODULE) ::medium_next_shard VAR ATOMIC#SZ ALIGN(64);
+PRIVATE(MODULE) ::medium_shards VAR [medium_shard_count]ATOMIC#(MUT->medium_shard);
+
+DOC <$
+  Each thread selects a shard in round-robin order on its first allocation.
+  The first successful initializer publishes the bin table for the lifetime
+  of the process. Other concurrent initializers release their private mappings.
+  $>
+PRIVATE(MODULE) ::medium_acquire_home FUNCTION(): MUT->medium_shard
+{
+  VAR index SZ := medium_next_shard.FETCH_ADD#ATOMIC_RELAXED(1) % medium_shard_count;
+  VAR owner MUT->medium_shard := medium_shards[index].LOAD#ATOMIC_ACQUIRE();
+  IF (owner??) { RETURN owner; }
+  VAR mapping ADDRESS := layer5_map_region(@bytes SIZEOF(medium_shard));
+  IF (mapping!?) { RETURN NULL; }
+  VAR storage MUT->TYPED_STORAGE(medium_shard) := ADDRESS_LAUNDER_DISCOVER_EXISTING mapping TO MUT->TYPED_STORAGE(medium_shard);
+  VAR fresh MUT->medium_shard := PLACE AT(storage->) medium_shard;
+  IF (medium_shards[index].COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+      @EXPECTED owner, @DESIRED fresh)) {
+    RETURN fresh;
+  }
+  DESTROY AT(storage->) medium_shard;
+  layer5_unmap_region(@address mapping, @bytes SIZEOF(medium_shard));
+  RETURN owner;
+}
+
+DOC <$ A new mapping carries a descriptor immediately below its aligned payload. $>
+PRIVATE(MODULE) ::medium_extent_map FUNCTION(): MUT->medium_extent
+{
+  VAR span SZ := allocator_medium_geometry.extent_bytes;
+  VAR bytes SZ := (span * 2) + SIZEOF(medium_extent);
+  VAR mapping ADDRESS := layer5_map_region(@bytes bytes, @reserve_only TRUE);
+  IF (mapping!?) { RETURN NULL; }
+  VAR first ADDRESS := medium_span_base(@address mapping + (SIZEOF(medium_extent) - 1)) + span;
+  IF (layer5_activate_region(@address first - SIZEOF(medium_extent), @bytes span + SIZEOF(medium_extent),
+      @discarded FALSE) == FALSE) {
+    layer5_unmap_region(@address mapping, @bytes bytes);
+    RETURN NULL;
+  }
+  VAR storage MUT->TYPED_STORAGE(medium_extent) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+    (first - SIZEOF(medium_extent)) TO MUT->TYPED_STORAGE(medium_extent);
+  VAR extent MUT->medium_extent := PLACE AT(storage->) medium_extent;
+  extent->.mapping := mapping;
+  RETURN extent;
+}
+
+DOC <$
+  The caller holds the shard mutex. An idle extent supplies a run without a new
+  lock acquisition. Mapping a new extent releases the mutex during the OS call.
+  The unused suffix enters the shard after the descriptor is complete.
+  $>
+PRIVATE(MODULE) ::medium_extent_acquire FUNCTION(@owner MUT->medium_shard, @pages SZ): ADDRESS
+{
+  VAR extent MUT->medium_extent;
+  STATIC_IF(allocator_collector_period_milliseconds != 0) {
+    extent := owner->.idle.pop();
+  }
+  IF (extent!?) {
+    owner->.mtx.unlock();
+    extent := medium_extent_map();
+    IF (extent!?) { RETURN NULL; }
+    extent->.owner := owner;
+    owner->.mtx.lock();
+  }
+  VAR first ADDRESS := IBC_GETADDR(@PTR extent) + SIZEOF(medium_extent);
+  VAR capacity SZ := allocator_medium_geometry.extent_bytes / allocator_page_size;
+  owner->.insert(@extent extent, @start pages, @pages capacity - pages);
+  owner->.unlock_after_return(@extent extent, @longest capacity - pages);
+  RETURN first;
+}
+
+DOC <$ Claims the beginning of a free run and returns any suffix to the shared index. $>
+PRIVATE(MODULE) ::medium_shared_allocate FUNCTION(@owner MUT->medium_shard, @pages SZ): ADDRESS
+{
+  owner->.mtx.lock();
+  VAR run MUT->medium_run := owner->.find(@pages pages);
+  IF (run!?) {
+    RETURN medium_extent_acquire(@owner owner, @pages pages);
+  }
+
+  // The whole descriptor lies in the span immediately below the aligned payload.
+  VAR span SZ := allocator_medium_geometry.extent_bytes;
+  VAR record ADDRESS := IBC_GETADDR(@PTR run);
+  VAR first ADDRESS := medium_span_base(@address record) + span;
+  VAR extent MUT->medium_extent := ADDRESS_LAUNDER_DISCOVER_EXISTING (first - SIZEOF(medium_extent)) TO MUT->medium_extent;
+  VAR start SZ := ((record - IBC_GETADDR(@PTR extent->.runs[0]<-)) AS SZ) / CELLSIZEOF(TYPED_STORAGE(medium_run));
+  VAR length SZ := extent->.pages[start] AS SZ;
+  owner->.remove(@extent extent, @start start);
+  IF UNLIKELY (extent->.discarded != 0) {
+    RETURN medium_allocate_after_discard(@extent extent, @start start, @length length, @pages pages);
+  }
+  IF (length != pages) { owner->.insert(@extent extent, @start start + pages, @pages length - pages); }
+  owner->.mtx.unlock();
+  RETURN first + (start * allocator_page_size);
+}
+
+DOC <$
+  Merges a return with its immediate free neighbors. A completely free extent
+  leaves the index before the thread releases the shard mutex.
+  $>
+PRIVATE(MODULE) ::medium_shared_deallocate FUNCTION(@ptr ADDRESS, @pages SZ)
+{
+  VAR first ADDRESS := medium_span_base(@address ptr);
+  VAR extent MUT->medium_extent := ADDRESS_LAUNDER_DISCOVER_EXISTING (first - SIZEOF(medium_extent)) TO MUT->medium_extent;
+  VAR owner MUT->medium_shard := extent->.owner;
+  VAR start SZ := ((ptr - first) AS SZ) / allocator_page_size;
+  owner->.mtx.lock();
+  VAR length SZ := owner->.merge(@extent extent, @start start, @pages pages);
+  owner->.unlock_after_return(@extent extent, @longest length);
+}
+
+DOC <$
+  A cached run stores its page offset within the thread's single extent. A length
+  of zero identifies a vacant slot. The next index links slots of the same size
+  within the extent.
+  $>
+PRIVATE(MODULE) ::medium_cache_entry STRUCT
+{
+  .start VAR U16;
+  .pages VAR U16;
+  .next VAR U8;
+}
+
+DOC <$
+  A thread shares one set of slots and one byte budget across all medium classes.
+  All occupied slots come from the same extent so sparse returns pin at most one
+  mapping per thread.
+  Slot zero terminates every list. An entry stays issued in the shared index until
+  the thread drains it, including when the allocating and freeing threads differ.
+  $>
+PRIVATE(MODULE) ::medium_thread_cache STRUCT
+{
+  .home VAR MUT->medium_shard;
+  .extent VAR MUT->medium_extent;
+  .bytes VAR SZ;
+  .count VAR SZ;
+  // Bit i represents slot i + 1. Slot zero terminates the length lists.
+  .occupied VAR U32;
+  .heads VAR [medium_maximum_pages + 1]U8;
+  .entries VAR [medium_cache_slots + 1]medium_cache_entry;
+
+  DOC <$ Returns all occupied slots under one acquisition of the owning shard mutex. $>
+  .drain FUNCTION() MUT
+  {
+    IF (.count == 0) { RETURN; }
+    VAR extent MUT->medium_extent := .extent;
+    VAR owner MUT->medium_shard := extent->.owner;
+    owner->.mtx.lock();
+    VAR longest SZ;
+    LOOP VALUE(index SZ) FROM(1) UNTIL(medium_cache_slots + 1) DO {
+      VAR entry MUT& medium_cache_entry := .entries[index];
+      IF (entry.pages != 0) {
+        VAR pages SZ := entry.pages AS SZ;
+        .heads[pages] := 0;
+        VAR length SZ := owner->.merge(@extent extent, @start entry.start AS SZ, @pages pages);
+        IF (length > longest) { longest := length; }
+        entry.pages := 0;
+        .count--;
+        IF (.count == 0) { BREAK; }
+      }
+    }
+    .extent := NULL;
+    .bytes := 0;
+    .occupied := 0;
+    owner->.unlock_after_return(@extent extent, @longest longest);
+  }
+
+  DOC <$ Removes the head of a nonempty length list and marks its slot vacant. $>
+  .take FUNCTION(@pages SZ, @slot U8) MUT: ADDRESS
+  {
+    VAR entry MUT& medium_cache_entry := .entries[slot AS SZ];
+    .heads[pages] := entry.next;
+    VAR first ADDRESS := IBC_GETADDR(@PTR .extent) + SIZEOF(medium_extent);
+    VAR address ADDRESS := first + ((entry.start AS SZ) * allocator_page_size);
+    entry.pages := 0;
+    .occupied := .occupied #^^ ((1 AS U32) #++ ((slot AS SZ) - 1));
+    .bytes -= pages * allocator_page_size;
+    .count--;
+    RETURN address;
+  }
+
+  DOC <$ Uses the exact-length list before allocating from the thread's shard. $>
+  .allocate FUNCTION(@pages SZ) MUT: ADDRESS
+  {
+    VAR slot U8 := .heads[pages];
+    IF LIKELY (slot != 0) { RETURN .take(@pages pages, @slot slot); }
+    IF UNLIKELY (.home!?) {
+      .home := medium_acquire_home();
+      IF (.home!?) { RETURN NULL; }
+    }
+    RETURN medium_shared_allocate(@owner .home, @pages pages);
+  }
+
+  DOC <$ Keeps at most one maximum-sized request worth of cached payload on this thread. $>
+  .deallocate FUNCTION(@ptr ADDRESS, @pages SZ) MUT
+  {
+    IF UNLIKELY (allocator_thread_caches_disabled) {
+      medium_shared_deallocate(@ptr ptr, @pages pages);
+      RETURN;
+    }
+    VAR bytes SZ := pages * allocator_page_size;
+    VAR first ADDRESS := medium_span_base(@address ptr);
+    VAR extent MUT->medium_extent := ADDRESS_LAUNDER_DISCOVER_EXISTING (first - SIZEOF(medium_extent)) TO MUT->medium_extent;
+    IF UNLIKELY (.count == medium_cache_slots || .bytes + bytes > allocator_medium_geometry.maximum_bytes ||
+        (.count != 0 && .extent != extent)) {
+      // Return at most one cached run. Its class head may be a different
+      // slot of the same length, so removal always takes one list operation.
+      IF (.heads[pages] != 0) {
+        medium_shared_deallocate(@ptr ptr, @pages pages);
+        RETURN;
+      }
+      VAR index SZ := 1 + medium_first_bit(@bits .occupied);
+      VAR length SZ := .entries[index].pages AS SZ;
+      VAR victim ADDRESS := .take(@pages length, @slot .heads[length]);
+      medium_shared_deallocate(@ptr victim, @pages length);
+      IF (.bytes + bytes > allocator_medium_geometry.maximum_bytes || (.count != 0 && .extent != extent)) {
+        medium_shared_deallocate(@ptr ptr, @pages pages);
+        RETURN;
+      }
+    }
+    IF (.extent!?) { allocator_thread_cache_lifetime_state; }
+    .extent := extent;
+    VAR position SZ;
+    IF ((.occupied #&& 1) != 0) { position := medium_first_bit(@bits .occupied #!!); }
+    .occupied := .occupied #|| ((1 AS U32) #++ position);
+    VAR slot U8 := (position + 1) AS PARTIAL U8;
+    VAR entry MUT& medium_cache_entry := .entries[slot AS SZ];
+    entry.start := (((ptr - first) AS SZ) / allocator_page_size) AS PARTIAL U16;
+    entry.pages := pages AS PARTIAL U16;
+    entry.next := .heads[pages];
+    .heads[pages] := slot;
+    .bytes += bytes;
+    .count++;
+  }
+}
+PRIVATE(MODULE) ::allocator_medium_cache VAR PER_THREAD medium_thread_cache;

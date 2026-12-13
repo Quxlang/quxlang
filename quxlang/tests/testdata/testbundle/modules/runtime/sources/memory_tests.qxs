@@ -318,9 +318,9 @@ PRIVATE(MODULE) ::zero_count_allocations_are_unique_unit_test INCLUDE_IF(ARCH_IS
 
 DOC <$
     Verifies that a multi allocation shares the final slab specialization with
-    static allocation and that the next byte routes to the large allocator.
+    static allocation and that the next byte routes to the medium allocator.
     $>
-PRIVATE(MODULE) ::multi_allocator_slab_and_large_boundary_unit_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE)
+PRIVATE(MODULE) ::multi_allocator_slab_and_medium_boundary_unit_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE)
   UNIT_TEST
 {
   STATIC_VAR block_align SZ := allocator_slab_maximum_block_size;
@@ -350,27 +350,28 @@ PRIVATE(MODULE) ::multi_allocator_slab_and_large_boundary_unit_test INCLUDE_IF(A
     @align SNAPSHOT(block_align)
   )(@ptr static_address);
 
-  VAR cached_blocks_before_large SZ :=
+  VAR cached_blocks_before_medium SZ :=
     slab_allocator#(@block_size allocator_slab_maximum_block_size, @block_align SNAPSHOT(block_align))::thread_cached_block_count();
-  VAR large_address ADDRESS := allocator_allocate_static#(
+  VAR medium_address ADDRESS := allocator_allocate_static#(
     @size allocator_slab_maximum_block_size + 1,
     @align SNAPSHOT(block_align)
   )();
-  TEST_ASSERT(large_address??);
+  TEST_ASSERT(medium_address??);
   allocator_deallocate_static#(
     @size allocator_slab_maximum_block_size + 1,
     @align SNAPSHOT(block_align)
-  )(@ptr large_address);
+  )(@ptr medium_address);
   TEST_ASSERT(
     slab_allocator#(@block_size allocator_slab_maximum_block_size, @block_align SNAPSHOT(block_align))::thread_cached_block_count()
-      == cached_blocks_before_large
+      == cached_blocks_before_medium
   );
+  TEST_ASSERT(allocator_medium_cache.count == 1);
   allocator_release_all_thread_caches();
 }
 
 DOC <$
     Checks matching static and dynamic routing across class boundaries and the
-    direct-mapping boundary, including layouts requiring page alignment.
+    slab boundary, including layouts requiring page alignment.
     $>
 PRIVATE(MODULE) ::allocator_generated_layout_routing_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
@@ -500,6 +501,7 @@ DOC <$ Raw allocation reports unrepresentable requests with null, while public a
 {
   VAR maximum SZ := (0 AS SZ) #!!;
   TEST_ASSERT(allocator_allocate_dynamic(@bytes maximum, @align 1) == NULL);
+  TEST_ASSERT(allocator_allocate_dynamic(@bytes maximum - 4096, @align 8192) == NULL);
   TEST_ASSERT(allocator_allocate_multiple(@size 8, @align 8, @count maximum) == NULL);
   VAR caught BOOL := FALSE;
   TRY

@@ -102,6 +102,8 @@ PRIVATE(MODULE) ::layer3_region_control STRUCT
   {
     .prev->.next := .next;
     .next->.prev := .prev;
+    .next := NULL;
+    .prev := NULL;
   }
 }
 
@@ -495,6 +497,28 @@ PRIVATE(MODULE) ::layer4_extent_list STRUCT
     .bytes += extent->.region_count * allocator_slab_region_size;
   }
 
+  DOC <$
+    Admits an idle extent within the byte limit. If replacing the oldest
+    member is insufficient, the incoming extent bypasses this list. The
+    caller owns the returned extent and performs any OS work after unlocking.
+    $>
+  .admit FUNCTION(@extent MUT->layer4_backing_extent, @kind layer4_extent_membership,
+    @limit SZ): MUT->layer4_backing_extent
+  {
+    VAR incoming SZ := extent->.region_count * allocator_slab_region_size;
+    IF (incoming > limit) { RETURN extent; }
+    VAR victim MUT->layer4_backing_extent;
+    IF (.bytes > limit - incoming) {
+      victim := .oldest;
+      IF (.bytes - victim->.region_count * allocator_slab_region_size > limit - incoming) {
+        RETURN extent;
+      }
+      .remove(@extent victim);
+    }
+    .insert(@extent extent, @kind kind);
+    RETURN victim;
+  }
+
   DOC <$ Removes a member from any position in the list. $>
   .remove FUNCTION(@extent MUT->layer4_backing_extent)
   {
@@ -523,6 +547,7 @@ PRIVATE(MODULE) ::layer4_region_pool STRUCT
   .partial VAR layer4_extent_list;
   .retained VAR layer4_extent_list;
   .purged VAR layer4_extent_list;
+  .medium_purge_pending VAR BOOL;
   .issued_count VAR SZ;
   .epoch VAR SZ;
 }
@@ -668,11 +693,9 @@ PRIVATE(MODULE) ::layer4_region_acquire FUNCTION(): MUT->layer3_region
 }
 
 DOC <$
-  Returns a null-terminated list of regions to their extents under the pool mutex.
-  Each newly idle extent joins the retained list. The collector starts or resumes
-  when the pool has enough idle bytes. The caller enforces both byte limits before
-  returning, purging retained extents and unmapping purged extents oldest first.
-  Purging and unmapping occur outside the pool lock on unlisted extents.
+  The caller returns one region or a bounded retirement batch. Each newly
+  idle extent can displace at most one retained extent and one purged extent.
+  The rest of the batch stays issued during each unlocked OS operation.
   $>
 PRIVATE(MODULE) ::layer4_region_release FUNCTION(@region MUT->layer3_region)
 {
@@ -698,39 +721,35 @@ PRIVATE(MODULE) ::layer4_region_release FUNCTION(@region MUT->layer3_region)
       extent->.next := extent->.first;
       extent->.unissued := extent->.region_count;
       extent->.idle_epoch := layer4_region_backing.epoch;
-      layer4_region_backing.retained.insert(@extent extent, @kind layer4_extent_membership::retained);
       newly_idle := TRUE;
+      VAR victim MUT->layer4_backing_extent := layer4_region_backing.retained.admit(
+        @extent extent, @kind layer4_extent_membership::retained, @limit allocator_retained_region_bytes_limit);
+      IF (victim??) {
+        layer4_region_backing.mtx.unlock();
+        layer5_purge_region(@address victim->.first, @bytes victim->.region_count * allocator_slab_region_size);
+        layer4_region_backing.mtx.lock();
+        victim->.idle_epoch := layer4_region_backing.epoch;
+        VAR expired MUT->layer4_backing_extent := layer4_region_backing.purged.admit(
+          @extent victim, @kind layer4_extent_membership::purged, @limit allocator_purged_region_bytes_limit);
+        IF (expired??) {
+          layer4_region_backing.mtx.unlock();
+          layer4_extent_unmap(@extent expired);
+          layer4_region_backing.mtx.lock();
+        }
+      }
     }
   }
   IF (newly_idle == FALSE) { layer4_region_backing.mtx.unlock(); RETURN; }
-  LOOP WHILE (layer4_region_backing.retained.bytes > allocator_retained_region_bytes_limit) DO
-  {
-    VAR victim MUT->layer4_backing_extent := layer4_region_backing.retained.oldest;
-    layer4_region_backing.retained.remove(@extent victim);
-    layer4_region_backing.mtx.unlock();
-    layer5_purge_region(@address victim->.first, @bytes victim->.region_count * allocator_slab_region_size);
-    layer4_region_backing.mtx.lock();
-    victim->.idle_epoch := layer4_region_backing.epoch;
-    layer4_region_backing.purged.insert(@extent victim, @kind layer4_extent_membership::purged);
-  }
-  LOOP WHILE (layer4_region_backing.purged.bytes > allocator_purged_region_bytes_limit) DO
-  {
-    VAR victim MUT->layer4_backing_extent := layer4_region_backing.purged.oldest;
-    layer4_region_backing.purged.remove(@extent victim);
-    layer4_region_backing.mtx.unlock();
-    layer4_extent_unmap(@extent victim);
-    layer4_region_backing.mtx.lock();
-  }
   VAR request layer4_collector_request := layer4_collector_request_locked(@pool layer4_region_backing);
   layer4_region_backing.mtx.unlock();
   layer4_collector_fulfill(@request request);
 }
 
-DOC <$ Allocates a stable chunk of controls and publishes them on the detached list, returning false on allocation failure. $>
-PRIVATE(MODULE) ::layer3_region_controls FUNCTION(@root MUT& layer3_region_class): BOOL
+DOC <$ Reserves the first control of a new chunk for the caller and publishes the others for reuse. $>
+PRIVATE(MODULE) ::layer3_region_control_create FUNCTION(@root MUT& layer3_region_class): MUT->layer3_region_control
 {
   VAR mapping ADDRESS := layer5_map_region(@bytes allocator_slab_region_size);
-  IF (mapping!?) { RETURN FALSE; }
+  IF (mapping!?) { RETURN NULL; }
   VAR count SZ := allocator_slab_region_size / CELLSIZEOF(layer3_region_control);
   // Construction precedes publication; mapping and initialization occur outside the list lock.
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
@@ -740,14 +759,14 @@ PRIVATE(MODULE) ::layer3_region_controls FUNCTION(@root MUT& layer3_region_class
     PLACE AT(storage->) layer3_region_control;
   }
   root.mtx.lock();
-  LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
+  LOOP VALUE(index SZ) FROM(1) UNTIL(count) DO
   {
     VAR node MUT->layer3_region_control := ADDRESS_LAUNDER_DISCOVER_EXISTING
       (mapping + index * CELLSIZEOF(layer3_region_control)) TO MUT->layer3_region_control;
     layer3_region_insert(@node node, @before root.detached<-);
   }
   root.mtx.unlock();
-  RETURN TRUE;
+  RETURN ADDRESS_LAUNDER_DISCOVER_EXISTING mapping TO MUT->layer3_region_control;
 }
 
 DOC <$ Removes a chunk from the list of chunks that can supply a record. The class mutex is held. $>
@@ -783,54 +802,45 @@ PRIVATE(MODULE) ::layer3_side_record_assign FUNCTION(@root MUT& layer3_region_cl
   VAR word_count SZ := (root.side_record_bytes - SIZEOF(layer3_side_record_header)) / SIZEOF(layer3_bitmap_word);
   VAR record ADDRESS;
   VAR reused BOOL := FALSE;
-  LOOP WHILE (record!?) DO
-  {
+  root.mtx.lock();
+  VAR chunk MUT->layer3_side_chunk := root.side_chunks;
+  IF (chunk!?) {
+    root.mtx.unlock();
+    VAR backing MUT->layer3_region := layer4_region_acquire();
+    IF (backing!?) { RETURN FALSE; }
+    VAR storage MUT->TYPED_STORAGE(layer3_side_chunk) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+      (IBC_GETADDR(@PTR backing) + layer3_side_chunk_offset()) TO MUT->TYPED_STORAGE(layer3_side_chunk);
+    chunk := PLACE AT(storage->) layer3_side_chunk;
+    // Claim the first record before another thread can exhaust the new chunk.
     root.mtx.lock();
-    VAR chunk MUT->layer3_side_chunk := root.side_chunks;
-    IF (chunk??)
+    chunk->.next := root.side_chunks;
+    IF (root.side_chunks??) { root.side_chunks->.prev := chunk; }
+    root.side_chunks := chunk;
+  }
+  VAR records ADDRESS := IBC_GETADDR(@PTR chunk) - layer3_side_chunk_offset() + layer3_side_records_offset();
+  IF (chunk->.returned > 0)
+  {
+    chunk->.returned--;
+    record := records + (chunk->.returned_records[chunk->.returned] AS SZ) * root.side_record_bytes;
+    reused := TRUE;
+  }
+  ELSE
+  {
+    record := records + chunk->.issued * root.side_record_bytes;
+    chunk->.issued++;
+    VAR header_storage MUT->TYPED_STORAGE(layer3_side_record_header) := ADDRESS_LAUNDER_DISCOVER_EXISTING record
+      TO MUT->TYPED_STORAGE(layer3_side_record_header);
+    PLACE AT(header_storage->) layer3_side_record_header;
+    LOOP VALUE(word SZ) FROM(0) UNTIL(word_count) DO
     {
-      VAR records ADDRESS := IBC_GETADDR(@PTR chunk) - layer3_side_chunk_offset() + layer3_side_records_offset();
-      IF (chunk->.returned > 0)
-      {
-        chunk->.returned--;
-        record := records + (chunk->.returned_records[chunk->.returned] AS SZ) * root.side_record_bytes;
-        reused := TRUE;
-      }
-      ELSE
-      {
-        record := records + chunk->.issued * root.side_record_bytes;
-        chunk->.issued++;
-        VAR header_storage MUT->TYPED_STORAGE(layer3_side_record_header) := ADDRESS_LAUNDER_DISCOVER_EXISTING record
-          TO MUT->TYPED_STORAGE(layer3_side_record_header);
-        PLACE AT(header_storage->) layer3_side_record_header;
-        LOOP VALUE(word SZ) FROM(0) UNTIL(word_count) DO
-        {
-          VAR storage MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word) := ADDRESS_LAUNDER_DISCOVER_EXISTING
-            (record + SIZEOF(layer3_side_record_header) + word * SIZEOF(layer3_bitmap_word)) TO MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word);
-          PLACE AT(storage->) ATOMIC#layer3_bitmap_word;
-        }
-      }
-      chunk->.live++;
-      IF (chunk->.returned == 0 && chunk->.issued == record_count) { layer3_side_chunk_unlink(@root root, @chunk chunk); }
-      root.mtx.unlock();
-    }
-    ELSE
-    {
-      root.mtx.unlock();
-      // The chunk region is acquired and initialized outside the class mutex.
-      VAR backing MUT->layer3_region := layer4_region_acquire();
-      IF (backing!?) { RETURN FALSE; }
-      VAR storage MUT->TYPED_STORAGE(layer3_side_chunk) := ADDRESS_LAUNDER_DISCOVER_EXISTING
-        (IBC_GETADDR(@PTR backing) + layer3_side_chunk_offset()) TO MUT->TYPED_STORAGE(layer3_side_chunk);
-      // Default construction clears the links and the counts of the chunk header.
-      VAR fresh MUT->layer3_side_chunk := PLACE AT(storage->) layer3_side_chunk;
-      root.mtx.lock();
-      fresh->.next := root.side_chunks;
-      IF (root.side_chunks??) { root.side_chunks->.prev := fresh; }
-      root.side_chunks := fresh;
-      root.mtx.unlock();
+      VAR storage MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word) := ADDRESS_LAUNDER_DISCOVER_EXISTING
+        (record + SIZEOF(layer3_side_record_header) + word * SIZEOF(layer3_bitmap_word)) TO MUT->TYPED_STORAGE(ATOMIC#layer3_bitmap_word);
+      PLACE AT(storage->) ATOMIC#layer3_bitmap_word;
     }
   }
+  chunk->.live++;
+  IF (chunk->.returned == 0 && chunk->.issued == record_count) { layer3_side_chunk_unlink(@root root, @chunk chunk); }
+  root.mtx.unlock();
   // A record issued for the first time holds newly constructed words, which are zero. A reused
   // record holds the same live words, which are zero because its region was retired with an
   // empty bitmap. Neither kind of record is written here.
@@ -910,19 +920,6 @@ PRIVATE(MODULE) ::layer3_region_empty FUNCTION(@region MUT->layer3_region): BOOL
   RETURN layer3_bitmap_empty(@bitmap layer3_region_bitmap(region), @slot_count region->.class_control->.slot_count);
 }
 
-DOC <$ Checks every valid slot while region access is held. $>
-PRIVATE(MODULE) ::layer3_region_full FUNCTION(@region MUT->layer3_region): BOOL
-{
-  VAR slots SZ := region->.class_control->.slot_count;
-  VAR bitmap layer3_bitmap_words := layer3_region_bitmap(region);
-  LOOP VALUE(index) FROM(0 AS SZ) UNTIL((slots + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) DO
-  {
-    VAR mask layer3_bitmap_word := layer3_region_valid_mask(@slot_count slots, @word index);
-    IF (bitmap[index].LOAD#ATOMIC_ACQUIRE() != mask) { RETURN FALSE; }
-  }
-  RETURN TRUE;
-}
-
 DOC <$
   Detaches an empty region under exclusive access while the class mutex is held. The caller
   owns the detached region and any side chunk that has to be released.
@@ -950,6 +947,12 @@ PRIVATE(MODULE) ::layer3_region_detach FUNCTION(@region MUT->layer3_region, @con
 {
   VAR root MUT->layer3_region_class := region->.class_control;
   root->.mtx.lock();
+  // A refill that reserved this control while the last return was in flight
+  // owns the vacant slots. It will republish the region after claiming them.
+  IF (control->.next!?) {
+    root->.mtx.unlock();
+    RETURN;
+  }
   VAR unused MUT->layer3_side_chunk := layer3_region_detach_locked(@root root, @region region, @control control);
   root->.mtx.unlock();
   STATIC_IF(allocator_use_dense_side_tables) {
@@ -1070,10 +1073,11 @@ DOC <$
 PRIVATE(MODULE) ::layer3_bitmap_try_return FUNCTION(@target MUT->ATOMIC#layer3_bitmap_word, @observation layer3_bitmap_word,
   @mask layer3_bitmap_word, @valid layer3_bitmap_word): BOOL
 {
-  // A failed exchange replaces the initial observation with the current value.
+  // A scattered batch can have a stale initial observation. Retry once
+  // with the current word before falling back to shared access.
   VAR observed layer3_bitmap_word := observation;
-  LOOP WHILE (observed != valid && (observed #&& (mask #!!)) != 0) DO
-  {
+  LOOP VALUE(attempt SZ) FROM(0) UNTIL(2) DO {
+    IF (observed == valid || (observed #&& (mask #!!)) == 0) { RETURN FALSE; }
     ASSERT((observed #&& mask) == mask, "A region slot was returned twice.");
     IF (target->.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_RELEASE, @FAILURE ATOMIC_RELAXED)(@EXPECTED observed, @DESIRED observed #&& (mask #!!)))
     { RETURN TRUE; }
@@ -1459,6 +1463,26 @@ PRIVATE(MODULE) ::layer3_region_return_plate TEMPLATE(@count VALUE SZ, @block_si
 }
 
 DOC <$
+  Publishes a privately held control under the class mutex. Exclusive ownership
+  protects the final bitmap observation through the list update.
+  $>
+PRIVATE(MODULE) ::layer3_region_publish FUNCTION(@root MUT& layer3_region_class,
+  @control MUT->layer3_region_control, @full BOOL)
+{
+  VAR available MUT->ATOMIC#U32 := layer3_region_available(@region control->.region, @control control);
+  root.mtx.lock();
+  IF (full) {
+    layer3_region_insert(@node control, @before root.issued<-);
+    available->.STORE#ATOMIC_RELEASE(0);
+  } ELSE {
+    layer3_region_insert(@node control, @before root.available.next);
+    available->.STORE#ATOMIC_RELEASE(1);
+  }
+  root.mtx.unlock();
+  control->.release_exclusive();
+}
+
+DOC <$
   Assigns backing to a detached control under exclusive access. The requesting plate claims
   the first slots before publication. Every published region therefore has an owner, even
   when another refill selects a different region of the class.
@@ -1502,71 +1526,59 @@ PRIVATE(MODULE) ::layer3_region_assign TEMPLATE(@count VALUE SZ)
   }
   cache.used := used + slots;
 
-  root.mtx.lock();
   control->.region := region;
-  control->.unlink();
-  IF (slots == root.slot_count) {
-    layer3_region_insert(@node control, @before root.issued<-);
-    layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(0);
-  } ELSE {
-    layer3_region_insert(@node control, @before root.available.next);
-    layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(1);
-  }
-  root.mtx.unlock();
+  layer3_region_publish(@root root, @control control, @full slots == root.slot_count);
   RETURN TRUE;
 }
 
 DOC <$
-  Claims slots into a privately owned plate. List selection never retains the
-  list mutex while acquiring region access, scanning bitmaps, or mapping memory.
-  A failed refill returns false and leaves any claimed slots owned by the cache.
+  Reserves one head under the class mutex. An unlinked control belongs to the
+  refiller until publication. A competing retirement observes the missing links
+  under this same mutex and leaves the backing assigned.
+  $>
+PRIVATE(MODULE) ::layer3_region_reserve FUNCTION(@root MUT& layer3_region_class): MUT->layer3_region_control
+{
+  root.mtx.lock();
+  VAR control MUT->layer3_region_control := root.available.next;
+  IF (control == root.available<-) {
+    control := root.detached.next;
+    IF (control == root.detached<-) {
+      root.mtx.unlock();
+      RETURN layer3_region_control_create(@root root);
+    }
+  }
+  control->.unlink();
+  root.mtx.unlock();
+  RETURN control;
+}
+
+DOC <$
+  Each iteration claims at least one slot or reports allocation failure.
+  The refiller waits only for the reserved control outside the list mutex.
   $>
 PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
   FUNCTION(@root MUT& layer3_region_class, @cache MUT& addr_cache#(@count count)): BOOL
 {
-  LOOP WHILE (cache.used < count) DO
-  {
-    root.mtx.lock();
-    VAR control MUT->layer3_region_control := root.available.next;
-    VAR busy BOOL := control != root.available<-;
-    LOOP WHILE (control != root.available<- &&
-      ((control->.semaphore.LOAD#ATOMIC_RELAXED() #&& layer3_region_exclusive) != 0
-      || (control->.semaphore.LOAD#ATOMIC_RELAXED() #&& layer3_region_readers) == layer3_region_readers)) DO
-    { control := control->.next; }
-    IF (control == root.available<-)
-    {
-      IF (busy) { root.mtx.unlock(); yield_thread_execution(); CONTINUE; }
-      control := root.detached.next;
-      IF (control == root.detached<-)
-      {
+  LOOP WHILE (cache.used < count) DO {
+    VAR control MUT->layer3_region_control := layer3_region_reserve(@root root);
+    IF (control!?) { RETURN FALSE; }
+    LOOP WHILE (control->.try_exclusive() == FALSE) DO { yield_thread_execution(); }
+    IF (control->.region!?) {
+      IF (layer3_region_assign#(@count count)(@root root, @control control, @cache cache) == FALSE) {
+        root.mtx.lock();
+        layer3_region_insert(@node control, @before root.detached<-);
         root.mtx.unlock();
-        IF (layer3_region_controls(@root root) == FALSE) { RETURN FALSE; }
-        CONTINUE;
+        control->.release_exclusive();
+        RETURN FALSE;
       }
-      root.mtx.unlock();
-      IF (control->.try_exclusive() !!) {
-        yield_thread_execution();
-        CONTINUE;
-      }
-      VAR assigned BOOL := TRUE;
-      IF (control->.region!?) {
-        assigned := layer3_region_assign#(@count count)(@root root, @control control, @cache cache);
-      } ELSE IF (layer3_region_empty(@region control->.region)) {
-        // A competing assignment won. Its last return may have met this exclusive owner.
-        layer3_region_detach(@region control->.region, @control control);
-      }
-      control->.release_exclusive();
-      IF (assigned == FALSE) { RETURN FALSE; }
       CONTINUE;
     }
-    root.mtx.unlock();
-    IF (control->.try_shared() == FALSE) { yield_thread_execution(); CONTINUE; }
     VAR region MUT->layer3_region := control->.region;
-    IF ((region??) == FALSE) { control->.release_shared(); CONTINUE; }
-    VAR initial_count SZ := cache.used;
     VAR base ADDRESS := IBC_GETADDR(@PTR region);
+    VAR initial_count SZ := cache.used;
+    VAR full BOOL := TRUE;
     VAR bitmap layer3_bitmap_words := layer3_region_bitmap(region);
-    LOOP VALUE(word) FROM(0 AS SZ) UNTIL((root.slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) DO
+    LOOP VALUE(word SZ) FROM(0) UNTIL((root.slot_count + layer3_bitmap_word_bits - 1) / layer3_bitmap_word_bits) DO
     {
       VAR valid layer3_bitmap_word := layer3_region_valid_mask(@slot_count root.slot_count, @word word);
       VAR observed layer3_bitmap_word := bitmap[word].LOAD#ATOMIC_RELAXED();
@@ -1614,33 +1626,15 @@ PRIVATE(MODULE) ::layer3_region_refill TEMPLATE(@count VALUE SZ)
           cache.used := used;
         }
       }
-      IF (cache.used == count) { BREAK; }
-    }
-    IF (cache.used == initial_count)
-    {
-      root.mtx.lock();
-      IF (layer3_region_available(@region region, @control control)->.LOAD#ATOMIC_RELAXED() != 0)
-      { control->.unlink(); layer3_region_insert(@node control, @before root.available<-); }
-      root.mtx.unlock();
-    }
-    control->.release_shared();
-    // An exhausted scan can fill part of the plate while consuming the region.
-    IF (cache.used < count && control->.try_exclusive())
-    {
-      region := control->.region;
-      IF (region?? && layer3_region_full(@region region))
-      {
-        root.mtx.lock();
-        control->.unlink();
-        layer3_region_insert(@node control, @before root.issued<-);
-        layer3_region_available(@region region, @control control)->.STORE#ATOMIC_RELEASE(0);
-        root.mtx.unlock();
-      } ELSE IF (cache.used == initial_count && region?? && layer3_region_empty(@region region)) {
-        // The scan claimed no slot. A last return that lost exclusive access leaves retirement here.
-        layer3_region_detach(@region region, @control control);
+      // When the plate fills exactly, inspect the remaining words only until
+      // the first vacancy. An unguarded return cannot turn a full word partial.
+      IF ((observed #&& valid) != valid) {
+        full := FALSE;
+        BREAK;
       }
-      control->.release_exclusive();
     }
+    ASSERT(cache.used > initial_count, "An available region must supply a slot.");
+    layer3_region_publish(@root root, @control control, @full full);
   }
   RETURN TRUE;
 }

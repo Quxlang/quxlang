@@ -129,6 +129,7 @@ DOC <$ The initializer constructs independent accounting cache lines before publ
 PRIVATE(MODULE) ::allocator_budget_process_start FUNCTION()
 {
   allocator_host_memory_bytes := allocator_detect_memory_bytes();
+  allocator_medium_geometry.initialize(@memory_bytes allocator_host_memory_bytes);
   allocator_retained_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes allocator_host_memory_bytes,
     @divisor allocator_retained_region_memory_divisor, @fallback 16777216);
   allocator_purged_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes allocator_host_memory_bytes,
@@ -153,7 +154,8 @@ PRIVATE(MODULE) ::allocator_payload_try_reserve FUNCTION(@home SZ, @bytes SZ): B
   IF (allocator_payload_credits!? || bytes > allocator_payload_budget_per_shard) { RETURN FALSE; }
   VAR credit MUT& allocator_payload_credit := allocator_payload_credits[home];
   VAR observed SZ := credit.used.LOAD#ATOMIC_RELAXED();
-  LOOP WHILE (observed <= allocator_payload_budget_per_shard - bytes) DO
+  // A competing reservation can win the credit. The caller then drains the plate.
+  IF (observed <= allocator_payload_budget_per_shard - bytes)
   {
     IF (credit.used.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_RELAXED, @FAILURE ATOMIC_RELAXED)(@EXPECTED observed, @DESIRED observed + bytes))
     { RETURN TRUE; }

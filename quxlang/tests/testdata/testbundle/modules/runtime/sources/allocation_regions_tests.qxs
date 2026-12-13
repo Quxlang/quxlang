@@ -1,5 +1,26 @@
 LANGUAGE QUXLANG EN 0.0;
 
+DOC <$ An idle list enforces its byte limit with at most one displacement per admission. $>
+PRIVATE(MODULE) ::layer4_idle_admission_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR idle layer4_extent_list;
+  VAR first layer4_backing_extent;
+  VAR second layer4_backing_extent;
+  VAR incoming layer4_backing_extent;
+  VAR limit SZ := 3 * allocator_slab_region_size;
+  first.region_count := 1;
+  second.region_count := 2;
+  incoming.region_count := 3;
+  TEST_ASSERT(idle.admit(@extent first<-, @kind layer4_extent_membership::retained, @limit limit)!?);
+  TEST_ASSERT(idle.admit(@extent second<-, @kind layer4_extent_membership::retained, @limit limit)!?);
+  TEST_ASSERT(idle.admit(@extent incoming<-, @kind layer4_extent_membership::retained, @limit limit) == incoming<-);
+  TEST_ASSERT(idle.bytes == limit && idle.oldest == first<- && idle.newest == second<-);
+  incoming.region_count := 1;
+  TEST_ASSERT(idle.admit(@extent incoming<-, @kind layer4_extent_membership::retained, @limit limit) == first<-);
+  TEST_ASSERT(idle.bytes == limit && idle.oldest == second<- && idle.newest == incoming<-);
+  TEST_ASSERT(first.list == layer4_extent_membership::unlisted);
+}
+
 DOC <$ The bound function limits the alignment of an allocation class to the page size. $>
 PRIVATE(MODULE) ::allocation_region_bounded_alignment FUNCTION(@ARG:size SZ): SZ
 {
@@ -29,7 +50,9 @@ PRIVATE(MODULE) ::allocation_region_layout_test INCLUDE_IF(ARCH_IS_LAYOUTLESS ==
   large.initialize(@size allocator_slab_maximum_block_size, @align alignment);
   TEST_ASSERT(large.payload_offset >= SIZEOF(layer3_region));
   TEST_ASSERT(large.payload_offset % alignment == 0);
-  TEST_ASSERT(large.slot_count >= 7 && large.slot_count < 32);
+  TEST_ASSERT(large.slot_count >= 7);
+  TEST_ASSERT(large.payload_offset + large.slot_count * allocator_slab_maximum_block_size <= allocator_slab_region_size);
+  TEST_ASSERT(large.payload_offset + (large.slot_count + 1) * allocator_slab_maximum_block_size > allocator_slab_region_size);
 }
 
 DOC <$
@@ -383,12 +406,38 @@ PRIVATE(MODULE) ::layer3_region_return_republishes_full_region_test INCLUDE_IF(A
   TEST_ASSERT(layer3_region_refill#(@count SNAPSHOT(slots))(@root root, @cache cache));
   TEST_ASSERT(cache.used == root.slot_count);
   TEST_ASSERT((PUN cache.entries[cache.used - 1] AS ADDRESS) == returned);
+  TEST_ASSERT(root.available.next == root.available<-);
+  TEST_ASSERT(root.issued.next == control);
+  TEST_ASSERT(layer3_region_available(@region control->.region, @control control)->.LOAD#ATOMIC_ACQUIRE() == 0);
 
   layer3_region_return_plate#(@count SNAPSHOT(slots), @block_size allocator_slab_maximum_block_size,
     @block_align allocation_region_test_maximum_alignment)(@cache cache);
   TEST_ASSERT(cache.used == 0);
   TEST_ASSERT(root.available.next == root.available<-);
   TEST_ASSERT(root.issued.next == root.issued<-);
+}
+
+DOC <$
+  The last return can finish after a refiller reserves the region but before
+  it acquires exclusive access. The reservation keeps the backing usable.
+  $>
+PRIVATE(MODULE) ::layer3_refill_racing_last_return INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR root layer3_region_class;
+  root.initialize(@size 64, @align 64);
+  VAR plate addr_cache#(@count 1);
+  TEST_ASSERT(layer3_region_refill#(@count 1)(@root root, @cache plate));
+  VAR owner MUT->layer3_region_control := layer3_region_reserve(@root root);
+  TEST_ASSERT(owner?? && root.available.next == root.available<-);
+  VAR region MUT->layer3_region := owner->.region;
+  layer3_region_return_plate#(@count 1, @block_size 64, @block_align 64)(@cache plate);
+  TEST_ASSERT(owner->.try_exclusive());
+  TEST_ASSERT(owner->.region == region && layer3_region_empty(@region region));
+  layer3_region_publish(@root root, @control owner, @full FALSE);
+  TEST_ASSERT(layer3_region_refill#(@count 1)(@root root, @cache plate));
+  TEST_ASSERT(root.available.next == owner);
+  layer3_region_return_plate#(@count 1, @block_size 64, @block_align 64)(@cache plate);
+  TEST_ASSERT(owner->.region!? && root.available.next == root.available<-);
 }
 
 DOC <$
@@ -494,6 +543,9 @@ PRIVATE(MODULE) ::layer3_directory_registration_test INCLUDE_IF(allocator_use_de
   layer4_extent_unmap(@extent extent);
 }
 
+DOC <$ A test block covering one eighth of a region leaves seven slots after the aligned header. $>
+PRIVATE(MODULE) ::layer3_seven_slot_block_size STATIC SZ := allocator_slab_region_size / 8;
+
 DOC <$
     A plate in allocation order is not scattered. A plate whose consecutive entries address
     different regions is scattered, and the two-pass drain returns every entry and retires
@@ -502,7 +554,7 @@ DOC <$
 PRIVATE(MODULE) ::layer3_region_scattered_plate_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
   VAR root layer3_region_class;
-  root.initialize(@size allocator_slab_maximum_block_size, @align allocator_slab_maximum_block_size);
+  root.initialize(@size layer3_seven_slot_block_size, @align layer3_seven_slot_block_size);
   TEST_ASSERT(root.slot_count == 7);
   VAR cache addr_cache#(@count 128);
   TEST_ASSERT(layer3_region_refill#(@count 128)(@root root, @cache cache));
@@ -513,7 +565,7 @@ PRIVATE(MODULE) ::layer3_region_scattered_plate_test INCLUDE_IF(ARCH_IS_LAYOUTLE
   LOOP VALUE(index SZ) FROM(0) UNTIL(128) DO { original[127 - index] := cache.pop(); }
   LOOP VALUE(index SZ) FROM(0) UNTIL(128) DO { cache.push(original[(index * 7) % 128]); }
   TEST_ASSERT(layer3_plate_scattered#(@count 128)(@cache cache));
-  layer3_region_return_scattered_plate#(@count 128, @block_size allocator_slab_maximum_block_size, @block_align allocator_slab_maximum_block_size)(@cache cache);
+  layer3_region_return_scattered_plate#(@count 128, @block_size layer3_seven_slot_block_size, @block_align layer3_seven_slot_block_size)(@cache cache);
   TEST_ASSERT(cache.used == 0);
   TEST_ASSERT(root.available.next == root.available<-);
   TEST_ASSERT(root.issued.next == root.issued<-);
@@ -526,7 +578,7 @@ DOC <$
 PRIVATE(MODULE) ::layer3_refill_across_full_regions_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
   VAR root layer3_region_class;
-  root.initialize(@size allocator_slab_maximum_block_size, @align allocator_slab_maximum_block_size);
+  root.initialize(@size layer3_seven_slot_block_size, @align layer3_seven_slot_block_size);
   VAR cache addr_cache#(@count 32);
   layer3_region_refill#(@count 32)(@root root, @cache cache);
   TEST_ASSERT(cache.used == 32);
@@ -534,11 +586,11 @@ PRIVATE(MODULE) ::layer3_refill_across_full_regions_test INCLUDE_IF(ARCH_IS_LAYO
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(cache.used) DO
   {
     VAR address ADDRESS := PUN cache.entries[index] AS ADDRESS;
-    TEST_ASSERT(address % allocator_slab_maximum_block_size == 0);
+    TEST_ASSERT(address % layer3_seven_slot_block_size == 0);
     LOOP VALUE(previous) FROM(0 AS SZ) UNTIL(index) DO
     { TEST_ASSERT(address != (PUN cache.entries[previous] AS ADDRESS)); }
   }
-  layer3_region_return_plate#(@count 32, @block_size allocator_slab_maximum_block_size, @block_align allocator_slab_maximum_block_size)(@cache cache);
+  layer3_region_return_plate#(@count 32, @block_size layer3_seven_slot_block_size, @block_align layer3_seven_slot_block_size)(@cache cache);
   TEST_ASSERT(cache.used == 0);
   TEST_ASSERT(root.available.next == root.available<-);
   TEST_ASSERT(root.issued.next == root.issued<-);

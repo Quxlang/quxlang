@@ -33,6 +33,7 @@ PRIVATE(MODULE) ::layer2_random_home_state STRUCT
 {
   .home VAR SZ;
   .assigned VAR BOOL;
+  .next_probe VAR SZ;
 }
 PRIVATE(MODULE) ::layer2_random_home_for_thread VAR PER_THREAD layer2_random_home_state;
 
@@ -120,13 +121,12 @@ PRIVATE(MODULE) ::layer2_home_plate_store TEMPLATE(@count VALUE SZ, @slot_count 
     VAR result MUT->addr_cache_node#(@count count) := .homes[home].try_pop();
     STATIC_IF(empty_metadata)
     {
-      IF (result!?)
-      {
-        LOOP VALUE(offset) FROM(1 AS SZ) UNTIL(allocator_transfer_shard_count) DO
-        {
-          result := .homes[(home + offset) #&& (allocator_transfer_shard_count - 1)].try_pop();
-          IF (result??) { BREAK; }
-        }
+      IF (result!? && allocator_transfer_shard_count > 1) {
+        // Rotate one fallback probe across misses instead of walking every home.
+        VAR offset SZ := layer2_random_home_for_thread.next_probe + 1;
+        IF (offset >= allocator_transfer_shard_count) { offset := 1; }
+        layer2_random_home_for_thread.next_probe := offset;
+        result := .homes[(home + offset) #&& (allocator_transfer_shard_count - 1)].try_pop();
       }
     }
     STATIC_IF(empty_metadata == FALSE)

@@ -22,12 +22,12 @@ DOC <$
 ::allocator_collector_unmap_periods OPTION NUMBER DEFAULT_VALUE(40);
 
 DOC <$
-  The collector is started or resumed when the retained list or the purged list
-  holds at least this number of bytes. A process that never accumulates this
-  quantity of idle backing memory never creates the collector thread.
+  The collector starts or resumes when the retained or purged small-allocation
+  list holds this many bytes, or when a medium extent has pages to return.
   $>
 ::allocator_collector_minimum_bytes OPTION NUMBER DEFAULT_VALUE(1048576);
 
+PRIVATE(MODULE) ::layer4_collector_starting STATIC U32 := 4;
 PRIVATE(MODULE) ::layer4_collector_unstarted STATIC U32 := 0;
 PRIVATE(MODULE) ::layer4_collector_active STATIC U32 := 1;
 PRIVATE(MODULE) ::layer4_collector_parked STATIC U32 := 2;
@@ -35,9 +35,8 @@ PRIVATE(MODULE) ::layer4_collector_unavailable STATIC U32 := 3;
 
 DOC <$
   The activity word records whether the collector thread has not been created,
-  executes periodic collection passes, waits for a resumption, or could not be
-  created. Transitions other than the transition to the unavailable state occur
-  while the pool mutex of the global region pool is held.
+  is starting, executes periodic collection passes, waits for a resumption, or could not be
+  created. The global region pool mutex protects every state transition.
   $>
 PRIVATE(MODULE) ::layer4_collector_activity VAR ATOMIC#U32;
 
@@ -52,12 +51,13 @@ DOC <$ The predicate reports whether the pool holds enough idle bytes to justify
 PRIVATE(MODULE) ::layer4_pool_collectable FUNCTION(@pool MUT& layer4_region_pool): BOOL
 {
   VAR minimum SZ := allocator_collector_minimum_bytes;
-  RETURN pool.retained.bytes >= minimum || pool.purged.bytes >= minimum;
+  RETURN pool.medium_purge_pending || pool.retained.bytes >= minimum || pool.purged.bytes >= minimum;
 }
 
 DOC <$
-  The collection pass advances the pool epoch, purges every retained extent that
-  has been idle for the purge period count, and unmaps purged extents in order
+  The collection pass releases idle medium extents and purges free ranges in
+  partially occupied medium extents. It advances the pool epoch, purges retained small
+  extents that have reached the purge period, and unmaps purged extents in order
   of insertion until the byte limit and the unmap period are both satisfied.
   Purging and unmapping occur outside the pool lock on unlisted extents.
   $>
@@ -66,6 +66,8 @@ PRIVATE(MODULE) ::layer4_pool_collect
 {
   pool.mtx.lock();
   pool.epoch++;
+  VAR purge_medium BOOL := pool.medium_purge_pending;
+  pool.medium_purge_pending := FALSE;
   LOOP WHILE ((pool.retained.oldest??) && pool.epoch - pool.retained.oldest->.idle_epoch >= purge_periods) DO
   {
     VAR victim MUT->layer4_backing_extent := pool.retained.oldest;
@@ -74,7 +76,13 @@ PRIVATE(MODULE) ::layer4_pool_collect
     layer5_purge_region(@address victim->.first, @bytes victim->.region_count * allocator_slab_region_size);
     pool.mtx.lock();
     victim->.idle_epoch := pool.epoch;
-    pool.purged.insert(@extent victim, @kind layer4_extent_membership::purged);
+    VAR expired MUT->layer4_backing_extent := pool.purged.admit(
+      @extent victim, @kind layer4_extent_membership::purged, @limit purged_limit);
+    IF (expired??) {
+      pool.mtx.unlock();
+      layer4_extent_unmap(@extent expired);
+      pool.mtx.lock();
+    }
   }
   LOOP WHILE ((pool.purged.oldest??) && (pool.purged.bytes > purged_limit ||
     pool.epoch - pool.purged.oldest->.idle_epoch >= unmap_periods)) DO
@@ -86,6 +94,9 @@ PRIVATE(MODULE) ::layer4_pool_collect
     pool.mtx.lock();
   }
   pool.mtx.unlock();
+  IF (purge_medium) {
+    medium_collect();
+  }
 }
 
 DOC <$ Suspends the collector thread for one collector period. An early return caused by a signal only advances the next collection pass. $>
@@ -134,6 +145,9 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer4_collector_run FUNCTION()
 {
+  layer4_region_backing.mtx.lock();
+  layer4_collector_activity.STORE#ATOMIC_RELEASE(layer4_collector_active);
+  layer4_region_backing.mtx.unlock();
   LOOP DO
   {
     layer4_collector_sleep();
@@ -271,7 +285,7 @@ PRIVATE(MODULE) ::layer4_collector_request_locked FUNCTION(@pool MUT& layer4_reg
       }
       IF (activity == layer4_collector_unstarted)
       {
-        layer4_collector_activity.STORE#ATOMIC_RELEASE(layer4_collector_active);
+        layer4_collector_activity.STORE#ATOMIC_RELEASE(layer4_collector_starting);
         RETURN layer4_collector_request::start;
       }
     }
@@ -287,7 +301,12 @@ PRIVATE(MODULE) ::layer4_collector_fulfill FUNCTION(@request layer4_collector_re
   ELSE IF (request == layer4_collector_request::start)
   {
     IF (layer4_collector_start() == FALSE)
-    { layer4_collector_activity.STORE#ATOMIC_RELEASE(layer4_collector_unavailable); }
+    {
+      layer4_region_backing.mtx.lock();
+      layer4_collector_activity.STORE#ATOMIC_RELEASE(layer4_collector_unavailable);
+      layer4_region_backing.medium_purge_pending := FALSE;
+      layer4_region_backing.mtx.unlock();
+    }
   }
 }
 

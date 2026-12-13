@@ -1,0 +1,292 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Physical memory selects a bounded, page-granular limit and a power-of-two backing size. $>
+PRIVATE(MODULE) ::medium_memory_limits DUAL_TEST
+{
+  VAR geometry medium_geometry;
+  geometry.initialize(@memory_bytes 0);
+  TEST_ASSERT(geometry.maximum_bytes == 262144);
+  geometry.initialize(@memory_bytes 1);
+  TEST_ASSERT(geometry.maximum_bytes == 65536);
+  TEST_ASSERT(geometry.maximum_idle_extents == 0);
+  STATIC_IF(allocator_medium_memory_divisor == 65536) {
+    geometry.initialize(@memory_bytes 6442450944 + 1);
+    TEST_ASSERT(geometry.maximum_bytes == 98304);
+    TEST_ASSERT(geometry.extent_bytes >= 2 * geometry.maximum_bytes);
+    TEST_ASSERT((geometry.extent_bytes #&& (geometry.extent_bytes - 1)) == 0);
+    geometry.initialize(@memory_bytes (0 AS U64) #!!);
+    TEST_ASSERT(geometry.maximum_bytes == 2097152);
+  }
+}
+
+DOC <$ A second burst can reuse overflow capacity only until the next collection pass. $>
+PRIVATE(MODULE) ::medium_idle_reuse_window INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  IF (allocator_medium_geometry.maximum_idle_extents <= medium_initial_idle_limit) { RETURN; }
+  VAR reservations ATOMIC#SZ;
+  VAR pool medium_idle_extents;
+  VAR extents [medium_initial_idle_limit + 1]MUT->medium_extent;
+  LOOP ITEM(extent) IN(extents) DO {
+    extent := medium_extent_map();
+    TEST_ASSERT(extent??);
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(medium_initial_idle_limit) DO {
+    TEST_ASSERT(pool.try_retain(@extent extents[index], @reservations reservations));
+  }
+  VAR other medium_idle_extents;
+  TEST_ASSERT(other.try_retain(@extent extents[medium_initial_idle_limit], @reservations reservations) == FALSE);
+  TEST_ASSERT(pool.try_retain(@extent extents[medium_initial_idle_limit], @reservations reservations) == FALSE);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(medium_initial_idle_limit) DO {
+    TEST_ASSERT(pool.pop()??);
+  }
+  TEST_ASSERT(pool.pop()!?);
+  LOOP VALUE(extent) IN(extents) DO {
+    TEST_ASSERT(pool.try_retain(@extent extent, @reservations reservations));
+  }
+  VAR detached MUT->medium_extent := pool.detach(@reservations reservations);
+  TEST_ASSERT(pool.pop()!? && reservations.LOAD#ATOMIC_RELAXED() == 0);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(medium_initial_idle_limit) DO {
+    TEST_ASSERT(detached??);
+    VAR next MUT->medium_extent := detached->.next_idle;
+    TEST_ASSERT(pool.try_retain(@extent detached, @reservations reservations));
+    detached := next;
+  }
+  TEST_ASSERT(detached?? && detached->.next_idle!?);
+  TEST_ASSERT(pool.try_retain(@extent detached, @reservations reservations) == FALSE);
+  medium_unmap_extents(@head detached);
+  medium_unmap_extents(@head pool.detach(@reservations reservations));
+  TEST_ASSERT(reservations.LOAD#ATOMIC_RELAXED() == 0);
+}
+
+DOC <$ Four equal runs exactly exhaust one extent. No suffix can be issued past its end. $>
+PRIVATE(MODULE) ::medium_extent_capacity INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  VAR owner medium_shard;
+  VAR quarter SZ := allocator_medium_geometry.extent_bytes / 4;
+  VAR pages SZ := quarter / allocator_page_size;
+  VAR blocks [4]ADDRESS;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    blocks[index] := medium_shared_allocate(@owner owner<-, @pages pages);
+    TEST_ASSERT(blocks[index]?? && blocks[index] == blocks[0] + (quarter * index));
+  }
+  TEST_ASSERT(owner.find(@pages 1)!?);
+  LOOP VALUE(address) IN(blocks) DO {
+    medium_shared_deallocate(@ptr address, @pages pages);
+  }
+  TEST_ASSERT(owner.find(@pages 1)!?);
+  owner.release_idle();
+}
+
+DOC <$ A reusable hole takes precedence over a larger, more recently returned run. $>
+PRIVATE(MODULE) ::medium_reuses_shortest_hole INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  VAR owner medium_shard;
+  VAR hole ADDRESS := medium_shared_allocate(@owner owner<-, @pages 5);
+  VAR live ADDRESS := medium_shared_allocate(@owner owner<-, @pages 3);
+  VAR tail ADDRESS := medium_shared_allocate(@owner owner<-, @pages 10);
+  TEST_ASSERT(hole?? && live?? && tail??);
+  medium_shared_deallocate(@ptr hole, @pages 5);
+  medium_shared_deallocate(@ptr tail, @pages 10);
+  VAR smaller ADDRESS := medium_shared_allocate(@owner owner<-, @pages 4);
+  TEST_ASSERT(smaller == hole);
+  medium_shared_deallocate(@ptr smaller, @pages 4);
+  medium_shared_deallocate(@ptr live, @pages 3);
+  TEST_ASSERT(owner.find(@pages 1)!?);
+  owner.release_idle();
+}
+
+DOC <$ A return joins both adjacent holes without disturbing the next live allocation. $>
+PRIVATE(MODULE) ::medium_neighbor_reuse INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  VAR owner medium_shard;
+  VAR left ADDRESS := medium_shared_allocate(@owner owner<-, @pages 3);
+  VAR center ADDRESS := medium_shared_allocate(@owner owner<-, @pages 4);
+  VAR right ADDRESS := medium_shared_allocate(@owner owner<-, @pages 6);
+  VAR live ADDRESS := medium_shared_allocate(@owner owner<-, @pages 8);
+  TEST_ASSERT(left?? && center?? && right?? && live??);
+  VAR storage MUT->TYPED_STORAGE(U64) := ADDRESS_LAUNDER_DISCOVER_EXISTING live TO MUT->TYPED_STORAGE(U64);
+  PLACE AT(storage->) U64 := 305419896;
+  medium_shared_deallocate(@ptr left, @pages 3);
+  medium_shared_deallocate(@ptr right, @pages 6);
+  medium_shared_deallocate(@ptr center, @pages 4);
+  VAR joined ADDRESS := medium_shared_allocate(@owner owner<-, @pages 13);
+  TEST_ASSERT(joined == left && joined + (13 * allocator_page_size) == live);
+  medium_shared_deallocate(@ptr joined, @pages 13);
+  TEST_ASSERT(IBC_LOAD#U64(@ADDR live) == 305419896);
+  DESTROY AT(storage->) U64;
+  medium_shared_deallocate(@ptr live, @pages 8);
+  TEST_ASSERT(owner.find(@pages 1)!?);
+  owner.release_idle();
+}
+
+DOC <$ The collector preserves the live prefix and reactivates a discarded interval before splitting it. $>
+PRIVATE(MODULE) ::medium_reuse_after_collection INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  VAR owner medium_shard;
+  VAR live ADDRESS := medium_shared_allocate(@owner owner<-, @pages medium_purge_pages);
+  VAR released ADDRESS := medium_shared_allocate(@owner owner<-, @pages medium_purge_pages);
+  TEST_ASSERT(live?? && released??);
+  VAR guard MUT->TYPED_STORAGE(U64) := ADDRESS_LAUNDER_DISCOVER_EXISTING live TO MUT->TYPED_STORAGE(U64);
+  PLACE AT(guard->) U64 := 789;
+  VAR previous MUT->TYPED_STORAGE(U64) := ADDRESS_LAUNDER_DISCOVER_EXISTING released TO MUT->TYPED_STORAGE(U64);
+  PLACE AT(previous->) U64 := 987;
+  DESTROY AT(previous->) U64;
+  medium_shared_deallocate(@ptr released, @pages medium_purge_pages);
+  STATIC_IF(allocator_collector_period_milliseconds != 0) { TEST_ASSERT(owner.pending??); }
+  medium_collect_shard(@owner owner);
+  VAR first ADDRESS := medium_shared_allocate(@owner owner<-, @pages 3);
+  VAR rest ADDRESS := medium_shared_allocate(@owner owner<-, @pages medium_purge_pages - 3);
+  TEST_ASSERT(first == released && rest == first + (3 * allocator_page_size));
+  VAR first_word MUT->TYPED_STORAGE(U64) := ADDRESS_LAUNDER_DISCOVER_EXISTING first TO MUT->TYPED_STORAGE(U64);
+  VAR next_word MUT->TYPED_STORAGE(U64) := ADDRESS_LAUNDER_DISCOVER_EXISTING rest TO MUT->TYPED_STORAGE(U64);
+  PLACE AT(first_word->) U64 := 123;
+  PLACE AT(next_word->) U64 := 456;
+  TEST_ASSERT(IBC_LOAD#U64(@ADDR live) == 789 && IBC_LOAD#U64(@ADDR first) == 123 && IBC_LOAD#U64(@ADDR rest) == 456);
+  DESTROY AT(next_word->) U64;
+  DESTROY AT(first_word->) U64;
+  DESTROY AT(guard->) U64;
+  medium_shared_deallocate(@ptr rest, @pages medium_purge_pages - 3);
+  medium_shared_deallocate(@ptr first, @pages 3);
+  medium_shared_deallocate(@ptr live, @pages medium_purge_pages);
+  TEST_ASSERT(owner.pending!? && owner.find(@pages 1)!?);
+  owner.release_idle();
+}
+
+DOC <$ A return that exceeds the byte budget displaces at most one cached run. $>
+PRIVATE(MODULE) ::medium_cache_bounded_eviction INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  VAR owner medium_shard;
+  VAR cache medium_thread_cache;
+  VAR maximum SZ := allocator_medium_geometry.maximum_bytes / allocator_page_size;
+  VAR first ADDRESS := medium_shared_allocate(@owner owner<-, @pages 3);
+  VAR second ADDRESS := medium_shared_allocate(@owner owner<-, @pages 3);
+  VAR large ADDRESS := medium_shared_allocate(@owner owner<-, @pages maximum);
+  TEST_ASSERT(first?? && second?? && large??);
+  cache.deallocate(@ptr first, @pages 3);
+  cache.deallocate(@ptr second, @pages 3);
+  TEST_ASSERT(cache.count == 2);
+  cache.deallocate(@ptr large, @pages maximum);
+  TEST_ASSERT(cache.count == 1 && cache.bytes == 3 * allocator_page_size);
+  VAR reused ADDRESS := cache.allocate(@pages 3);
+  TEST_ASSERT(reused == first || reused == second);
+  TEST_ASSERT(cache.count == 0 && cache.bytes == 0);
+  medium_shared_deallocate(@ptr reused, @pages 3);
+  TEST_ASSERT(owner.find(@pages 1)!?);
+  owner.release_idle();
+}
+
+DOC <$ Cross-shard returns of the same size can pin only one extent in the thread cache. $>
+PRIVATE(MODULE) ::medium_cache_single_extent INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  allocator_medium_cache.drain();
+  VAR first medium_shard;
+  VAR second medium_shard;
+  VAR left ADDRESS := medium_shared_allocate(@owner first<-, @pages 3);
+  VAR right ADDRESS := medium_shared_allocate(@owner second<-, @pages 3);
+  TEST_ASSERT(left?? && right??);
+  allocator_medium_cache.deallocate(@ptr left, @pages 3);
+  allocator_medium_cache.deallocate(@ptr right, @pages 3);
+  TEST_ASSERT(allocator_medium_cache.count == 1);
+  allocator_medium_cache.drain();
+  TEST_ASSERT(first.find(@pages 1)!? && second.find(@pages 1)!?);
+  first.release_idle();
+  second.release_idle();
+}
+
+DOC <$ The per-thread count and byte limits apply to all classes together, including during teardown. $>
+PRIVATE(MODULE) ::medium_cache_limits INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  allocator_medium_cache.drain();
+  VAR maximum SZ := allocator_medium_geometry.maximum_bytes;
+  VAR blocks [80]ADDRESS;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(80) DO {
+    VAR bytes SZ := 8193 + ((index % 12) * allocator_page_size);
+    blocks[index] := allocator_allocate_dynamic(@bytes bytes, @align 8);
+    TEST_ASSERT(blocks[index]??);
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(80) DO {
+    VAR bytes SZ := 8193 + ((index % 12) * allocator_page_size);
+    allocator_deallocate_dynamic(@bytes bytes, @align 8, @ptr blocks[index]);
+    TEST_ASSERT(allocator_medium_cache.count <= medium_cache_slots && allocator_medium_cache.bytes <= maximum);
+  }
+  allocator_medium_cache.drain();
+  VAR largest ADDRESS := allocator_allocate_dynamic(@bytes maximum, @align 4096);
+  TEST_ASSERT(largest??);
+  allocator_deallocate_dynamic(@bytes maximum, @align 4096, @ptr largest);
+  TEST_ASSERT(allocator_medium_cache.bytes == maximum && allocator_medium_cache.count == 1);
+  VAR previous_disabled BOOL := allocator_thread_caches_disabled;
+  allocator_thread_cache_shutdown_begin();
+  TEST_ASSERT(allocator_medium_cache.bytes == 0 && allocator_medium_cache.count == 0);
+  VAR uncached ADDRESS := allocator_allocate_dynamic(@bytes 12288, @align 8);
+  TEST_ASSERT(uncached??);
+  allocator_deallocate_dynamic(@bytes 12288, @align 8, @ptr uncached);
+  TEST_ASSERT(allocator_medium_cache.count == 0);
+  allocator_thread_cache_shutdown_finish();
+  allocator_thread_caches_disabled := previous_disabled;
+}
+
+DOC <$ A request one byte beyond the medium limit bypasses thread caches and can use its last byte. $>
+PRIVATE(MODULE) ::large_direct_allocation INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  allocator_process_start();
+  allocator_medium_cache.drain();
+  VAR maximum SZ := allocator_medium_geometry.maximum_bytes;
+  VAR address ADDRESS := allocator_allocate_dynamic(@bytes maximum + 1, @align 4096);
+  TEST_ASSERT(address?? && address % 4096 == 0);
+  VAR last MUT->TYPED_STORAGE(BYTE) := ADDRESS_LAUNDER_DISCOVER_EXISTING (address + maximum) TO MUT->TYPED_STORAGE(BYTE);
+  PLACE AT(last->) BYTE := 42;
+  TEST_ASSERT(IBC_LOAD#BYTE(@ADDR address + maximum) == 42);
+  DESTROY AT(last->) BYTE;
+  allocator_deallocate_dynamic(@bytes maximum + 1, @align 4096, @ptr address);
+  TEST_ASSERT(allocator_medium_cache.bytes == 0);
+
+  // The alignment prefix is part of the same layout on allocation and release.
+  VAR padded SZ := maximum - 8192;
+  VAR inside ADDRESS := allocator_allocate_dynamic(@bytes padded, @align 8192);
+  TEST_ASSERT(inside?? && inside % 8192 == 0);
+  allocator_deallocate_dynamic(@bytes padded, @align 8192, @ptr inside);
+  TEST_ASSERT(allocator_medium_cache.bytes == maximum);
+  VAR outside ADDRESS := allocator_allocate_dynamic(@bytes padded + 1, @align 8192);
+  TEST_ASSERT(outside?? && outside % 8192 == 0);
+  TEST_ASSERT(allocator_medium_cache.bytes == maximum);
+  allocator_deallocate_dynamic(@bytes padded + 1, @align 8192, @ptr outside);
+  TEST_ASSERT(allocator_medium_cache.bytes == maximum);
+  allocator_medium_cache.drain();
+}
+
+DOC <$ Extended alignments work for zero-sized, small, medium, and directly mapped payloads. $>
+PRIVATE(MODULE) ::allocator_extended_alignment INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR first ->VIRTUAL_STORAGE := DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_ALLOC(@SIZE 0, @ALIGN 8192);
+  VAR second ->VIRTUAL_STORAGE := DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_ALLOC(@SIZE 0, @ALIGN 8192);
+  TEST_ASSERT(first != second && IBC_GETADDR(@PTR first) % 8192 == 0 && IBC_GETADDR(@PTR second) % 8192 == 0);
+  DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_DEALLOC(@PTR first, @SIZE 0, @ALIGN 8192);
+  DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_DEALLOC(@PTR second, @SIZE 0, @ALIGN 8192);
+
+  VAR fixed ->ALIGNED_STORAGE(8, 65536) := DEFAULT_ALLOCATOR#(VOID)::ALLOC#(@SIZE 8, @ALIGN 65536)();
+  TEST_ASSERT((ADDRESS_LAUNDER_ESCAPE_ALLOC_REGION fixed) % 65536 == 0);
+  PLACE AT(fixed->) U64 := 23;
+  TEST_ASSERT((PUN fixed-> AS U64) == 23);
+  DESTROY AT(fixed->) U64;
+  DEFAULT_ALLOCATOR#(VOID)::DEALLOC#(@SIZE 8, @ALIGN 65536)(@PTR fixed);
+
+  VAR medium ADDRESS := allocator_allocate_static#(@size 8193, @align 8192)();
+  TEST_ASSERT(medium?? && medium % 8192 == 0);
+  allocator_deallocate_dynamic(@bytes 8193, @align 8192, @ptr medium);
+  VAR large ADDRESS := allocator_allocate_dynamic(@bytes 2097153, @align 131072);
+  TEST_ASSERT(large?? && large % 131072 == 0);
+  VAR last MUT->TYPED_STORAGE(BYTE) := ADDRESS_LAUNDER_DISCOVER_EXISTING (large + 2097152) TO MUT->TYPED_STORAGE(BYTE);
+  PLACE AT(last->) BYTE := 19;
+  TEST_ASSERT(IBC_LOAD#BYTE(@ADDR large + 2097152) == 19);
+  DESTROY AT(last->) BYTE;
+  allocator_deallocate_static#(@size 2097153, @align 131072)(@ptr large);
+  allocator_medium_cache.drain();
+}
