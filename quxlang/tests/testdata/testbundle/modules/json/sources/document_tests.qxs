@@ -1,0 +1,188 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::document_tests NAMESPACE
+{
+  ::round_trip UNIT_TEST
+  {
+    VAR source document :(@input " {\"a\":[true, null, {}, \"\\uD834\\uDD1E\\t\\u0000\"],\"\\u0062\":-2.50e+33,\"a\":false} \r\n");
+    TEST_ASSERT(source.size(0) == 3);
+    VAR list SZ := source.member(@object 0, @name "a");
+    TEST_ASSERT(source.size(list) == 4);
+    TEST_ASSERT(source.boolean(list + 1));
+    TEST_ASSERT(source.type(list + 2) == kind::null_value);
+    TEST_ASSERT(source.type(list + 3) == kind::object);
+    VAR string := source.text(list + 4);
+    VAR position SZ;
+    TEST_ASSERT(io::read_utf8(@input string, @position position) == 119070);
+    TEST_ASSERT(string.subrange(@offset position).content_equals("\t\0"));
+    TEST_ASSERT(source.text(source.member(@object 0, @name "b")).content_equals("-2.50e+33"));
+    VAR buffer io::byte_writer;
+    VAR output writer :(@output buffer);
+    source.serialize(@output output);
+    output.finish();
+    VAR decoded document :(@input buffer.bytes());
+    TEST_ASSERT(decoded.size(0) == 3);
+    TEST_ASSERT(decoded.text(list + 4).content_equals(string));
+    TEST_ASSERT(decoded.type(decoded.after(0) - 1) == kind::boolean);
+    TEST_ASSERT(decoded.boolean(decoded.after(0) - 1) == FALSE);
+  }
+
+  ::serialize_subtree UNIT_TEST
+  {
+    VAR source document :(@input "[0,{\"list\":[[],{}],\"tail\":true},2]");
+    VAR buffer io::byte_writer;
+    VAR output writer :(@output buffer);
+    output.begin_array();
+    source.serialize(@output output, @index 2);
+    source.serialize(@output output, @index 1);
+    output.end();
+    output.finish();
+    TEST_ASSERT(buffer.bytes().content_equals("[{\"list\":[[],{}],\"tail\":true},0]"));
+  }
+
+  ::numeric_limits UNIT_TEST
+  {
+    VAR source document :(@input "[-9223372036854775808,18446744073709551615,18446744073709551616,1e2,-0]");
+    TEST_ASSERT(source.integer(1) + 1 == -9223372036854775807);
+    TEST_ASSERT(source.unsigned_integer(2) == 18446744073709551615);
+    TEST_ASSERT(source.integer(5) == 0);
+    VAR failures SZ;
+    TRY {
+      source.unsigned_integer(3);
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TRY {
+      source.unsigned_integer(4);
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TRY {
+      source.integer(2);
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TEST_ASSERT(failures == 3);
+  }
+
+  ::rejects FUNCTION(@ARG:text io::buffer_const_ref): BOOL
+  {
+    TRY {
+      VAR value document :(@input text);
+    }
+    CATCH DEFAULT {
+      RETURN TRUE;
+    }
+    RETURN FALSE;
+  }
+
+  ::invalid_json UNIT_TEST
+  {
+    TEST_ASSERT(rejects(""));
+    TEST_ASSERT(rejects("[[[]]"));
+    TEST_ASSERT(rejects("[1,]"));
+    TEST_ASSERT(rejects("{\"a\":1,}"));
+    TEST_ASSERT(rejects("{\"a\" true}"));
+    TEST_ASSERT(rejects("01"));
+    TEST_ASSERT(rejects("-"));
+    TEST_ASSERT(rejects("0."));
+    TEST_ASSERT(rejects("1e-"));
+    TEST_ASSERT(rejects("true false"));
+    TEST_ASSERT(rejects("\"\\uD800\""));
+    TEST_ASSERT(rejects("\"\\uDC00\""));
+    TEST_ASSERT(rejects("\"\\uDBFF\\u1234\""));
+    TEST_ASSERT(rejects("\"\n\""));
+    VAR overlong [4]BYTE :[34, 192, 128, 34];
+    TEST_ASSERT(rejects(io::buffer_const_ref(@data overlong[&0], @size 4)));
+  }
+
+  DOC <$ Parsing and serialization preserve member order across deeply nested values. $>
+  ::nested_document UNIT_TEST
+  {
+    VAR levels SZ := 4096;
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      output.begin_object();
+      output.key("list");
+      output.begin_array();
+    }
+    output.boolean(TRUE);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      output.end();
+      output.key("empty");
+      output.boolean(FALSE);
+      output.end();
+    }
+    output.finish();
+    VAR source document :(@input bytes.bytes());
+    VAR position SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      TEST_ASSERT(source.boolean(source.member(@object position, @name "empty")) == FALSE);
+      position := source.member(@object position, @name "list") + 1;
+    }
+    TEST_ASSERT(source.boolean(position));
+    VAR copy io::byte_writer;
+    VAR destination writer :(@output copy);
+    source.serialize(@output destination);
+    destination.finish();
+    TEST_ASSERT(copy.bytes().content_equals(bytes.bytes()));
+    TEST_ASSERT(rejects(bytes.bytes().subrange(@offset 0, @size bytes.size() - 1)));
+  }
+
+  DOC <$ Both forms of member name use the same escaping for control characters and punctuation. $>
+  ::member_names DUAL_TEST
+  {
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_object();
+    output.constant_key#("line\n\"\\")();
+    output.boolean(TRUE);
+    output.key("text\0");
+    output.null_value();
+    output.constant_key#("end")();
+    output.unsigned_integer(2);
+    output.end();
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals("{\"line\\u000a\\\"\\\\\":true,\"text\\u0000\":null,\"end\":2}"));
+  }
+
+  ::writer_sequences UNIT_TEST
+  {
+    VAR buffer io::byte_writer;
+    VAR output writer :(@output buffer);
+    VAR failures SZ;
+    TRY {
+      output.finish();
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.begin_object();
+    TRY {
+      output.boolean(TRUE);
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.key("one");
+    TRY {
+      output.end();
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.begin_array();
+    output.integer(-1);
+    output.unsigned_integer(123);
+    output.end();
+    output.end();
+    output.finish();
+    TRY {
+      output.number("2");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TEST_ASSERT(failures == 4);
+    TEST_ASSERT(buffer.bytes().content_equals("{\"one\":[-1,123]}"));
+  }
+}

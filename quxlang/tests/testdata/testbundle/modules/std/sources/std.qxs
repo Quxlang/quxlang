@@ -4,42 +4,17 @@ LANGUAGE QUXLANG EN 0.0;
 // launcher, and user-supplied arguments begin at index one on every target.
 ::args NAMESPACE
 {
+  DOC <$ Counts all arguments, including the launcher at index zero. $>
   ::count FUNCTION(): SZ
   {
-    STATIC_IF(OS_LINUX)
-    {
-      RETURN RUNTIME_MODULE::linux_argument_count;
-    }
-    STATIC_ELSE STATIC_IF(OS_MACOS)
-    {
-      RETURN RUNTIME_MODULE::macos_argument_count;
-    }
-    STATIC_ELSE STATIC_IF(ARCH_IS_JVM)
-    {
-      RETURN RUNTIME_MODULE::jvm_command_argument_count() AS CHECKED SZ;
-    }
-    STATIC_ELSE
-    {
-      COMPILATION_ERROR ON_LOWER "std::args is not supported on this platform.";
-    }
+    RETURN RUNTIME_MODULE::command_argument_count();
   }
 
+  DOC <$ Returns the native address of the argument bytes for the lifetime of the process. $>
   ::address_at FUNCTION(@index SZ): ADDRESS
   {
-    STATIC_IF(OS_LINUX)
-    {
-      ASSERT(index < RUNTIME_MODULE::linux_argument_count);
-      RETURN RUNTIME_MODULE::linux_arguments[index];
-    }
-    STATIC_ELSE STATIC_IF(OS_MACOS)
-    {
-      ASSERT(index < RUNTIME_MODULE::macos_argument_count);
-      RETURN RUNTIME_MODULE::macos_arguments[index];
-    }
-    STATIC_ELSE
-    {
-      COMPILATION_ERROR ON_LOWER "std::args is not supported on this platform.";
-    }
+    ASSERT(index < count());
+    RETURN IBC_GETADDR(@PTR RUNTIME_MODULE::command_argument_bytes(@index index));
   }
 
   ::at FUNCTION(@index SZ): string
@@ -53,8 +28,7 @@ LANGUAGE QUXLANG EN 0.0;
     }
     STATIC_ELSE
     {
-      VAR address ADDRESS := address_at(@index index);
-      VAR bytes IBC CONST=>>BYTE := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR address);
+      VAR bytes := RUNTIME_MODULE::command_argument_bytes(@index index);
       VAR result string;
       VAR byte_index SZ := 0;
       LOOP WHILE (bytes[byte_index] != 0) DO

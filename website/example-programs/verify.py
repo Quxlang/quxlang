@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import sys
 
-STANDARD_MODULES = ["runtime", "syscall", "posix", "std", "io", "net"]
+STANDARD_MODULES = ["runtime", "syscall", "posix", "std", "io", "net", "crypto", "tls", "quic", "http", "json", "xml"]
 LOGICAL_MODULE_NAMES = {"runtime": "RUNTIME"}
 
 HOST_TARGETS = {

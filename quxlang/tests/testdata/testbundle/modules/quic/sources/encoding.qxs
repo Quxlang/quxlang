@@ -1,0 +1,140 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Distinguishes packet-level rejection, connection protocol errors and local resource limits. $>
+::error ENUM [invalid_integer, invalid_header, unsupported_version, authentication, protocol,
+  transport_parameter, flow_control, stream_limit, final_size, crypto_buffer, key_limit, invalid_state];
+
+DOC <$ RFC 9000 integers carry up to 62 value bits. $>
+::maximum_integer STATIC U64 := 4611686018427387903;
+
+DOC <$ Reads a QUIC variable-length integer, accepting any legal width. $>
+::read_integer FUNCTION(@ARG:reader MUT& io::byte_reader): U64
+{
+  VAR first := reader.number(1);
+  VAR width SZ := (1 AS SZ) #++ ((first #-- 6) AS CHECKED SZ);
+  IF (width == 1) {
+    RETURN first;
+  }
+  RETURN ((first #&& 63) #++ (8 * (width - 1))) #|| reader.number(width - 1);
+}
+
+DOC <$ Appends a QUIC integer in its shortest encoding. $>
+::write_integer FUNCTION(@value U64, @output MUT& io::byte_writer)
+{
+  IF (value < 64) {
+    output.write_byte(value AS CHECKED U8 AS BYTE);
+  }
+  ELSE IF (value < 16384) {
+    output.number(@value value #|| 16384, @width 2);
+  }
+  ELSE IF (value < 1073741824) {
+    output.number(@value value #|| 2147483648, @width 4);
+  }
+  ELSE IF (value <= maximum_integer) {
+    output.number(@value value #|| 13835058055282163712, @width 8);
+  }
+  ELSE {
+    THROW error::invalid_integer;
+  }
+}
+
+DOC <$ Reads a QUIC integer followed by that many bytes. $>
+::read_field FUNCTION(@ARG:reader MUT& io::byte_reader): io::buffer_const_ref
+{
+  VAR length := read_integer(reader);
+  IF (length > (reader.remaining() AS U64)) {
+    THROW io::unexpected_eof();
+  }
+  RETURN reader.take(length AS CHECKED SZ);
+}
+
+DOC <$ Appends a length and a byte range. $>
+::write_field FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  write_integer(@value value.size AS U64, @output output);
+  output.write(value);
+}
+
+DOC <$ Reconstructs the packet number closest to the next expected value in this number space. $>
+::decode_number FUNCTION(@truncated U64, @width SZ, @expected U64): U64
+{
+  IF (width == 0 || width > 4 || expected > maximum_integer + 1) {
+    THROW error::invalid_integer;
+  }
+  VAR window U64 := (1 AS U64) #++ (width * 8);
+  IF (truncated >= window) {
+    THROW error::invalid_integer;
+  }
+  VAR half U64 := window #-- 1;
+  VAR candidate U64 := (expected #&& ((window - 1) #!!)) #|| truncated;
+  IF (candidate + half <= expected && candidate <= maximum_integer - window) {
+    RETURN candidate + window;
+  }
+  IF (candidate > expected + half && candidate >= window) {
+    RETURN candidate - window;
+  }
+  IF (candidate > maximum_integer) {
+    THROW error::invalid_integer;
+  }
+  RETURN candidate;
+}
+
+DOC <$ The three number spaces supported by a full handshake without early application data. $>
+::level ENUM [initial DEFAULT, handshake, application];
+
+DOC <$ Parses a protected QUIC v1 header and bounds the first packet in a possibly coalesced datagram.
+  The connection IDs and token borrow the datagram. A short header consumes the rest of the datagram. $>
+::packet_header_view STRUCT
+{
+  .epoch VAR level;
+  .destination VAR io::buffer_const_ref;
+  .source VAR io::buffer_const_ref;
+  .token VAR io::buffer_const_ref;
+  .number_offset VAR SZ;
+  .size VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@datagram io::buffer_const_ref, @short_id_length SZ DEFAULT(8))
+  {
+    VAR reader io::byte_reader :(@input datagram);
+    VAR first := reader.number(1);
+    IF ((first #&& 64) == 0) {
+      THROW error::invalid_header;
+    }
+    IF ((first #&& 128) == 0) {
+      IF (short_id_length > 20) {
+        THROW error::invalid_header;
+      }
+      .epoch := level::application;
+      .destination := reader.take(short_id_length);
+      .number_offset := datagram.size - reader.remaining();
+      .size := datagram.size;
+    } ELSE {
+      IF (reader.number(4) != 1) {
+        THROW error::unsupported_version;
+      }
+      .destination := reader.vector(1);
+      .source := reader.vector(1);
+      IF (.destination.size > 20 || .source.size > 20) {
+        THROW error::invalid_header;
+      }
+      VAR category U64 := first #&& 48;
+      IF (category == 0) {
+        .token := read_field(reader);
+      }
+      ELSE IF (category == 32) {
+        .epoch := level::handshake;
+      }
+      ELSE {
+        THROW error::invalid_header;
+      }
+      VAR field := read_field(reader);
+      .size := datagram.size - reader.remaining();
+      .number_offset := .size - field.size;
+    }
+    IF (.size - .number_offset < 20) {
+      THROW error::invalid_header;
+    }
+  }
+}

@@ -1,0 +1,20 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT quic;
+IMPORT std;
+IMPORT tls;
+
+::main FUNCTION(): I32
+{
+  VAR id [8]BYTE :[131, 148, 200, 240, 62, 81, 87, 8];
+  VAR secret := quic::initial_secret(@destination io::buffer_const_ref(@data id[&0], @size 8), @server TRUE);
+  VAR key [16]BYTE;
+  tls::expand_label(@secret secret, @label "quic key", @output io::buffer_ref(@data key[&0], @size 16));
+  VAR expected [16]BYTE :[207, 58, 83, 49, 101, 60, 54, 76, 136, 240, 243, 121, 182, 6, 126, 55];
+  IF (key != expected) {
+    RETURN 1;
+  }
+  std::println("The server Initial key matches RFC 9001.");
+  RETURN 0;
+}

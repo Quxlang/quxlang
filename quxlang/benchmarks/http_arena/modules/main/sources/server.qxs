@@ -1,0 +1,142 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+IMPORT net;
+IMPORT std;
+IMPORT tls;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Reads one complete local resource before launching the listeners. $>
+  ::read_file FUNCTION(@ARG:path CONST& std::string): io::buffer
+  {
+    VAR source := io::open_read(@path path);
+    VAR storage io::buffer;
+    VAR offset SZ;
+    LOOP DO {
+      storage.resize(offset +? 16384);
+      VAR count SZ;
+      source.read_bytes(@buffer_ref io::buffer_ref(@buffer storage).subrange(@offset offset), @read_count count);
+      offset += count;
+      IF (offset < storage.size()) {
+        BREAK;
+      }
+    }
+    storage.resize(offset);
+    RETURN MOVE(storage);
+  }
+
+  DOC <$ Creates a listening socket for the configured local address and port. $>
+  ::listen FUNCTION(@address net::ip_address, @port U16): net::tcp_listener
+  {
+    VAR endpoint net::endpoint;
+    endpoint.address := address;
+    endpoint.port := port;
+    VAR listener net::tcp_listener :(@address address);
+    listener.bind(@endpoint endpoint);
+    listener.listen(@backlog 4096);
+    RETURN MOVE(listener);
+  }
+
+  DOC <$ Parses the optional listener ports, worker layout and interface selection. $>
+  ::configuration STRUCT
+  {
+    .http_port VAR U16;
+    .https_port VAR U16;
+    .h2c_port VAR U16;
+    .multiplexed_port VAR U16;
+    .workers VAR SZ;
+    .partitions VAR SZ;
+    .address VAR net::ip_address;
+
+    .CONSTRUCTOR FUNCTION(@count SZ)
+    {
+      .http_port := 8080;
+      .https_port := 8081;
+      .h2c_port := 8082;
+      .multiplexed_port := 8443;
+      .workers := RUNTIME_MODULE::native_thread_count();
+      VAR parser RUNTIME_MODULE::DEFAULT_PARSER;
+      IF (count > 4) {
+        parser.PARSE#U16(@INPUT std::args::at(@index 4), @OUTPUT .http_port);
+      }
+      IF (count > 5) {
+        parser.PARSE#U16(@INPUT std::args::at(@index 5), @OUTPUT .https_port);
+      }
+      IF (count > 6) {
+        parser.PARSE#U16(@INPUT std::args::at(@index 6), @OUTPUT .h2c_port);
+      }
+      IF (count > 7) {
+        parser.PARSE#U16(@INPUT std::args::at(@index 7), @OUTPUT .multiplexed_port);
+      }
+      IF (count > 8) {
+        parser.PARSE#SZ(@INPUT std::args::at(@index 8), @OUTPUT .workers);
+      }
+      .partitions := .workers;
+      IF (count > 9) {
+        parser.PARSE#SZ(@INPUT std::args::at(@index 9), @OUTPUT .partitions);
+      }
+      VAR address net::ipv4_address;
+      IF (count < 11) {
+        address.data[0] := 127;
+        address.data[3] := 1;
+      }
+      .address := net::ip_address(@OTHER address);
+    }
+  }
+
+  DOC <$ Owns the listening sockets and the runtime for the lifetime of the server. $>
+  ::run FUNCTION(@options CONST& configuration, @identity CONST& tls::server_identity, @routes CONST& application)
+  {
+    VAR plain := listen(@address options.address, @port options.http_port);
+    VAR secure := listen(@address options.address, @port options.https_port);
+    VAR h2c := listen(@address options.address, @port options.h2c_port);
+    VAR h2 := listen(@address options.address, @port options.multiplexed_port);
+    VAR udp_endpoint net::endpoint;
+    udp_endpoint.address := options.address;
+    udp_endpoint.port := options.multiplexed_port;
+    VAR udp net::udp_session :(@address options.address);
+    udp.bind(@endpoint udp_endpoint);
+    VAR timers io::timer_queue;
+    VAR pool io::runtime_pool :(@workers options.workers, @partitions options.partitions, @cooperative TRUE);
+    VAR runtime MUT& io::async_runtime := pool.select(0);
+    VAR http_server := ON(runtime) RUN http::serve(@pool pool<-, @listener plain.reference(), @handler routes);
+    VAR https_server := ON(runtime) RUN http::serve(@pool pool<-, @listener secure.reference(), @handler routes, @identity identity<-);
+    VAR h2c_server := ON(runtime) RUN http::serve(@pool pool<-, @listener h2c.reference(), @handler routes,
+      @version http::version::http2);
+    VAR h2_server := ON(runtime) RUN http::serve(@pool pool<-, @listener h2.reference(), @handler routes,
+      @version http::version::http2, @identity identity<-);
+    VAR http3_server := ON(runtime) RUN http::serve_http3(@socket udp.reference(), @handler routes,
+      @identity identity, @timers timers);
+    std::printfln#("Listening {} {} {} {} {}")(% [plain.local_endpoint().port, secure.local_endpoint().port,
+      h2c.local_endpoint().port, h2.local_endpoint().port, udp.local_endpoint().port]);
+    http_server.get();
+    https_server.get();
+    h2c_server.get();
+    h2_server.get();
+    http3_server.get();
+  }
+}
+
+DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. $>
+::main FUNCTION(): I32
+{
+  VAR count := std::args::count();
+  IF (count < 4 || count > 11 || (count == 11 && std::args::at(@index 10) != "public")) {
+    std::println("Usage: server certificate.pem private-key.pem dataset.json [http-port https-port h2c-port h2-h3-port workers partitions [public]]");
+    RETURN 2;
+  }
+  TRY {
+    VAR options configuration :(@count count);
+    VAR identity tls::server_identity :(
+      @certificates io::buffer_const_ref(@buffer read_file(std::args::at(@index 1))),
+      @private_key io::buffer_const_ref(@buffer read_file(std::args::at(@index 2))));
+    VAR routes application :(@dataset io::buffer_const_ref(@buffer read_file(std::args::at(@index 3))));
+    run(@options options, @identity identity, @routes routes);
+    RETURN 0;
+  } CATCH DEFAULT {
+    std::println("Server startup or listener failure.");
+    RETURN 1;
+  }
+}

@@ -1,0 +1,195 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ XML syntax, structural and writer state errors. $>
+::error ENUM [syntax, invalid_character, invalid_name, duplicate_attribute, missing_attribute,
+  unsupported_declaration, unknown_entity, mismatched_element, invalid_sequence];
+
+PRIVATE(MODULE)
+{
+  DOC <$ Checks the XML 1.0 Char production after UTF-8 or character reference decoding. $>
+  ::check_character FUNCTION(@ARG:scalar U32)
+  {
+    IF (scalar == 9 || scalar == 10 || scalar == 13) {
+      RETURN;
+    }
+    IF (scalar < 32 || (scalar >= 55296 && scalar <= 57343) || scalar == 65534 || scalar == 65535 || scalar > 1114111) {
+      THROW error::invalid_character;
+    }
+  }
+
+  ::space FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN value == ' ' || value == '\t' || value == '\r' || value == '\n';
+  }
+
+  ::name_start FUNCTION(@ARG:value U32): BOOL
+  {
+    RETURN value == 58 || (value >= 65 && value <= 90) || value == 95 || (value >= 97 && value <= 122) ||
+      (value >= 192 && value <= 214) || (value >= 216 && value <= 246) || (value >= 248 && value <= 767) ||
+      (value >= 880 && value <= 893) || (value >= 895 && value <= 8191) || (value >= 8204 && value <= 8205) ||
+      (value >= 8304 && value <= 8591) || (value >= 11264 && value <= 12271) || (value >= 12289 && value <= 55295) ||
+      (value >= 63744 && value <= 64975) || (value >= 65008 && value <= 65533) || (value >= 65536 && value <= 983039);
+  }
+
+  ::name_character FUNCTION(@ARG:value U32): BOOL
+  {
+    RETURN name_start(value) || value == 45 || value == 46 || (value >= 48 && value <= 57) ||
+      value == 183 || (value >= 768 && value <= 879) || (value >= 8255 && value <= 8256);
+  }
+
+  DOC <$ Reads a complete XML name, leaving the cursor at the delimiter. $>
+  ::read_name FUNCTION(@input io::buffer_const_ref, @position MUT& SZ): io::buffer_const_ref
+  {
+    VAR start SZ := position;
+    IF (position == input.size || name_start(io::read_utf8(@input input, @position position)) == FALSE) {
+      THROW error::invalid_name;
+    }
+    LOOP WHILE (position < input.size) DO {
+      VAR next SZ := position;
+      IF (name_character(io::read_utf8(@input input, @position next)) == FALSE) {
+        BREAK;
+      }
+      position := next;
+    }
+    RETURN input.subrange(@offset start, @size position - start);
+  }
+
+  ::check_name FUNCTION(@ARG:name io::buffer_const_ref)
+  {
+    VAR position SZ;
+    read_name(@input name, @position position);
+    IF (position != name.size) {
+      THROW error::invalid_name;
+    }
+  }
+
+  ::matches FUNCTION(@input io::buffer_const_ref, @position SZ, @token io::buffer_const_ref): BOOL
+  {
+    RETURN token.size <= input.size - position && input.subrange(@offset position, @size token.size).content_equals(token);
+  }
+
+  ::ascii_equal FUNCTION(@left io::buffer_const_ref, @lower io::buffer_const_ref): BOOL
+  {
+    IF (left.size != lower.size) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(left.size) DO {
+      VAR byte U8 := left.data[index] AS U8;
+      IF (byte >= 65 && byte <= 90) {
+        byte += 32;
+      }
+      IF (byte != (lower.data[index] AS U8)) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  DOC <$ The cursor is immediately after the ampersand. Only predefined and numeric references are valid. $>
+  ::reference FUNCTION(@input io::buffer_const_ref, @position MUT& SZ): U32
+  {
+    IF (position == input.size) {
+      THROW error::syntax;
+    }
+    IF (input.data[position] != '#') {
+      VAR name := read_name(@input input, @position position);
+      IF (position == input.size || input.data[position] != ';') {
+        THROW error::syntax;
+      }
+      position++;
+      IF (name.content_equals("amp")) {
+        RETURN 38;
+      }
+      IF (name.content_equals("quot")) {
+        RETURN 34;
+      }
+      IF (name.content_equals("apos")) {
+        RETURN 39;
+      }
+      IF (name.content_equals("lt")) {
+        RETURN 60;
+      }
+      IF (name.content_equals("gt")) {
+        RETURN 62;
+      }
+      THROW error::unknown_entity;
+    }
+    position++;
+    VAR base U32 := 10;
+    IF (position < input.size && input.data[position] == 'x') {
+      base := 16;
+      position++;
+    }
+    VAR start SZ := position;
+    VAR scalar U32;
+    LOOP WHILE (position < input.size && input.data[position] != ';') DO {
+      VAR digit U8 := input.data[position] AS U8;
+      IF (digit >= 48 && digit <= 57) {
+        digit -= 48;
+      }
+      ELSE IF (base == 16 && digit >= 65 && digit <= 70) {
+        digit -= 55;
+      }
+      ELSE IF (base == 16 && digit >= 97 && digit <= 102) {
+        digit -= 87;
+      }
+      ELSE {
+        THROW error::syntax;
+      }
+      scalar := scalar * base + (digit AS U32);
+      IF (scalar > 1114111) {
+        THROW error::invalid_character;
+      }
+      position++;
+    }
+    IF (position == start || position == input.size) {
+      THROW error::syntax;
+    }
+    position++;
+    check_character(scalar);
+    RETURN scalar;
+  }
+}
+
+DOC <$ Appends escaped character data or a double-quoted attribute value without the surrounding quotes. $>
+::write_escaped FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer, @attribute BOOL DEFAULT(FALSE))
+{
+  VAR position SZ;
+  VAR start SZ;
+  LOOP WHILE (position < value.size) DO {
+    VAR offset SZ := position;
+    VAR scalar U32 := io::read_utf8(@input value, @position position);
+    check_character(scalar);
+    VAR replacement io::buffer_const_ref;
+    IF (scalar == 38) {
+      replacement := "&amp;";
+    }
+    ELSE IF (scalar == 60) {
+      replacement := "&lt;";
+    }
+    ELSE IF (scalar == 62) {
+      replacement := "&gt;";
+    }
+    ELSE IF (scalar == 13) {
+      replacement := "&#13;";
+    }
+    ELSE IF (attribute && scalar == 34) {
+      replacement := "&quot;";
+    }
+    ELSE IF (attribute && scalar == 9) {
+      replacement := "&#9;";
+    }
+    ELSE IF (attribute && scalar == 10) {
+      replacement := "&#10;";
+    }
+    ELSE {
+      CONTINUE;
+    }
+    output.write(value.subrange(@offset start, @size offset - start));
+    output.write(replacement);
+    start := position;
+  }
+  output.write(value.subrange(@offset start));
+}

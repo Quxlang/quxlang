@@ -1,0 +1,153 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  ::connection_field FUNCTION(@ARG:name io::buffer_const_ref): BOOL
+  {
+    RETURN name.content_equals("connection") || name.content_equals("proxy-connection") ||
+      name.content_equals("keep-alive") || name.content_equals("upgrade") || name.content_equals("transfer-encoding");
+  }
+
+  DOC <$ Owns decoded pseudo-fields and regular fields for a multiplexed request.
+    The header size includes the per-field overhead of 32 bytes. $>
+  ::request_fields STRUCT
+  {
+    .method VAR io::byte_writer;
+    .target VAR io::byte_writer;
+    .authority VAR io::byte_writer;
+    .headers VAR io::byte_writer;
+    .scheme VAR BOOL;
+    .host VAR BOOL;
+    .known_length VAR BOOL;
+    .expect_continue VAR BOOL;
+    .length VAR SZ;
+    .size VAR SZ;
+
+    DOC <$ Reuses field storage when a multiplexed stream slot becomes available. $>
+    .clear FUNCTION() MUT
+    {
+      .method.clear();
+      .target.clear();
+      .authority.clear();
+      .headers.clear();
+      .scheme := FALSE;
+      .host := FALSE;
+      .known_length := FALSE;
+      .expect_continue := FALSE;
+      .length := 0;
+      .size := 0;
+    }
+
+    .append FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref, @limits:bounds CONST& limits,
+      @secure BOOL, @trailer BOOL DEFAULT(FALSE)) MUT
+    {
+      .size := .size +? 32 +? name.size +? value.size;
+      IF (.size > bounds.headers) {
+        THROW error::headers_too_large;
+      }
+      IF (name.size == 0 || valid_field_value(value) == FALSE || trim(value).size != value.size) {
+        THROW error::bad_request;
+      }
+      IF (name.data[0] == ':') {
+        IF (.headers.size() != 0 || trailer) {
+          THROW error::bad_request;
+        }
+        IF (name.content_equals(":method")) {
+          IF (.method.size() != 0 || valid_token(value) == FALSE) {
+            THROW error::bad_request;
+          }
+          .method.write(value);
+        } ELSE IF (name.content_equals(":scheme")) {
+          IF (.scheme || (secure && value.content_equals("https") == FALSE) ||
+            (secure == FALSE && value.content_equals("http") == FALSE)) {
+            THROW error::bad_request;
+          }
+          .scheme := TRUE;
+        } ELSE IF (name.content_equals(":path")) {
+          IF (.target.size() != 0 || valid_target(value) == FALSE) {
+            THROW error::bad_request;
+          }
+          .target.write(value);
+        } ELSE IF (name.content_equals(":authority")) {
+          IF (.authority.size() != 0 || valid_host(value) == FALSE) {
+            THROW error::bad_request;
+          }
+          .authority.write(value);
+        } ELSE {
+          THROW error::bad_request;
+        }
+        RETURN;
+      }
+      IF (valid_token(name) == FALSE || connection_field(name)) {
+        THROW error::bad_request;
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
+        IF (name.data[index] >= 'A' && name.data[index] <= 'Z') {
+          THROW error::bad_request;
+        }
+      }
+      IF (name.content_equals("te") && token_equals(@left value, @right "trailers") == FALSE) {
+        THROW error::bad_request;
+      }
+      IF (name.content_equals("host")) {
+        IF (trailer || .host || valid_host(value) == FALSE ||
+          (.authority.size() != 0 && token_equals(@left .authority.bytes(), @right value) == FALSE)) {
+          THROW error::bad_request;
+        }
+        .host := TRUE;
+      } ELSE IF (name.content_equals("expect")) {
+        IF (trailer || token_equals(@left value, @right "100-continue") == FALSE) {
+          THROW error::expectation_failed;
+        }
+        .expect_continue := TRUE;
+      } ELSE IF (name.content_equals("content-length")) {
+        IF (trailer || .known_length) {
+          THROW error::bad_request;
+        }
+        .length := parse_length(@value value, @maximum bounds.body);
+        .known_length := TRUE;
+      }
+      IF (trailer == FALSE) {
+        .headers.write(name);
+        .headers.write(": ");
+        .headers.write(value);
+        .headers.write("\r\n");
+      }
+    }
+
+    DOC <$ Binds the completed body and derives a Host field from the authority when necessary. $>
+    .complete FUNCTION(@body io::buffer_const_ref) MUT: request_view
+    {
+      IF (.method.size() == 0 || .target.size() == 0 || .scheme == FALSE ||
+        (.host == FALSE && .authority.size() == 0) || (.known_length && .length != body.size)) {
+        THROW error::bad_request;
+      }
+      IF (.host == FALSE) {
+        .headers.write("host: ");
+        .headers.write(.authority.bytes());
+        .headers.write("\r\n");
+        .host := TRUE;
+      }
+      VAR message request_view;
+      message.method := .method.bytes();
+      message.set_target(.target.bytes());
+      message.headers := .headers.bytes();
+      message.body := body;
+      RETURN message;
+    }
+  }
+
+  DOC <$ Writes a literal lowercase field name after the caller supplies its prefix. $>
+  ::lowercase_name FUNCTION(@name io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
+      VAR byte U8 := name.data[index] AS U8;
+      IF (byte >= 65 && byte <= 90) {
+        byte += 32;
+      }
+      output.write_byte(byte AS BYTE);
+    }
+  }
+}

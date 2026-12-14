@@ -1,0 +1,219 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Identifies malformed or unsupported PEM and DER encodings. $>
+::invalid_encoding STRUCT
+{
+}
+
+PRIVATE(MODULE)
+{
+  ::base64_digit FUNCTION(@ARG:character BYTE): U8
+  {
+    VAR value U8 := character AS U8;
+    IF (value >= 65 && value <= 90) {
+      RETURN value - 65;
+    }
+    IF (value >= 97 && value <= 122) {
+      RETURN value - 97 + 26;
+    }
+    IF (value >= 48 && value <= 57) {
+      RETURN value - 48 + 52;
+    }
+    IF (value == 43) {
+      RETURN 62;
+    }
+    IF (value == 47) {
+      RETURN 63;
+    }
+    THROW invalid_encoding();
+  }
+}
+
+DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. The reader borrows its input. $>
+::pem_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .input VAR io::buffer_const_ref;
+    .offset VAR SZ;
+
+    .skip_space FUNCTION() MUT
+    {
+      LOOP WHILE (.offset < .input.size) DO {
+        VAR character BYTE := .input.data[.offset];
+        IF (character != 9 && character != 10 && character != 13 && character != 32) {
+          BREAK;
+        }
+        .offset++;
+      }
+    }
+
+    .consume FUNCTION(@ARG:text io::buffer_const_ref) MUT
+    {
+      IF (text.size > .input.size - .offset ||
+        .input.subrange(@offset .offset, @size text.size).content_equals(text) == FALSE) {
+        THROW invalid_encoding();
+      }
+      .offset += text.size;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+  {
+    .input := input;
+    .skip_space();
+  }
+
+  DOC <$ Tests the next delimiter without consuming any input. $>
+  .starts_with FUNCTION(@ARG:text io::buffer_const_ref) CONST: BOOL
+  {
+    RETURN text.size <= .input.size - .offset && .input.subrange(@offset .offset, @size text.size).content_equals(text);
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .offset == .input.size;
+  }
+
+  DOC <$ Decodes the next block. The label must match both delimiters. $>
+  .read FUNCTION(@label io::buffer_const_ref): io::buffer
+  {
+    .consume("-----BEGIN ");
+    .consume(label);
+    .consume("-----");
+    VAR decoded io::buffer;
+    VAR bits U32;
+    VAR available SZ;
+    VAR padding SZ;
+    LOOP DO {
+      .skip_space();
+      IF (.offset == .input.size) {
+        THROW invalid_encoding();
+      }
+      VAR character BYTE := .input.data[.offset];
+      IF (character == 45) {
+        BREAK;
+      }
+      .offset++;
+      IF (character == 61) {
+        padding++;
+        IF (padding > 2) {
+          THROW invalid_encoding();
+        }
+        CONTINUE;
+      }
+      IF (padding != 0) {
+        THROW invalid_encoding();
+      }
+      bits := (bits #++ 6) #|| (base64_digit(character) AS U32);
+      available += 6;
+      IF (available >= 8) {
+        available -= 8;
+        decoded.push_back((bits #-- available) AS PARTIAL U8 AS BYTE);
+        bits #&&= ((1 AS U32) #++ available) - 1;
+      }
+    }
+    IF (decoded.empty() || available != padding * 2 || bits != 0) {
+      THROW invalid_encoding();
+    }
+    .consume("-----END ");
+    .consume(label);
+    .consume("-----");
+    .skip_space();
+    RETURN MOVE(decoded);
+  }
+}
+
+DOC <$ Reads a definite-length DER field with one tag octet. Lengths must use the minimal encoding. $>
+::der_field FUNCTION(@reader MUT& io::byte_reader, @tag U64): io::buffer_const_ref
+{
+  IF (reader.number(1) != tag) {
+    THROW invalid_encoding();
+  }
+  VAR count U64 := reader.number(1);
+  IF (count >= 128) {
+    VAR width SZ := (count - 128) AS CHECKED SZ;
+    IF (width == 0 || width > 4) {
+      THROW invalid_encoding();
+    }
+    count := reader.number(width);
+    IF (count < 128 || (count #-- (8 * (width - 1))) == 0) {
+      THROW invalid_encoding();
+    }
+  }
+  RETURN reader.take(count AS CHECKED SZ);
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Reads the unsigned magnitude of a nonnegative DER INTEGER. $>
+  ::der_integer FUNCTION(@ARG:reader MUT& io::byte_reader): io::buffer_const_ref
+  {
+    VAR integer := der_field(@reader reader, @tag 2);
+    IF (integer.size == 0 || (integer.data[0] AS U8) >= 128) {
+      THROW invalid_encoding();
+    }
+    IF (integer.size > 1 && integer.data[0] == 0) {
+      IF ((integer.data[1] AS U8) < 128) {
+        THROW invalid_encoding();
+      }
+      RETURN integer.subrange(@offset 1);
+    }
+    RETURN integer;
+  }
+
+  DOC <$ Consumes the rsaEncryption identifier and its NULL parameters. $>
+  ::rsa_algorithm FUNCTION(@ARG:reader MUT& io::byte_reader)
+  {
+    VAR identifier [13]BYTE :[6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0];
+    IF (der_field(@reader reader, @tag 48).content_equals(
+      io::buffer_const_ref(@data identifier[&0], @size 13)) == FALSE) {
+      THROW invalid_encoding();
+    }
+  }
+
+  DOC <$ Extracts the two-prime PKCS #1 structure from the private key container. $>
+  ::private_key_fields FUNCTION(@input io::buffer_const_ref, @wrapped BOOL): io::byte_reader
+  {
+    VAR outer io::byte_reader :(@input input);
+    VAR fields io::byte_reader :(@input der_field(@reader outer, @tag 48));
+    IF (outer.remaining() != 0 || der_integer(fields).content_equals("\0") == FALSE) {
+      THROW invalid_encoding();
+    }
+    IF (wrapped) {
+      rsa_algorithm(fields);
+      VAR private_key io::byte_reader :(@input der_field(@reader fields, @tag 4));
+      IF (fields.remaining() != 0) {
+        THROW invalid_encoding();
+      }
+      fields := io::byte_reader(@input der_field(@reader private_key, @tag 48));
+      IF (private_key.remaining() != 0 || der_integer(fields).content_equals("\0") == FALSE) {
+        THROW invalid_encoding();
+      }
+    }
+    RETURN fields;
+  }
+}
+
+DOC <$ Returns the DER SubjectPublicKeyInfo of a certificate for local credential matching. $>
+::certificate_public_key FUNCTION(@certificate io::buffer_const_ref): io::buffer_const_ref
+{
+  VAR reader io::byte_reader :(@input certificate);
+  VAR sequence io::byte_reader :(@input der_field(@reader reader, @tag 48));
+  IF (reader.remaining() != 0) {
+    THROW invalid_encoding();
+  }
+  VAR body := der_field(@reader sequence, @tag 48);
+  VAR fields io::byte_reader :(@input body);
+  IF (body.size != 0 && body.data[0] == 160) {
+    der_field(@reader fields, @tag 160);
+  }
+  der_integer(fields);
+  // Signature algorithm, issuer, validity, and subject precede SubjectPublicKeyInfo.
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    der_field(@reader fields, @tag 48);
+  }
+  RETURN der_field(@reader fields, @tag 48);
+}

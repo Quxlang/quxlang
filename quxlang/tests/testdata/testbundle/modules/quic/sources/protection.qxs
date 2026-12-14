@@ -1,0 +1,216 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+IMPORT std;
+IMPORT tls;
+
+DOC <$ Derives a QUIC v1 Initial traffic secret from the client's original destination connection ID.
+  Initial secrets are public. Authentication of the peer requires the TLS handshake. $>
+::initial_secret FUNCTION(@destination io::buffer_const_ref, @server BOOL): [32]BYTE
+{
+  VAR salt [20]BYTE :[56, 118, 44, 247, 245, 89, 52, 179, 77, 23, 154, 230, 164, 200, 12, 173, 204, 187, 127, 10];
+  VAR initial := crypto::hkdf_extract(@salt io::buffer_const_ref(@data salt[&0], @size 20), @input destination);
+  VAR label io::buffer_const_ref := "client in";
+  IF (server) {
+    label := "server in";
+  }
+  VAR secret [32]BYTE;
+  tls::expand_label(@secret initial, @label label, @output io::buffer_ref(@data secret[&0], @size 32));
+  RETURN secret;
+}
+
+DOC <$ The plaintext borrows the authenticated datagram after successful packet protection removal. $>
+::packet_view STRUCT
+{
+  .number VAR U64;
+  .payload VAR io::buffer_const_ref;
+  .key_phase VAR BOOL;
+}
+
+PRIVATE(MODULE)
+{
+  ::mask_first FUNCTION(@first MUT& BYTE, @mask BYTE)
+  {
+    IF ((first #&& 128) != 0) {
+      first #^^= mask #&& 15;
+    }
+    ELSE {
+      first #^^= mask #&& 31;
+    }
+  }
+
+  DOC <$ Applies the independently derived ChaCha20 header protection key to the ciphertext sample. $>
+  ::chacha_mask FUNCTION(@key CONST& [32]BYTE, @sample CONST& [16]BYTE): [5]BYTE
+  {
+    VAR counter U32;
+    VAR nonce [12]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      counter #||= (sample[index] AS U8 AS U32) #++ (8 * index);
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(12) DO {
+      nonce[index] := sample[index + 4];
+    }
+    VAR block := crypto::chacha20_block(@key key, @nonce nonce, @counter counter);
+    VAR mask [5]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+      mask[index] := (block[index / 4] #-- (8 * (index % 4))) AS PARTIAL U8 AS BYTE;
+    }
+    RETURN mask;
+  }
+}
+
+DOC <$ One direction of QUIC packet and header protection. The caller allocates packet numbers in the matching space. $>
+::packet_key STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .traffic VAR tls::traffic_key;
+    .aes VAR std::optional#crypto::aes128;
+    .chacha VAR [32]BYTE;
+
+    .mask FUNCTION(@packet io::buffer_const_ref, @offset SZ) CONST: [5]BYTE
+    {
+      VAR sample [16]BYTE;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        sample[index] := packet.data[offset + 4 + index];
+      }
+      IF (.aes.has_value() == FALSE) {
+        RETURN chacha_mask(@key .chacha, @sample sample);
+      }
+      VAR block := .aes.value().encrypt_block(sample);
+      VAR result [5]BYTE;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+        result[index] := block[index];
+      }
+      RETURN result;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@secret CONST& [32]BYTE, @suite tls::cipher_suite)
+    :> .traffic:(@secret secret, @suite suite, @key_label "quic key", @iv_label "quic iv")
+  {
+    IF (suite == tls::cipher_suite::aes128_gcm) {
+      VAR key [16]BYTE;
+      tls::expand_label(@secret secret, @label "quic hp", @output io::buffer_ref(@data key[&0], @size 16));
+      .aes.emplace(@key key);
+    } ELSE {
+      tls::expand_label(@secret secret, @label "quic hp", @output io::buffer_ref(@data .chacha[&0], @size 32));
+    }
+  }
+
+  DOC <$ Authenticates the packet number and unmasked header before exposing the payload.
+    On authentication failure the protected bytes are restored. $>
+  .open FUNCTION(@packet io::buffer_ref, @header CONST& packet_header_view, @expected U64) CONST: packet_view
+  {
+    VAR offset SZ := header.number_offset;
+    IF (offset == 0 || offset > header.size || header.size > packet.size || header.size - offset < 20) {
+      THROW error::invalid_header;
+    }
+    VAR mask := .mask(@packet packet, @offset offset);
+    VAR first BYTE := packet.data[0];
+    mask_first(@first first, @mask mask[0]);
+    VAR width SZ := ((first #&& 3) AS U8 AS SZ) + 1;
+    VAR truncated U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      VAR byte BYTE := packet.data[offset + index] #^^ mask[index + 1];
+      truncated := (truncated #++ 8) #|| (byte AS U8 AS U64);
+    }
+    VAR result packet_view;
+    result.number := decode_number(@truncated truncated, @width width, @expected expected);
+    packet.data[0] := first;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      packet.data[offset + index] #^^= mask[index + 1];
+    }
+    VAR data := packet.subrange(@offset offset + width, @size header.size - offset - width - 16);
+    IF (.traffic.open(@sequence result.number, @associated packet.subrange(@offset 0, @size offset + width),
+      @data data, @tag packet.subrange(@offset header.size - 16, @size 16)) == FALSE) {
+      mask_first(@first packet.data[0], @mask mask[0]);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        packet.data[offset + index] #^^= mask[index + 1];
+      }
+      THROW error::authentication;
+    }
+    IF ((first #&& 128) != 0) {
+      IF ((first #&& 12) != 0) {
+        THROW error::protocol;
+      }
+    } ELSE {
+      IF ((first #&& 24) != 0) {
+        THROW error::protocol;
+      }
+      result.key_phase := (first #&& 4) != 0;
+    }
+    result.payload := data;
+    RETURN result;
+  }
+
+  DOC <$ Appends an encrypted QUIC v1 packet. PADDING fills the header-protection sample and the requested minimum size. $>
+  .seal FUNCTION(@epoch level, @number U64, @destination io::buffer_const_ref,
+    @source io::buffer_const_ref DEFAULT(io::buffer_const_ref()), @token io::buffer_const_ref DEFAULT(io::buffer_const_ref()),
+    @payload io::buffer_const_ref, @output MUT& io::byte_writer, @width SZ DEFAULT(4), @minimum_size SZ DEFAULT(0)) CONST
+  {
+    IF (number > maximum_integer || width == 0 || width > 4 || destination.size > 20 || source.size > 20 ||
+      (epoch != level::initial && token.size != 0) || (epoch == level::application && source.size != 0) ||
+    payload.size > 65527 || minimum_size > 65527 || token.size > 65527) {
+      THROW error::invalid_header;
+    }
+    VAR start SZ := output.size();
+    VAR first BYTE := (width - 1) AS CHECKED U8 AS BYTE;
+    VAR length SZ := width + payload.size + 16;
+    IF (length < 20) {
+      length := 20;
+    }
+    IF (epoch == level::application) {
+      output.write_byte(first #|| 64);
+      output.write(destination);
+      IF (minimum_size > output.size() - start + length) {
+        length := minimum_size - (output.size() - start);
+      }
+    } ELSE {
+      IF (epoch == level::initial) {
+        output.write_byte(first #|| 192);
+      }
+      ELSE {
+        output.write_byte(first #|| 224);
+      }
+      output.number(@value 1, @width 4);
+      output.vector(@value destination, @width 1);
+      output.vector(@value source, @width 1);
+      IF (epoch == level::initial) {
+        write_field(@value token, @output output);
+      }
+      VAR length_width SZ := 2;
+      IF (length >= 16384 || minimum_size >= 16384) {
+        length_width := 4;
+      }
+      VAR prefix SZ := output.size() - start + length_width;
+      IF (minimum_size > prefix + length) {
+        length := minimum_size - prefix;
+      }
+      IF (length_width == 2) {
+        output.number(@value (length AS U64) #|| 16384, @width 2);
+      }
+      ELSE {
+        output.number(@value (length AS U64) #|| 2147483648, @width 4);
+      }
+    }
+    VAR offset SZ := output.size() - start;
+    IF (offset + length > 65527) {
+      THROW error::invalid_header;
+    }
+    output.number(@value number #&& (((1 AS U64) #++ (width * 8)) - 1), @width width);
+    output.write(payload);
+    output.extend(length - width - payload.size - 16);
+    VAR bytes := output.writable().subrange(@offset start);
+    VAR tag := .traffic.seal(@sequence number, @associated bytes.subrange(@offset 0, @size offset + width),
+      @data bytes.subrange(@offset offset + width));
+    output.write(io::buffer_const_ref(@data tag[&0], @size 16));
+    VAR packet := output.writable().subrange(@offset start);
+    VAR mask := .mask(@packet packet, @offset offset);
+    mask_first(@first packet.data[0], @mask mask[0]);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      packet.data[offset + index] #^^= mask[index + 1];
+    }
+  }
+}

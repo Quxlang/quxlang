@@ -192,7 +192,6 @@ DOC <$ Collects raw samples and reports each channel's median normalized duratio
 DOC <$ Lists or runs benchmark cases with calibration, warmup, and repeated samples. $>
 ::BENCHMARK_MAIN FUNCTION(): I32
 {
-  VAR arguments test_command_arguments;
   VAR list BOOL := FALSE;
   VAR json BOOL := FALSE;
   VAR filter test_text;
@@ -202,8 +201,7 @@ DOC <$ Lists or runs benchmark cases with calibration, warmup, and repeated samp
   VAR repetitions SZ := 5;
   TRY
   {
-    LOOP VALUE(argument) FROM(1 AS SZ) UNTIL(test_argument_count()) DO
-    {
+    LOOP VALUE(argument SZ) FROM(1) UNTIL(command_argument_count()) DO {
       VAR option test_text;
       option.command := TRUE;
       option.argument := argument;

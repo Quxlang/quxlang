@@ -1,0 +1,52 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+IMPORT net;
+IMPORT std;
+
+::greeting STRUCT
+{
+  .handle FUNCTION(@request CONST& http::request_view, @response MUT& http::response) CONST
+  {
+    IF (request.path.content_equals("/hello")) {
+      response.body.write("Hello");
+    } ELSE {
+      response.status := 404;
+    }
+  }
+}
+
+::main FUNCTION(): I32
+{
+  VAR address net::ipv4_address;
+  address.data[0] := 127;
+  address.data[3] := 1;
+  VAR endpoint net::endpoint;
+  endpoint.address := net::ip_address(@OTHER address);
+  VAR listener net::tcp_listener :(@address endpoint.address);
+  listener.bind(@endpoint endpoint);
+  listener.listen();
+
+  VAR routes greeting;
+  VAR runtime io::async_runtime :(@workers 2);
+  VAR server := ON(runtime) RUN http::serve(@listener listener.reference(), @handler routes, @connections (1 AS SZ));
+  VAR client net::tcp_connection :(@address endpoint.address);
+  client.connect(@endpoint listener.local_endpoint());
+  client.write_bytes(@buffer_ref "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+  VAR received io::byte_writer;
+  VAR bytes [256]BYTE;
+  LOOP DO {
+    VAR count := client.read(@buffer io::buffer_ref(@data bytes[&0], @size 256));
+    IF (count == 0) {
+      BREAK;
+    }
+    received.write(io::buffer_const_ref(@data bytes[&0], @size count));
+  }
+  server.get();
+  IF (received.size() < 5 || received.bytes().subrange(@offset received.size() - 5).content_equals("Hello") == FALSE) {
+    RETURN 1;
+  }
+  std::println("Hello");
+  RETURN 0;
+}

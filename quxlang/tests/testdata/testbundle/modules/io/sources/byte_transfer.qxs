@@ -81,19 +81,3 @@ DOC <$ The output count permits early EOF and reports the bytes read on successf
   result.read_count := read_count<-;
   RETURN result;
 }
-
-DOC <$ Borrows the mutable storage of an owned buffer until the buffer is resized, moved or destroyed. $>
-::borrow_buffer FUNCTION(@buffer:bytes MUT& buffer): buffer_ref
-{
-  VAR data MUT=>>BYTE;
-  IF (bytes.size() != 0) { data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-)); }
-  RETURN buffer_ref(@data data, @size bytes.size());
-}
-
-DOC <$ The function borrows constant access to the owned storage until the buffer is resized, moved or destroyed. $>
-::borrow_buffer FUNCTION(@buffer:bytes CONST& buffer): buffer_const_ref
-{
-  VAR data CONST=>>BYTE;
-  IF (bytes.size() != 0) { data := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-)); }
-  RETURN buffer_const_ref(@data data, @size bytes.size());
-}

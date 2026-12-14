@@ -50,8 +50,6 @@ IMPORT syscall;
       @buffer_ref io::buffer_const_ref, @max_bytes SZ) == FALSE);
     TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(io::file::.write_bytes, @THIS CONST& io::file,
       @buffer_ref io::buffer_const_ref, @exact_bytes SZ) == FALSE);
-    TEST_ASSERT(SAME_TYPES(io::borrow_buffer#(@buffer CONST& io::buffer)::RETURN_TYPE, io::buffer_const_ref));
-    TEST_ASSERT(SAME_TYPES(io::borrow_buffer#(@buffer MUT& io::buffer)::RETURN_TYPE, io::buffer_ref));
   }
 
   DOC <$ File reads distinguish caller-owned destinations from allocating reads at overload selection. $>
@@ -114,7 +112,7 @@ IMPORT syscall;
     TEST_ASSERT(bytes.size() == 2 && bytes[0] == 21 && bytes[1] == 34);
     bytes.resize(4);
     bytes[3] := 99;
-    VAR view := io::borrow_buffer(@buffer bytes).subrange(@offset 1, @size 2);
+    VAR view := io::buffer_ref(@buffer bytes).subrange(@offset 1, @size 2);
     VAR specialized := io::file_ref::.read_bytes#(@THIS CONST& io::file_ref,
       @buffer_ref io::buffer_ref, @offset U64, @exact_bytes SZ);
     specialized(@THIS file, @buffer_ref view, @offset 0, @exact_bytes 2);
@@ -142,7 +140,7 @@ IMPORT syscall;
     payload.push_back(34 AS BYTE);
     payload.push_back(55 AS BYTE);
     VAR readonly CONST& io::buffer := payload;
-    VAR source := io::borrow_buffer(@buffer readonly).subrange(@offset 1, @size 2);
+    VAR source := io::buffer_const_ref(@buffer readonly).subrange(@offset 1, @size 2);
     TEST_ASSERT(file.write_bytes(@buffer_ref source, @offset 0) == 2);
     VAR bytes [4]BYTE :[7, 7, 7, 7];
     VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
@@ -216,10 +214,10 @@ IMPORT syscall;
     VAR payload io::buffer;
     payload.resize(capacity * 2);
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(payload.size()) DO { payload[index] := (index % 251) AS CHECKED U8 AS BYTE; };
-    VAR source := io::borrow_buffer(@buffer payload);
+    VAR source := io::buffer_const_ref(@buffer payload);
     VAR received io::buffer;
     received.resize(payload.size());
-    VAR destination := io::borrow_buffer(@buffer received);
+    VAR destination := io::buffer_ref(@buffer received);
     VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
 
     LOOP VALUE(mode) FROM(0 AS SZ) UNTIL(4) DO
@@ -384,10 +382,10 @@ IMPORT syscall;
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(sent) DO { source[index] := (index % 251) AS CHECKED U8 AS BYTE; };
         VAR destination io::buffer;
         destination.resize(requested);
-        VAR view := io::borrow_buffer(@buffer destination);
+        VAR view := io::buffer_ref(@buffer destination);
         VAR write := -< [output, source]
         {
-          output.write_bytes(@buffer_ref io::borrow_buffer(@buffer source));
+          output.write_bytes(@buffer_ref io::buffer_const_ref(@buffer source));
           output.close();
         };
         VAR writer std::thread := std::thread(write);

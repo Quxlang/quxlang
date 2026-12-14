@@ -16,6 +16,7 @@ declarations with the prefix `io::`.
 | Page | Contents |
 | --- | --- |
 | [`io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`](buffer-ref.md) | Mutable and constant byte ranges and the outcome of one transfer. |
+| [Byte streams and UTF-8](byte-streams.md) | Sequential field access, reusable output storage and Unicode scalars. |
 | [`io::io_descriptor_ref`](io-descriptor-ref.md) | Borrowed native descriptor or handle. |
 | [`io::file_ref`](file-ref.md) | Non-owning file reference with read, write, and close operations. |
 | [`io::file`](file.md) | Move-only owner that closes its file. |
@@ -26,6 +27,7 @@ declarations with the prefix `io::`.
 | Page | Contents |
 | --- | --- |
 | [`io::async_runtime`](async-runtime.md) | Asynchronous file and socket operations, coroutine scheduling, futures, and shutdown. |
+| [Runtime pools and timers](runtime-services.md) | Worker partitioning and monotonic deadlines. |
 | [`io::async_controller`](async-controller.md) | Controller of coroutines that run on a runtime. |
 
 **Standalone processors**
@@ -72,7 +74,7 @@ Each declaration exists only on the targets for which its
 | `io_descriptor_ref` | Yes | Yes | Yes | No |
 | `file_ref` | Yes | Yes | Yes | Yes, with a different member set |
 | `file` | Yes | Yes | Yes | Yes, synchronous cursor transfers |
-| `open_read`, `open_read_write`, `open_replace` | Yes | Yes | No | Yes |
+| `open_read`, `open_read_write`, `open_replace` | Yes | Yes | Yes | Yes |
 | `create_temporary_path` | No | No | No | Yes |
 | `windows_transfer_size` | No | No | Yes | No |
 | `async_runtime`, `async_controller`, `operation_completion`, `file_stream_read`, `file_stream_write` | Yes | Yes | Yes | No |

@@ -1,0 +1,202 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Reads contiguous fields and network byte order integers from a borrowed range. $>
+::byte_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .bytes VAR buffer_const_ref;
+  }
+
+  .CONSTRUCTOR FUNCTION(@input buffer_const_ref)
+  {
+    .bytes := input;
+  }
+
+  DOC <$ Returns the unread byte count. $>
+  .remaining FUNCTION() CONST: SZ
+  {
+    RETURN .bytes.size;
+  }
+
+  DOC <$ Consumes a field or throws unexpected_eof before advancing the reader. $>
+  .take FUNCTION(@ARG:count SZ) MUT: buffer_const_ref
+  {
+    IF (count > .bytes.size) {
+      THROW unexpected_eof();
+    }
+    VAR field := .bytes.subrange(@offset 0, @size count);
+    .bytes := .bytes.subrange(@offset count);
+    RETURN field;
+  }
+
+  DOC <$ Reads an unsigned integer encoded in one to eight bytes. $>
+  .number FUNCTION(@ARG:width SZ) MUT: U64
+  {
+    IF (width == 0 || width > 8) {
+      THROW invalid_transfer_size();
+    }
+    VAR field := .take(width);
+    VAR result U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      result := (result #++ 8) #|| (field.data[index] AS U8 AS U64);
+    }
+    RETURN result;
+  }
+
+  DOC <$ Reads a length-prefixed field whose length occupies width bytes. $>
+  .vector FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
+  {
+    VAR length := .number(width);
+    IF (length > (.remaining() AS U64)) {
+      THROW unexpected_eof();
+    }
+    RETURN .take(length AS CHECKED SZ);
+  }
+}
+
+DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invalidates borrowed ranges. $>
+::byte_writer STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .storage VAR buffer;
+    .used VAR SZ;
+
+    DOC <$ Claims space for an immediate overwrite. Previously initialized bytes are reused across batches. $>
+    .append_range FUNCTION(@ARG:count SZ) MUT: buffer_ref
+    {
+      VAR offset := .used;
+      VAR end := offset +? count;
+      IF (end > .storage.size()) {
+        .storage.resize(end);
+      }
+      .used := end;
+      RETURN buffer_ref(@buffer .storage).subrange(@offset offset, @size count);
+    }
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .used;
+  }
+  .reserve FUNCTION(@ARG:capacity SZ) MUT
+  {
+    .storage.reserve(capacity);
+  }
+  .clear FUNCTION() MUT
+  {
+    .used := 0;
+  }
+
+  DOC <$ Discards the suffix following the first size bytes. $>
+  .truncate FUNCTION(@ARG:size SZ) MUT
+  {
+    IF (size > .used) {
+      THROW invalid_transfer_size();
+    }
+    .used := size;
+  }
+
+  DOC <$ Borrows the initialized prefix of the output. $>
+  .bytes FUNCTION() CONST: buffer_const_ref
+  {
+    RETURN buffer_const_ref(@buffer .storage).subrange(@offset 0, @size .used);
+  }
+
+  DOC <$ Borrows writable access to the initialized prefix of the output. $>
+  .writable FUNCTION() MUT: buffer_ref
+  {
+    RETURN buffer_ref(@buffer .storage).subrange(@offset 0, @size .used);
+  }
+
+  DOC <$ Appends count zero bytes and borrows the new range. $>
+  .extend FUNCTION(@ARG:count SZ) MUT: buffer_ref
+  {
+    VAR field := .append_range(count);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      field.data[index] := 0;
+    }
+    RETURN field;
+  }
+
+  .write_byte FUNCTION(@ARG:value BYTE) MUT
+  {
+    IF (.used == .storage.size()) {
+      .storage.push_back(value);
+    }
+    ELSE {
+      .storage[.used] := value;
+    }
+    .used++;
+  }
+
+  DOC <$ Appends a range from storage independent of the destination. $>
+  .write FUNCTION(@ARG:source buffer_const_ref) MUT
+  {
+    VAR destination := .append_range(source.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
+      destination.data[index] := source.data[index];
+    }
+  }
+
+  DOC <$ Appends a copy of an existing output range. Offsets survive reallocation. $>
+  .write FUNCTION(@offset SZ, @size SZ) MUT
+  {
+    IF (offset > .used || size > .used - offset) {
+      THROW invalid_transfer_size();
+    }
+    VAR destination := .append_range(size);
+    VAR source := .bytes();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+      destination.data[index] := source.data[offset + index];
+    }
+  }
+
+  DOC <$ Writes an integer in network byte order. A value that exceeds the requested width is invalid. $>
+  .number FUNCTION(@value U64, @width SZ) MUT
+  {
+    IF (width == 0 || width > 8 || (width < 8 && (value #-- (width * 8)) != 0)) {
+      THROW invalid_transfer_size();
+    }
+    VAR field := .append_range(width);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      field.data[width - 1 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+  }
+
+  DOC <$ Appends a range preceded by its byte length in network byte order. $>
+  .vector FUNCTION(@value buffer_const_ref, @width SZ) MUT
+  {
+    .number(@value value.size AS U64, @width width);
+    .write(value);
+  }
+
+  DOC <$ Appends the unsigned decimal representation of value. $>
+  .write_unsigned FUNCTION(@ARG:value U64) MUT
+  {
+    VAR digits [20]BYTE;
+    VAR index SZ := 20;
+    VAR remaining U64 := value;
+    LOOP DO {
+      index--;
+      digits[index] := ((remaining % 10) + 48) AS CHECKED U8 AS BYTE;
+      remaining /= 10;
+      IF (remaining == 0) {
+        BREAK;
+      }
+    }
+    .write(buffer_const_ref(@data digits[&index], @size 20 - index));
+  }
+
+  DOC <$ Appends the signed decimal representation, including the minimum signed value. $>
+  .write_signed FUNCTION(@ARG:value I64) MUT
+  {
+    IF (value < 0) {
+      .write_byte(45);
+      .write_unsigned(((0 - (value + 1)) AS CHECKED U64) + 1);
+    } ELSE {
+      .write_unsigned(value AS CHECKED U64);
+    }
+  }
+}

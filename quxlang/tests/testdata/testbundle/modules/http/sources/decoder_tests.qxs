@@ -1,0 +1,145 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::decoder_tests NAMESPACE
+{
+  DOC <$ Field names ignore case and query names preserve it. Both lookups select the first match. $>
+  ::request_lookups DUAL_TEST
+  {
+    VAR message request_view;
+    message.headers := "X-Label:\tfirst \t\r\nx-label: second\r\nEmpty: \t\r\n";
+    message.query := "Name=value&name=a%26b&name=second&empty=&empty=later";
+    TEST_ASSERT(message.header("x-LABEL").value().content_equals("first"));
+    TEST_ASSERT(message.header("Label").has_value() == FALSE);
+    VAR field := message.header("empty");
+    TEST_ASSERT(field.has_value() && field.value().size == 0);
+    TEST_ASSERT(message.query_value("Name").value().content_equals("value"));
+    TEST_ASSERT(message.query_value("name").value().content_equals("a%26b"));
+    TEST_ASSERT(message.query_value("NAME").has_value() == FALSE);
+    VAR parameter := message.query_value("empty");
+    TEST_ASSERT(parameter.has_value() && parameter.value().size == 0);
+  }
+
+  ::append FUNCTION(@decoder MUT& request_decoder, @bytes io::buffer_const_ref)
+  {
+    VAR storage := decoder.input();
+    IF (storage.size < bytes.size) {
+      THROW io::invalid_transfer_size();
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      storage.data[index] := bytes.data[index];
+    }
+    decoder.commit(bytes.size);
+  }
+
+  DOC <$ Chunk data can cross every read boundary. Compaction preserves the subsequent request. $>
+  ::fragmented_pipeline UNIT_TEST
+  {
+    VAR first io::buffer_const_ref := "POST /submit?one=1&two=2 HTTP/1.1\r\nHost: [::1]:8080\r\nTRANSFER-Encoding: Chunked\r\n\r\n1;test=yes\r\n2\r\n1\r\n0\r\n0\r\nNote: done\r\n\r\n";
+    VAR second io::buffer_const_ref := "GET /next HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive, Close\r\n\r\n";
+    VAR decoder request_decoder :(@capacity 1);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(first.size) DO {
+      TEST_ASSERT(decoder.parse() == parse_result::need_input);
+      append(@decoder decoder, @bytes first.subrange(@offset index, @size 1));
+    }
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    VAR result := decoder.current();
+    TEST_ASSERT(result.body.content_equals("20"));
+    TEST_ASSERT(result.path.content_equals("/submit"));
+    TEST_ASSERT(result.query_value("two").value().content_equals("2"));
+    TEST_ASSERT(result.header("host").value().content_equals("[::1]:8080"));
+    TEST_ASSERT(result.close == FALSE);
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+    append(@decoder decoder, @bytes second);
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().close);
+    TEST_ASSERT(decoder.current().body.size == 0);
+  }
+
+  ::expect_and_pipeline UNIT_TEST
+  {
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::send_continue);
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+    append(@decoder decoder, @bytes "a\0bGET /next HTTP/1.1\r\nhost: y\r\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().body.content_equals("a\0b"));
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().target.content_equals("/next"));
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+  }
+
+  DOC <$ A long header and a large declared body can arrive incrementally before the client sends the data. $>
+  ::large_request UNIT_TEST
+  {
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes "POST / HTTP/1.1\r\nHost: x\r\nX-Label: ");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+      VAR storage := decoder.input();
+      LOOP VALUE(position SZ) FROM(0) UNTIL(storage.size) DO {
+        storage.data[position] := 'a';
+      }
+      decoder.commit(storage.size);
+      TEST_ASSERT(decoder.parse() == parse_result::need_input);
+    }
+    append(@decoder decoder, @bytes "\r\nContent-Length: 16777216\r\nExpect: 100-continue\r\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::send_continue);
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+  }
+
+  ::rejection FUNCTION(@ARG:wire io::buffer_const_ref): error
+  {
+    VAR decoder request_decoder :(@limits limits(@headers 160, @body 32, @chunk_metadata 40));
+    append(@decoder decoder, @bytes wire);
+    TRY {
+      decoder.parse();
+    } CATCH reason CONST& error {
+      RETURN reason;
+    }
+    THROW io::invalid_transfer_size();
+  }
+
+  ::authorities_and_extensions UNIT_TEST
+  {
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes "POST /a%2Fb HTTP/1.1\r\nHost: [::ffff:192.0.2.1]:443\r\nTransfer-Encoding: chunked\r\n\r\n2; key = \"a;\\\"b\";flag\r\nab\r\n0\r\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().body.content_equals("ab"));
+    TEST_ASSERT(decoder.current().path.content_equals("/a%2Fb"));
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost: [:::1]\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost: a:65536\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET /%2 HTTP/1.1\r\nHost: a\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;=x\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;foo=\"a\r\n") == error::bad_request);
+  }
+
+  ::configured_limits UNIT_TEST
+  {
+    VAR header io::byte_writer;
+    header.write("GET / HTTP/1.1\r\nHost: a\r\nX: ");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(160) DO {
+      header.write_byte('a');
+    }
+    header.write("\r\n\r\n");
+    TEST_ASSERT(rejection(header.bytes()) == error::headers_too_large);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 33\r\n\r\n") == error::body_too_large);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: 12345678901234567890123456789012\r\n\r\n") == error::headers_too_large);
+  }
+
+  ::invalid_framing UNIT_TEST
+  {
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost : a\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\nHost: a\n\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n123") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nxzz") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nHost: y\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 18446744073709551616\r\n\r\n") == error::body_too_large);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n21\r\n") == error::body_too_large);
+  }
+}

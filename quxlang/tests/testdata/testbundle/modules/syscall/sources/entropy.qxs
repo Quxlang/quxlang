@@ -1,0 +1,82 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+{
+  DOC <$ Samples the kernel random source through the Linux getrandom ABI. $>
+  ::getrandom ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    MOV RAX, 318
+    SYSCALL
+    RET
+  }
+
+  ::getrandom ASM_PROCEDURE X86
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    PUSH EBX
+    MOV EBX, [ESP+8]
+    MOV ECX, [ESP+12]
+    MOV EDX, [ESP+16]
+    MOV EAX, 355
+    INT 0x80
+    POP EBX
+    RET
+  }
+
+  ::getrandom ASM_PROCEDURE ARM32
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    SUB SP, SP, 8
+    STR R7, [SP, 0]
+    MOVW R7, 384
+    SVC 0
+    LDR R7, [SP, 0]
+    ADD SP, SP, 8
+    BX LR
+  }
+
+  ::getrandom ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    MOV X8, 278
+    SVC 0
+    RET
+  }
+
+  ::getrandom ASM_PROCEDURE RISCV32
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    LI a7, 278
+    ECALL
+    RET
+  }
+
+  ::getrandom ASM_PROCEDURE RISCV64
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    LI a7, 278
+    ECALL
+    RET
+  }
+
+  ::getrandom ASM_PROCEDURE Z_ARCH
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    LGHI %r1, 349
+    SVC 0
+    BR %r14
+  }
+}
+
+::macos INCLUDE_IF(OS_MACOS) NAMESPACE
+{
+  ::getentropy EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getentropy"]
+    CALLABLE(@output MUT=>>BYTE, @length SZ; RETURN I32);
+}
+
+::windows INCLUDE_IF(OS_WINDOWS) NAMESPACE
+{
+  ::process_random EXTERN_PROCEDURE["bcryptprimitives":"ProcessPrng"]
+    CALLABLE(@output MUT=>>BYTE, @length SZ; RETURN I32);
+}

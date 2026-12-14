@@ -1,0 +1,89 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::record_header STATIC SZ := 5;
+  ::plaintext_limit STATIC SZ := 16384;
+  ::tag_size STATIC SZ := 16;
+  ::ciphertext_limit STATIC SZ := plaintext_limit + tag_size + 1;
+
+  DOC <$ Holds the sequence number and traffic keys for one direction and epoch. $>
+  ::record_cipher STRUCT
+  {
+    .secret VAR [32]BYTE;
+    .suite VAR cipher_suite;
+    .key VAR std::optional#traffic_key;
+    .sequence VAR U64;
+
+    .install FUNCTION(@suite cipher_suite, @secret CONST& [32]BYTE) MUT
+    {
+      .suite := suite;
+      .secret := secret;
+      .sequence := 0;
+      .key.emplace(@suite suite, @secret secret);
+    }
+
+    DOC <$ Advances the application traffic secret at a KeyUpdate boundary. $>
+    .update FUNCTION() MUT
+    {
+      VAR next [32]BYTE;
+      expand_label(@secret .secret, @label "traffic upd", @output io::buffer_ref(@data next[&0], @size 32));
+      .install(@suite .suite, @secret next);
+    }
+
+    DOC <$ Caps AES-GCM at 2^24 records per key and prevents sequence number wrap. $>
+    .next_sequence FUNCTION() MUT: U64
+    {
+      IF (.sequence == ((0 AS U64) #!!) || (.suite == cipher_suite::aes128_gcm && .sequence >= 16777216)) {
+        THROW error::key_exhausted;
+      }
+      VAR result U64 := .sequence;
+      .sequence++;
+      RETURN result;
+    }
+
+    DOC <$ Appends a protected TLSCiphertext record. The five header octets are authenticated. $>
+    .seal FUNCTION(@kind BYTE, @payload io::buffer_const_ref, @output MUT& io::byte_writer) MUT
+    {
+      IF (payload.size > plaintext_limit) {
+        THROW error::invalid_record;
+      }
+      VAR start SZ := output.size();
+      output.write_byte(23);
+      output.number(@value 771, @width 2);
+      output.number(@value (payload.size AS U64) + 17, @width 2);
+      output.write(payload);
+      output.write_byte(kind);
+      VAR record := output.writable().subrange(@offset start);
+      VAR tag := .key.value().seal(@sequence .next_sequence(),
+        @associated record.subrange(@offset 0, @size record_header), @data record.subrange(@offset record_header));
+      output.write(io::buffer_const_ref(@data tag[&0], @size tag_size));
+    }
+
+    DOC <$ Verifies and opens a complete protected record, including its inner content type and padding. $>
+    .open FUNCTION(@record io::buffer_ref, @kind MUT& BYTE) MUT: io::buffer_const_ref
+    {
+      IF (record.size <= record_header + tag_size || record.size > ciphertext_limit + record_header) {
+        THROW error::invalid_record;
+      }
+      VAR data := record.subrange(@offset record_header, @size record.size - record_header - tag_size);
+      IF (.key.value().open(@sequence .next_sequence(),
+        @associated record.subrange(@offset 0, @size record_header), @data data,
+        @tag record.subrange(@offset record.size - tag_size)) == FALSE) {
+        THROW error::bad_tag;
+      }
+      VAR length SZ := data.size;
+      LOOP WHILE (length > 0 && data.data[length - 1] == 0) DO {
+        length--;
+      }
+      IF (length == 0) {
+        THROW error::invalid_record;
+      }
+      kind := data.data[length - 1];
+      RETURN data.subrange(@offset 0, @size length - 1);
+    }
+  }
+}

@@ -1,0 +1,57 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::hpack_tests NAMESPACE
+{
+  DOC <$ The three requests from RFC 7541 appendix C.4 share a dynamic table. $>
+  ::request_sequence UNIT_TEST
+  {
+    VAR decoder hpack_decoder;
+    VAR first [17]BYTE :[130, 134, 132, 65, 140, 241, 227, 194, 229, 242, 58, 107, 160, 171, 144, 244,
+      255];
+    VAR first_fields request_fields;
+    TEST_ASSERT(decoder.decode(@input io::buffer_const_ref(@data first[&0], @size 17),
+      @fields first_fields, @limits limits(), @secure FALSE));
+    VAR second [12]BYTE :[130, 134, 132, 190, 88, 134, 168, 235, 16, 100, 156, 191];
+    VAR second_fields request_fields;
+    TEST_ASSERT(decoder.decode(@input io::buffer_const_ref(@data second[&0], @size 12),
+      @fields second_fields, @limits limits(), @secure FALSE));
+    VAR third [24]BYTE :[130, 135, 133, 191, 64, 136, 37, 168, 73, 233, 91, 169, 125, 127, 137, 37,
+      168, 73, 233, 91, 184, 232, 180, 191];
+    VAR third_fields request_fields;
+    TEST_ASSERT(decoder.decode(@input io::buffer_const_ref(@data third[&0], @size 24),
+      @fields third_fields, @limits limits(), @secure TRUE));
+    TEST_ASSERT(first_fields.complete(@body "").header("host").value().content_equals("www.example.com"));
+    TEST_ASSERT(second_fields.complete(@body "").header("cache-control").value().content_equals("no-cache"));
+    VAR message := third_fields.complete(@body "");
+    TEST_ASSERT(message.path.content_equals("/index.html"));
+    TEST_ASSERT(message.header("host").value().content_equals("www.example.com"));
+    TEST_ASSERT(message.header("custom-key").value().content_equals("custom-value"));
+  }
+
+  DOC <$ An invalid pseudo-field order affects one stream. Its insertion into the compression table
+    participates in the next section. A size update to zero then invalidates that reference. $>
+  ::synchronization UNIT_TEST
+  {
+    VAR decoder hpack_decoder;
+    VAR late [6]BYTE :[64, 1, 120, 1, 121, 130];
+    VAR invalid request_fields;
+    TEST_ASSERT(decoder.decode(@input io::buffer_const_ref(@data late[&0], @size 6),
+      @fields invalid, @limits limits(), @secure TRUE) == FALSE);
+    VAR next [7]BYTE :[130, 135, 132, 1, 1, 97, 190];
+    VAR fields request_fields;
+    TEST_ASSERT(decoder.decode(@input io::buffer_const_ref(@data next[&0], @size 7),
+      @fields fields, @limits limits(), @secure TRUE));
+    TEST_ASSERT(fields.complete(@body "").header("x").value().content_equals("y"));
+    VAR missing [2]BYTE :[32, 190];
+    VAR rejected BOOL;
+    TRY {
+      decoder.decode(@input io::buffer_const_ref(@data missing[&0], @size 2),
+        @fields fields, @limits limits(), @secure TRUE);
+    } CATCH reason CONST& error {
+      rejected := reason == error::bad_request;
+    }
+    TEST_ASSERT(rejected);
+  }
+}

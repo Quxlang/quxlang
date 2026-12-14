@@ -1,0 +1,172 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT tls;
+
+DOC <$ The server advertises initial receive windows and an optional idle timeout in milliseconds.
+  The local retransmission queue can have an independent byte budget. $>
+::limits STRUCT
+{
+  .connection_bytes VAR SZ;
+  .stream_bytes VAR SZ;
+  .bidirectional_streams VAR SZ;
+  .unidirectional_streams VAR SZ;
+  .idle_timeout VAR U64;
+  .client_hello_bytes VAR SZ;
+  .queued_bytes VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@connection_bytes SZ DEFAULT(1048576), @stream_bytes SZ DEFAULT(65536),
+    @bidirectional_streams SZ DEFAULT(128), @unidirectional_streams SZ DEFAULT(8),
+    @idle_timeout U64 DEFAULT(0), @client_hello_bytes SZ DEFAULT(tls::largest_client_hello),
+    @queued_bytes SZ DEFAULT((0 AS SZ) #!!))
+  {
+    IF ((bidirectional_streams AS U64) > stream_count_limit || (unidirectional_streams AS U64) > stream_count_limit ||
+      (stream_bytes AS U64) > maximum_integer || (connection_bytes AS U64) > maximum_integer ||
+      idle_timeout > maximum_integer) {
+      THROW error::invalid_state;
+    }
+    .connection_bytes := connection_bytes;
+    .stream_bytes := stream_bytes;
+    .bidirectional_streams := bidirectional_streams;
+    .unidirectional_streams := unidirectional_streams;
+    .idle_timeout := idle_timeout;
+    .client_hello_bytes := client_hello_bytes;
+    IF (.client_hello_bytes > tls::largest_client_hello) {
+      .client_hello_bytes := tls::largest_client_hello;
+    }
+    .queued_bytes := queued_bytes;
+  }
+}
+
+PRIVATE(MODULE)
+{
+  ::integer_parameter FUNCTION(@id U64, @value U64, @output MUT& io::byte_writer)
+  {
+    write_integer(@value id, @output output);
+    VAR position SZ := output.size();
+    output.write_byte(0);
+    write_integer(@value value, @output output);
+    output.writable().data[position] := (output.size() - position - 1) AS CHECKED U8 AS BYTE;
+  }
+
+  DOC <$ Encodes the server transport parameters for a connection established without Retry. $>
+  ::server_parameters FUNCTION(@original io::buffer_const_ref, @source io::buffer_const_ref,
+    @limits:bounds CONST& limits, @output MUT& io::byte_writer)
+  {
+    output.write_byte(0);
+    write_field(@value original, @output output);
+    IF (bounds.idle_timeout != 0) {
+      integer_parameter(@id 1, @value bounds.idle_timeout, @output output);
+    }
+    integer_parameter(@id 4, @value bounds.connection_bytes AS U64, @output output);
+    integer_parameter(@id 5, @value bounds.stream_bytes AS U64, @output output);
+    integer_parameter(@id 6, @value bounds.stream_bytes AS U64, @output output);
+    integer_parameter(@id 7, @value bounds.stream_bytes AS U64, @output output);
+    integer_parameter(@id 8, @value bounds.bidirectional_streams AS U64, @output output);
+    integer_parameter(@id 9, @value bounds.unidirectional_streams AS U64, @output output);
+    output.write_byte(12);
+    output.write_byte(0);
+    output.write_byte(15);
+    write_field(@value source, @output output);
+  }
+
+  DOC <$ Peer flow control limits are relative to the client that sent these parameters. $>
+  ::client_parameters STRUCT
+  {
+    .idle_timeout VAR U64;
+    .maximum_data VAR U64;
+    .bidirectional_local VAR U64;
+    .bidirectional_remote VAR U64;
+    .unidirectional VAR U64;
+    .bidirectional_streams VAR U64;
+    .unidirectional_streams VAR U64;
+    .ack_exponent VAR U64;
+    .ack_delay VAR U64;
+
+    .CONSTRUCTOR FUNCTION()
+    {
+      .ack_exponent := 3;
+      .ack_delay := 25;
+    }
+
+    DOC <$ Requires the source ID from the first Initial and rejects duplicate and server-only parameters.
+      Unknown extensions are length-delimited and can be skipped. $>
+    .parse FUNCTION(@input io::buffer_const_ref, @source io::buffer_const_ref) MUT
+    {
+      VAR reader io::byte_reader :(@input input);
+      VAR seen std::set#U64;
+      VAR source_present BOOL;
+      LOOP WHILE (reader.remaining() != 0) DO {
+        VAR id := read_integer(reader);
+        IF (seen.insert(id) == FALSE) {
+          THROW error::transport_parameter;
+        }
+        VAR field := read_field(reader);
+        IF (id == 0 || id == 2 || id == 13 || id == 16) {
+          THROW error::transport_parameter;
+        }
+        IF (id == 15) {
+          IF (field.content_equals(source) == FALSE) {
+            THROW error::transport_parameter;
+          }
+          source_present := TRUE;
+        } ELSE IF (id == 12) {
+          IF (field.size != 0) {
+            THROW error::transport_parameter;
+          }
+        } ELSE IF (id <= 14) {
+          VAR parameter io::byte_reader :(@input field);
+          VAR value := read_integer(parameter);
+          IF (parameter.remaining() != 0) {
+            THROW error::transport_parameter;
+          }
+          IF (id == 1) {
+            .idle_timeout := value;
+          }
+          ELSE IF (id == 3 && value < (datagram_size AS U64)) {
+            THROW error::transport_parameter;
+          }
+          ELSE IF (id == 4) {
+            .maximum_data := value;
+          }
+          ELSE IF (id == 5) {
+            .bidirectional_local := value;
+          }
+          ELSE IF (id == 6) {
+            .bidirectional_remote := value;
+          }
+          ELSE IF (id == 7) {
+            .unidirectional := value;
+          }
+          ELSE IF (id == 8 || id == 9) {
+            IF (value > stream_count_limit) {
+              THROW error::transport_parameter;
+            }
+            IF (id == 8) {
+              .bidirectional_streams := value;
+            }
+            ELSE {
+              .unidirectional_streams := value;
+            }
+          } ELSE IF (id == 10) {
+            IF (value > 20) {
+              THROW error::transport_parameter;
+            }
+            .ack_exponent := value;
+          } ELSE IF (id == 11) {
+            IF (value >= 16384) {
+              THROW error::transport_parameter;
+            }
+            .ack_delay := value;
+          } ELSE IF (id == 14 && value < 2) {
+            THROW error::transport_parameter;
+          }
+        }
+      }
+      IF (source_present == FALSE) {
+        THROW error::transport_parameter;
+      }
+    }
+  }
+}

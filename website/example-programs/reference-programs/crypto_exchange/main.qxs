@@ -1,0 +1,21 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+IMPORT std;
+
+::main FUNCTION(): I32
+{
+  VAR first [32]BYTE;
+  VAR second [32]BYTE;
+  crypto::secure_random(@output io::buffer_ref(@data first[&0], @size 32));
+  crypto::secure_random(@output io::buffer_ref(@data second[&0], @size 32));
+  VAR left := crypto::x25519(@scalar first, @point crypto::x25519_public(@scalar second));
+  VAR right := crypto::x25519(@scalar second, @point crypto::x25519_public(@scalar first));
+  IF (crypto::equal_bytes(@left io::buffer_const_ref(@data left[&0], @size 32),
+    @right io::buffer_const_ref(@data right[&0], @size 32)) == FALSE) {
+    RETURN 1;
+  }
+  std::println("The shared secrets agree.");
+  RETURN 0;
+}

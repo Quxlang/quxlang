@@ -4,7 +4,7 @@ Module `std` · source file `synchronization.qxs`
 
 `std::condition_variable` is a process-local condition variable backed by an
 atomic notification sequence. A waiting thread releases a mutex that it owns,
-blocks until the sequence changes, and reacquires the mutex before `wait`
+waits for notification or timeout, and reacquires the mutex before `wait`
 returns. The type operates with every mutex type that supplies `lock` and
 `unlock`, including [`std::thin_mutex`, `std::ordering_mutex`, and
 `std::unfair_mutex`](mutexes.md). The properties shared with the other
@@ -57,7 +57,7 @@ unless `OS_LINUX || OS_WINDOWS || OS_MACOS` holds.
 ### `wait`
 
 ```quxlang
-.wait FUNCTION(@locked_mutex MUT& AUTO)
+.wait FUNCTION(@locked_mutex MUT& AUTO, @timeout_milliseconds U32 DEFAULT(4294967295))
 ```
 
 Performs the following steps in order:
@@ -66,8 +66,7 @@ Performs the following steps in order:
 2. Registers the calling thread as a waiter.
 3. Calls `locked_mutex.unlock()`.
 4. Blocks while the notification sequence equals the value read in step 1.
-   The block ends when a notification changes the sequence, and can also end
-   spuriously.
+   Notification, expiration of a finite timeout or a spurious wakeup can end this step.
 5. Removes the waiter registration.
 6. Calls `locked_mutex.lock()`.
 
@@ -80,6 +79,10 @@ case step 4 does not block, or wakes the blocked thread.
 
 - `locked_mutex` — a mutable reference to an object of any type that supplies
   `unlock()` and `lock()` member functions callable with no arguments.
+- `timeout_milliseconds` specifies a relative time limit on waiting.
+  Zero skips the blocking step. The maximum `U32` value permits an indefinite wait.
+  Reacquiring the mutex can take additional time. The return value carries
+  no wakeup reason. The caller rechecks its predicate and deadline.
 
 **Preconditions**: The calling thread owns `locked_mutex`. Every thread that
 waits concurrently on the same condition variable passes the same mutex.
@@ -112,12 +115,10 @@ the function then wakes every thread that is blocked in `wait`.
 ## Target restrictions
 
 The type is implemented when `OS_LINUX || OS_WINDOWS || OS_MACOS` holds. The
-blocking step of `wait` uses `syscall::linux::futex_wait` on Linux,
-`WaitOnAddress` on Windows, and `RUNTIME_MODULE::wait_at_u32_address` on
-macOS. On every other target, including JVM targets, the constructor is
-`UNIMPLEMENTED`, and the module-private wait and wake functions that `wait`,
-`notify_one`, and `notify_all` call are not declared, so a program that calls
-these member functions does not compile.
+blocking step of `wait` uses `RUNTIME_MODULE::wait_at_u32_address` with a
+relative timeout. The runtime uses a Linux futex, Windows `WaitOnAddress`
+or a Darwin address wait. On other targets the constructor is
+`UNIMPLEMENTED`.
 
 ## Example
 

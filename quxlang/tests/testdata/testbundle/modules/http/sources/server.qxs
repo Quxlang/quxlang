@@ -1,0 +1,167 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT net;
+IMPORT std;
+IMPORT tls;
+
+DOC <$ TCP listeners accept HTTP/1.1 or HTTP/2. HTTP/3 uses a QUIC socket. $>
+::version ENUM [http1_1 DEFAULT, http2];
+
+PRIVATE(MODULE)
+{
+  DOC <$ Completes partial writes before recycling the response buffer. $>
+  ::write_batch FUNCTION(@stream MUT& AUTO, @output MUT& io::byte_writer) ASYNC
+  {
+    VAR pending := output.bytes();
+    LOOP WHILE (pending.size != 0) DO {
+      VAR written SZ := stream.write(@buffer pending);
+      IF (written == 0 || written > pending.size) {
+        THROW io::incomplete_write();
+      }
+      pending := pending.subrange(@offset written);
+    }
+    output.clear();
+  }
+
+  DOC <$ Maps parser failures to terminal HTTP statuses. $>
+  ::failure_status FUNCTION(@ARG:reason error): U16
+  {
+    IF (reason == error::body_too_large) {
+      RETURN 413;
+    }
+    IF (reason == error::headers_too_large) {
+      RETURN 431;
+    }
+    IF (reason == error::expectation_failed) {
+      RETURN 417;
+    }
+    RETURN 400;
+  }
+}
+
+DOC <$ Drives HTTP/1.1 over a connected stream. The handler borrows one request and populates its response before the decoder advances. $>
+::serve_connection FUNCTION(@stream MUT& AUTO, @handler CONST& AUTO,
+  @limits:bounds limits DEFAULT(limits()), @batch_bytes SZ DEFAULT(16384)) ASYNC
+{
+  VAR decoder request_decoder :(@limits bounds);
+  VAR reply response;
+  VAR output io::byte_writer;
+  LOOP DO {
+    VAR close BOOL;
+    VAR read BOOL;
+    TRY {
+      VAR result := decoder.parse();
+      IF (result == parse_result::need_input) {
+        read := TRUE;
+      } ELSE IF (result == parse_result::send_continue) {
+        output.write("HTTP/1.1 100 Continue\r\n\r\n");
+      } ELSE {
+        VAR message := decoder.current();
+        reply.reset();
+        VAR before_reply SZ := output.size();
+        VAR head BOOL := message.method.content_equals("HEAD");
+        TRY {
+          handler.handle(@request message, @response reply);
+          reply.encode(@output output, @head head, @close message.close);
+        } CATCH DEFAULT {
+          output.truncate(before_reply);
+          reply.reset();
+          reply.status := 500;
+          reply.close := TRUE;
+          reply.encode(@output output, @head head, @close TRUE);
+        }
+        close := message.close || reply.close;
+        IF (close == FALSE && output.size() < batch_bytes) {
+          CONTINUE;
+        }
+      }
+    } CATCH reason CONST& error {
+      reply.reset();
+      reply.status := failure_status(reason);
+      reply.encode(@output output, @head FALSE, @close TRUE);
+      close := TRUE;
+    }
+
+    IF (output.size() != 0) {
+      write_batch(@stream stream, @output output);
+    }
+    IF (close) {
+      RETURN;
+    }
+    IF (read) {
+      VAR input := decoder.input();
+      VAR count SZ := stream.read(@buffer input);
+      IF (count == 0) {
+        RETURN;
+      }
+      decoder.commit(count);
+    }
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Routes each launch to a partition and joins all child operations through the listener's group. $>
+  ::session_dispatch STRUCT
+  {
+    .pool VAR CONST->io::runtime_pool;
+    .sessions VAR MUT->std::task_group;
+    .sequence VAR SZ;
+
+    .CO_RUN FUNCTION(@COROUTINE:child AUTO, @ARGUMENTS:arguments ...) SYNC MUT: AUTO
+    {
+      VAR runtime MUT& io::async_runtime := .pool->.select(.sequence);
+      .sequence++;
+      RETURN runtime.CO_RUN(@COROUTINE child, @ARGUMENTS FORWARD PACK(arguments), @group .sessions);
+    }
+  }
+
+  DOC <$ Owns the accepted socket until all coroutine calls on the stream have returned. $>
+  ::session FUNCTION(@connection net::tcp_connection, @handler CONST& AUTO, @limits:bounds limits,
+    @identity CONST->tls::server_identity, @version:protocol version) ASYNC
+  {
+    VAR socket := connection.reference();
+    IF (identity??) {
+      VAR stream tls::server_stream :(@socket socket);
+      IF (protocol == version::http2) {
+        stream.handshake(@identity identity->, @protocol "h2", @require_protocol TRUE);
+        serve_http2_connection(@stream stream, @handler handler, @limits bounds, @secure TRUE);
+      } ELSE {
+        stream.handshake(@identity identity->, @protocol "http/1.1");
+        serve_connection(@stream stream, @handler handler, @limits bounds);
+      }
+      stream.close();
+    } ELSE IF (protocol == version::http2) {
+      serve_http2_connection(@stream socket, @handler handler, @limits bounds, @secure FALSE);
+    } ELSE {
+      serve_connection(@stream socket, @handler handler, @limits bounds);
+    }
+  }
+}
+
+DOC <$ Accepts connections on a listening socket. A non-null identity selects TLS. A supplied count bounds the total number of accepted connections. The task joins its sessions before returning. $>
+::serve FUNCTION(@listener net::tcp_listener_ref, @handler CONST& AUTO,
+  @identity CONST->tls::server_identity DEFAULT(NULL), @limits:bounds limits DEFAULT(limits()),
+  @connections std::optional#SZ DEFAULT(NULL), @pool CONST->io::runtime_pool DEFAULT(NULL),
+  @version:protocol version DEFAULT(version::http1_1)) ASYNC
+{
+  VAR sessions std::task_group;
+  VAR dispatch session_dispatch;
+  dispatch.pool := pool;
+  dispatch.sessions := sessions<-;
+  VAR accepted SZ;
+  LOOP WHILE (connections.has_value() == FALSE || accepted < connections.value()) DO {
+    VAR connection := listener.accept();
+    IF (pool??) {
+      ON(dispatch) RUN session(@connection MOVE(connection), @handler handler, @limits bounds,
+        @identity identity, @version protocol);
+    } ELSE {
+      GO session(@connection MOVE(connection), @handler handler, @limits bounds,
+        @identity identity, @version protocol) USING(sessions);
+    }
+    IF (connections.has_value()) {
+      accepted++;
+    }
+  }
+}

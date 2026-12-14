@@ -78,12 +78,15 @@ DOC <$
     sets the capacity for worker-backed cursor transfers and macOS positioned
     transfer fallbacks. The io_uring backend performs both cursor and positioned
     transfers on its rings and ignores file_workers.
+    Cooperative scheduling permits io_uring to defer task work until the submitting thread enters
+    the kernel. Each submitting thread must regularly enter the kernel in this mode.
     Linux epoll positioned transfers use one worker slot per online physical core.
     Each pool that the selected backend creates requires a positive worker count.
     $>
-  .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+  .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2),
+    @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
     :> .scheduler:(@workers runtime_worker_count(@workers workers), @wake_context THIS<- AS REINTERPRET MUT->VOID, @wake wake_worker<-),
-       .backend:(@entries entries, @file_workers file_workers, @workers workers)
+       .backend:(@entries entries, @file_workers file_workers, @workers workers, @cooperative cooperative)
   {
     .workers.reserve(workers);
     .backend.attach(@scheduler .scheduler);
@@ -127,6 +130,14 @@ DOC <$
 
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
   .uses_io_uring INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL { RETURN .backend.uring??; }
+
+  DOC <$ Reports whether this worker is accumulating requests for its own busy io_uring loop.
+    Socket operations can use the current batch in place of an immediate transfer attempt. $>
+  .batching_uring_submissions INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
+  {
+    VAR owner := uring_owner;
+    RETURN owner?? && owner == uring_submission_ring && owner->.driver == .backend.uring && owner->.activity.batching;
+  }
 
   DOC <$ Returns a coherent snapshot of the live io_uring worker roles. The optional is empty on the epoll backend. $>
   .io_uring_worker_counts INCLUDE_IF(OS_LINUX) FUNCTION() CONST: std::optional#runtime_worker_counts

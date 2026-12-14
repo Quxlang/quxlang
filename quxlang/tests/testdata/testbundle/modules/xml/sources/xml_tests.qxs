@@ -1,0 +1,197 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::xml_tests NAMESPACE
+{
+  ::mixed_content UNIT_TEST
+  {
+    VAR input reader :(@input "<?xml version='1.0' encoding=\"UTF-8\" standalone='yes'?>\n<?info data?><r a='x\r\ny&#10;&#x9;' b=\"&apos;&quot;\">a&amp;b&#x21;<![CDATA[<x>]]><!--note--><n:s/></r>\n");
+    TEST_ASSERT(input.next() == event::processing_instruction);
+    TEST_ASSERT(input.name().content_equals("info"));
+    TEST_ASSERT(input.text().content_equals("data"));
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.name().content_equals("r"));
+    TEST_ASSERT(input.attribute_count() == 2);
+    TEST_ASSERT(input.attribute("a").content_equals("x y\n\t"));
+    TEST_ASSERT(input.attribute_name(1).content_equals("b"));
+    TEST_ASSERT(input.attribute_value(1).content_equals("'\""));
+    TEST_ASSERT(input.next() == event::text);
+    TEST_ASSERT(input.text().content_equals("a&b!"));
+    TEST_ASSERT(input.next() == event::text);
+    TEST_ASSERT(input.text().content_equals("<x>"));
+    TEST_ASSERT(input.next() == event::comment);
+    TEST_ASSERT(input.text().content_equals("note"));
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.name().content_equals("n:s"));
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.name().content_equals("n:s"));
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.name().content_equals("r"));
+    TEST_ASSERT(input.next() == event::end_document);
+  }
+
+  ::round_trip UNIT_TEST
+  {
+    VAR buffer io::byte_writer;
+    VAR output writer :(@output buffer);
+    output.processing_instruction(@target "test", @value "data");
+    output.start("items");
+    output.attribute(@name "label", @value "&\t\r\n\"<");
+    output.start("first");
+    output.end();
+    output.comment("after first");
+    output.start("second");
+    output.text("]]> <&\r\n");
+    output.end();
+    output.end();
+    output.finish();
+    VAR input reader :(@input buffer.bytes());
+    TEST_ASSERT(input.next() == event::processing_instruction);
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.attribute("label").content_equals("&\t\r\n\"<"));
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.name().content_equals("first"));
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.next() == event::comment);
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.next() == event::text);
+    TEST_ASSERT(input.text().content_equals("]]> <&\r\n"));
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.next() == event::end_document);
+  }
+
+  ::rejects FUNCTION(@ARG:text io::buffer_const_ref): BOOL
+  {
+    TRY {
+      VAR input reader :(@input text);
+      LOOP WHILE (input.next() != event::end_document) DO {
+      }
+    } CATCH DEFAULT {
+      RETURN TRUE;
+    }
+    RETURN FALSE;
+  }
+
+  ::malformed_input UNIT_TEST
+  {
+    TEST_ASSERT(rejects(""));
+    TEST_ASSERT(rejects("<a/><b/>"));
+    TEST_ASSERT(rejects("<a><b></a>"));
+    TEST_ASSERT(rejects("<a>"));
+    TEST_ASSERT(rejects("<a/>text"));
+    TEST_ASSERT(rejects("<a x='1' x='2'/>"));
+    TEST_ASSERT(rejects("<a x='1'y='2'/>"));
+    TEST_ASSERT(rejects("<1bad/>"));
+    TEST_ASSERT(rejects("<a>]]></a>"));
+    TEST_ASSERT(rejects("<a>&#0;</a>"));
+    TEST_ASSERT(rejects("<a>&#xD800;</a>"));
+    TEST_ASSERT(rejects("<a>&#x110000;</a>"));
+    TEST_ASSERT(rejects("<a>&#;</a>"));
+    TEST_ASSERT(rejects("<a>&other;</a>"));
+    TEST_ASSERT(rejects("<!DOCTYPE a SYSTEM 'example'><a/>"));
+    TEST_ASSERT(rejects("<!-- bad -- comment --><a/>"));
+    TEST_ASSERT(rejects("<?xml version='1.0' encoding='latin1'?><a/>"));
+    TEST_ASSERT(rejects(" <?xml version='1.0'?><a/>"));
+    TEST_ASSERT(rejects("<a attr='<'/>"));
+    TEST_ASSERT(rejects("<a>\0</a>"));
+  }
+
+  DOC <$ Large start tags retain source order, and child elements have separate attribute scopes. $>
+  ::nested_elements UNIT_TEST
+  {
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    VAR levels SZ := 4096;
+    VAR attributes SZ := 1024;
+    VAR name io::byte_writer;
+    output.start("root");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(attributes) DO {
+      name.clear();
+      name.write_byte('x');
+      name.write_unsigned(index AS U64);
+      output.attribute(@name name.bytes(), @value name.bytes());
+    }
+    VAR duplicate BOOL;
+    TRY {
+      output.attribute(@name "x10", @value "duplicate");
+    } CATCH DEFAULT {
+      duplicate := TRUE;
+    }
+    TEST_ASSERT(duplicate);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      output.start("child");
+    }
+    output.attribute(@name "x10", @value "child");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      output.end();
+    }
+    output.end();
+    output.finish();
+
+    VAR input reader :(@input bytes.bytes());
+    TEST_ASSERT(input.next() == event::start_element);
+    TEST_ASSERT(input.attribute_count() == attributes);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(attributes) DO {
+      name.clear();
+      name.write_byte('x');
+      name.write_unsigned(index AS U64);
+      TEST_ASSERT(input.attribute_name(index).content_equals(name.bytes()));
+      TEST_ASSERT(input.attribute(name.bytes()).content_equals(name.bytes()));
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      TEST_ASSERT(input.next() == event::start_element);
+    }
+    TEST_ASSERT(input.attribute("x10").content_equals("child"));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(levels) DO {
+      TEST_ASSERT(input.next() == event::end_element);
+      TEST_ASSERT(input.name().content_equals("child"));
+    }
+    TEST_ASSERT(input.next() == event::end_element);
+    TEST_ASSERT(input.name().content_equals("root"));
+    TEST_ASSERT(input.next() == event::end_document);
+  }
+
+  ::invalid_output UNIT_TEST
+  {
+    VAR buffer io::byte_writer;
+    VAR output writer :(@output buffer);
+    VAR failures SZ;
+    TRY {
+      output.start("bad name");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.start("root");
+    output.attribute(@name "a", @value "v");
+    TRY {
+      output.attribute(@name "a", @value "v");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TRY {
+      output.comment("a--b");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TRY {
+      output.finish();
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.text("done");
+    TRY {
+      output.attribute(@name "b", @value "v");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    output.end();
+    TRY {
+      output.start("another");
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TEST_ASSERT(failures == 6);
+  }
+}

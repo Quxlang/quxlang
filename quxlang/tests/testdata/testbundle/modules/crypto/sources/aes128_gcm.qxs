@@ -1,0 +1,117 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ GHASH uses the most significant bit as the coefficient of x^0 and the reduction polynomial
+    x^128 + x^7 + x^2 + x + 1. $>
+  ::ghash_multiply FUNCTION(@value U128, @key U128): U128
+  {
+    VAR factor U128 := key;
+    VAR product U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(128) DO {
+      VAR bit := (value #-- (127 - index)) #&& 1;
+      product #^^= ((0 AS U128) - bit) #&& factor;
+      VAR reduction := ((0 AS U128) - (factor #&& 1)) #&& ((225 AS U128) #++ 120);
+      factor := (factor #-- 1) #^^ reduction;
+    }
+    RETURN product;
+  }
+
+  ::ghash_padded FUNCTION(@state U128, @key U128, @input io::buffer_const_ref): U128
+  {
+    VAR hash U128 := state;
+    VAR offset SZ;
+    LOOP WHILE (offset < input.size) DO {
+      VAR count SZ := input.size - offset;
+      IF (count > 16) {
+        count := 16;
+      }
+      VAR block U128;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        block #||= (input.data[offset + index] AS U8 AS U128) #++ (120 - index * 8);
+      }
+      hash := ghash_multiply(@value hash #^^ block, @key key);
+      offset += count;
+    }
+    RETURN hash;
+  }
+
+  DOC <$ Enforces the length bounds in SP 800-38D section 5.2.1 and forms the initial counter block. $>
+  ::initial_counter FUNCTION(@nonce CONST& [12]BYTE, @associated SZ, @data SZ): U128
+  {
+    IF ((data AS U64) > 68719476704 || (associated AS U64) > 2305843009213693951) {
+      THROW io::invalid_transfer_size();
+    }
+    VAR value U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(12) DO {
+      value := (value #++ 8) #|| (nonce[index] AS U8 AS U128);
+    }
+    RETURN (value #++ 32) #|| 1;
+  }
+}
+
+DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair can encrypt only one message. $>
+::aes128_gcm STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .cipher VAR aes128;
+    .hash_key VAR U128;
+
+    .tag FUNCTION(@initial U128, @associated io::buffer_const_ref, @ciphertext io::buffer_const_ref) CONST: [16]BYTE
+    {
+      VAR hash := ghash_padded(@state 0, @key .hash_key, @input associated);
+      hash := ghash_padded(@state hash, @key .hash_key, @input ciphertext);
+      VAR lengths U128 := ((associated.size AS U128) #++ 67) #|| ((ciphertext.size AS U128) #++ 3);
+      hash := ghash_multiply(@value hash #^^ lengths, @key .hash_key);
+      RETURN block_bytes(hash #^^ .cipher.encrypt(initial));
+    }
+
+    .apply_counter FUNCTION(@initial U128, @data io::buffer_ref) CONST
+    {
+      VAR offset SZ;
+      VAR counter U128 := initial;
+      LOOP WHILE (offset < data.size) DO {
+        counter++;
+        VAR mask := .cipher.encrypt(counter);
+        VAR count SZ := data.size - offset;
+        IF (count > 16) {
+          count := 16;
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+          data.data[offset + index] #^^= (mask #-- (120 - index * 8)) AS PARTIAL U8 AS BYTE;
+        }
+        offset += count;
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@key CONST& [16]BYTE)
+    :> .cipher:(@key key)
+  {
+    .hash_key := .cipher.encrypt(0);
+  }
+
+  DOC <$ Encrypts in place and returns a detached authentication tag. $>
+  .seal FUNCTION(@nonce CONST& [12]BYTE, @associated io::buffer_const_ref, @data io::buffer_ref) CONST: [16]BYTE
+  {
+    VAR initial := initial_counter(@nonce nonce, @associated associated.size, @data data.size);
+    .apply_counter(@initial initial, @data data);
+    RETURN .tag(@initial initial, @associated associated, @ciphertext data);
+  }
+
+  DOC <$ Checks the tag before decryption. Failure preserves the ciphertext. $>
+  .open FUNCTION(@nonce CONST& [12]BYTE, @associated io::buffer_const_ref, @data io::buffer_ref,
+    @tag io::buffer_const_ref) CONST: BOOL
+  {
+    VAR initial := initial_counter(@nonce nonce, @associated associated.size, @data data.size);
+    VAR expected := .tag(@initial initial, @associated associated, @ciphertext data);
+    IF (equal_bytes(@left io::buffer_const_ref(@data expected[&0], @size 16), @right tag) == FALSE) {
+      RETURN FALSE;
+    }
+    .apply_counter(@initial initial, @data data);
+    RETURN TRUE;
+  }
+}

@@ -73,14 +73,44 @@ VAR value MUT& point := PUN slot AS point;
 value.x := 9;
 ```
 
-`PUN storage-expression AS T` returns a reference to the live `T` occupying
-that storage. Its access qualification follows the storage expression. The
-alternative spelling `PUN (storage-expression AS T)` parses equivalently.
+`PUN storage-expression AS T` applied to a storage reference returns a
+reference to the live `T` occupying that storage. Its access qualification
+follows the storage expression. The alternative spelling
+`PUN (storage-expression AS T)` parses equivalently.
 
 `PUN` does not construct, convert, or reinterpret an unrelated object. The
 caller must already have started a `T` lifetime at that exact location. The
 operation is invalid before placement, after destruction, for a different
 active type, or through storage whose allocation has ended.
+
+### Array pointers
+
+```quxlang
+VAR slots [2]TYPED_STORAGE(I32);
+PLACE AT(slots[0]) I32 := 3;
+PLACE AT(slots[1]) I32 := 5;
+VAR values MUT=>>I32 := PUN slots[&0] AS I32;
+values[1] := 7;
+DESTROY AT(slots[1]) I32;
+DESTROY AT(slots[0]) I32;
+```
+
+When the operand is an [array pointer](pointers.md) to `TYPED_STORAGE(T)`,
+`PUN` returns an array pointer to `T` at the same position. The result
+preserves the pointer's access qualification, including [`IBC`](external-memory.md). For example, a
+`CONST=>>TYPED_STORAGE(I32)` produces a `CONST=>>I32`. The operation reads
+the pointer value and leaves the original pointer available to the caller.
+
+Every slot must have the stride and alignment of `T`. The compiler requires
+the storage to name exactly one type, which must match the projected type.
+An array of slots with alternatives, such as `TYPED_STORAGE(I32, I64)`,
+supports individual reference projections only. The same restriction
+applies to aligned storage.
+
+The pointed-to slot must contain a live `T`. Each element accessed through
+the result must also contain a live `T`. A null pointer or a one-past
+pointer projects to the corresponding pointer value and cannot be
+dereferenced. The projection preserves the allocation and object lifetimes.
 
 ## Ending a lifetime with `DESTROY AT`
 

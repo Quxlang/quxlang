@@ -1,0 +1,303 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Entries occupy preorder positions. The next index skips the complete subtree. $>
+  ::entry STRUCT
+  {
+    .type VAR kind;
+    .offset VAR SZ;
+    .length VAR SZ;
+    .next VAR SZ;
+    .truth VAR BOOL;
+  }
+
+  ::skip_space FUNCTION(@input io::buffer_const_ref, @position MUT& SZ)
+  {
+    LOOP WHILE (position < input.size) DO {
+      VAR byte BYTE := input.data[position];
+      IF (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r') {
+        BREAK;
+      }
+      position++;
+    }
+  }
+
+  ::literal FUNCTION(@input io::buffer_const_ref, @position MUT& SZ, @word io::buffer_const_ref)
+  {
+    IF (word.size > input.size - position || input.subrange(@offset position, @size word.size).content_equals(word) == FALSE) {
+      THROW error::syntax;
+    }
+    position += word.size;
+  }
+
+  ::magnitude FUNCTION(@ARG:value io::buffer_const_ref): U64
+  {
+    VAR result U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(value.size) DO {
+      VAR byte U8 := value.data[index] AS U8;
+      IF (byte < 48 || byte > 57) {
+        THROW error::wrong_type;
+      }
+      result := result *? 10 +? ((byte - 48) AS U64);
+    }
+    RETURN result;
+  }
+}
+
+DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and decimal lexemes live as long as the document. $>
+::document STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .entries VAR std::dynarr#entry;
+    .storage VAR io::byte_writer;
+
+    .append_string FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    {
+      VAR item entry;
+      item.type := kind::string;
+      item.offset := .storage.size();
+      read_string(@input input, @position position, @output .storage);
+      item.length := .storage.size() - item.offset;
+      item.next := .entries.size() + 1;
+      .entries.push_back(item);
+    }
+
+    .member_name FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    {
+      .append_string(@input input, @position position);
+      skip_space(@input input, @position position);
+      IF (position == input.size || input.data[position] != ':') {
+        THROW error::syntax;
+      }
+      position++;
+    }
+
+    .scalar FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    {
+      VAR first BYTE := input.data[position];
+      IF (first == '"') {
+        .append_string(@input input, @position position);
+        RETURN;
+      }
+      VAR item entry;
+      item.next := .entries.size() + 1;
+      IF (first == 'n') {
+        literal(@input input, @position position, @word "null");
+      } ELSE IF (first == 't' || first == 'f') {
+        item.type := kind::boolean;
+        item.truth := first == 't';
+        IF (item.truth) {
+          literal(@input input, @position position, @word "true");
+        }
+        ELSE {
+          literal(@input input, @position position, @word "false");
+        }
+      } ELSE {
+        item.type := kind::number;
+        VAR start SZ := position;
+        scan_number(@input input, @position position);
+        item.offset := .storage.size();
+        item.length := position - start;
+        .storage.write(input.subrange(@offset start, @size item.length));
+      }
+      .entries.push_back(item);
+    }
+
+    .at FUNCTION(@ARG:index SZ) CONST: CONST& entry
+    {
+      IF (index >= .entries.size()) {
+        THROW error::missing_key;
+      }
+      RETURN .entries[index];
+    }
+  }
+
+  DOC <$ Parses one complete UTF-8 JSON text. The stack stores the indices of open arrays and objects. $>
+  .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+  {
+    VAR position SZ;
+    VAR parents std::dynarr#SZ;
+    .storage.reserve(input.size);
+    LOOP WHILE (.entries.empty() || parents.empty() == FALSE) DO {
+      skip_space(@input input, @position position);
+      IF (position == input.size) {
+        THROW error::syntax;
+      }
+      IF (parents.empty() == FALSE) {
+        VAR parent SZ := parents.back();
+        VAR object BOOL := .entries[parent].type == kind::object;
+        VAR token BYTE := input.data[position];
+        IF ((object && token == '}') || (object == FALSE && token == ']')) {
+          .entries[parent].next := .entries.size();
+          parents.pop_back();
+          position++;
+          CONTINUE;
+        }
+        IF (.entries[parent].length != 0) {
+          IF (token != ',') {
+            THROW error::syntax;
+          }
+          position++;
+          skip_space(@input input, @position position);
+        }
+        IF (object) {
+          .member_name(@input input, @position position);
+          skip_space(@input input, @position position);
+        }
+        .entries[parent].length++;
+      }
+      IF (position == input.size) {
+        THROW error::syntax;
+      }
+      VAR first BYTE := input.data[position];
+      IF (first == '[' || first == '{') {
+        VAR item entry;
+        item.type := kind::array;
+        IF (first == '{') {
+          item.type := kind::object;
+        }
+        parents.push_back(.entries.size());
+        .entries.push_back(item);
+        position++;
+      } ELSE {
+        .scalar(@input input, @position position);
+      }
+    }
+    skip_space(@input input, @position position);
+    IF (position != input.size) {
+      THROW error::syntax;
+    }
+  }
+
+  .type FUNCTION(@ARG:index SZ) CONST: kind
+  {
+    RETURN .at(index).type;
+  }
+
+  DOC <$ Returns the index immediately following this value and its descendants. $>
+  .after FUNCTION(@ARG:index SZ) CONST: SZ
+  {
+    RETURN .at(index).next;
+  }
+
+  DOC <$ Returns the element or member count. Object member names immediately precede their values. $>
+  .size FUNCTION(@ARG:index SZ) CONST: SZ
+  {
+    VAR item CONST& entry := .at(index);
+    IF (item.type != kind::array && item.type != kind::object) {
+      THROW error::wrong_type;
+    }
+    RETURN item.length;
+  }
+
+  DOC <$ Borrows the decoded UTF-8 bytes of a string or the exact ASCII spelling of a number. $>
+  .text FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    VAR item CONST& entry := .at(index);
+    IF (item.type != kind::string && item.type != kind::number) {
+      THROW error::wrong_type;
+    }
+    RETURN .storage.bytes().subrange(@offset item.offset, @size item.length);
+  }
+
+  DOC <$ Borrows a string value and rejects other categories. $>
+  .string FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    IF (.type(index) != kind::string) {
+      THROW error::wrong_type;
+    }
+    RETURN .text(index);
+  }
+
+  .boolean FUNCTION(@ARG:index SZ) CONST: BOOL
+  {
+    VAR item CONST& entry := .at(index);
+    IF (item.type != kind::boolean) {
+      THROW error::wrong_type;
+    }
+    RETURN item.truth;
+  }
+
+  DOC <$ Reads an unsigned integer token with checked decimal arithmetic. $>
+  .unsigned_integer FUNCTION(@ARG:index SZ) CONST: U64
+  {
+    IF (.type(index) != kind::number) {
+      THROW error::wrong_type;
+    }
+    RETURN magnitude(.text(index));
+  }
+
+  DOC <$ Reads a signed integer token, including the minimum I64 value. $>
+  .integer FUNCTION(@ARG:index SZ) CONST: I64
+  {
+    IF (.type(index) != kind::number) {
+      THROW error::wrong_type;
+    }
+    VAR value := .text(index);
+    IF (value.data[0] != '-') {
+      RETURN magnitude(value) AS CHECKED I64;
+    }
+    VAR absolute := magnitude(value.subrange(@offset 1));
+    IF (absolute == 0) {
+      RETURN 0;
+    }
+    RETURN (0 AS I64) - ((absolute - 1) AS CHECKED I64) - 1;
+  }
+
+  DOC <$ Finds the first member with the specified decoded name. A missing name throws missing_key. $>
+  .member FUNCTION(@object SZ, @name io::buffer_const_ref) CONST: SZ
+  {
+    IF (.type(object) != kind::object) {
+      THROW error::wrong_type;
+    }
+    VAR index SZ := object + 1;
+    VAR limit SZ := .after(object);
+    LOOP WHILE (index < limit) DO {
+      IF (.text(index).content_equals(name)) {
+        RETURN index + 1;
+      }
+      index := .after(index + 1);
+    }
+    THROW error::missing_key;
+  }
+
+  DOC <$ Writes a value and its descendants, preserving member order, duplicates, and number spellings. $>
+  .serialize FUNCTION(@output MUT& writer, @index SZ DEFAULT(0)) CONST
+  {
+    VAR parents std::dynarr#SZ;
+    VAR position SZ := index;
+    VAR limit SZ := .after(index);
+    LOOP WHILE (position < limit) DO {
+      IF (parents.empty() == FALSE && .entries[parents.back()].type == kind::object) {
+        output.key(.text(position));
+        position++;
+      }
+      VAR category := .entries[position].type;
+      IF (category == kind::object) {
+        output.begin_object();
+        parents.push_back(position);
+      } ELSE IF (category == kind::array) {
+        output.begin_array();
+        parents.push_back(position);
+      } ELSE IF (category == kind::string) {
+        output.string(.text(position));
+      } ELSE IF (category == kind::number) {
+        output.number(.text(position));
+      } ELSE IF (category == kind::boolean) {
+        output.boolean(.entries[position].truth);
+      } ELSE {
+        output.null_value();
+      }
+      position++;
+      LOOP WHILE (parents.empty() == FALSE && .entries[parents.back()].next == position) DO {
+        output.end();
+        parents.pop_back();
+      }
+    }
+  }
+}

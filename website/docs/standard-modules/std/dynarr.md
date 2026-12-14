@@ -67,6 +67,7 @@ policy defaults for each build type.
 | [`size`](#size) | Returns the number of live elements. |
 | [`capacity`](#capacity) | Returns the number of elements that fit without reallocation. |
 | [`empty`](#empty) | Reports whether the array contains no elements. |
+| [`content_equals`](#content_equals) | Compares live elements in order. |
 | [`reserve`](#reserve) | Ensures a minimum capacity. |
 
 **Element access**
@@ -74,6 +75,7 @@ policy defaults for each build type.
 | Member | Description |
 | --- | --- |
 | [`OPERATOR[]`](#operator-index) | Returns a reference to the element at an index. |
+| [`OPERATOR[&]`](#operator-address) | Returns an array pointer at an index or the one-past position. |
 | [`front`](#front) | Returns a reference to the first element. |
 | [`back`](#back) | Returns a reference to the final element. |
 
@@ -151,6 +153,18 @@ The value is zero for an array that owns no allocation.
 ```
 
 **Return value**: `TRUE` when `size()` is zero.
+
+### `content_equals`
+
+```quxlang
+.content_equals FUNCTION(@ARG:other CONST& dynarr#(T)) CONST: BOOL
+```
+
+The function compares the lengths first. For equal lengths, it compares
+corresponding elements with `==` in index order and stops at the first
+mismatch. The element comparison must produce a Boolean result for two
+constant references to `T`. Two empty arrays have equal contents.
+Capacity and allocation identity have no effect on the result.
 
 ### `reserve`
 
@@ -324,6 +338,27 @@ reference.
 **Checked failures**: The function asserts with `ASSERT` that `index < size()`.
 
 **Complexity**: Constant.
+
+### `OPERATOR[&]` {: #operator-address }
+
+```quxlang
+.OPERATOR[&] FUNCTION(%index SZ) MUT: MUT=>>T
+.OPERATOR[&] FUNCTION(%index SZ) CONST: CONST=>>T
+```
+
+`values[&index]` returns an [array pointer](../../reference/pointers.md)
+to the element at the zero-based index. A mutable array permits writes
+through the pointer. A constant array permits reads only.
+
+The operation takes constant time and asserts that `index <= size()`.
+For a nonempty array, `values[&values.size()]` is the one-past pointer.
+An empty array returns null at index zero, including when the array has
+reserved capacity.
+
+Only live elements may be accessed through the pointer. Reallocation
+invalidates all pointers into the array. Destruction or displacement of an
+element invalidates pointers to that element. A change in size invalidates
+the previous one-past position as an endpoint.
 
 ### `BEGIN` and `END`
 

@@ -1,0 +1,103 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A stream identifier has two direction and initiator bits. A buffered stream must fit in the local address space. $>
+  ::stream_count_limit STATIC U64 := (1 AS U64) #++ 60;
+  ::stream_offset_limit STATIC U64 := maximum_integer #&& (((0 AS SZ) #!!) AS U64);
+
+  DOC <$ Caps the result at the size of an addressable buffer. $>
+  ::addressable_size FUNCTION(@ARG:value U64): SZ
+  {
+    IF (value > (((0 AS SZ) #!!) AS U64)) {
+      RETURN (0 AS SZ) #!!;
+    }
+    RETURN value AS CHECKED SZ;
+  }
+
+  DOC <$ The peer can send up to the initial window plus previously advertised consumption.
+    Updates coalesce until a quarter of the window has been consumed. $>
+  ::receive_window STRUCT
+  {
+    .consumed VAR U64;
+    PRIVATE(CLASS)
+    {
+      .advertised VAR U64;
+    }
+
+    .limit FUNCTION(@window SZ, @ceiling U64) CONST: U64
+    {
+      VAR result U64 := .advertised + (window AS U64);
+      IF (result > ceiling) {
+        RETURN ceiling;
+      }
+      RETURN result;
+    }
+
+    .advance FUNCTION(@window SZ, @ceiling U64) MUT: BOOL
+    {
+      IF (.consumed - .advertised <= (window AS U64) / 4 || .limit(@window window, @ceiling ceiling) == ceiling) {
+        RETURN FALSE;
+      }
+      .advertised := .consumed;
+      RETURN TRUE;
+    }
+  }
+
+  DOC <$ Each inclusive interval covers adjacent retired stream ordinals of the same type. $>
+  ::retired_interval STRUCT
+  {
+    .first VAR U64;
+    .last VAR U64;
+
+    .CONSTRUCTOR FUNCTION(@ARG:ordinal U64)
+    {
+      .first := ordinal;
+      .last := ordinal;
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER CONST& retired_interval) CONST: ORDER
+    {
+      RETURN .first <=> OTHER.first;
+    }
+  }
+
+  DOC <$ Completed streams return concurrency credit independently of earlier active streams.
+    Merging adjacent intervals bounds the index by the number of gaps. $>
+  ::client_streams STRUCT
+  {
+    .credit VAR receive_window;
+    PRIVATE(CLASS)
+    {
+      .retired VAR std::avl_tree#retired_interval;
+    }
+
+    .contains_retired FUNCTION(@ARG:ordinal U64) CONST: BOOL
+    {
+      VAR rank SZ := .retired.lower_bound(retired_interval(ordinal));
+      RETURN (rank < .retired.size() && .retired[rank].first == ordinal) ||
+        (rank != 0 && .retired[rank - 1].last >= ordinal);
+    }
+
+    .retire FUNCTION(@ARG:ordinal U64) MUT
+    {
+      VAR interval retired_interval :(ordinal);
+      VAR rank SZ := .retired.lower_bound(interval);
+      VAR left BOOL := rank != 0 && .retired[rank - 1].last + 1 == ordinal;
+      VAR right BOOL := rank < .retired.size() && .retired[rank].first == ordinal + 1;
+      IF (left && right) {
+        .retired[rank - 1].last := .retired[rank].last;
+        .retired.erase(rank);
+      } ELSE IF (left) {
+        .retired[rank - 1].last := ordinal;
+      } ELSE IF (right) {
+        .retired[rank].first := ordinal;
+      } ELSE {
+        .retired.insert(@index rank, @value interval);
+      }
+      .credit.consumed++;
+    }
+  }
+}

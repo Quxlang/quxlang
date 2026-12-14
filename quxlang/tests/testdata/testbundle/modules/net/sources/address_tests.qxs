@@ -1,0 +1,29 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::address_tests NAMESPACE
+{
+  DOC <$ Ordering distinguishes ports, address families, network bytes and IPv6 interface scopes. $>
+  ::endpoint_order DUAL_TEST
+  {
+    VAR left endpoint;
+    VAR right endpoint;
+    TEST_ASSERT((left <=> right) == ORDER::EQUAL);
+    right.port := 443;
+    TEST_ASSERT(left < right);
+    left.port := 443;
+    VAR address ipv4_address;
+    address.data[3] := 1;
+    left.address := ip_address(@OTHER address);
+    TEST_ASSERT(left > right);
+    VAR ipv6 ipv6_address;
+    right.address := ip_address(@OTHER ipv6);
+    TEST_ASSERT(left < right);
+    left.address := right.address;
+    left.scope_id := 1;
+    TEST_ASSERT(left > right);
+    right.scope_id := 1;
+    ipv6.data[15] := 1;
+    right.address := ip_address(@OTHER ipv6);
+    TEST_ASSERT(left < right);
+  }
+}

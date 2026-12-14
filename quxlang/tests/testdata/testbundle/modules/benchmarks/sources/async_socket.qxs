@@ -218,13 +218,10 @@ IMPORT std;
       DOC <$ Writes one complete payload to each connection in order. $>
       .write_all FUNCTION() MUT
       {
-        VAR data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR .outgoing[0]<-));
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
-        {
+        LOOP VALUE(index SZ) FROM(0) UNTIL(capacity) DO {
           VAR sent SZ;
-          LOOP WHILE(sent < .outgoing.size()) DO
-          {
-            VAR buffer io::buffer_ref :(@data data[&sent], @size .outgoing.size() - sent);
+          LOOP WHILE(sent < .outgoing.size()) DO {
+            VAR buffer io::buffer_ref :(@data .outgoing[&sent], @size .outgoing.size() - sent);
             VAR count SZ := .clients[index].write(@buffer buffer);
             IF (count == 0) { THROW (5 AS I32); }
             sent += count;
@@ -235,10 +232,8 @@ IMPORT std;
       DOC <$ Starts one reading coroutine for every connection. $>
       .read_all FUNCTION(@runtime MUT& AUTO) MUT
       {
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(capacity) DO
-        {
-          VAR data := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR .incoming[index * .outgoing.size()]<-));
-          VAR buffer io::buffer_ref :(@data data, @size .outgoing.size());
+        LOOP VALUE(index SZ) FROM(0) UNTIL(capacity) DO {
+          VAR buffer io::buffer_ref :(@data .incoming[&index * .outgoing.size()], @size .outgoing.size());
           .results[index] := ON(runtime) RUN read_stream(@socket .servers[index].reference(), @buffer buffer);
         };
       }

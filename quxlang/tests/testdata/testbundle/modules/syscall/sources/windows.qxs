@@ -176,6 +176,24 @@ LANGUAGE QUXLANG EN 0.0;
       RETURN ADDRESS
     );
 
+  DOC <$ Opens a path encoded as a null-terminated UTF-16 string. $>
+  ::create_file_w EXTERN_PROCEDURE["kernel32":"CreateFileW"]
+    CALLABLE CALLCONV CCALL(
+      @path CONST=>>U16,
+      @desired_access U32,
+      @share_mode U32,
+      @security_attributes ADDRESS,
+      @creation_disposition U32,
+      @flags U32,
+      @template_file ADDRESS;
+      RETURN ADDRESS
+    );
+
+  DOC <$ Converts UTF-16 code units to bytes using the requested code page. $>
+  ::wide_char_to_multi_byte EXTERN_PROCEDURE["kernel32":"WideCharToMultiByte"]
+    CALLABLE CALLCONV CCALL(@code_page U32, @flags U32, @input CONST=>>U16, @input_size I32,
+      @output MUT=>>BYTE, @output_size I32, @replacement ADDRESS, @used_replacement ADDRESS; RETURN I32);
+
   ::get_command_line_w EXTERN_PROCEDURE["kernel32":"GetCommandLineW"]
     CALLABLE CALLCONV CCALL(; RETURN CONST=>>U16);
 

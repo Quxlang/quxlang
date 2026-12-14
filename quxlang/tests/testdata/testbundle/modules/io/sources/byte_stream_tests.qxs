@@ -1,0 +1,134 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
+{
+  DOC <$ Empty owners have empty views even when capacity has been reserved. Both access modes
+    share the live elements of a nonempty owner. $>
+  ::buffer_views DUAL_TEST
+  {
+    VAR bytes buffer;
+    bytes.reserve(16);
+    VAR empty buffer_ref :(@buffer bytes);
+    TEST_ASSERT(empty.data!? && empty.size == 0);
+    bytes.push_back('a');
+    bytes.push_back(0);
+    bytes.push_back('c');
+    VAR source CONST& buffer := bytes;
+    VAR view buffer_const_ref :(@buffer source);
+    VAR destination buffer_ref :(@buffer bytes);
+    destination.data[2] := 'b';
+    TEST_ASSERT(view.size == 3 && view.content_equals("a\0b"));
+    TEST_ASSERT(bytes[2] == 'b');
+  }
+
+  ::constant_owner_rejects_mutable_access STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR bytes buffer;
+    VAR source CONST& buffer := bytes;
+    VAR invalid buffer_ref :(@buffer source);
+  }
+
+  ::owner_comparison_requires_content_equals STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR first buffer;
+    VAR second buffer;
+    VAR invalid := first == second;
+  }
+
+  DOC <$ An owned buffer and its copy compare by live bytes, including bytes after a zero. $>
+  ::owned_contents DUAL_TEST
+  {
+    VAR original buffer;
+    original.push_back('a');
+    original.push_back(0);
+    original.push_back('b');
+    VAR copy buffer :(@OTHER original);
+    copy.reserve(64);
+    TEST_ASSERT(original.content_equals(copy));
+    copy[2] := 'c';
+    TEST_ASSERT(original.content_equals(copy) == FALSE);
+    TEST_ASSERT(buffer_const_ref(@buffer original).content_equals("a\0b"));
+  }
+
+  DOC <$ Length-prefixed fields include embedded zeros and consume only the declared bytes. $>
+  ::length_prefixed_fields DUAL_TEST
+  {
+    VAR reader byte_reader :(@input "\0\0\0\tabcd\0efgh!");
+    TEST_ASSERT(reader.vector(2).content_equals(""));
+    TEST_ASSERT(reader.vector(2).content_equals("abcd\0efgh"));
+    TEST_ASSERT(reader.take(1).content_equals("!"));
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  DOC <$ Prefix reuse, empty views and embedded zeros preserve the exact logical byte count. $>
+  ::reused_storage DUAL_TEST
+  {
+    VAR output byte_writer;
+    output.reserve(64);
+    output.write("secret");
+    output.clear();
+    TEST_ASSERT(output.bytes().content_equals(""));
+    output.write("a");
+    output.extend(2);
+    output.write_byte('b');
+    TEST_ASSERT(output.writable().content_equals("a\0\0b"));
+    TEST_ASSERT(output.bytes().content_equals("a") == FALSE);
+    output.truncate(2);
+    TEST_ASSERT(output.bytes().content_equals("a\0"));
+    TEST_ASSERT(output.bytes().subrange(@offset 2).content_equals(buffer_const_ref()));
+  }
+
+  DOC <$ A repeated range survives growth and cannot read bytes beyond the logical end. $>
+  ::copy_range UNIT_TEST
+  {
+    VAR output byte_writer;
+    output.write("!abc");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(10) DO {
+      output.write(@offset 1, @size output.size() - 1);
+    }
+    TEST_ASSERT(output.size() == 3073);
+    TEST_ASSERT(output.bytes().subrange(@offset 3067).content_equals("abcabc"));
+    output.truncate(3);
+    VAR rejected BOOL;
+    TRY {
+      output.write(@offset 1, @size 3);
+    }
+    CATCH reason CONST& invalid_transfer_size {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected && output.bytes().content_equals("!ab"));
+  }
+
+  DOC <$ An incomplete read or an integer too large for a field leaves the cursor at the last valid boundary. $>
+  ::network_fields UNIT_TEST
+  {
+    VAR output byte_writer;
+    output.number(@value 18446744073709551615, @width 8);
+    VAR failures SZ;
+    TRY {
+      output.number(@value 256, @width 1);
+    }
+    CATCH reason CONST& invalid_transfer_size {
+      failures++;
+    }
+    output.vector(@value "a\0b", @width 2);
+    VAR framed byte_reader :(@input output.bytes());
+    TRY {
+      framed.vector(8);
+    }
+    CATCH reason CONST& unexpected_eof {
+      failures++;
+    }
+    TEST_ASSERT(framed.vector(2).content_equals("a\0b"));
+    VAR reader byte_reader :(@input output.bytes());
+    TEST_ASSERT(reader.number(8) == 18446744073709551615);
+    TRY {
+      reader.take(6);
+    }
+    CATCH reason CONST& unexpected_eof {
+      failures++;
+    }
+    TEST_ASSERT(reader.vector(2).content_equals("a\0b"));
+    TEST_ASSERT(failures == 3 && reader.remaining() == 0);
+  }
+}

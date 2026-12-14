@@ -1,0 +1,79 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Parses an unsigned decimal parameter with checked arithmetic. $>
+  ::decimal FUNCTION(@ARG:input io::buffer_const_ref): U64
+  {
+    IF (input.size == 0) {
+      THROW http::error::bad_request;
+    }
+    VAR value U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      VAR digit U8 := input.data[index] AS U8;
+      IF (digit < 48 || digit > 57) {
+        THROW http::error::bad_request;
+      }
+      value := value *? 10 +? ((digit - 48) AS U64);
+    }
+    RETURN value;
+  }
+}
+
+DOC <$ Implements the HttpArena request handlers. $>
+::application STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .items VAR catalog;
+  }
+
+  .CONSTRUCTOR FUNCTION(@dataset io::buffer_const_ref)
+    :> .items:(@dataset dataset)
+  {
+  }
+
+  .handle FUNCTION(@request CONST& http::request_view, @response MUT& http::response) CONST
+  {
+    VAR post BOOL := request.method.content_equals("POST");
+    IF (post == FALSE && request.method.content_equals("GET") == FALSE && request.method.content_equals("HEAD") == FALSE) {
+      response.status := 405;
+      response.add_header(@name "Allow", @value "GET, HEAD, POST");
+      RETURN;
+    }
+    TRY {
+      IF (request.path.content_equals("/baseline11") || request.path.content_equals("/baseline2")) {
+        VAR left := request.query_value("a");
+        VAR right := request.query_value("b");
+        IF (left.has_value() == FALSE || right.has_value() == FALSE) {
+          THROW http::error::bad_request;
+        }
+        VAR sum U64 := decimal(left.value()) +? decimal(right.value());
+        IF (post) {
+          sum := sum +? decimal(request.body);
+        }
+        response.body.write_unsigned(sum);
+      } ELSE IF (request.path.size >= 6 && request.path.subrange(@offset 0, @size 6).content_equals("/json/") && post == FALSE) {
+        VAR count U64 := decimal(request.path.subrange(@offset 6));
+        VAR factor := request.query_value("m");
+        VAR multiplier U64 := 1;
+        IF (factor.has_value()) {
+          multiplier := decimal(factor.value());
+        }
+        response.set_content_type("application/json");
+        .items.serialize(@count count, @multiplier multiplier, @body response.body);
+      } ELSE IF (request.path.content_equals("/echo") && post) {
+        response.set_content_type("application/octet-stream");
+        response.body.write(request.body);
+      } ELSE {
+        response.status := 404;
+      }
+    } CATCH DEFAULT {
+      response.reset();
+      response.status := 400;
+    }
+  }
+}

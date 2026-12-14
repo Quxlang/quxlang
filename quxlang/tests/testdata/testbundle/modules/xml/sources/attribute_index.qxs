@@ -1,0 +1,77 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ An attribute name occupies a range of the reader's input or the writer's output.
+    Offsets survive relocation of the output buffer. $>
+  ::indexed_attribute STRUCT
+  {
+    .offset VAR SZ;
+    .length VAR SZ;
+    .ordinal VAR SZ;
+  }
+
+  DOC <$ Compares a name with the indexed bytes in the current buffer. $>
+  ::attribute_search STRUCT
+  {
+    .storage VAR io::buffer_const_ref;
+    .name VAR io::buffer_const_ref;
+
+    .CONSTRUCTOR FUNCTION(@storage io::buffer_const_ref, @name io::buffer_const_ref)
+    {
+      .storage := storage;
+      .name := name;
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER CONST& indexed_attribute) CONST: ORDER
+    {
+      RETURN_UNEQUAL .name.size <=> OTHER.length;
+      VAR stored := .storage.subrange(@offset OTHER.offset, @size OTHER.length);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.name.size) DO {
+        RETURN_UNEQUAL (.name.data[index] AS U8) <=> (stored.data[index] AS U8);
+      }
+      RETURN ORDER::EQUAL;
+    }
+  }
+
+  DOC <$ Indexes one start tag by name while retaining each attribute's source position. $>
+  ::attribute_index STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .names VAR std::avl_tree#indexed_attribute;
+    }
+
+    .insert FUNCTION(@storage io::buffer_const_ref, @name io::buffer_const_ref, @offset SZ) MUT
+    {
+      VAR search attribute_search :(@storage storage, @name name);
+      VAR rank SZ := .names.lower_bound(search);
+      IF (rank < .names.size() && (search <=> .names[rank]) == ORDER::EQUAL) {
+        THROW error::duplicate_attribute;
+      }
+      VAR item indexed_attribute;
+      item.offset := offset;
+      item.length := name.size;
+      item.ordinal := .names.size();
+      .names.insert(@index rank, @value item);
+    }
+
+    .lookup FUNCTION(@storage io::buffer_const_ref, @name io::buffer_const_ref) CONST: SZ
+    {
+      VAR search attribute_search :(@storage storage, @name name);
+      VAR rank SZ := .names.lower_bound(search);
+      IF (rank == .names.size() || (search <=> .names[rank]) != ORDER::EQUAL) {
+        THROW error::missing_attribute;
+      }
+      RETURN .names[rank].ordinal;
+    }
+
+    .clear FUNCTION() MUT
+    {
+      .names.clear();
+    }
+  }
+}

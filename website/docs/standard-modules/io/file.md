@@ -110,7 +110,7 @@ the obligation to close it. A borrowed reference retains its native value after 
 ```
 
 **Return value**: `TRUE` when the owned reference is valid, as reported by
-[`file_ref::is_valid`](file-ref.md#is_valid).
+[`file_ref::is_valid`](file-ref.md#member-summary).
 
 ### `release`
 

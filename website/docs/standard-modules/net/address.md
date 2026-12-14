@@ -32,12 +32,12 @@ the sender of a datagram in
   .address VAR ip_address;
   .port VAR U16;
   .scope_id VAR U32;
+  .OPERATOR<=> FUNCTION(@OTHER CONST& endpoint) CONST: ORDER
 }
 ```
 
-All four types are declared on every target, carry no struct modifier, and are
-copyable. The module declares no constructor and no member function for them;
-a program assigns the fields directly.
+All four types are copyable on every target. A program assigns the fields
+directly.
 
 ## `net::ipv4_address`
 
@@ -87,6 +87,10 @@ constructor uses only the version and ignores the address bytes.
 | `address` | The IP address. |
 | `port` | The port number in host order. The module converts the value to network order at the native boundary. |
 | `scope_id` | The interface scope of an IPv6 address. The module passes the value to the operating system for IPv6 endpoints only. |
+
+The three-way comparison orders endpoints by port, scope ID, address family
+and address bytes, in that order. IPv4 precedes IPv6. Address bytes compare
+in network order.
 
 A default-initialized endpoint has the IPv4 unspecified address, port zero, and
 scope zero. In [`bind`](socket-references.md#bind), port zero requests an

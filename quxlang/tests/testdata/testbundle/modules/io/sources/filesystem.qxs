@@ -94,6 +94,20 @@ DOC <$
     .size := size;
   }
 
+  DOC <$ Views the initialized bytes of an owner with mutable access. $>
+  .CONSTRUCTOR FUNCTION(@buffer:bytes MUT& buffer)
+  {
+    .data := bytes[&0];
+    .size := bytes.size();
+  }
+
+  DOC <$ Compares the contents without modifying either range. $>
+  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
+  {
+    VAR bytes buffer_const_ref := THIS;
+    RETURN bytes.content_equals(other);
+  }
+
   DOC <$
     The function returns a reference to size bytes at offset within this range.
     The offset must not exceed the range size, and size must not exceed the
@@ -127,6 +141,39 @@ DOC <$
 {
   .data VAR CONST=>>BYTE;
   .size VAR SZ;
+
+  DOC <$ Creates an empty range. $>
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  DOC <$ Views the initialized bytes of an owner with constant access. $>
+  .CONSTRUCTOR FUNCTION(@buffer:bytes CONST& buffer)
+  {
+    .data := bytes[&0];
+    .size := bytes.size();
+  }
+
+  DOC <$ Borrows the bytes of a string constant, including embedded zeros. $>
+  .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
+  {
+    .data := OTHER.BEGIN();
+    .size := (OTHER.END() - OTHER.BEGIN()) AS CHECKED SZ;
+  }
+
+  DOC <$ Compares the lengths and contents of two ranges, stopping at the first mismatch. $>
+  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
+  {
+    IF (.size != other.size) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.size) DO {
+      IF (.data[index] != other.data[index]) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
 
   DOC <$ The constructor references data[0..size) without requiring mutable storage. $>
   .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
@@ -366,7 +413,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     VAR request := file_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -379,7 +426,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -392,7 +439,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     VAR request := file_partial_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -405,7 +452,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -422,7 +469,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 
   DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
@@ -437,7 +484,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes_partial(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 }
 
@@ -558,7 +605,7 @@ DOC <$
     VAR request := file_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -571,7 +618,7 @@ DOC <$
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -584,7 +631,7 @@ DOC <$
     VAR request := file_partial_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -597,7 +644,7 @@ DOC <$
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -614,7 +661,7 @@ DOC <$
   .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 
   DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
@@ -629,7 +676,7 @@ DOC <$
   .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes_partial(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 }
 
@@ -748,7 +795,7 @@ DOC <$
     VAR request := file_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -761,7 +808,7 @@ DOC <$
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -774,7 +821,7 @@ DOC <$
     VAR request := file_partial_transfer(...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -787,7 +834,7 @@ DOC <$
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
     VAR bytes buffer;
     bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref borrow_buffer(@buffer bytes), @request request);
+    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
     bytes.resize(transferred);
     RETURN MOVE(bytes);
   }
@@ -804,7 +851,7 @@ DOC <$
   .write_bytes FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) SYNC CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 
   DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. The source remains valid through completion. $>
@@ -819,7 +866,7 @@ DOC <$
   .write_bytes_partial FUNCTION(@buffer:bytes buffer, @KWARGS:options ...) CONST
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_write_transfer, @complete BOOL, ...PACK_TYPES(options))): SZ
   {
-    RETURN .write_bytes_partial(@buffer_ref borrow_buffer(@buffer bytes), ...FORWARD PACK(options));
+    RETURN .write_bytes_partial(@buffer_ref buffer_const_ref(@buffer bytes), ...FORWARD PACK(options));
   }
 }
 
@@ -837,17 +884,14 @@ PRIVATE(MODULE)
     FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags): file
   {
     VAR native_path std::dynarr#BYTE;
-    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(path.size()) DO
-    {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
       VAR character BYTE := path[index];
       IF (character == 0) { THROW (-1 AS I32); }
       native_path.push_back(character);
     }
     native_path.push_back(0);
-    VAR address ADDRESS := IBC_GETADDR(@PTR native_path[0]<-);
-    VAR bytes CONST=>>BYTE := IBC_PUN#(CONST=>>BYTE)(@ADDR address);
     VAR descriptor I32 := posix_filesystem::open(
-      @path bytes,
+      @path native_path[&0],
       @flags flags #|| posix_filesystem::open_flags::cloexec,
       @mode posix_filesystem::file_mode::rusr #|| posix_filesystem::file_mode::wusr
         #|| posix_filesystem::file_mode::rgrp #|| posix_filesystem::file_mode::wgrp

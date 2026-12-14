@@ -5,8 +5,7 @@ Module `std` · source file `std.qxs`
 The namespaces `std::args` and `std::env` provide read-only access to the
 command-line arguments and to the environment entries that the operating
 system or the launcher supplied to the process. The functions read values that
-the runtime module recorded at process start; the functions never modify the
-arguments or the environment. Argument index zero identifies the launcher, and
+the runtime obtains from the native process or JVM launcher. Argument index zero identifies the launcher, and
 the arguments that the user supplied begin at index one on every supported
 target. Both namespaces are restricted to specific targets; the restrictions
 are listed under [Target restrictions](#target-restrictions).
@@ -46,21 +45,23 @@ contains `COMPILATION_ERROR ON_LOWER`: the compiler reports the error when a
 call of the function remains reachable in the code that is lowered for that
 target. A program that does not call the function compiles for that target.
 
-| Function | Linux (`OS_LINUX`) | macOS (`OS_MACOS`) | JVM (`ARCH_IS_JVM`) | Other targets, including Windows |
+| Function | Linux | macOS | Windows | JVM |
 | --- | --- | --- | --- | --- |
-| `args::count` | Supported | Supported | Supported | Compilation error |
-| `args::address_at` | Supported | Supported | Compilation error | Compilation error |
-| `args::at` | Supported | Supported | Supported | Compilation error |
-| `env::count` | Supported | Compilation error | Compilation error | Compilation error |
-| `env::at` | Supported | Compilation error | Compilation error | Compilation error |
+| `args::count` | Yes | Yes | Yes | Yes |
+| `args::address_at` | Yes | Yes | Yes | No |
+| `args::at` | Yes | Yes | Yes | Yes |
+| `env::count` | Yes | No | No | No |
+| `env::at` | Yes | No | No | No |
 
-The error message is `std::args is not supported on this platform.` for the
-functions of `std::args`, and `std::env is not supported on this platform.`
-for the functions of `std::env`.
+On Windows, the runtime parses the process command line with
+`CommandLineToArgvW` at first use. The runtime converts the individual UTF-16
+arguments into null-terminated UTF-8 byte sequences and releases the original
+vector. Initialization takes linear time and storage in the total argument
+length. The test driver and application code read the same argument storage.
+A Windows argument conversion failure throws the native `U32` error number.
 
-The only test of `args::count` and `args::at` in the test bundle targets the
-JVM, expects one argument with the value `quxlang`, and is marked as known to
-be broken (`KNOWN_BROKEN_IF(ARCH_IS_JVM)`).
+The JVM argument test expects one synthetic argument with the value
+`quxlang` and carries `KNOWN_BROKEN_IF(ARCH_IS_JVM)`.
 
 A requirement that the source states with `ASSERT` is evaluated only when the
 `ASSERT_ENABLED` policy is enabled. A violated requirement that is not
@@ -79,10 +80,11 @@ policy defaults.
 **Return value**: The number of process arguments. The count includes the
 launcher at index zero, so a process that received no user-supplied argument
 reports a count of 1. On Linux and macOS targets, the value is the argument
-count that the operating system passed to the program entry point. On JVM
-targets, the value is supplied by the generated Java entry class.
+count that the operating system passed to the program entry point. Windows
+counts the entries in the parsed command line. The generated Java entry
+class supplies the count on JVM targets.
 
-**Complexity**: Constant.
+Each call takes constant time after initialization.
 
 ### `args::address_at` { #argsaddress_at }
 
@@ -93,17 +95,16 @@ targets, the value is supplied by the generated Java entry class.
 **Parameters**: `index` is the zero-based argument index.
 
 **Return value**: The address of the first byte of the argument. The bytes
-are terminated by a zero byte and belong to the process image; the function
-copies nothing. The address is interpreted with an `IBC` pointer, as in
+are terminated by a zero byte and remain valid for the process lifetime.
+The address is interpreted with an `IBC` pointer, as in
 `IBC_PUN#(IBC CONST=>>BYTE)(@ADDR address)`.
 
 **Checked failures**: The function asserts that `index` is less than the
 argument count.
 
-**Complexity**: Constant.
+Each call takes constant time after initialization.
 
-**Target restrictions**: Linux and macOS targets only. JVM targets provide no
-argument addresses.
+**Target restrictions**: Linux, macOS and Windows supply argument addresses.
 
 ### `args::at` { #argsat }
 
@@ -115,7 +116,7 @@ argument addresses.
 
 **Return value**: A [`std::string`](string.md) that contains a copy of the
 argument. On Linux and macOS targets, the string contains the bytes of the
-argument up to, and not including, the terminating zero byte. On JVM targets,
+argument up to, and not including, the terminating zero byte. Windows uses UTF-8. On JVM targets,
 the string contains the UTF-8 encoding of the Java string that holds the
 argument.
 

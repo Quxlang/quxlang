@@ -191,7 +191,7 @@ DOC <$
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
-    .data VAR ADDRESS;
+    .data VAR MUT=>>BYTE;
     .size VAR U32;
   }
 
@@ -200,7 +200,7 @@ DOC <$
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
-    .data := IBC_GETADDR(@PTR buffer.data);
+    .data := buffer.data;
     .size := socket_transfer_size(@size buffer.size);
   }
 
@@ -210,7 +210,7 @@ DOC <$
     entry.descriptor := .socket;
     entry.opcode := 27; // IORING_OP_RECV
     entry.operation_flags := 0;
-    entry.address.value := .data;
+    entry.address.value := IBC_GETADDR(@PTR .data);
     entry.length := .size;
   }
 
@@ -283,7 +283,7 @@ DOC <$
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
-    .data VAR ADDRESS;
+    .data VAR CONST=>>BYTE;
     .size VAR U32;
   }
 
@@ -292,7 +292,7 @@ DOC <$
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
-    .data := IBC_GETADDR(@PTR buffer.data);
+    .data := buffer.data;
     .size := socket_transfer_size(@size buffer.size);
   }
 
@@ -302,7 +302,7 @@ DOC <$
     entry.descriptor := .socket;
     entry.opcode := 26; // IORING_OP_SEND, with MSG_NOSIGNAL for a write
     entry.operation_flags := 16384;
-    entry.address.value := .data;
+    entry.address.value := IBC_GETADDR(@PTR .data);
     entry.length := .size;
   }
 
@@ -319,17 +319,24 @@ DOC <$
     .completion.finish();
   }
 
-  DOC <$ Sends an available prefix immediately. A would-block or interrupted send submits the request to io_uring. $>
+  DOC <$ A busy worker queues the write in its submission batch. Otherwise a nonblocking send can
+    complete immediately. A would-block or interrupted send submits the request to io_uring. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
     IF (.size == 0) { RETURN TRUE; }
-    VAR data := IBC_PUN#(CONST=>>BYTE)(@ADDR .data);
-    VAR transferred := syscall::linux::send_to(@socket .socket, @buffer data, @count .size AS SZ,
-      @flags 16448, @address NULL, @length 0); // MSG_DONTWAIT | MSG_NOSIGNAL
-    IF (transferred >= 0) { .size := transferred AS ASSUME U32; RETURN TRUE; }
-    IF (transferred != -11 && transferred != -4) // EAGAIN or EINTR
-    { .failure := (0 - transferred) AS ASSUME U32; RETURN TRUE; }
+    IF (.completion.runtime().batching_uring_submissions() == FALSE) {
+      VAR transferred := syscall::linux::send_to(@socket .socket, @buffer .data, @count .size AS SZ,
+        @flags 16448, @address NULL, @length 0); // MSG_DONTWAIT | MSG_NOSIGNAL
+      IF (transferred >= 0) {
+        .size := transferred AS CHECKED U32;
+        RETURN TRUE;
+      }
+      IF (transferred != -11 && transferred != -4) { // EAGAIN or EINTR
+        .failure := (0 - transferred) AS CHECKED U32;
+        RETURN TRUE;
+      }
+    }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error

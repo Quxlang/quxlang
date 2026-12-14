@@ -1,0 +1,149 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  ::http2_preface STATIC STRING_CONSTANT := "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+  DOC <$ Frame types from RFC 9113 section 6. $>
+  ::frame_type NAMESPACE
+  {
+    ::data STATIC U8 := 0;
+    ::headers STATIC U8 := 1;
+    ::priority STATIC U8 := 2;
+    ::reset STATIC U8 := 3;
+    ::settings STATIC U8 := 4;
+    ::push_promise STATIC U8 := 5;
+    ::ping STATIC U8 := 6;
+    ::goaway STATIC U8 := 7;
+    ::window_update STATIC U8 := 8;
+    ::continuation STATIC U8 := 9;
+  }
+
+  ::http2_code NAMESPACE
+  {
+    ::protocol STATIC U32 := 1;
+    ::internal STATIC U32 := 2;
+    ::flow_control STATIC U32 := 3;
+    ::stream_closed STATIC U32 := 5;
+    ::frame_size STATIC U32 := 6;
+    ::refused_stream STATIC U32 := 7;
+    ::compression STATIC U32 := 9;
+    ::excessive_load STATIC U32 := 11;
+  }
+
+  ::connection_error STRUCT
+  {
+    .code VAR U32;
+    .CONSTRUCTOR FUNCTION(@ARG:code U32)
+    {
+      .code := code;
+    }
+  }
+
+  DOC <$ Parses the frame header independently of the arrival of its payload. The local maximum
+    frame size is the protocol default of 16384 bytes. $>
+  ::http2_frame_view STRUCT
+  {
+    .kind VAR U8;
+    .flags VAR U8;
+    .id VAR U32;
+    .payload VAR io::buffer_const_ref;
+
+    .parse FUNCTION(@ARG:input io::buffer_const_ref) MUT: BOOL
+    {
+      IF (input.size < 9) {
+        RETURN FALSE;
+      }
+      VAR reader io::byte_reader :(@input input);
+      VAR size := reader.number(3) AS CHECKED SZ;
+      IF (size > 16384) {
+        THROW connection_error(http2_code::frame_size);
+      }
+      IF (size > input.size - 9) {
+        RETURN FALSE;
+      }
+      .kind := reader.number(1) AS CHECKED U8;
+      .flags := reader.number(1) AS CHECKED U8;
+      .id := (reader.number(4) #&& 2147483647) AS CHECKED U32;
+      .payload := reader.take(size);
+      RETURN TRUE;
+    }
+
+    DOC <$ Extracts a field block fragment or DATA bytes after padding and optional priority fields. $>
+    .content FUNCTION() CONST: io::buffer_const_ref
+    {
+      VAR start SZ;
+      VAR end SZ := .payload.size;
+      IF ((.flags #&& 8) != 0) {
+        IF (end == 0) {
+          THROW connection_error(http2_code::frame_size);
+        }
+        VAR padding := .payload.data[0] AS U8 AS SZ;
+        IF (padding >= end) {
+          THROW connection_error(http2_code::protocol);
+        }
+        start++;
+        end -= padding;
+      }
+      IF (.kind == frame_type::headers && (.flags #&& 32) != 0) {
+        IF (end - start < 5) {
+          THROW connection_error(http2_code::frame_size);
+        }
+        start += 5;
+      }
+      RETURN .payload.subrange(@offset start, @size end - start);
+    }
+  }
+
+  DOC <$ Encodes the nine-byte HTTP/2 frame prefix. $>
+  ::frame_header FUNCTION(@output MUT& io::byte_writer, @kind U8, @id U32, @flags U8 DEFAULT(0), @size SZ DEFAULT(0))
+  {
+    output.number(@value size AS U64, @width 3);
+    output.write_byte(kind AS BYTE);
+    output.write_byte(flags AS BYTE);
+    output.number(@value id AS U64, @width 4);
+  }
+
+  ::window_update FUNCTION(@id U32, @credit U32, @output MUT& io::byte_writer)
+  {
+    frame_header(@output output, @kind frame_type::window_update, @id id, @size 4);
+    output.number(@value credit AS U64, @width 4);
+  }
+
+  ::reset_stream FUNCTION(@id U32, @code U32, @output MUT& io::byte_writer)
+  {
+    frame_header(@output output, @kind frame_type::reset, @id id, @size 4);
+    output.number(@value code AS U64, @width 4);
+  }
+
+  DOC <$ One field section occupies consecutive HEADERS and CONTINUATION frames. END_STREAM
+    belongs to HEADERS even when a continuation carries the last bytes of the block. $>
+  ::send_fields FUNCTION(@id U32, @fields io::buffer_const_ref, @end BOOL, @output MUT& io::byte_writer)
+  {
+    VAR kind U8 := frame_type::headers;
+    VAR flags U8;
+    IF (end) {
+      flags := 1;
+    }
+    VAR remaining := fields;
+    LOOP DO {
+      VAR size SZ := remaining.size;
+      IF (size > 16384) {
+        size := 16384;
+      }
+      ELSE {
+        flags #||= 4;
+      }
+      frame_header(@output output, @kind kind, @id id, @flags flags, @size size);
+      output.write(remaining.subrange(@offset 0, @size size));
+      IF (size == remaining.size) {
+        RETURN;
+      }
+      remaining := remaining.subrange(@offset size);
+      kind := frame_type::continuation;
+      flags := 0;
+    }
+  }
+}

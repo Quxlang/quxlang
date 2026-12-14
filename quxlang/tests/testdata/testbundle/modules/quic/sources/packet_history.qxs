@@ -1,0 +1,96 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Packet numbers identify individual sends. The payload identifier survives retransmission. $>
+  ::sent_packet STRUCT
+  {
+    .number VAR U64;
+    .payload VAR U64;
+
+    .CONSTRUCTOR FUNCTION(@number U64, @payload U64)
+    {
+      .number := number;
+      .payload := payload;
+    }
+  }
+
+  DOC <$ A packet number locates the start of an acknowledgement range. $>
+  ::packet_search STRUCT
+  {
+    .number VAR U64;
+
+    .CONSTRUCTOR FUNCTION(@ARG:number U64)
+    {
+      .number := number;
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER CONST& sent_packet) CONST: ORDER
+    {
+      RETURN .number <=> OTHER.number;
+    }
+  }
+
+  DOC <$ Indexes packet numbers in one encryption level. The oldest and newest numbers also
+    identify the earliest and latest send times because packet numbers increase on each send. $>
+  ::packet_index STRUCT
+  {
+    .packets VAR std::avl_tree#sent_packet;
+
+    .insert FUNCTION(@number U64, @payload U64) MUT
+    {
+      VAR rank SZ := .packets.lower_bound(packet_search(number));
+      .packets.insert(@index rank, @value sent_packet(@number number, @payload payload));
+    }
+
+    .erase FUNCTION(@ARG:number U64) MUT
+    {
+      .packets.erase(.packets.lower_bound(packet_search(number)));
+    }
+
+    DOC <$ Returns one outstanding payload in an inclusive acknowledgement range. $>
+    .find FUNCTION(@low U64, @high U64) CONST: std::optional#U64
+    {
+      VAR rank SZ := .packets.lower_bound(packet_search(low));
+      IF (rank == .packets.size() || .packets[rank].number > high) {
+        RETURN NULL;
+      }
+      RETURN .packets[rank].payload;
+    }
+  }
+
+  DOC <$ A lost packet stays eligible for a late acknowledgement until the next retry of its payload. $>
+  ::packet_history STRUCT
+  {
+    .active VAR packet_index;
+    .previous VAR packet_index;
+  }
+
+  DOC <$ The oldest outstanding payload is the next probe candidate. The most recent send arms the timer. $>
+  ::probe_candidate STRUCT
+  {
+    .payload VAR std::optional#U64;
+    .oldest VAR U64;
+    .latest VAR U64;
+
+    .consider FUNCTION(@history CONST& packet_history, @pending CONST& std::map#[U64:transmission]) MUT
+    {
+      VAR active CONST& std::avl_tree#sent_packet := history.active.packets;
+      IF (active.empty()) {
+        RETURN;
+      }
+      VAR first := active[0].payload;
+      VAR oldest := pending.at(@key first).sent_at;
+      IF (.payload.has_value() == FALSE || oldest < .oldest) {
+        .payload.emplace(@OTHER first);
+        .oldest := oldest;
+      }
+      VAR latest := pending.at(@key active[active.size() - 1].payload).sent_at;
+      IF (latest > .latest) {
+        .latest := latest;
+      }
+    }
+  }
+}

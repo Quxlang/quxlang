@@ -96,7 +96,8 @@ snapshots.
 ### `CONSTRUCTOR`
 
 ```quxlang
-.CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512), @single_issuer BOOL DEFAULT(TRUE))
+.CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512),
+  @single_issuer BOOL DEFAULT(TRUE), @cooperative BOOL DEFAULT(FALSE))
 ```
 
 Creates one io_uring with the requested queue capacities and maps its rings.
@@ -115,6 +116,12 @@ once during construction.
 - `completion_entries` is the requested capacity of the completion queue.
 - `single_issuer` requests single-issuer mode (`IORING_SETUP_SINGLE_ISSUER`),
   which binds submission to the thread that creates the ring.
+- `cooperative` requests `IORING_SETUP_COOP_TASKRUN` and
+  `IORING_SETUP_TASKRUN_FLAG`. The processor retries with ordinary interrupt
+  delivery when the kernel rejects these flags. In cooperative mode, each
+  submitting thread must enter the kernel periodically to ensure completion
+  progress. A thread that only inspects the mapped completion queue can delay
+  pending task work indefinitely.
 
 **Exceptions**: `io_uring_error::initialization_failed` is thrown when the
 setup system call fails, when the kernel does not report both

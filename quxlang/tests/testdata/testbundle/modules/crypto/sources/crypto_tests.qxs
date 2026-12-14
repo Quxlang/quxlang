@@ -1,0 +1,166 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::vectors NAMESPACE
+{
+  DOC <$ Decodes the lowercase hexadecimal notation of the published test vectors. $>
+  ::hex TEMPLATE(@count VALUE SZ) FUNCTION(@ARG:text STRING_CONSTANT): [count]BYTE
+  {
+    VAR bytes [count]BYTE;
+    IF ((text.END() - text.BEGIN()) AS CHECKED SZ != count * 2) {
+      THROW invalid_encoding();
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count * 2) DO {
+      VAR digit U8 := text.BEGIN()[index] AS U8;
+      IF (digit >= 97 && digit <= 102) {
+        digit -= 87;
+      }
+      ELSE {
+        IF (digit < 48 || digit > 57) {
+          THROW invalid_encoding();
+        }
+        digit -= 48;
+      }
+      bytes[index / 2] := (bytes[index / 2] #++ 4) #|| (digit AS BYTE);
+    }
+    RETURN bytes;
+  }
+
+  DOC <$ A multi-block request fills a subrange without changing the adjacent bytes. $>
+  ::random_subrange UNIT_TEST
+  {
+    VAR bytes io::buffer;
+    bytes.resize(1026);
+    bytes[0] := 1;
+    bytes[1025] := 2;
+    VAR range := io::buffer_ref(@buffer bytes).subrange(@offset 1, @size 1024);
+    secure_random(@output range.subrange(@offset 0, @size 0));
+    secure_random(@output range);
+    TEST_ASSERT(bytes[0] == 1 && bytes[1025] == 2);
+    VAR sample io::buffer_const_ref := range;
+    TEST_ASSERT(sample.subrange(@offset 0, @size 512).content_equals(sample.subrange(@offset 512)) == FALSE);
+  }
+
+  ::sha256_fragments UNIT_TEST
+  {
+    VAR hash sha256;
+    hash.update("a");
+    VAR first := hash.digest();
+    TEST_ASSERT(first == hex#(@count 32)("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"));
+    hash.update("bc");
+    TEST_ASSERT(hash.digest() == hex#(@count 32)("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+  }
+
+  ::rfc5869_case_one UNIT_TEST
+  {
+    VAR salt := hex#(@count 13)("000102030405060708090a0b0c");
+    VAR input := hex#(@count 22)("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    VAR info := hex#(@count 10)("f0f1f2f3f4f5f6f7f8f9");
+    VAR key := hkdf_extract(@salt io::buffer_const_ref(@data salt[&0], @size 13),
+      @input io::buffer_const_ref(@data input[&0], @size 22));
+    TEST_ASSERT(key == hex#(@count 32)("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"));
+    VAR output [42]BYTE;
+    hkdf_expand(@key key, @info io::buffer_const_ref(@data info[&0], @size 10),
+      @output io::buffer_ref(@data output[&0], @size 42));
+    TEST_ASSERT(output == hex#(@count 42)("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"));
+  }
+
+  DOC <$ RFC 8439 appendix A.2 vector 2 spans five complete blocks and a partial sixth.
+    The expected digest covers the XOR of the published plaintext and ciphertext. $>
+  ::rfc8439_keystream UNIT_TEST
+  {
+    VAR key [32]BYTE;
+    key[31] := 1;
+    VAR nonce [12]BYTE;
+    nonce[11] := 2;
+    VAR stream [375]BYTE;
+    chacha20_poly1305_seal(@key key, @nonce nonce, @associated "", @data io::buffer_ref(@data stream[&0], @size 375));
+    VAR hash sha256;
+    hash.update(io::buffer_const_ref(@data stream[&0], @size 375));
+    TEST_ASSERT(hash.digest() == hex#(@count 32)("12af91d9cb448151d25d3b6d1271500ffa61e8e04b066825c5a95231289d954c"));
+  }
+
+  ::rfc8439_aead UNIT_TEST
+  {
+    VAR key := hex#(@count 32)("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+    VAR nonce := hex#(@count 12)("070000004041424344454647");
+    VAR header := hex#(@count 12)("50515253c0c1c2c3c4c5c6c7");
+    VAR associated io::buffer_const_ref :(@data header[&0], @size 12);
+    VAR message io::buffer_const_ref := "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    VAR bytes io::byte_writer;
+    bytes.write(message);
+    VAR tag := chacha20_poly1305_seal(@key key, @nonce nonce, @associated associated, @data bytes.writable());
+    TEST_ASSERT(tag == hex#(@count 16)("1ae10b594f09e26a7e902ecbd0600691"));
+    VAR ciphertext := hex#(@count 114)("d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116");
+    VAR expected io::buffer_const_ref :(@data ciphertext[&0], @size 114);
+    TEST_ASSERT(bytes.bytes().content_equals(expected));
+    tag[15] #^^= 1;
+    TEST_ASSERT(chacha20_poly1305_open(@key key, @nonce nonce, @associated associated, @data bytes.writable(),
+      @tag io::buffer_const_ref(@data tag[&0], @size 16)) == FALSE);
+    TEST_ASSERT(bytes.bytes().content_equals(expected));
+    tag[15] #^^= 1;
+    TEST_ASSERT(chacha20_poly1305_open(@key key, @nonce nonce, @associated associated, @data bytes.writable(),
+      @tag io::buffer_const_ref(@data tag[&0], @size 16)));
+    TEST_ASSERT(bytes.bytes().content_equals(message));
+  }
+}
+
+PRIVATE(MODULE) ::vectors NAMESPACE
+{
+  ::rfc7748_key_exchange UNIT_TEST
+  {
+    VAR alice := hex#(@count 32)("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    VAR bob := hex#(@count 32)("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    TEST_ASSERT(x25519_public(@scalar alice) == hex#(@count 32)("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"));
+    TEST_ASSERT(x25519(@scalar alice, @point bob) == hex#(@count 32)("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"));
+    VAR zero [32]BYTE;
+    TRY {
+      x25519(@scalar alice, @point zero);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& invalid_peer_key {
+    }
+  }
+}
+
+PRIVATE(MODULE) ::vectors NAMESPACE
+{
+  ::fips197_block UNIT_TEST
+  {
+    VAR cipher aes128 :(@key hex#(@count 16)("000102030405060708090a0b0c0d0e0f"));
+    VAR block := hex#(@count 16)("00112233445566778899aabbccddeeff");
+    TEST_ASSERT(cipher.encrypt_block(block) == hex#(@count 16)("69c4e0d86a7b0430d8cdb78070b4c55a"));
+  }
+
+  ::gcm_empty UNIT_TEST
+  {
+    VAR key [16]BYTE;
+    VAR nonce [12]BYTE;
+    VAR cipher aes128_gcm :(@key key);
+    VAR storage io::byte_writer;
+    VAR tag := cipher.seal(@nonce nonce, @associated "", @data storage.writable());
+    TEST_ASSERT(tag == hex#(@count 16)("58e2fccefa7e3061367f1d57a4e7455a"));
+  }
+
+  ::gcm_partial_blocks UNIT_TEST
+  {
+    VAR cipher aes128_gcm :(@key hex#(@count 16)("feffe9928665731c6d6a8f9467308308"));
+    VAR nonce := hex#(@count 12)("cafebabefacedbaddecaf888");
+    VAR header := hex#(@count 20)("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+    VAR associated io::buffer_const_ref :(@data header[&0], @size 20);
+    VAR message := hex#(@count 60)("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
+    VAR encrypted := hex#(@count 60)("42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091");
+    VAR bytes := message;
+    VAR data io::buffer_ref :(@data bytes[&0], @size 60);
+    VAR tag := cipher.seal(@nonce nonce, @associated associated, @data data);
+    TEST_ASSERT(bytes == encrypted);
+    TEST_ASSERT(tag == hex#(@count 16)("5bc94fbc3221a5db94fae95ae7121a47"));
+    VAR authentication io::buffer_const_ref :(@data tag[&0], @size 16);
+    header[0] #^^= 1;
+    TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication) == FALSE);
+    TEST_ASSERT(bytes == encrypted);
+    header[0] #^^= 1;
+    TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication));
+    TEST_ASSERT(bytes == message);
+  }
+}

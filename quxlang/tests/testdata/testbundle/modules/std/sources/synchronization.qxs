@@ -7,32 +7,6 @@ IMPORT posix;
 PRIVATE(MODULE)
 {
   DOC <$
-    Blocks while state still contains expected and may return spuriously.
-    $>
-  ::wait_while_atomic_equals INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS)
-    FUNCTION(@state MUT->ATOMIC#I32, @expected I32)
-  {
-    STATIC_IF(OS_LINUX)
-    {
-      syscall::linux::futex_wait(@address IBC_GETADDR(@PTR state), @expected expected);
-    }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
-    {
-      syscall::windows::wait_on_address(
-        @address IBC_GETADDR(@PTR state),
-        @compare_address expected<-,
-        @address_size SIZEOF(I32),
-        @milliseconds (0 AS U32) #!!
-      );
-    }
-    STATIC_ELSE STATIC_IF(OS_MACOS)
-    {
-      RUNTIME_MODULE::wait_at_u32_address(
-        @address IBC_GETADDR(@PTR state), @expected expected AS PARTIAL U32);
-    }
-  }
-
-  DOC <$
     Wakes at most one thread sleeping on state.
     $>
   ::wake_one_atomic_waiter INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS)
@@ -143,7 +117,7 @@ DOC <$
         }
         ELSE IF (observed == 2)
         {
-          wait_while_atomic_equals(@state .atomic_state<-, @expected 2);
+          RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .atomic_state<-), @expected 2);
         }
       };
     }
@@ -441,15 +415,17 @@ DOC <$
 
   DOC <$
     Releases the owned mutex while waiting and reacquires it before returning.
-    The mutex type supplies lock and unlock operations.
+    The mutex type supplies lock and unlock operations. A finite timeout is relative to the wait.
+    The maximum U32 timeout selects an indefinite wait.
     $>
-  .wait FUNCTION(@locked_mutex MUT& AUTO)
+  .wait FUNCTION(@locked_mutex MUT& AUTO, @timeout_milliseconds U32 DEFAULT(4294967295))
   {
     VAR observed I32 := .sequence.LOAD#ATOMIC_ACQUIRE();
     // Registration precedes unlocking so predicate changes observe this waiter.
     .waiters.ADD#ATOMIC_RELEASE(1);
     locked_mutex.unlock();
-    wait_while_atomic_equals(@state .sequence<-, @expected observed);
+    RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .sequence<-),
+      @expected observed AS PARTIAL U32, @milliseconds timeout_milliseconds);
     .waiters.SUBTRACT#ATOMIC_RELAXED(1);
     locked_mutex.lock();
   }

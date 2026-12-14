@@ -1,6 +1,6 @@
 # Path-based file opening
 
-Module `io` · source file `filesystem.qxs`
+Module `io` · source files `filesystem.qxs` and `windows_filesystem.qxs`
 
 The functions `io::open_read`, `io::open_read_write`, and `io::open_replace`
 open a file that a path names and return an [`io::file`](file.md) that owns the
@@ -26,12 +26,15 @@ empty temporary file on JVM targets and returns its path.
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_read INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
+::open_read INCLUDE_IF(OS_WINDOWS)
+  FUNCTION(@path CONST& std::string): file    // (3)
 ```
 
 Opens an existing file for reading.
 
 1. Opens `path` with the native read-only access mode.
 2. Constructs a `java.io.RandomAccessFile` with mode `"r"`.
+3. Calls `CreateFileW` with `OPEN_EXISTING`.
 
 **Parameters**: `path` is the path of the file, as a
 [`std::string`](../std/string.md) without a terminating null byte.
@@ -39,9 +42,8 @@ Opens an existing file for reading.
 **Return value**: an open `io::file` that owns the new native file. The initial
 file position is the beginning of the file.
 
-**Exceptions**: [POSIX failure conditions](#posix-failure-conditions) specifies
-the exceptions of overload (1), and [JVM targets](#jvm-targets) specifies the
-exceptions of overload (2).
+The failure conditions depend on the [POSIX](#posix-failure-conditions),
+[JVM](#jvm-targets) or [Windows](#windows-targets) implementation.
 
 ### `open_read_write`
 
@@ -50,6 +52,8 @@ exceptions of overload (2).
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_read_write INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
+::open_read_write INCLUDE_IF(OS_WINDOWS)
+  FUNCTION(@path CONST& std::string): file    // (3)
 ```
 
 Opens a file for reading and writing and creates the file when it is absent.
@@ -58,12 +62,12 @@ of the file.
 
 1. Opens `path` with the native read-write access mode and the creation flag.
 2. Constructs a `java.io.RandomAccessFile` with mode `"rw"`.
+3. Calls `CreateFileW` with `OPEN_ALWAYS`.
 
 **Return value**: an open `io::file` that owns the new native file.
 
-**Exceptions**: [POSIX failure conditions](#posix-failure-conditions) specifies
-the exceptions of overload (1), and [JVM targets](#jvm-targets) specifies the
-exceptions of overload (2).
+The failure conditions depend on the [POSIX](#posix-failure-conditions),
+[JVM](#jvm-targets) or [Windows](#windows-targets) implementation.
 
 ### `open_replace`
 
@@ -72,6 +76,8 @@ exceptions of overload (2).
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_replace INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
+::open_replace INCLUDE_IF(OS_WINDOWS)
+  FUNCTION(@path CONST& std::string): file    // (3)
 ```
 
 Opens a file for reading and writing, creates the file when it is absent, and
@@ -81,12 +87,12 @@ discards existing contents.
    the truncation flag.
 2. Constructs a `java.io.RandomAccessFile` with mode `"rw"` and sets the file
    length to zero.
+3. Calls `CreateFileW` with `CREATE_ALWAYS`.
 
 **Return value**: an open `io::file` that owns the new, empty native file.
 
-**Exceptions**: [POSIX failure conditions](#posix-failure-conditions) specifies
-the exceptions of overload (1), and [JVM targets](#jvm-targets) specifies the
-exceptions of overload (2).
+The failure conditions depend on the [POSIX](#posix-failure-conditions),
+[JVM](#jvm-targets) or [Windows](#windows-targets) implementation.
 
 ### `create_temporary_path`
 
@@ -128,6 +134,15 @@ flag, so a program image started by the process does not inherit the descriptor.
 creates receives read and write permission for the owner, the group, and other
 users, reduced by the file mode creation mask of the process.
 
+## Windows targets
+
+The functions decode a UTF-8 path, convert it to a null-terminated UTF-16
+sequence and open a synchronous handle. The handle permits shared read, write
+and delete access. `open_read` requests read access. `open_read_write` and
+`open_replace` request read and write access. Embedded zero bytes throw the
+`I32` value `-1`. Invalid UTF-8 throws `io::invalid_unicode`. A failed
+`CreateFileW` call throws the native error number represented as an `I32`.
+
 ## JVM targets
 
 On targets for which `ARCH_IS_JVM` holds, the functions convert `path` to a Java
@@ -141,10 +156,9 @@ holds the JVM form of [`io::file_ref`](file-ref.md#jvm-targets).
 | --- | --- | --- |
 | Linux, macOS | Declared; native `open` | Not declared |
 | JVM | Declared; `java.io.RandomAccessFile` | Declared |
-| Windows | Not declared | Not declared |
+| Windows | Declared through `CreateFileW` | Not declared |
 
-The module declares no path-based opening function for Windows. A Windows
-program can import a newly opened native handle into an `io_descriptor_ref`,
+A Windows program that needs an overlapped handle can import a newly opened native handle into an `io_descriptor_ref`,
 construct a `file_ref` from that descriptor, and transfer the closing
 obligation to an `io::file`. The native handle keeps its completion-port association until closure. [Windows descriptor imports](io-descriptor-ref.md#constructor)
 

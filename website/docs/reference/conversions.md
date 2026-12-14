@@ -30,6 +30,22 @@ Narrowing is not silently accepted. The programmer selects whether truncation,
 a dynamic check, an assumption, or approximation matches the intended
 semantics.
 
+For built-in integer types, `AS CHECKED T`, `AS ASSUME T` and
+`AS PARTIAL T` preserve the value when the source type is also `T`.
+This rule also applies when a target-dependent type such as `SZ` resolves
+to the destination type.
+
+```quxlang
+VAR index SZ := 3;
+VAR position U32 := index AS CHECKED U32;
+```
+
+On a target where `SZ` is `U32`, the conversion preserves every possible
+index. On a target where `SZ` is wider, the checked conversion faults if
+the index exceeds the range of `U32`. The corresponding `AS ASSUME U32`
+conversion requires the index to fit. A partial integer conversion requires
+a destination no wider than the source.
+
 ## Pointer reinterpretation
 
 Current pointer reinterpretation supports explicit paths such as conversion

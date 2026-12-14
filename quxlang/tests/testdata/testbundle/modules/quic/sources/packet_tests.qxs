@@ -1,0 +1,97 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT tls;
+
+PRIVATE(MODULE) ::packet_tests NAMESPACE
+{
+  ::integer_boundaries UNIT_TEST
+  {
+    VAR values [8]U64 :[0, 63, 64, 16383, 16384, 1073741823, 1073741824, maximum_integer];
+    VAR bytes io::byte_writer;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      write_integer(@value values[index], @output bytes);
+    }
+    TEST_ASSERT(bytes.size() == 30);
+    VAR reader io::byte_reader :(@input bytes.bytes());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      TEST_ASSERT(read_integer(reader) == values[index]);
+    }
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  DOC <$ Recover the nearest packet number across byte boundaries and at the end of the number space. $>
+  ::packet_number_reconstruction DUAL_TEST
+  {
+    TEST_ASSERT(decode_number(@truncated 0, @width 1, @expected 255) == 256);
+    TEST_ASSERT(decode_number(@truncated 250, @width 1, @expected 258) == 250);
+    TEST_ASSERT(decode_number(@truncated 128, @width 1, @expected 0) == 128);
+    TEST_ASSERT(decode_number(@truncated 0, @width 1, @expected 128) == 256);
+    TEST_ASSERT(decode_number(@truncated 255, @width 1, @expected maximum_integer) == maximum_integer);
+  }
+
+  DOC <$ RFC 9001 appendix A.3 covers the Initial secret, packet AEAD, header mask and packet number. $>
+  ::server_initial UNIT_TEST
+  {
+    VAR destination [8]BYTE :[131, 148, 200, 240, 62, 81, 87, 8];
+    VAR source [8]BYTE :[240, 103, 165, 80, 42, 66, 98, 181];
+    VAR frames [99]BYTE :[2, 0, 0, 0, 0, 6, 0, 64, 90, 2, 0, 0, 86, 3, 3, 238,
+      252, 231, 247, 179, 123, 161, 209, 99, 46, 150, 103, 120, 37, 221, 247, 57,
+      136, 207, 199, 152, 37, 223, 86, 109, 197, 67, 11, 154, 4, 90, 18, 0,
+      19, 1, 0, 0, 46, 0, 51, 0, 36, 0, 29, 0, 32, 157, 60, 148,
+      13, 137, 105, 11, 132, 208, 138, 96, 153, 60, 20, 78, 202, 104, 77, 16,
+      129, 40, 124, 131, 77, 83, 17, 188, 243, 43, 185, 218, 26, 0, 43, 0,
+      2, 3, 4];
+    VAR wire [135]BYTE :[207, 0, 0, 0, 1, 0, 8, 240, 103, 165, 80, 42, 66, 98, 181, 0,
+      64, 117, 192, 217, 90, 72, 44, 208, 153, 28, 210, 91, 10, 172, 64, 106,
+      88, 22, 182, 57, 65, 0, 243, 122, 28, 105, 121, 117, 84, 120, 11, 179,
+      140, 197, 169, 159, 94, 222, 76, 247, 60, 62, 194, 73, 58, 24, 57, 179,
+      219, 203, 163, 246, 234, 70, 197, 183, 104, 77, 243, 84, 142, 125, 222, 185,
+      195, 191, 156, 115, 204, 63, 59, 222, 215, 75, 86, 43, 251, 25, 251, 132,
+      2, 47, 142, 244, 205, 217, 55, 149, 215, 125, 6, 237, 187, 122, 175, 47,
+      88, 137, 24, 80, 171, 189, 202, 61, 32, 57, 140, 39, 100, 86, 203, 196,
+      33, 88, 64, 125, 208, 116, 238];
+    VAR original io::buffer_const_ref :(@data destination[&0], @size 8);
+    VAR payload io::buffer_const_ref :(@data frames[&0], @size 99);
+    VAR key packet_key :(@secret initial_secret(@destination original, @server TRUE), @suite tls::cipher_suite::aes128_gcm);
+    VAR bytes io::byte_writer;
+    key.seal(@epoch level::initial, @number 1, @destination "", @source io::buffer_const_ref(@data source[&0], @size 8),
+      @payload payload, @width 2, @output bytes);
+    TEST_ASSERT(bytes.bytes().content_equals(io::buffer_const_ref(@data wire[&0], @size 135)));
+    bytes.write("extra");
+    VAR header packet_header_view :(@datagram bytes.bytes());
+    TEST_ASSERT(header.size == 135);
+    VAR packet := key.open(@packet bytes.writable(), @header header, @expected 0);
+    TEST_ASSERT(packet.number == 1);
+    TEST_ASSERT(packet.payload.content_equals(payload));
+    TEST_ASSERT(bytes.bytes().subrange(@offset 135).content_equals("extra"));
+  }
+
+  DOC <$ RFC 9001 appendix A.5 exercises the minimum header protection sample and a three-byte number. $>
+  ::short_header UNIT_TEST
+  {
+    VAR secret [32]BYTE :[154, 195, 18, 167, 248, 119, 70, 142, 190, 105, 66, 39, 72, 173, 0, 161,
+      84, 67, 241, 130, 3, 160, 125, 96, 96, 246, 136, 243, 15, 33, 99, 43];
+    VAR wire [21]BYTE :[76, 254, 65, 137, 101, 94, 92, 213, 92, 65, 246, 144, 128, 87, 93, 121,
+      153, 194, 90, 91, 251];
+    VAR key packet_key :(@secret secret, @suite tls::cipher_suite::chacha20_poly1305);
+    VAR payload [1]BYTE :[1];
+    VAR bytes io::byte_writer;
+    key.seal(@epoch level::application, @number 654360564, @destination "",
+      @payload io::buffer_const_ref(@data payload[&0], @size 1), @width 3, @output bytes);
+    TEST_ASSERT(bytes.bytes().content_equals(io::buffer_const_ref(@data wire[&0], @size 21)));
+    VAR header packet_header_view :(@datagram bytes.bytes(), @short_id_length 0);
+    VAR incorrect BOOL;
+    TRY {
+      key.open(@packet bytes.writable(), @header header, @expected 1);
+    }
+    CATCH failure CONST& error {
+      incorrect := failure == error::authentication;
+    }
+    TEST_ASSERT(incorrect);
+    TEST_ASSERT(bytes.bytes().content_equals(io::buffer_const_ref(@data wire[&0], @size 21)));
+    VAR packet := key.open(@packet bytes.writable(), @header header, @expected 654360565);
+    TEST_ASSERT(packet.number == 654360564);
+    TEST_ASSERT(packet.payload.size == 1 && packet.payload.data[0] == 1);
+  }
+}

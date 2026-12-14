@@ -452,9 +452,8 @@ rpnx::querygraph::coroutine< quxlang::list_builtin_constructors_spec > quxlang::
                 implicit_guard = static_choose_expr(same_type_guard, false_expr(), static_choose_expr(integral_guard, static_choose_expr(byte_guard, false_expr(), static_choose_expr(signed_guard, false_expr(), binary_expr("<=", bits_of_input, bits_literal))), false_expr()));
             }
 
-            expression checked_guard = static_choose_expr(same_type_guard, false_expr(), integral_guard);
-            expression assume_guard = static_choose_expr(same_type_guard, false_expr(), integral_guard);
-            expression partial_guard = static_choose_expr(same_type_guard, false_expr(), static_choose_expr(integral_guard, binary_expr(">=", bits_of_input, bits_literal), false_expr()));
+            // Only @OTHER competes with the copy constructor. Named integer conversions admit an identical source type.
+            expression partial_guard = static_choose_expr(integral_guard, binary_expr(">=", bits_of_input, bits_literal), false_expr());
 
             if (!input.type_is< byte_type >())
             {
@@ -467,12 +466,12 @@ rpnx::querygraph::coroutine< quxlang::list_builtin_constructors_spec > quxlang::
             run_under_profiling_void("list_builtin_constructors add_overload call",
                                      [&]
                                      {
-                                         add_overload({}, {{"THIS", create_nslot(builtin_self_type)}, {"CHECKED", integral_template}}, void_type{}, std::move(checked_guard), -1);
+                                         add_overload({}, {{"THIS", create_nslot(builtin_self_type)}, {"CHECKED", integral_template}}, void_type{}, integral_guard, -1);
                                      });
             run_under_profiling_void("list_builtin_constructors add_overload call",
                                      [&]
                                      {
-                                         add_overload({}, {{"THIS", create_nslot(builtin_self_type)}, {"ASSUME", integral_template}}, void_type{}, std::move(assume_guard), -1);
+                                         add_overload({}, {{"THIS", create_nslot(builtin_self_type)}, {"ASSUME", integral_template}}, void_type{}, std::move(integral_guard), -1);
                                      });
             run_under_profiling_void("list_builtin_constructors add_overload call",
                                      [&]

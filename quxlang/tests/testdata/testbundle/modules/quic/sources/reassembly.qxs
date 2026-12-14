@@ -1,0 +1,160 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ Offset-based reassembly for a CRYPTO or STREAM byte sequence.
+  Presence bits distinguish holes from zero bytes. Duplicate bytes must agree. $>
+::reassembly STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .storage VAR io::buffer;
+    .present VAR std::dynarr#U64;
+    .contiguous VAR SZ;
+    .finished VAR BOOL;
+
+    .contains FUNCTION(@ARG:index SZ) CONST: BOOL
+    {
+      RETURN (.present[index / 64] #&& ((1 AS U64) #++ (index % 64))) != 0;
+    }
+  }
+
+  DOC <$ Returns the highest received end offset for flow control. $>
+  .extent FUNCTION() CONST: SZ
+  {
+    RETURN .storage.size();
+  }
+
+  DOC <$ Borrows the longest contiguous prefix until the next insertion. $>
+  .bytes FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN io::buffer_const_ref(@buffer .storage).subrange(@offset 0, @size .contiguous);
+  }
+
+  DOC <$ All bytes through the declared final offset have arrived. $>
+  .complete FUNCTION() CONST: BOOL
+  {
+    RETURN .finished && .contiguous == .storage.size();
+  }
+
+  DOC <$ Incorporates a possibly overlapping fragment within the caller's byte limit.
+    A conflicting final size or byte is a terminal error for this sequence. $>
+  .insert FUNCTION(@offset U64, @data io::buffer_const_ref, @limit SZ DEFAULT((0 AS SZ) #!!), @fin BOOL DEFAULT(FALSE)) MUT
+  {
+    IF (offset > (limit AS U64) || (data.size AS U64) > (limit AS U64) - offset ||
+      offset + (data.size AS U64) > maximum_integer) {
+      THROW error::flow_control;
+    }
+    VAR start := offset AS CHECKED SZ;
+    VAR end SZ := start + data.size;
+    IF ((.finished && end > .storage.size()) || (fin && end < .storage.size())) {
+      THROW error::final_size;
+    }
+    IF (end > .storage.size()) {
+      .storage.resize(end);
+      .present.resize(1 + ((end - 1) / 64));
+    }
+    IF (fin) {
+      .finished := TRUE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      VAR position SZ := start + index;
+      IF (.contains(position)) {
+        IF (.storage[position] != data.data[index]) {
+          THROW error::protocol;
+        }
+      } ELSE {
+        .storage[position] := data.data[index];
+        .present[position / 64] #||= (1 AS U64) #++ (position % 64);
+      }
+    }
+    LOOP WHILE (.contiguous < .storage.size() && .contains(.contiguous)) DO {
+      .contiguous++;
+    }
+  }
+}
+
+PRIVATE(MODULE)
+{
+  // An ACK carries a type, the largest number, a zero delay and a one-byte range count.
+  // Each run of bits in the replay window consumes at most one byte per bit.
+  ::maximum_ack_size STATIC SZ := 1 + 8 + 1 + 1 + 128;
+
+  DOC <$ Tracks the most recent 128 packet numbers in one encryption level. Bit zero denotes the largest number. $>
+  ::received_numbers STRUCT
+  {
+    .largest VAR U64;
+    .history VAR U128;
+    .pending_ack VAR BOOL;
+
+    .expected FUNCTION() CONST: U64
+    {
+      IF (.history == 0) {
+        RETURN 0;
+      }
+      RETURN .largest + 1;
+    }
+
+    DOC <$ Returns false for duplicate packets and packets older than the replay window. $>
+    .accept FUNCTION(@ARG:number U64) MUT: BOOL
+    {
+      IF (.history == 0 || number > .largest) {
+        VAR distance := number - .largest;
+        IF (distance >= 128) {
+          .history := 0;
+        }
+        ELSE {
+          .history #++= distance AS CHECKED SZ;
+        }
+        .largest := number;
+        .history #||= 1;
+        RETURN TRUE;
+      }
+      VAR age := .largest - number;
+      IF (age >= 128) {
+        RETURN FALSE;
+      }
+      VAR mask := (1 AS U128) #++ (age AS CHECKED SZ);
+      IF ((.history #&& mask) != 0) {
+        RETURN FALSE;
+      }
+      .history #||= mask;
+      RETURN TRUE;
+    }
+
+    DOC <$ Emits contiguous ACK ranges in descending order. The caller sends acknowledgements immediately. $>
+    .write_ack FUNCTION(@ARG:output MUT& io::byte_writer) CONST
+    {
+      IF (.history == 0) {
+        THROW error::invalid_state;
+      }
+      output.write_byte(2);
+      write_integer(@value .largest, @output output);
+      output.write_byte(0);
+      VAR count_position SZ := output.size();
+      output.write_byte(0);
+      VAR count U8;
+      VAR bits := .history;
+      LOOP DO {
+        VAR length U64;
+        LOOP WHILE ((bits #&& 1) != 0) DO {
+          length++;
+          bits #--= 1;
+        }
+        write_integer(@value length - 1, @output output);
+        IF (bits == 0) {
+          BREAK;
+        }
+        VAR gap U64;
+        LOOP WHILE ((bits #&& 1) == 0) DO {
+          gap++;
+          bits #--= 1;
+        }
+        write_integer(@value gap - 1, @output output);
+        count++;
+      }
+      output.writable().data[count_position] := count AS BYTE;
+    }
+  }
+}

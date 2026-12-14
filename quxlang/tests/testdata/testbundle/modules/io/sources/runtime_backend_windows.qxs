@@ -12,7 +12,7 @@ PRIVATE(MODULE)
     .wake_request VAR overlapped_request;
     .wake_pending VAR ATOMIC#BOOL;
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ)
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ, @cooperative BOOL)
       :> .processor:(@concurrency workers AS CHECKED U32), .stream_work:(@workers file_workers), .wake_request:(@operation THIS) {}
 
     .on_notify FUNCTION(@completion overlapped_completion_result) MUT NOEXCEPT

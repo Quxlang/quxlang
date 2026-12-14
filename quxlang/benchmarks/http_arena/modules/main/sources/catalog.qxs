@@ -1,0 +1,123 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT json;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Stores the dataset fields in their native types. String ranges refer to the catalog's document. $>
+  ::item_view STRUCT
+  {
+    .id VAR U64;
+    .name VAR io::buffer_const_ref;
+    .category VAR io::buffer_const_ref;
+    .price VAR U64;
+    .quantity VAR U64;
+    .active VAR BOOL;
+    .tags VAR std::dynarr#io::buffer_const_ref;
+    .score VAR U64;
+    .count VAR U64;
+
+    .CONSTRUCTOR FUNCTION(@source CONST& json::document, @index SZ)
+    {
+      .id := source.unsigned_integer(source.member(@object index, @name "id"));
+      .name := source.string(source.member(@object index, @name "name"));
+      .category := source.string(source.member(@object index, @name "category"));
+      .price := source.unsigned_integer(source.member(@object index, @name "price"));
+      .quantity := source.unsigned_integer(source.member(@object index, @name "quantity"));
+      .active := source.boolean(source.member(@object index, @name "active"));
+      VAR tags SZ := source.member(@object index, @name "tags");
+      IF (source.type(tags) != json::kind::array) {
+        THROW json::error::wrong_type;
+      }
+      .tags.reserve(source.size(tags));
+      LOOP VALUE(tag SZ) FROM(tags + 1) UNTIL(source.after(tags)) DO {
+        .tags.push_back(source.string(tag));
+      }
+      VAR rating SZ := source.member(@object index, @name "rating");
+      .score := source.unsigned_integer(source.member(@object rating, @name "score"));
+      .count := source.unsigned_integer(source.member(@object rating, @name "count"));
+    }
+
+    DOC <$ Serializes the item and computes its total using the request multiplier. $>
+    .serialize FUNCTION(@output MUT& json::writer, @multiplier U64) CONST
+    {
+      output.begin_object();
+      output.constant_key#("id")();
+      output.unsigned_integer(.id);
+      output.constant_key#("name")();
+      output.string(.name);
+      output.constant_key#("category")();
+      output.string(.category);
+      output.constant_key#("price")();
+      output.unsigned_integer(.price);
+      output.constant_key#("quantity")();
+      output.unsigned_integer(.quantity);
+      output.constant_key#("active")();
+      output.boolean(.active);
+      output.constant_key#("tags")();
+      output.begin_array();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.tags.size()) DO {
+        output.string(.tags[index]);
+      }
+      output.end();
+      output.constant_key#("rating")();
+      output.begin_object();
+      output.constant_key#("score")();
+      output.unsigned_integer(.score);
+      output.constant_key#("count")();
+      output.unsigned_integer(.count);
+      output.end();
+      output.constant_key#("total")();
+      output.unsigned_integer(.price *? .quantity *? multiplier);
+      output.end();
+    }
+  }
+}
+
+DOC <$ Owns the decoded dataset and the read-only records shared by all connections. $>
+::catalog STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .source VAR json::document;
+    .items VAR std::dynarr#item_view;
+  }
+
+  .CONSTRUCTOR FUNCTION(@dataset io::buffer_const_ref)
+    :> .source:(@input dataset)
+  {
+    IF (.source.type(0) != json::kind::array) {
+      THROW json::error::wrong_type;
+    }
+    .items.reserve(.source.size(0));
+    VAR index SZ := 1;
+    LOOP WHILE (index < .source.after(0)) DO {
+      .items.push_back(item_view(@source .source, @index index));
+      index := .source.after(index);
+    }
+  }
+
+  DOC <$ Writes the first count items in dataset order. $>
+  .serialize FUNCTION(@count U64, @multiplier U64, @body MUT& io::byte_writer) CONST
+  {
+    IF (count == 0 || count > (.items.size() AS U64)) {
+      THROW json::error::missing_key;
+    }
+    VAR size := count AS CHECKED SZ;
+    body.reserve(size *? 224 +? 32);
+    VAR output json::writer :(@output body);
+    output.begin_object();
+    output.constant_key#("items")();
+    output.begin_array();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+      .items[index].serialize(@output output, @multiplier multiplier);
+    }
+    output.end();
+    output.constant_key#("count")();
+    output.unsigned_integer(count);
+    output.end();
+    output.finish();
+  }
+}

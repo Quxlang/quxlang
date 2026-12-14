@@ -1,0 +1,430 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::transport_tests NAMESPACE
+{
+  ::offsets_and_final_size UNIT_TEST
+  {
+    VAR bytes reassembly;
+    bytes.insert(@offset 5, @data "world", @fin TRUE);
+    TEST_ASSERT(bytes.complete() == FALSE);
+    TEST_ASSERT(bytes.extent() == 10);
+    TEST_ASSERT(bytes.bytes().size == 0);
+    bytes.insert(@offset 2, @data "llowo", @limit 10);
+    bytes.insert(@offset 0, @data "hel", @limit 10);
+    TEST_ASSERT(bytes.complete());
+    TEST_ASSERT(bytes.bytes().content_equals("helloworld"));
+    VAR failures SZ;
+    TRY {
+      bytes.insert(@offset 1, @data "o", @limit 10);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::protocol) {
+        failures++;
+      }
+    }
+    TRY {
+      bytes.insert(@offset 10, @data "x", @limit 11);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::final_size) {
+        failures++;
+      }
+    }
+    TRY {
+      bytes.insert(@offset 7, @data "", @limit 11, @fin TRUE);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::final_size) {
+        failures++;
+      }
+    }
+    TRY {
+      bytes.insert(@offset maximum_integer, @data "x");
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::flow_control) {
+        failures++;
+      }
+    }
+    TEST_ASSERT(failures == 4);
+  }
+
+  ::close_reason UNIT_TEST
+  {
+    VAR reason io::byte_writer;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(340) DO {
+      io::write_utf8(@scalar 128512, @output reason);
+    }
+    VAR frame io::byte_writer;
+    application_close(@code maximum_integer, @reason reason.bytes(), @destination_size 19, @output frame);
+    VAR reader io::byte_reader :(@input frame.bytes());
+    TEST_ASSERT(read_integer(reader) == 29);
+    TEST_ASSERT(read_integer(reader) == maximum_integer);
+    VAR text := read_field(reader);
+    TEST_ASSERT(text.size == 1148);
+    TEST_ASSERT(text.content_equals(reason.bytes().subrange(@offset 0, @size text.size)));
+    TEST_ASSERT(reader.remaining() == 0);
+    frame.clear();
+    application_close(@code 0, @reason reason.bytes().subrange(@offset 0, @size 1024), @destination_size 8, @output frame);
+    VAR short io::byte_reader :(@input frame.bytes());
+    TEST_ASSERT(read_integer(short) == 29);
+    TEST_ASSERT(read_integer(short) == 0);
+    TEST_ASSERT(read_field(short).size == 1024);
+  }
+
+  ::ack_ranges UNIT_TEST
+  {
+    VAR received received_numbers;
+    TEST_ASSERT(received.accept(12));
+    TEST_ASSERT(received.accept(13));
+    TEST_ASSERT(received.accept(10));
+    TEST_ASSERT(received.accept(13) == FALSE);
+    TEST_ASSERT(received.accept(6));
+    TEST_ASSERT(received.accept(5));
+    TEST_ASSERT(received.accept(4));
+    VAR bytes io::byte_writer;
+    received.write_ack(bytes);
+    VAR expected [9]BYTE :[2, 13, 0, 2, 1, 0, 0, 2, 2];
+    TEST_ASSERT(bytes.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size 9)));
+    TEST_ASSERT(received.accept(140));
+    TEST_ASSERT(received.accept(13) == FALSE);
+    TEST_ASSERT(received.accept(12) == FALSE);
+    TEST_ASSERT(received.accept(14));
+    TEST_ASSERT(received.expected() == 141);
+  }
+
+  ::parameters UNIT_TEST
+  {
+    VAR bytes io::byte_writer;
+    bytes.write_byte(15);
+    write_field(@value "id", @output bytes);
+    integer_parameter(@id 4, @value 1048576, @output bytes);
+    integer_parameter(@id 8, @value 17, @output bytes);
+    LOOP VALUE(index U64) FROM(0) UNTIL(512) DO {
+      integer_parameter(@id 31 * index + 27, @value 17, @output bytes);
+    }
+    VAR peer client_parameters;
+    peer.parse(@input bytes.bytes(), @source "id");
+    TEST_ASSERT(peer.maximum_data == 1048576);
+    TEST_ASSERT(peer.bidirectional_streams == 17);
+    VAR failures SZ;
+    TRY {
+      VAR other client_parameters;
+      other.parse(@input bytes.bytes(), @source "other");
+    } CATCH reason CONST& error {
+      IF (reason == error::transport_parameter) {
+        failures++;
+      }
+    }
+    integer_parameter(@id 4, @value 10, @output bytes);
+    TRY {
+      VAR duplicate client_parameters;
+      duplicate.parse(@input bytes.bytes(), @source "id");
+    } CATCH reason CONST& error {
+      IF (reason == error::transport_parameter) {
+        failures++;
+      }
+    }
+    TEST_ASSERT(failures == 2);
+  }
+}
+
+PRIVATE(MODULE) ::transport_tests NAMESPACE
+{
+  ::negotiated_idle_timeout UNIT_TEST
+  {
+    VAR timer idle_timer;
+    timer.received(100);
+    timer.negotiate(0);
+    TEST_ASSERT(timer.expired(@now 100000, @probe_timeout 50) == FALSE);
+    timer.negotiate(500);
+    timer.negotiate(1000);
+    TEST_ASSERT(timer.expired(@now 599, @probe_timeout 50) == FALSE);
+    TEST_ASSERT(timer.expired(@now 600, @probe_timeout 50));
+    timer.negotiate(100);
+    timer.received(1000);
+    timer.sent(1100);
+    timer.sent(1180);
+    TEST_ASSERT(timer.expired(@now 1249, @probe_timeout 50) == FALSE);
+    TEST_ASSERT(timer.expired(@now 1250, @probe_timeout 50));
+    timer.received(1300);
+    timer.sent(1380);
+    TEST_ASSERT(timer.expired(@now 1479, @probe_timeout 10) == FALSE);
+    TEST_ASSERT(timer.expired(@now 1480, @probe_timeout 10));
+  }
+
+  ::loss_and_late_ack UNIT_TEST
+  {
+    VAR state recovery;
+    VAR space packet_space;
+    VAR peer client_parameters;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      VAR frames io::byte_writer;
+      frames.write_byte(1);
+      state.queue(@epoch level::application, @frames MOVE(frames), @limit 64);
+      state.sent(@id state.select(@now 5, @ack_delay 25).value(), @number space.next_number, @size 1200, @now 5);
+      space.next_number++;
+    }
+    VAR ack [4]BYTE :[3, 0, 0, 2];
+    VAR reader io::byte_reader :(@input io::buffer_const_ref(@data ack[&0], @size 4));
+    state.acknowledge(@reader reader, @epoch level::application, @space space, @peer peer, @now 55);
+    TEST_ASSERT(state.pending.size() == 1);
+    TEST_ASSERT(state.in_flight == 0);
+    TEST_ASSERT(state.window < 12000);
+    VAR retry := state.select(@now 55, @ack_delay 25);
+    TEST_ASSERT(retry.has_value());
+    state.sent(@id retry.value(), @number space.next_number, @size 1200, @now 55);
+    space.next_number++;
+    TEST_ASSERT(state.select(@now 60, @ack_delay 25).has_value() == FALSE);
+    VAR probe := state.select(@now 250, @ack_delay 25);
+    TEST_ASSERT(probe.value() == retry.value());
+    state.sent(@id probe.value(), @number space.next_number, @size 1200, @now 250);
+    space.next_number++;
+    VAR late [4]BYTE :[4, 0, 0, 0];
+    VAR delayed io::byte_reader :(@input io::buffer_const_ref(@data late[&0], @size 4));
+    state.acknowledge(@reader delayed, @epoch level::application, @space space, @peer peer, @now 270);
+    TEST_ASSERT(state.pending.empty());
+    TEST_ASSERT(state.in_flight == 0);
+    TEST_ASSERT(state.queued == 0);
+  }
+}
+
+PRIVATE(MODULE) ::transport_tests NAMESPACE
+{
+  DOC <$ Both receive windows advance during a single stream, before its FIN arrives. $>
+  ::continuous_stream UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits :(@connection_bytes 5, @stream_bytes 4);
+    VAR delivery recovery;
+    VAR result stream_event_view;
+    LOOP VALUE(index U64) FROM(0) UNTIL(16) DO {
+      table.insert(@id 0, @offset 4 * index, @data "data", @fin FALSE, @limits bounds);
+      TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+      TEST_ASSERT(result.offset == 4 * index && result.fin == FALSE);
+      TEST_ASSERT(result.data.content_equals("data"));
+      VAR frames io::byte_reader :(@input delivery.pending.at(@key index).frames.bytes());
+      TEST_ASSERT(read_integer(frames) == 17);
+      TEST_ASSERT(read_integer(frames) == 0);
+      TEST_ASSERT(read_integer(frames) == 4 * index + 8);
+      TEST_ASSERT(read_integer(frames) == 16);
+      TEST_ASSERT(read_integer(frames) == 4 * index + 9);
+      TEST_ASSERT(frames.remaining() == 0);
+    }
+    table.insert(@id 0, @offset 64, @data "!", @fin TRUE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.fin && result.offset == 64 && result.data.content_equals("!"));
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery) == FALSE);
+  }
+
+  DOC <$ A long-lived control stream can coexist with successive short unidirectional streams. $>
+  ::out_of_order_retirement UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits :(@unidirectional_streams 3);
+    VAR delivery recovery;
+    VAR result stream_event_view;
+    table.insert(@id 2, @offset 3, @data "trol", @fin FALSE, @limits bounds);
+    LOOP VALUE(index U64) FROM(1) UNTIL(12) DO {
+      VAR id U64 := index * 4 + 2;
+      table.insert(@id id, @offset 0, @data "x", @fin TRUE, @limits bounds);
+      TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+      TEST_ASSERT(result.id == id && result.fin);
+      table.retire(@id id, @delivery delivery);
+      table.reclaim(@limits bounds, @delivery delivery);
+      TEST_ASSERT(table.is_retired(id));
+      TEST_ASSERT(table.is_retired(2) == FALSE);
+      table.insert(@id id, @offset 0, @data "x", @fin TRUE, @limits bounds);
+      TEST_ASSERT(table.entries.size() == 1);
+    }
+    table.insert(@id 2, @offset 0, @data "con", @fin FALSE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.id == 2 && result.data.content_equals("control"));
+  }
+
+  DOC <$ Retransmissions and adjacent fragments coalesce into one event. A later reset reports the final offset. $>
+  ::delivery_order UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits;
+    VAR delivery recovery;
+    VAR result stream_event_view;
+    table.insert(@id 8, @offset 0, @data "a", @fin FALSE, @limits bounds);
+    table.insert(@id 0, @offset 0, @data "z", @fin TRUE, @limits bounds);
+    table.insert(@id 8, @offset 0, @data "ab", @fin FALSE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.id == 8 && result.offset == 0 && result.data.content_equals("ab"));
+    table.insert(@id 8, @offset 0, @data "ab", @fin FALSE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.id == 0 && result.fin && result.data.content_equals("z"));
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery) == FALSE);
+    table.insert(@id 8, @offset 2, @data "c", @fin FALSE, @limits bounds);
+    table.insert(@id 8, @offset 4, @data "", @fin TRUE, @reset TRUE, @code 19, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.id == 8 && result.offset == 4 && result.reset && result.code == 19);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery) == FALSE);
+  }
+
+  DOC <$ An acknowledgement of one fragment cannot release a stream with further writes in flight. $>
+  ::retirement_after_acknowledgement UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits;
+    VAR delivery recovery;
+    VAR space packet_space;
+    VAR result stream_event_view;
+    table.peer.maximum_data := 2048;
+    table.peer.bidirectional_local := 2048;
+    table.insert(@id 0, @offset 0, @data "request", @fin TRUE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(table.write(@id 0, @data "first", @fin FALSE, @limits bounds, @delivery delivery));
+    TEST_ASSERT(table.write(@id 0, @data "last", @fin TRUE, @limits bounds, @delivery delivery));
+    table.retire(@id 0, @delivery delivery);
+    LOOP VALUE(number U64) FROM(0) UNTIL(2) DO {
+      VAR selected := delivery.select(@now 1, @ack_delay 25);
+      delivery.sent(@id selected.value(), @number number, @size 60, @now 1);
+    }
+    space.next_number := 2;
+    VAR first io::byte_reader :(@input "\0\0\0\0");
+    delivery.acknowledge(@reader first, @epoch level::application, @space space, @peer table.peer, @now 10);
+    table.reclaim(@limits bounds, @delivery delivery);
+    TEST_ASSERT(table.is_retired(0) == FALSE);
+    VAR final [4]BYTE :[1, 0, 0, 0];
+    VAR last io::byte_reader :(@input io::buffer_const_ref(@data final[&0], @size 4));
+    delivery.acknowledge(@reader last, @epoch level::application, @space space, @peer table.peer, @now 11);
+    table.reclaim(@limits bounds, @delivery delivery);
+    TEST_ASSERT(table.is_retired(0));
+    TEST_ASSERT(table.entries.empty());
+  }
+
+  DOC <$ Cancelling one stream releases its queued and in-flight packets. ACK ranges can span the
+    cancelled packet numbers and must release each of the other stream's payloads at most once. $>
+  ::interleaved_acknowledgements UNIT_TEST
+  {
+    VAR delivery recovery;
+    VAR space packet_space;
+    VAR peer client_parameters;
+    LOOP VALUE(number U64) FROM(0) UNTIL(12) DO {
+      VAR payload io::byte_writer;
+      payload.write("payload");
+      VAR stream U64 := (number % 2) * 4;
+      delivery.queue(@epoch level::application, @frames MOVE(payload), @limit 128, @stream stream);
+    }
+    LOOP VALUE(number U64) FROM(0) UNTIL(10) DO {
+      VAR selected := delivery.select(@now 1, @ack_delay 25);
+      delivery.sent(@id selected.value(), @number number, @size 1200, @now 1);
+    }
+    space.next_number := 10;
+    TEST_ASSERT(delivery.select(@now 2, @ack_delay 25).has_value() == FALSE);
+    delivery.cancel_stream(4);
+    TEST_ASSERT(delivery.in_flight == 6000 && delivery.queued == 42);
+    TEST_ASSERT(delivery.outstanding.contains(@key 4) == FALSE);
+    VAR ack [6]BYTE :[9, 0, 1, 3, 1, 3];
+    LOOP VALUE(copy SZ) FROM(0) UNTIL(2) DO {
+      VAR reader io::byte_reader :(@input io::buffer_const_ref(@data ack[&0], @size 6));
+      delivery.acknowledge(@reader reader, @epoch level::application, @space space, @peer peer, @now 10);
+    }
+    TEST_ASSERT(delivery.in_flight == 0 && delivery.queued == 14);
+    TEST_ASSERT(delivery.outstanding.contains(@key 0));
+    delivery.cancel_stream(0);
+    TEST_ASSERT(delivery.queued == 0 && delivery.select(@now 20, @ack_delay 25).has_value() == FALSE);
+  }
+
+  DOC <$ Stream credit, connection credit and retransmission space gate a write independently.
+    A STOP_SENDING notification bypasses all three and registrations are consumed exactly once. $>
+  ::write_notifications UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits :(@queued_bytes 22);
+    VAR delivery recovery;
+    table.insert(@id 0, @offset 0, @data "a", @fin TRUE, @limits bounds);
+    table.insert(@id 4, @offset 0, @data "b", @fin TRUE, @limits bounds);
+    table.insert(@id 8, @offset 0, @data "c", @fin TRUE, @limits bounds);
+    table.request_write(0);
+    table.request_write(4);
+    table.request_write(8);
+    table.request_write(8);
+    table.grant(@id 4, @limit 7, @limits bounds);
+    table.grant(@id 8, @limit 3, @limits bounds);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).has_value() == FALSE);
+    table.stop(@id 4, @code 1, @delivery delivery, @limits bounds);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).value() == 4);
+    TEST_ASSERT(table.existing(4).output_closed);
+    table.peer.maximum_data := 12;
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).has_value() == FALSE);
+    delivery.cancel_stream(4);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).value() == 8);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).has_value() == FALSE);
+    TEST_ASSERT(table.write(@id 8, @data "xyz", @fin FALSE, @limits bounds, @delivery delivery));
+    table.request_write(8);
+    delivery.cancel_stream(8);
+    table.grant(@id 8, @limit 2, @limits bounds);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).has_value() == FALSE);
+    table.grant(@id 0, @limit 10, @limits bounds);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).value() == 0);
+    table.grant(@id 8, @limit 9, @limits bounds);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).value() == 8);
+    TEST_ASSERT(table.next_writable(@limits bounds, @delivery delivery).has_value() == FALSE);
+  }
+
+  ::stream_credit UNIT_TEST
+  {
+    VAR table stream_table;
+    VAR bounds limits :(@connection_bytes 32, @stream_bytes 10, @bidirectional_streams 3);
+    VAR delivery recovery;
+    table.peer.maximum_data := 3;
+    table.peer.bidirectional_local := 10;
+    table.insert(@id 4, @offset 3, @data "def", @fin TRUE, @limits bounds);
+    VAR result stream_event_view;
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery) == FALSE);
+    table.insert(@id 4, @offset 0, @data "abc", @fin FALSE, @limits bounds);
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery));
+    TEST_ASSERT(result.fin && result.id == 4);
+    TEST_ASSERT(result.data.content_equals("abcdef"));
+    TEST_ASSERT(table.read(@result result, @limits bounds, @delivery delivery) == FALSE);
+    TEST_ASSERT(table.capacity(@stream table.existing(4), @limits bounds, @delivery delivery) == 3);
+    TEST_ASSERT(table.write(@id 4, @data "xyz", @fin FALSE, @limits bounds, @delivery delivery));
+    TEST_ASSERT(table.capacity(@stream table.existing(4), @limits bounds, @delivery delivery) == 0);
+    TEST_ASSERT(table.write(@id 4, @data "a", @fin TRUE, @limits bounds, @delivery delivery) == FALSE);
+    table.peer.maximum_data := 4;
+    TEST_ASSERT(table.write(@id 4, @data "a", @fin TRUE, @limits bounds, @delivery delivery));
+    TEST_ASSERT(delivery.pending.size() == 2);
+    table.stop(@id 4, @code 21, @delivery delivery, @limits bounds);
+    table.stop(@id 4, @code 21, @delivery delivery, @limits bounds);
+    TEST_ASSERT(delivery.pending.size() == 1);
+    TEST_ASSERT(delivery.outstanding.contains(@key 4));
+    VAR reader io::byte_reader :(@input delivery.pending.at(@key delivery.select(@now 0, @ack_delay 25).value()).frames.bytes());
+    TEST_ASSERT(read_integer(reader) == 4);
+    TEST_ASSERT(read_integer(reader) == 4);
+    TEST_ASSERT(read_integer(reader) == 21);
+    TEST_ASSERT(read_integer(reader) == 4);
+    VAR failures SZ;
+    TRY {
+      table.insert(@id 8, @offset 10, @data "x", @fin FALSE, @limits bounds);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::flow_control) {
+        failures++;
+      }
+    }
+    TRY {
+      table.insert(@id 12, @offset 0, @data "x", @fin TRUE, @limits bounds);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::stream_limit) {
+        failures++;
+      }
+    }
+    TRY {
+      table.insert(@id 3, @offset 0, @data "", @fin TRUE, @limits bounds);
+    }
+    CATCH reason CONST& error {
+      IF (reason == error::protocol) {
+        failures++;
+      }
+    }
+    TEST_ASSERT(failures == 3);
+  }
+}

@@ -105,9 +105,14 @@ DOC <$
 
   }
 
-  DOC <$ Creates a ring with named queue capacities. Single-issuer mode binds submission to the creating thread. Setup requires a shared submission/completion mapping and kernel completion-overflow retention. $>
-  .CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512), @single_issuer BOOL DEFAULT(TRUE))
-    :> .ring:(@submission_entries submission_entries, @completion_entries completion_entries, @single_issuer single_issuer) {}
+  DOC <$ Creates a ring with named queue capacities. Single-issuer mode binds submission to the creating thread.
+    Cooperative mode requires each submitting thread to enter the kernel regularly for completion progress. $>
+  .CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512),
+    @single_issuer BOOL DEFAULT(TRUE), @cooperative BOOL DEFAULT(FALSE))
+    :> .ring:(@submission_entries submission_entries, @completion_entries completion_entries,
+      @single_issuer single_issuer, @cooperative cooperative)
+  {
+  }
 
   DOC <$ Releases a quiescent ring. Destroying a processor with queued or outstanding operations violates its lifetime contract. $>
   .DESTRUCTOR INCLUDE_IF(count_registrations) FUNCTION()

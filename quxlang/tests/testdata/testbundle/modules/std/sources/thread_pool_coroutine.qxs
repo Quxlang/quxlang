@@ -441,10 +441,15 @@ DOC <$
     RUNTIME_MODULE::notify_one_at_address(@address IBC_GETADDR(@PTR .work_generation<-), @size SIZEOF(U32));
   }
 
-  DOC <$ Publishes native completions at a dispatch boundary. The worker can take a ready continuation from its own invocation directly. $>
+  DOC <$ Publishes native completions at a dispatch boundary. With a backlog, the batch follows queued work
+    in FIFO order. An idle worker can resume a completion from its own invocation directly. $>
   .publish_local_completions FUNCTION(@collect AUTO& AUTO) MUT
   {
     VAR worker := cort_current_worker;
+    IF (.global_queue.has_work() || worker->.queue.has_work()) {
+      .publish_shared_completions(@collect collect);
+      RETURN;
+    }
     worker->.publishing := TRUE;
     DEFER { worker->.publishing := FALSE; }
     collect();

@@ -1,0 +1,323 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ A reader emits a start and an end for every element, including empty elements. CDATA contributes text events. $>
+::event ENUM [start_element, end_element, text, comment, processing_instruction, end_document];
+
+PRIVATE(MODULE)
+{
+  ::attribute_view STRUCT
+  {
+    .name VAR io::buffer_const_ref;
+    .offset VAR SZ;
+    .length VAR SZ;
+  }
+}
+
+DOC <$ A pull reader over borrowed UTF-8 XML 1.0 input. Names retain their lexical prefixes. DTDs are unsupported. $>
+::reader STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .input VAR io::buffer_const_ref;
+    .position VAR SZ;
+    .stack VAR std::dynarr#io::buffer_const_ref;
+    .attributes VAR std::dynarr#attribute_view;
+    .attribute_names VAR attribute_index;
+    .decoded VAR io::byte_writer;
+    .current_name VAR io::buffer_const_ref;
+    .seen_root VAR BOOL;
+    .empty_element VAR BOOL;
+
+    .consume FUNCTION(@ARG:token io::buffer_const_ref) MUT: BOOL
+    {
+      IF (matches(@input .input, @position .position, @token token) == FALSE) {
+        RETURN FALSE;
+      }
+      .position += token.size;
+      RETURN TRUE;
+    }
+
+    .skip_space FUNCTION() MUT: BOOL
+    {
+      VAR start SZ := .position;
+      LOOP WHILE (.position < .input.size && space(.input.data[.position])) DO {
+        .position++;
+      }
+      RETURN .position != start;
+    }
+
+    .open_quote FUNCTION() MUT: BYTE
+    {
+      .skip_space();
+      IF (.consume("=") == FALSE) {
+        THROW error::syntax;
+      }
+      .skip_space();
+      IF (.position == .input.size) {
+        THROW error::syntax;
+      }
+      VAR quote BYTE := .input.data[.position];
+      IF (quote != 39 && quote != '"') {
+        THROW error::syntax;
+      }
+      .position++;
+      RETURN quote;
+    }
+
+    .declaration_value FUNCTION() MUT: io::buffer_const_ref
+    {
+      VAR quote BYTE := .open_quote();
+      VAR start SZ := .position;
+      LOOP WHILE (.position < .input.size && .input.data[.position] != quote) DO {
+        .position++;
+      }
+      IF (.position == .input.size) {
+        THROW error::syntax;
+      }
+      VAR value := .input.subrange(@offset start, @size .position - start);
+      .position++;
+      RETURN value;
+    }
+
+    DOC <$ The XML declaration can follow the byte order mark and precedes all other input. $>
+    .declaration FUNCTION() MUT
+    {
+      .skip_space();
+      IF (.consume("version") == FALSE || .declaration_value().content_equals("1.0") == FALSE) {
+        THROW error::unsupported_declaration;
+      }
+      VAR separated BOOL := .skip_space();
+      IF (separated && .consume("encoding")) {
+        IF (ascii_equal(@left .declaration_value(), @lower "utf-8") == FALSE) {
+          THROW error::unsupported_declaration;
+        }
+        separated := .skip_space();
+      }
+      IF (separated && .consume("standalone")) {
+        VAR value := .declaration_value();
+        IF (value.content_equals("yes") == FALSE && value.content_equals("no") == FALSE) {
+          THROW error::syntax;
+        }
+        .skip_space();
+      }
+      IF (.consume("?>") == FALSE) {
+        THROW error::syntax;
+      }
+    }
+
+    DOC <$ Normalizes physical newlines before decoding character references. Attribute whitespace normalizes to spaces. $>
+    .character FUNCTION(@attribute BOOL, @references BOOL) MUT
+    {
+      VAR scalar := io::read_utf8(@input .input, @position .position);
+      IF (references && scalar == 38) {
+        scalar := reference(@input .input, @position .position);
+      } ELSE {
+        check_character(scalar);
+        IF (scalar == 13) {
+          .consume("\n");
+          scalar := 10;
+        }
+        IF (attribute && (scalar == 9 || scalar == 10)) {
+          scalar := 32;
+        }
+      }
+      io::write_utf8(@scalar scalar, @output .decoded);
+    }
+
+    .attribute_field FUNCTION() MUT
+    {
+      VAR offset SZ := .position;
+      VAR field attribute_view;
+      field.name := read_name(@input .input, @position .position);
+      .attribute_names.insert(@storage .input, @name field.name, @offset offset);
+      VAR quote BYTE := .open_quote();
+      field.offset := .decoded.size();
+      LOOP WHILE (.position < .input.size && .input.data[.position] != quote) DO {
+        IF (.input.data[.position] == '<') {
+          THROW error::syntax;
+        }
+        .character(@attribute TRUE, @references TRUE);
+      }
+      IF (.position == .input.size) {
+        THROW error::syntax;
+      }
+      .position++;
+      field.length := .decoded.size() - field.offset;
+      .attributes.push_back(field);
+    }
+
+    .start FUNCTION() MUT: event
+    {
+      IF (.stack.empty() && .seen_root) {
+        THROW error::syntax;
+      }
+      .current_name := read_name(@input .input, @position .position);
+      .seen_root := TRUE;
+      .stack.push_back(.current_name);
+      LOOP DO {
+        VAR separated BOOL := .skip_space();
+        IF (.consume(">")) {
+          BREAK;
+        }
+        IF (.consume("/>")) {
+          .empty_element := TRUE;
+          BREAK;
+        }
+        IF (separated == FALSE) {
+          THROW error::syntax;
+        }
+        .attribute_field();
+      }
+      RETURN event::start_element;
+    }
+
+    .end FUNCTION() MUT: event
+    {
+      .current_name := read_name(@input .input, @position .position);
+      .skip_space();
+      IF (.consume(">") == FALSE) {
+        THROW error::syntax;
+      }
+      IF (.stack.empty() || .stack.back().content_equals(.current_name) == FALSE) {
+        THROW error::mismatched_element;
+      }
+      .stack.pop_back();
+      RETURN event::end_element;
+    }
+
+    .delimited FUNCTION(@terminator io::buffer_const_ref, @category event) MUT: event
+    {
+      LOOP WHILE (.consume(terminator) == FALSE) DO {
+        IF (.position == .input.size || (category == event::comment && .consume("--"))) {
+          THROW error::syntax;
+        }
+        .character(@attribute FALSE, @references FALSE);
+      }
+      RETURN category;
+    }
+
+    .instruction FUNCTION() MUT: event
+    {
+      .current_name := read_name(@input .input, @position .position);
+      IF (ascii_equal(@left .current_name, @lower "xml")) {
+        THROW error::unsupported_declaration;
+      }
+      IF (.consume("?>")) {
+        RETURN event::processing_instruction;
+      }
+      IF (.skip_space() == FALSE) {
+        THROW error::syntax;
+      }
+      RETURN .delimited(@terminator "?>", @category event::processing_instruction);
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+  {
+    .input := input;
+    VAR mark [3]BYTE :[239, 187, 191];
+    .consume(io::buffer_const_ref(@data mark[&0], @size 3));
+    IF (matches(@input input, @position .position, @token "<?xml") && input.size - .position > 5 && space(input.data[.position + 5])) {
+      .position += 5;
+      .declaration();
+    }
+  }
+
+  DOC <$ Advances to the next event. The caller consumes through end_document to validate the entire input. $>
+  .next FUNCTION() MUT: event
+  {
+    .attributes.clear();
+    .attribute_names.clear();
+    .decoded.clear();
+    .current_name := io::buffer_const_ref();
+    IF (.empty_element) {
+      .empty_element := FALSE;
+      .current_name := .stack.back();
+      .stack.pop_back();
+      RETURN event::end_element;
+    }
+    IF (.stack.empty()) {
+      .skip_space();
+    }
+    IF (.position == .input.size) {
+      IF (.seen_root == FALSE || .stack.empty() == FALSE) {
+        THROW error::syntax;
+      }
+      RETURN event::end_document;
+    }
+    IF (.consume("<")) {
+      IF (.consume("/")) {
+        RETURN .end();
+      }
+      IF (.consume("?")) {
+        RETURN .instruction();
+      }
+      IF (.consume("!")) {
+        IF (.consume("--")) {
+          RETURN .delimited(@terminator "-->", @category event::comment);
+        }
+        IF (.stack.empty() == FALSE && .consume("[CDATA[")) {
+          RETURN .delimited(@terminator "]]>", @category event::text);
+        }
+        THROW error::unsupported_declaration;
+      }
+      RETURN .start();
+    }
+    IF (.stack.empty()) {
+      THROW error::syntax;
+    }
+    LOOP WHILE (.position < .input.size && .input.data[.position] != '<') DO {
+      IF (.consume("]]>")) {
+        THROW error::syntax;
+      }
+      .character(@attribute FALSE, @references TRUE);
+    }
+    RETURN event::text;
+  }
+
+  DOC <$ Borrows the element name or processing instruction target from the input. $>
+  .name FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN .current_name;
+  }
+
+  DOC <$ Borrows the current text, comment, or instruction data until the next call to next. $>
+  .text FUNCTION() CONST: io::buffer_const_ref
+  {
+    IF (.attributes.empty() == FALSE) {
+      THROW error::invalid_sequence;
+    }
+    RETURN .decoded.bytes();
+  }
+
+  .attribute_count FUNCTION() CONST: SZ
+  {
+    RETURN .attributes.size();
+  }
+
+  .attribute_name FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    IF (index >= .attributes.size()) {
+      THROW error::missing_attribute;
+    }
+    RETURN .attributes[index].name;
+  }
+
+  DOC <$ Borrows a decoded attribute value until the next call to next. $>
+  .attribute_value FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    IF (index >= .attributes.size()) {
+      THROW error::missing_attribute;
+    }
+    VAR field := .attributes[index];
+    RETURN .decoded.bytes().subrange(@offset field.offset, @size field.length);
+  }
+
+  .attribute FUNCTION(@ARG:name io::buffer_const_ref) CONST: io::buffer_const_ref
+  {
+    RETURN .attribute_value(.attribute_names.lookup(@storage .input, @name name));
+  }
+}

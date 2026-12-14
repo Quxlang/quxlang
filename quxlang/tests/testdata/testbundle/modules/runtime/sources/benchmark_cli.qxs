@@ -47,7 +47,6 @@ DOC <$ Copies one process argument into a UTF-8 string. $>
 DOC <$ Owns and validates named standalone benchmark arguments before type parsing. $>
 ::BENCHMARK_CLI_ARGUMENTS STRUCT MOVE_ONLY
 {
-  .owner VAR test_command_arguments;
   .names VAR std::dynarr#STRING_CONSTANT;
   .values VAR std::dynarr#(std::string);
   .present VAR std::dynarr#BOOL;
@@ -64,7 +63,11 @@ DOC <$ Owns and validates named standalone benchmark arguments before type parsi
   DOC <$ Loads options and rejects unknown, duplicate, or missing arguments. $>
   .VALIDATE FUNCTION() MUT
   {
-    LOOP INIT { VAR index SZ := 1; } WHILE (index < test_argument_count()) STEP { index++; } DO
+    LOOP INIT {
+      VAR index SZ := 1;
+    } WHILE (index < command_argument_count()) STEP {
+      index++;
+    } DO
     {
       VAR text std::string := BENCHMARK_ARGUMENT_TEXT(@INDEX index);
       IF (text.size() < 3) { BENCHMARK_ERROR(@MESSAGE "Expected --name=value or --name value."); }
@@ -88,7 +91,9 @@ DOC <$ Owns and validates named standalone benchmark arguments before type parsi
       ELSE
       {
         index++;
-        IF (index >= test_argument_count()) { BENCHMARK_ERROR(@MESSAGE "Missing benchmark argument value."); }
+        IF (index >= command_argument_count()) {
+          BENCHMARK_ERROR(@MESSAGE "Missing benchmark argument value.");
+        }
         value := BENCHMARK_ARGUMENT_TEXT(@INDEX index);
       }
       .values[selected] := MOVE(value);

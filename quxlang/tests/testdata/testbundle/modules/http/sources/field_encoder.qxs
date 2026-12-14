@@ -1,0 +1,86 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Encodes an unindexed value using the static name index for its compression format. $>
+  ::named_field TEMPLATE(@qpack VALUE BOOL) FUNCTION(@hpack_index U64, @qpack_index U64,
+    @value io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    STATIC_IF(qpack) {
+      write_prefix(@value qpack_index, @pattern 80, @mask 15, @output output);
+    }
+    STATIC_ELSE {
+      write_prefix(@value hpack_index, @pattern 0, @mask 15, @output output);
+    }
+    write_prefix(@value value.size AS U64, @pattern 0, @mask 127, @output output);
+    output.write(value);
+  }
+
+  DOC <$ Encodes an HPACK or QPACK response and returns its uncompressed field section size. $>
+  ::encode_fields TEMPLATE(@qpack VALUE BOOL) FUNCTION(@response:reply CONST& response, @output MUT& io::byte_writer): U64
+  {
+    IF (reply.status < 200 || reply.status > 599) {
+      THROW error::invalid_response;
+    }
+    STATIC_IF(qpack) {
+      output.number(@value 0, @width 2);
+    }
+    // The :status name and three digits contribute ten octets in addition to the per-field overhead.
+    VAR size U64 := 42;
+    VAR digits io::byte_writer;
+    IF (reply.status == 200) {
+      STATIC_IF(qpack) {
+        output.write_byte(217);
+      }
+      STATIC_ELSE {
+        output.write_byte(136);
+      }
+    } ELSE {
+      digits.write_unsigned(reply.status AS U64);
+      named_field#(@qpack qpack)(@hpack_index 8, @qpack_index 25, @value digits.bytes(), @output output);
+    }
+    IF (reply.status != 204 && reply.status != 304) {
+      VAR media_type := reply.content_type();
+      STATIC_IF(qpack) {
+        IF (media_type.content_equals("text/plain")) {
+          output.write_byte(245);
+        }
+        ELSE IF (media_type.content_equals("application/json")) {
+          output.write_byte(238);
+        }
+        ELSE {
+          named_field#(@qpack TRUE)(@hpack_index 31, @qpack_index 44, @value media_type, @output output);
+        }
+      } STATIC_ELSE {
+        named_field#(@qpack FALSE)(@hpack_index 31, @qpack_index 44, @value media_type, @output output);
+      }
+      digits.clear();
+      digits.write_unsigned(reply.body.size() AS U64);
+      named_field#(@qpack qpack)(@hpack_index 28, @qpack_index 4, @value digits.bytes(), @output output);
+      size += 44 + (media_type.size AS U64) + 46 + (digits.size() AS U64);
+    }
+    VAR fields := reply.fields.bytes();
+    VAR position SZ;
+    LOOP WHILE (position < fields.size) DO {
+      VAR colon := find_byte(@input fields, @value ':', @start position);
+      VAR end := find_byte(@input fields, @value '\r', @start colon + 2);
+      VAR name := fields.subrange(@offset position, @size colon - position);
+      VAR value := fields.subrange(@offset colon + 2, @size end - colon - 2);
+      size += 32 + (name.size AS U64) + (value.size AS U64);
+      STATIC_IF(qpack) {
+        write_prefix(@value name.size AS U64, @pattern 32, @mask 7, @output output);
+      }
+      STATIC_ELSE {
+        output.write_byte(0);
+        write_prefix(@value name.size AS U64, @pattern 0, @mask 127, @output output);
+      }
+      lowercase_name(@name name, @output output);
+      write_prefix(@value value.size AS U64, @pattern 0, @mask 127, @output output);
+      output.write(value);
+      position := end + 2;
+    }
+    RETURN size;
+  }
+}

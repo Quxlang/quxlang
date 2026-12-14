@@ -1,8 +1,8 @@
 # Standard Modules Reference
 
 The Standard Modules Reference documents the public declarations of the modules that accompany
-the compiler: `std`, `io`, and `net`. Each page specifies one type or one family of functions with
-its declarations, preconditions, failure conditions, complexity, and target restrictions.
+the compiler. The reference describes their interfaces, preconditions, failure conditions,
+complexity and target restrictions.
 
 !!! warning "No compatibility guarantee"
     The standard-module design is not final. Declarations can change or disappear between
@@ -16,9 +16,15 @@ its declarations, preconditions, failure conditions, complexity, and target rest
 | [`std`](std/index.md) | Containers, strings, ownership types, formatting, numerics, algorithms, threads, synchronization, futures, and coroutine support |
 | [`io`](io/index.md) | Native files, buffers, the asynchronous completion queue, and the asynchronous runtime |
 | [`net`](net/index.md) | IP addresses, endpoints, and TCP and UDP sockets with synchronous, future, and coroutine operations |
+| [`crypto`](crypto/index.md) | Random bytes, SHA-256, HMAC, HKDF, authenticated encryption, X25519 and RSA-PSS signing |
+| [`tls`](tls/index.md) | TLS 1.3 server credentials, handshakes, traffic keys and TCP streams |
+| [`quic`](quic/index.md) | QUIC v1 packets, recovery, flow control, streams and UDP server dispatch |
+| [`http`](http/index.md) | HTTP/1.1, HTTP/2 and HTTP/3 requests, responses and coroutine servers |
+| [`json`](json/index.md) | JSON document traversal, number tokens and incremental serialization |
+| [`xml`](xml/index.md) | XML events, attributes, character data and incremental serialization |
 
 The modules `RUNTIME`, `syscall`, and `posix` supply the runtime contracts and operating-system
-bindings on which the three documented modules depend. Their declarations are implementation
+bindings on which the documented modules depend. Their declarations are implementation
 interfaces and have no reference pages. [Runtime Module
 Contracts](../reference/runtime-module-contracts.md) specifies the declarations that the compiler
 requires from `RUNTIME`.
@@ -37,6 +43,12 @@ modules:
   std: {source: std}
   io: {source: io}
   net: {source: net}
+  crypto: {source: crypto}
+  tls: {source: tls}
+  quic: {source: quic}
+  http: {source: http}
+  json: {source: json}
+  xml: {source: xml}
 ```
 
 ```quxlang

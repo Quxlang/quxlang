@@ -1,0 +1,68 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::record_tests NAMESPACE
+{
+  DOC <$ Server handshake write key in the simple 1-RTT trace in RFC 8448 section 3. $>
+  ::handshake_write_key UNIT_TEST
+  {
+    VAR secret [32]BYTE :[182, 123, 125, 105, 12, 193, 108, 78, 117, 229, 66, 19, 203, 45, 55, 180,
+      233, 201, 18, 188, 222, 217, 16, 93, 66, 190, 253, 89, 211, 145, 173, 56];
+    VAR expected [16]BYTE :[63, 206, 81, 96, 9, 194, 23, 39, 208, 242, 228, 232, 110, 228, 3, 188];
+    VAR key [16]BYTE;
+    expand_label(@secret secret, @label "key", @output io::buffer_ref(@data key[&0], @size 16));
+    TEST_ASSERT(key == expected);
+  }
+
+  ::replay_and_update UNIT_TEST
+  {
+    VAR secret [32]BYTE;
+    VAR sender record_cipher;
+    VAR receiver record_cipher;
+    sender.install(@suite cipher_suite::chacha20_poly1305, @secret secret);
+    receiver.install(@suite cipher_suite::chacha20_poly1305, @secret secret);
+    VAR bytes io::byte_writer;
+    VAR replay io::byte_writer;
+    sender.seal(@kind 23, @payload "plain", @output bytes);
+    replay.write(bytes.bytes());
+    VAR kind BYTE;
+    TEST_ASSERT(receiver.open(@record bytes.writable(), @kind kind).content_equals("plain"));
+    TEST_ASSERT(kind == 23);
+    VAR rejected BOOL;
+    TRY {
+      receiver.open(@record replay.writable(), @kind kind);
+    }
+    CATCH reason CONST& error {
+      rejected := reason == error::bad_tag;
+    }
+    TEST_ASSERT(rejected);
+    sender.update();
+    receiver.update();
+    bytes.clear();
+    sender.seal(@kind 23, @payload "plain", @output bytes);
+    TEST_ASSERT(bytes.bytes().content_equals(replay.bytes()) == FALSE);
+    TEST_ASSERT(receiver.open(@record bytes.writable(), @kind kind).content_equals("plain"));
+  }
+
+  ::authenticated_padding UNIT_TEST
+  {
+    VAR secret [32]BYTE;
+    VAR sender traffic_key :(@suite cipher_suite::aes128_gcm, @secret secret);
+    VAR receiver record_cipher;
+    receiver.install(@suite cipher_suite::aes128_gcm, @secret secret);
+    VAR bytes io::byte_writer;
+    bytes.write_byte(23);
+    bytes.number(@value 771, @width 2);
+    bytes.number(@value 23, @width 2);
+    bytes.write("a\0b");
+    bytes.write_byte(23);
+    bytes.write("\0\0\0");
+    VAR tag := sender.seal(@sequence 0, @associated bytes.bytes().subrange(@offset 0, @size 5),
+      @data bytes.writable().subrange(@offset 5));
+    bytes.write(io::buffer_const_ref(@data tag[&0], @size 16));
+    VAR kind BYTE;
+    TEST_ASSERT(receiver.open(@record bytes.writable(), @kind kind).content_equals("a\0b"));
+    TEST_ASSERT(kind == 23);
+  }
+}

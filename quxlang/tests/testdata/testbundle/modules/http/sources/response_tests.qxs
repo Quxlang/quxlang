@@ -1,0 +1,37 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::response_tests NAMESPACE
+{
+  DOC <$ Encoding runs after handler-local storage can change or expire. $>
+  ::owned_fields UNIT_TEST
+  {
+    VAR source io::byte_writer;
+    source.write("application/json");
+    VAR reply response;
+    reply.set_content_type(source.bytes());
+    reply.add_header(@name "X-Original", @value source.bytes());
+    source.clear();
+    source.write("text/plain");
+    VAR output io::byte_writer;
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals(
+      "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 0\r\nX-Original: application/json\r\n\r\n"));
+    reply.reset();
+    TEST_ASSERT(reply.content_type().content_equals("text/plain"));
+  }
+
+  ::invalid_media_type UNIT_TEST
+  {
+    VAR reply response;
+    TRY {
+      reply.set_content_type("text/plain\r\nInjected: value");
+    } CATCH reason CONST& error {
+      TEST_ASSERT(reason == error::invalid_response);
+      TEST_ASSERT(reply.content_type().content_equals("text/plain"));
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+}

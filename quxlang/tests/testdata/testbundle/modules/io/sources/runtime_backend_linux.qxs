@@ -18,12 +18,14 @@ PRIVATE(MODULE)
     DOC <$ Refers to the epoll driver when the kernel provides no io_uring. $>
     .epoll VAR MUT->epoll_driver;
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ)
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ, @cooperative BOOL)
     {
       STATIC_IF(linux_use_io_uring)
       {
         // Setup fails on a kernel that lacks io_uring and under a policy that forbids it.
-        TRY { .uring := NEW io_uring_driver :(@entries entries, @workers workers); }
+        TRY {
+          .uring := NEW io_uring_driver :(@entries entries, @workers workers, @cooperative cooperative);
+        }
         CATCH failure CONST& io_uring_error {}
       }
       IF (.uring!?) { .epoll := NEW epoll_driver :(@file_workers file_workers); }

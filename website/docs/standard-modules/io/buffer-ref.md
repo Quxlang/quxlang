@@ -19,7 +19,13 @@ Low-level transfers in the `io` and [`net`](../net/index.md) modules accept a
 `buffer_ref`. `io::transfer_result` reports the outcome of one native file
 transfer. A borrowed `read_bytes` returns `VOID`, and its optional `@read_count` reports the transferred count. An allocating read returns an owned buffer. Writes return byte counts. These operations report failures through exceptions.
 
-`io::buffer` owns a dynamic array of bytes. `io::borrow_buffer(@buffer bytes)` returns `buffer_ref` for a mutable buffer reference and `buffer_const_ref` for a constant buffer reference. Resizing, moving, or destroying the owner can invalidate that view. The byte-transfer members take both owners and views by value. [Byte transfers](async-runtime.md#byte-transfers)
+`io::buffer` owns a dynamic array of bytes. Two owners compare their live
+bytes with [`content_equals`](../std/dynarr.md#content_equals).
+`io::buffer_ref(@buffer bytes)` provides mutable access to an owner.
+`io::buffer_const_ref(@buffer bytes)` provides read-only access to a mutable
+or constant owner. Resizing, moving or destroying the owner can invalidate
+either view. The [byte-transfer members](async-runtime.md#byte-transfers)
+take both owners and views by value.
 
 ## Declaration
 
@@ -30,7 +36,7 @@ transfer. A borrowed `read_bytes` returns `VOID`, and its optional `@read_count`
 ```
 
 All three structures are declared on every target, carry no struct modifier, and are
-copyable. Copying either buffer reference copies the pointer and the size; the copy
+copyable. Copying either buffer reference copies the pointer and the size. The copy
 refers to the same storage.
 
 ## `io::buffer_ref`
@@ -54,20 +60,15 @@ public and assignable.
 
 ```quxlang
 .CONSTRUCTOR FUNCTION(@data MUT=>>BYTE, @size SZ)
+.CONSTRUCTOR FUNCTION(@buffer:bytes MUT& buffer)
 ```
 
-Creates a reference to the `size` bytes that begin at `data`.
-
-**Parameters**: `data` points to the first byte of the range. `size` is the
-number of bytes in the range. A `size` of zero denotes an empty range.
-
-**Preconditions**: the storage that `data` designates contains at least `size`
-bytes. The storage remains alive for every operation that uses the reference;
-for an asynchronous operation, the storage remains alive until the operation
-completes. The constructor performs no validation.
-
-The source declares no other constructor. Default initialization produces an
-empty reference with a null `data` pointer and a `size` of zero.
+The pointer constructor references `size` bytes beginning at `data`. The
+caller supplies a valid range. The owner constructor references exactly the
+initialized bytes of `bytes` without allocating or copying storage. An
+empty owner produces a null pointer and a size of zero, as does default
+initialization. Both constructors require the storage to stay alive through
+completion of each operation that uses the view.
 
 Read operations accept `buffer_ref` as a mutable destination. Write operations accept `buffer_const_ref` as a source. A mutable view implicitly converts to a constant view without copying bytes.
 
@@ -98,7 +99,7 @@ not release the storage. Both overloads have constant complexity and allocate
 no storage.
 
 ```quxlang
-VAR whole := io::borrow_buffer(@buffer bytes);
+VAR whole := io::buffer_ref(@buffer bytes);
 VAR payload := whole.subrange(@offset 4, @size 12);
 VAR remainder := payload.subrange(@offset 3);
 ```
@@ -107,20 +108,40 @@ The example requires `bytes` to contain at least 16 bytes. `payload` references
 bytes 4 through 15, and `remainder` references bytes 7 through 15 of the same
 storage.
 
+### `content_equals`
+
+```quxlang
+.content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
+```
+
+Both mutable and constant references provide this member. It compares the
+lengths and each byte, including embedded zeros. Empty ranges compare equal.
+The operation allocates no storage and stops at the first difference. Its
+worst-case cost is linear in the shorter length. The comparison of
+authentication tags uses [`crypto::equal_bytes`](../crypto/index.md).
+
 ## `io::buffer_const_ref`
 
 ```quxlang
 .data VAR CONST=>>BYTE;
 .size VAR SZ;
+.CONSTRUCTOR FUNCTION()
+.CONSTRUCTOR FUNCTION(@buffer:bytes CONST& buffer)
+.CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
 .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
 .CONSTRUCTOR FUNCTION(@OTHER CONST& buffer_ref)
+.content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
 .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_const_ref
 .subrange FUNCTION(@offset SZ) CONST: buffer_const_ref
 ```
 
-`data` permits reading the referenced bytes. The pointer-and-size constructor,
+`data` permits reading the referenced bytes. The owner constructor,
+pointer-and-size constructor,
 default initialization, and subrange operations have the same range, lifetime,
 and bounds contracts as `buffer_ref`. Subranges retain constant access.
+The `STRING_CONSTANT` constructor borrows the entire literal, including
+embedded zeros. The [content comparison](#content_equals) accepts a literal
+through this conversion.
 
 The converting constructor copies the range from a mutable `buffer_ref`. The
 conversion is implicit. The reverse conversion is unavailable, and read

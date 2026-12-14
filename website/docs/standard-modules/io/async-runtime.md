@@ -10,7 +10,13 @@ Module `io` · source file `async_runtime.qxs`
 ::async_runtime INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
 ```
 
-A runtime remains at a stable address for the lifetime of its workers and outstanding operations. Its constructor accepts `@entries U32` (default 256), `@file_workers SZ` (default 2), and `@workers SZ` (default `RUNTIME_MODULE::native_thread_count()`).
+A runtime occupies a stable address for the lifetime of its workers and outstanding operations.
+
+```quxlang
+.CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2),
+  @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
+.batching_uring_submissions INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
+```
 
 ## Byte transfers
 
@@ -61,13 +67,38 @@ TCP listeners, TCP connections and UDP sessions expose asynchronous member opera
 
 `ON(runtime) RUN` launches a coroutine and returns a future for its result. The runtime assigns an [I/O controller](async-controller.md) that preserves the selected runtime across nested calls and `GO` expressions.
 
-`async_runtime(@entries, @file_workers, @workers)` defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, macOS and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the macOS positioned transfer fallback capacity. Its default is two.
+The runtime defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, macOS and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the macOS positioned transfer fallback capacity. Its default is two.
 
 A blocking file pool starts threads on demand. Queued and running operations both count toward demand. A blocking pipe read can occupy one file worker. When a nonblocking descriptor reports that a cursor transfer would block, epoll or kqueue waits for readiness and releases the file worker for other operations. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
 
 The Linux runtime selects epoll if ring setup fails or the kernel lacks `IORING_FEAT_RW_CUR_POS`. On the io_uring backend, a byte operation issues `IORING_OP_READ` or `IORING_OP_WRITE` and receives the byte count or native error from the completion queue. A cursor request uses the kernel's current-position offset. A positioned request puts its absolute byte position in the submission entry. A completion that requires another transfer submits the remaining range on the same ring. Concurrent transfers to independent ranges of one file can each specify their own position. Cursor transfers on the same file description require serialization when their ordering matters.
 
 On Linux with io_uring, `@entries` requests the capacity of the submission queue and the completion queue on each worker’s ring. The default is 256 entries per queue. The kernel can reuse a submission slot as soon as it consumes the entry, while the I/O itself can remain pending. The number of outstanding operations can therefore exceed the number of slots.
+
+Each worker initially submits requests immediately. The worker samples the time
+between successive groups of 16 local submissions during continuous dispatch.
+An interval of at most 160 microseconds enables batching until a slower sample,
+an expired sample at a dispatch check, or the next idle boundary.
+External submissions flush earlier entries and submit
+immediately. `batching_uring_submissions()` reports the current worker's batching
+decision for this runtime. A TCP write can join a busy worker's batch directly.
+
+The worker submits a batch when it reaches 32 requests or the configured ring
+capacity, whichever is smaller. The worker flushes partial batches every 64
+activations and before waiting. The reaper also attempts to submit pending
+entries on each periodic pass. If the kernel rejects a suffix of an accepted
+batch, each unconsumed operation receives the native error as its terminal
+completion. The consumed prefix receives its kernel completions.
+
+The default scheduling mode permits Linux to interrupt the submitting thread
+to process pending completions. The optional `@cooperative TRUE` requests
+[`IORING_SETUP_COOP_TASKRUN`](https://man7.org/linux/man-pages/man2/io_uring_setup.2.html)
+on supported kernels. **Every submitting thread must enter the kernel regularly**
+in this mode. The scheduler checks for deferred task work at dispatch intervals.
+A thread executing unbounded user code can delay a completion indefinitely.
+The reaper can submit pending requests and consume posted completions. Only the
+submitting thread can run its pending kernel task work. Other backends ignore
+this option.
 
 Each nested coroutine has a heap-owned invocation. A worker can take a child directly from its current invocation after returning to the dispatch loop. Independent launches can be stolen by another worker.
 

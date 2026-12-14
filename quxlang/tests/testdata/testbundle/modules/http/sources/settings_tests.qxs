@@ -1,0 +1,58 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT quic;
+
+PRIVATE(MODULE) ::settings_tests NAMESPACE
+{
+  DOC <$ The server advertises configured HTTP/2 limits, including an explicit zero stream allowance. $>
+  ::advertised_limits UNIT_TEST
+  {
+    VAR output io::byte_writer;
+    VAR unrestricted http2_connection :(@limits limits(), @secure TRUE);
+    unrestricted.start(output);
+    VAR empty io::byte_reader :(@input output.bytes());
+    TEST_ASSERT(empty.number(3) == 0);
+    TEST_ASSERT(empty.number(1) == frame_type::settings);
+    TEST_ASSERT(empty.remaining() == 5);
+
+    output.clear();
+    VAR restricted http2_connection :(@limits limits(@headers 8192, @concurrent_streams 0), @secure TRUE);
+    restricted.start(output);
+    VAR settings io::byte_reader :(@input output.bytes());
+    TEST_ASSERT(settings.number(3) == 12);
+    TEST_ASSERT(settings.number(1) == frame_type::settings);
+    settings.take(5);
+    TEST_ASSERT(settings.number(2) == 3);
+    TEST_ASSERT(settings.number(4) == 0);
+    TEST_ASSERT(settings.number(2) == 6);
+    TEST_ASSERT(settings.number(4) == 8192);
+    TEST_ASSERT(settings.remaining() == 0);
+  }
+
+  DOC <$ The HTTP/3 peer can use distinct reserved settings. A repeated identifier is invalid. $>
+  ::extension_settings UNIT_TEST
+  {
+    VAR bytes io::byte_writer;
+    LOOP VALUE(index U64) FROM(0) UNTIL(512) DO {
+      quic::write_integer(@value 31 * index + 33, @output bytes);
+      quic::write_integer(@value index, @output bytes);
+    }
+    quic::write_integer(@value 6, @output bytes);
+    quic::write_integer(@value 8192, @output bytes);
+    VAR state http3_state;
+    state.settings(@input bytes.bytes());
+    TEST_ASSERT(state.maximum_fields == 8192);
+
+    quic::write_integer(@value 33, @output bytes);
+    quic::write_integer(@value 0, @output bytes);
+    VAR rejected BOOL;
+    TRY {
+      VAR duplicate http3_state;
+      duplicate.settings(@input bytes.bytes());
+    } CATCH reason CONST& error {
+      rejected := reason == error::bad_request;
+    }
+    TEST_ASSERT(rejected);
+  }
+}

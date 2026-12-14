@@ -107,6 +107,125 @@ PRIVATE(MODULE)
     TEST_ASSERT(delivered_during_activation);
   }
 
+  DOC <$ Records one accepted request's terminal notification. $>
+  ::submission_observer INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  {
+    .result VAR I32;
+    .deliveries VAR ATOMIC#U32;
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      entry.opcode := 0;
+    }
+
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      .result := completion.result;
+      IF (completion.is_final) {
+        .deliveries.ADD#ATOMIC_RELEASE(1);
+      }
+    }
+  }
+
+  DOC <$ The owner submits an isolated operation immediately and flushes a final partial batch before sleeping. $>
+  ::flush_before_ring_wait INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers 1, @cooperative TRUE);
+    VAR scheduler std::cort_scheduler :(@workers 1, @wake_context NULL, @wake NULL);
+    driver.attach(@scheduler scheduler);
+    VAR first submission_observer;
+    VAR last submission_observer;
+    VAR immediate BOOL;
+    VAR batched BOOL;
+    VAR worker std::thread :(@ARG -< [driver] { driver.work(@worker 0); });
+    DEFER {
+      scheduler.stop();
+      worker.join();
+    }
+    scheduler.post(@operation -< [driver, first, last, immediate, batched] {
+      VAR owner := driver.workers[0];
+      driver.submit(@operation first);
+      immediate := owner->.processor.ring.queued_count() == 0;
+      owner->.activity.batching := TRUE;
+      driver.submit(@operation last);
+      batched := owner->.processor.ring.queued_count() == 1;
+    });
+    scheduler.drain();
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 2000000000;
+    LOOP WHILE (last.deliveries.LOAD#ATOMIC_ACQUIRE() == 0 && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+      RUNTIME_MODULE::yield_thread_execution();
+    }
+    TEST_ASSERT(immediate && batched);
+    TEST_ASSERT(first.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && first.result == 0);
+    TEST_ASSERT(last.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && last.result == 0);
+  }
+
+  DOC <$ A reaper submits an unfinished batch while its owner runs a single activation. $>
+  ::reaper_submits_partial_batch INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers 2);
+    VAR scheduler std::cort_scheduler :(@workers 2, @wake_context NULL, @wake NULL);
+    driver.attach(@scheduler scheduler);
+    VAR operation submission_observer;
+    VAR started std::semaphore;
+    VAR batched BOOL;
+    VAR delivered BOOL;
+    VAR worker std::thread :(@ARG -< [driver] { driver.work(@worker 0); });
+    DEFER {
+      scheduler.stop();
+      worker.join();
+    }
+    scheduler.post(@operation -< [driver, operation, started, batched, delivered] {
+      VAR owner := driver.workers[0];
+      owner->.activity.batching := TRUE;
+      driver.submit(@operation operation);
+      batched := owner->.processor.ring.queued_count() == 1;
+      started.release();
+      VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 2000000000;
+      LOOP WHILE (operation.deliveries.LOAD#ATOMIC_ACQUIRE() == 0 && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+        RUNTIME_MODULE::yield_thread_execution();
+      }
+      delivered := operation.deliveries.LOAD#ATOMIC_ACQUIRE() == 1;
+    });
+    started.acquire();
+    VAR reaper std::thread :(@ARG -< [driver] { driver.work(@worker 1); });
+    DEFER {
+      scheduler.stop();
+      reaper.join();
+    }
+    scheduler.drain();
+    TEST_ASSERT(batched && delivered && operation.result == 0);
+  }
+
+  DOC <$ A failed submission retires only the unconsumed suffix. The consumed prefix and subsequent
+    operations each receive their native completion. $>
+  ::failed_ring_batch INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers 1);
+    VAR worker := driver.workers[0];
+    VAR processor MUT& io_uring_processor := worker->.processor;
+    VAR accepted submission_observer;
+    VAR rejected submission_observer;
+    VAR later submission_observer;
+    processor.enqueue(@operation accepted);
+    processor.enqueue(@operation rejected);
+    VAR descriptor := processor.ring.descriptor;
+    VAR submitted := syscall::linux::io_uring_enter(@descriptor descriptor, @submission_count 1,
+      @minimum_completion_count 0, @flags 0, @signal_mask NULL, @signal_mask_size 0);
+    TEST_ASSERT(submitted == 1);
+    processor.ring.descriptor := -1;
+    worker->.submit_batch();
+    processor.ring.descriptor := descriptor;
+    TEST_ASSERT(processor.ring.queued_count() == 0);
+    processor.submit(@operation later);
+    TEST_ASSERT(processor.wait(@minimum 2, @timeout_nanoseconds 2000000000));
+    TEST_ASSERT(driver.collect_ring(@ring worker, @activation uring_unowned) == 3);
+    TEST_ASSERT(rejected.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && rejected.result == -9);
+    TEST_ASSERT(accepted.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && accepted.result == 0);
+    TEST_ASSERT(later.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && later.result == 0);
+    TEST_ASSERT(processor.pending_count() == 0);
+  }
+
   DOC <$ Submits a pending poll from its initial notification so that an external producer can cancel the follow-up by descriptor. $>
   ::poll_after_completion INCLUDE_IF(OS_LINUX) STRUCT ROOTED
   {

@@ -1,0 +1,233 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  ::little_word FUNCTION(@ARG:source CONST=>>BYTE): U32
+  {
+    RETURN (source[0] AS U8 AS U32) #|| ((source[1] AS U8 AS U32) #++ 8)
+      #|| ((source[2] AS U8 AS U32) #++ 16) #|| ((source[3] AS U8 AS U32) #++ 24);
+  }
+
+  ::chacha20_block_size STATIC SZ := 64;
+  ::chacha20_parallel_blocks STATIC SZ := 4;
+
+  DOC <$ Applies the quarter round to four distinct words in each independent ChaCha20 block. $>
+  ::quarter_round TEMPLATE(@lanes VALUE SZ) FUNCTION(%a MUT& [lanes]U32, %b MUT& [lanes]U32,
+    %c MUT& [lanes]U32, %d MUT& [lanes]U32)
+  {
+    LOOP VALUE(lane SZ) FROM(0) UNTIL(lanes) DO {
+      a[lane] += b[lane];
+      d[lane] := (d[lane] #^^ a[lane]) #+% 16;
+      c[lane] += d[lane];
+      b[lane] := (b[lane] #^^ c[lane]) #+% 12;
+      a[lane] += b[lane];
+      d[lane] := (d[lane] #^^ a[lane]) #+% 8;
+      c[lane] += d[lane];
+      b[lane] := (b[lane] #^^ c[lane]) #+% 7;
+    }
+  }
+
+  ::low_mask STATIC U128 := 17592186044415;
+  ::high_mask STATIC U128 := 4398046511103;
+
+  DOC <$ Authenticates whole blocks modulo 2^130 - 5 in radix 2^44. The high limb contains 42 bits. $>
+  ::poly1305 STRUCT
+  {
+    .r0 VAR U128;
+    .r1 VAR U128;
+    .r2 VAR U128;
+    .h0 VAR U128;
+    .h1 VAR U128;
+    .h2 VAR U128;
+    .pad VAR U128;
+
+    .CONSTRUCTOR FUNCTION(@block CONST& [16]U32)
+    {
+      VAR multiplier U128;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+        multiplier #||= (block[index] AS U128) #++ (index * 32);
+        .pad #||= (block[index + 4] AS U128) #++ (index * 32);
+      }
+      multiplier #&&= 21267647620597763993911028882763415551;
+      .r0 := multiplier #&& low_mask;
+      .r1 := (multiplier #-- 44) #&& low_mask;
+      .r2 := multiplier #-- 88;
+    }
+
+    DOC <$ The appended one bit has weight 2^128. Each wrapped product contributes a factor of 2^132 mod p = 20. $>
+    .absorb FUNCTION(@ARG:block U128) MUT
+    {
+      VAR a U128 := .h0 + (block #&& low_mask);
+      VAR b U128 := .h1 + ((block #-- 44) #&& low_mask);
+      VAR c U128 := .h2 + (block #-- 88) + 1099511627776;
+      VAR first U128 := a * .r0 + (b * .r2 + c * .r1) * 20;
+      VAR second U128 := a * .r1 + b * .r0 + c * .r2 * 20 + (first #-- 44);
+      VAR third U128 := a * .r2 + b * .r1 + c * .r0 + (second #-- 44);
+      .h0 := (first #&& low_mask) + (third #-- 42) * 5;
+      .h1 := second #&& low_mask;
+      .h2 := third #&& high_mask;
+    }
+
+    DOC <$ Zero-pads a single AEAD component through its final 16-byte boundary. $>
+    .padded FUNCTION(@ARG:input io::buffer_const_ref) MUT
+    {
+      VAR offset SZ;
+      LOOP WHILE (input.size - offset >= 16) DO {
+        VAR block U128;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+          block #||= (little_word(input.data[& (offset + 4 * index)]) AS U128) #++ (index * 32);
+        }
+        .absorb(block);
+        offset += 16;
+      }
+      IF (offset < input.size) {
+        VAR tail U128;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(input.size - offset) DO {
+          tail #||= (input.data[offset + index] AS U8 AS U128) #++ (index * 8);
+        }
+        .absorb(tail);
+      }
+    }
+
+    DOC <$ Selects the canonical residue using the carry out of h + 5, then adds the one-time pad. $>
+    .finish FUNCTION() MUT: [16]BYTE
+    {
+      LOOP VALUE(pass SZ) FROM(0) UNTIL(2) DO {
+        .h1 += .h0 #-- 44;
+        .h0 #&&= low_mask;
+        .h2 += .h1 #-- 44;
+        .h1 #&&= low_mask;
+        .h0 += (.h2 #-- 42) * 5;
+        .h2 #&&= high_mask;
+      }
+      VAR carry U128 := (.h0 + 5) #-- 44;
+      carry := (.h1 + carry) #-- 44;
+      carry := (.h2 + carry) #-- 42;
+      VAR value U128 := .h0 + (.h1 #++ 44) + (.h2 #++ 88) + carry * 5 + .pad;
+      VAR tag [16]BYTE;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        tag[index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      }
+      RETURN tag;
+    }
+  }
+
+  DOC <$ The same word from each independent block occupies adjacent storage throughout the rounds.
+    Each block has its own counter and shares the key and nonce. $>
+  ::chacha20_blocks TEMPLATE(@lanes VALUE SZ) FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE,
+    @counter U32): [lanes][16]U32
+  {
+    VAR initial [16]U32;
+    initial[0] := 1634760805;
+    initial[1] := 857760878;
+    initial[2] := 2036477234;
+    initial[3] := 1797285236;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      initial[index + 4] := little_word(key[& (4 * index)]);
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
+      initial[index + 13] := little_word(nonce[& (4 * index)]);
+    }
+    VAR input [16][lanes]U32;
+    LOOP VALUE(lane SZ) FROM(0) UNTIL(lanes) DO {
+      initial[12] := counter + (lane AS CHECKED U32);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        input[index][lane] := initial[index];
+      }
+    }
+    VAR state := input;
+    LOOP VALUE(round SZ) FROM(0) UNTIL(10) DO {
+      quarter_round#(@lanes lanes)(% [state[0], state[4], state[8], state[12]]);
+      quarter_round#(@lanes lanes)(% [state[1], state[5], state[9], state[13]]);
+      quarter_round#(@lanes lanes)(% [state[2], state[6], state[10], state[14]]);
+      quarter_round#(@lanes lanes)(% [state[3], state[7], state[11], state[15]]);
+      quarter_round#(@lanes lanes)(% [state[0], state[5], state[10], state[15]]);
+      quarter_round#(@lanes lanes)(% [state[1], state[6], state[11], state[12]]);
+      quarter_round#(@lanes lanes)(% [state[2], state[7], state[8], state[13]]);
+      quarter_round#(@lanes lanes)(% [state[3], state[4], state[9], state[14]]);
+    }
+    VAR blocks [lanes][16]U32;
+    LOOP VALUE(lane SZ) FROM(0) UNTIL(lanes) DO {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        blocks[lane][index] := state[index][lane] + input[index][lane];
+      }
+    }
+    RETURN blocks;
+  }
+
+  DOC <$ Applies at most one block of keystream, including the final partial block. $>
+  ::xor_block FUNCTION(@words CONST& [16]U32, @data io::buffer_ref)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      data.data[index] #^^= (words[index / 4] #-- (8 * (index % 4))) AS PARTIAL U8 AS BYTE;
+    }
+  }
+
+  DOC <$ Counter zero generates the authentication key. Message encryption begins at counter one. $>
+  ::chacha20_xor FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE, @data io::buffer_ref)
+  {
+    STATIC maximum_blocks U64 := ((0 AS U32) #!!) AS U64;
+    IF ((data.size AS U64) > maximum_blocks * (chacha20_block_size AS U64)) {
+      THROW io::invalid_transfer_size();
+    }
+    VAR offset SZ;
+    VAR counter U32 := 1;
+    LOOP WHILE (data.size - offset >= chacha20_parallel_blocks * chacha20_block_size) DO {
+      VAR blocks := chacha20_blocks#(@lanes chacha20_parallel_blocks)(@key key, @nonce nonce, @counter counter);
+      LOOP VALUE(lane SZ) FROM(0) UNTIL(chacha20_parallel_blocks) DO {
+        xor_block(@words blocks[lane], @data data.subrange(@offset offset, @size chacha20_block_size));
+        offset += chacha20_block_size;
+      }
+      counter += chacha20_parallel_blocks AS CHECKED U32;
+    }
+    LOOP WHILE (offset < data.size) DO {
+      VAR count := data.size - offset;
+      IF (count > chacha20_block_size) {
+        count := chacha20_block_size;
+      }
+      VAR words := chacha20_block(@key key, @nonce nonce, @counter counter);
+      xor_block(@words words, @data data.subrange(@offset offset, @size count));
+      offset += count;
+      counter++;
+    }
+  }
+
+  ::authentication_tag FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE,
+    @associated io::buffer_const_ref, @ciphertext io::buffer_const_ref): [16]BYTE
+  {
+    VAR authenticator poly1305 :(@block chacha20_block(@key key, @nonce nonce, @counter 0));
+    authenticator.padded(associated);
+    authenticator.padded(ciphertext);
+    authenticator.absorb((associated.size AS U128) #|| ((ciphertext.size AS U128) #++ 64));
+    RETURN authenticator.finish();
+  }
+}
+
+DOC <$ Expands one RFC 8439 ChaCha20 block into sixteen little-endian words. $>
+::chacha20_block FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE, @counter U32): [16]U32
+{
+  VAR block := chacha20_blocks#(@lanes 1)(@key key, @nonce nonce, @counter counter);
+  RETURN block[0];
+}
+
+DOC <$ Encrypts in place and returns a detached tag. Every message under a given key requires a unique nonce. $>
+::chacha20_poly1305_seal FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE,
+  @associated io::buffer_const_ref, @data io::buffer_ref): [16]BYTE
+{
+  chacha20_xor(@key key, @nonce nonce, @data data);
+  RETURN authentication_tag(@key key, @nonce nonce, @associated associated, @ciphertext data);
+}
+
+DOC <$ Verifies the detached tag before decrypting in place. Failure preserves the ciphertext. $>
+::chacha20_poly1305_open FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE,
+  @associated io::buffer_const_ref, @data io::buffer_ref, @tag io::buffer_const_ref): BOOL
+{
+  VAR expected := authentication_tag(@key key, @nonce nonce, @associated associated, @ciphertext data);
+  IF (equal_bytes(@left io::buffer_const_ref(@data expected[&0], @size 16), @right tag) == FALSE) {
+    RETURN FALSE;
+  }
+  chacha20_xor(@key key, @nonce nonce, @data data);
+  RETURN TRUE;
+}

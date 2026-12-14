@@ -17,6 +17,8 @@ PRIVATE(MODULE)
   ::uring_at_boundary STATIC U32 := 0;
   ::uring_unowned STATIC U32 := 1; // The ring has no running owner.
   ::uring_reap_period STATIC U64 := 5000000;
+  ::uring_batch_limit STATIC U32 := 32;
+  ::uring_activity_interval STATIC U64 := 160000;
   ::uring_wait_readable STATIC I16 := 1; // POLLIN
   ::uring_wake_would_block STATIC I32 := -11; // EAGAIN
   ::uring_worker_role ENUM [absent, idle, reaper, io_wait, cpu_busy];
@@ -29,11 +31,60 @@ PRIVATE(MODULE)
   }
   ::uring_poll_timeout INCLUDE_IF(OS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
 
-  ::uring_reap_time INCLUDE_IF(OS_LINUX) FUNCTION(): U64
+  DOC <$ Measures consecutive submissions by one running worker. Sixteen operations per 160 microseconds
+    qualify as a busy loop. A wait resets both the measurement and the decision. $>
+  ::uring_activity INCLUDE_IF(OS_LINUX) STRUCT
   {
-    VAR time syscall::timespec64;
-    IF (syscall::linux::clock_gettime(@clock 1, @output time<-) != 0) { PANIC "Cannot read the io_uring reaping clock."; }
-    RETURN (time.seconds AS ASSUME U64) * 1000000000 + (time.nanoseconds AS ASSUME U64);
+    .operations VAR U32;
+    .sample VAR U64;
+    .batching VAR BOOL;
+
+    .record FUNCTION() MUT
+    {
+      .operations++;
+      IF (.operations == 16) {
+        VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
+        .batching := .sample != 0 && now - .sample <= uring_activity_interval;
+        .sample := now;
+        .operations := 0;
+      }
+    }
+  }
+
+  DOC <$ Stores terminal failures for the suffix that the kernel rejected. The producer publishes the count
+    after withdrawing the entries. The sole consumer clears it after delivering all notifications. $>
+  ::uring_rejections INCLUDE_IF(OS_LINUX) STRUCT
+  {
+    .identities VAR [uring_batch_limit]ADDRESS;
+    .result VAR I32;
+    .count VAR ATOMIC#U32;
+
+    .withdraw FUNCTION(@ring MUT& linux_uring_ring, @result I32) MUT
+    {
+      VAR head := ring.submission_head->.LOAD#ATOMIC_ACQUIRE();
+      VAR size := ring.submission_tail->.LOAD#ATOMIC_RELAXED() - head;
+      LOOP VALUE(index U32) FROM(0) UNTIL(size) DO {
+        .identities[index AS SZ] := ring.submission_entry(@tail head + index).user_data.value;
+      }
+      ring.submission_tail->.STORE#ATOMIC_RELEASE(head);
+      .result := result;
+      .count.STORE#ATOMIC_RELEASE(size);
+    }
+
+    .dispatch FUNCTION(@processor MUT& io_uring_processor) MUT: SZ
+    {
+      VAR size := .count.LOAD#ATOMIC_ACQUIRE() AS SZ;
+      IF (size != 0) {
+        VAR completion io_uring_completion_result;
+        completion.result := .result;
+        completion.is_final := TRUE;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+          processor.notify_operation(@identity .identities[index], @completion completion);
+        }
+        .count.STORE#ATOMIC_RELEASE(0);
+      }
+      RETURN size;
+    }
   }
 
   DOC <$ Owns one ring and one address on which the scheduler can wake its owner. The parking mutex protects the role, waiter links and wake reservation. The consumer lock protects the outstanding futex request. $>
@@ -43,6 +94,9 @@ PRIVATE(MODULE)
     .processor VAR io_uring_processor;
     .submitting VAR std::unfair_mutex;
     .collecting VAR std::unfair_mutex;
+    .activity VAR uring_activity;
+    .rejected VAR uring_rejections;
+    .batch_limit VAR U32;
     .activation VAR ATOMIC#U32;
     .sampled_activation VAR U32;
     .generation VAR ATOMIC#U32;
@@ -53,13 +107,71 @@ PRIVATE(MODULE)
     .next VAR MUT->uring_worker;
     .wake_requested VAR BOOL;
 
-    .CONSTRUCTOR FUNCTION(@driver MUT& io_uring_driver, @entries U32)
-      :> .processor:(@submission_entries entries, @completion_entries entries, @single_issuer FALSE),
+    .CONSTRUCTOR FUNCTION(@driver MUT& io_uring_driver, @entries U32, @cooperative BOOL)
+      :> .processor:(@submission_entries entries, @completion_entries entries, @single_issuer FALSE, @cooperative cooperative),
          .role:(@OTHER uring_worker_role::absent)
     {
       IF (.processor.ring.supports_current_position == FALSE) { THROW io_uring_error::initialization_failed; }
       .driver := driver<-;
+      .batch_limit := entries;
+      IF (.batch_limit > uring_batch_limit) {
+        .batch_limit := uring_batch_limit;
+      }
       .activation.STORE#ATOMIC_RELAXED(uring_unowned);
+    }
+
+    DOC <$ Submits all published operations while holding the producer lock. Failures after acceptance
+      become completion notifications. The consumer can dispatch them after the lock is released. $>
+    .submit_batch FUNCTION() MUT
+    {
+      VAR ring MUT& linux_uring_ring := .processor.ring;
+      VAR tail := ring.submission_tail->.LOAD#ATOMIC_RELAXED();
+      VAR count := tail - ring.submission_head->.LOAD#ATOMIC_ACQUIRE();
+      IF (count != 0) {
+        VAR result := ring.enter_submissions(@tail tail, @remaining count);
+        IF (result < 0) {
+          .rejected.withdraw(@ring ring, @result result);
+        }
+      }
+    }
+
+    DOC <$ Flushes a partial batch at a dispatch boundary. A reaper skips a busy producer and retries on its next pass. $>
+    .flush_submissions FUNCTION(@wait_for_producer BOOL) MUT
+    {
+      IF (.processor.ring.queued_count() == 0) {
+        RETURN;
+      }
+      IF (wait_for_producer) {
+        .submitting.lock();
+      } ELSE IF (.submitting.try_lock() == FALSE) {
+        RETURN;
+      }
+      DEFER {
+        .submitting.unlock();
+      }
+      .submit_batch();
+    }
+
+    DOC <$ Reports both kernel completions and terminal submission errors awaiting notification. $>
+    .has_completions FUNCTION() CONST: BOOL
+    {
+      RETURN .processor.has_completions() || .rejected.count.LOAD#ATOMIC_ACQUIRE() != 0;
+    }
+
+    DOC <$ Bounds the lifetime of a partial batch during continuous CPU work. An owner with pending
+      kernel task work enters the kernel even when the scheduler has more activations to dispatch. $>
+    .service_submissions FUNCTION() MUT
+    {
+      .flush_submissions(@wait_for_producer TRUE);
+      IF (.activity.sample != 0 && RUNTIME_MODULE::monotonic_nanoseconds() - .activity.sample > uring_activity_interval) {
+        .activity := uring_activity();
+      }
+      IF ((.processor.ring.submission_flags->.LOAD#ATOMIC_ACQUIRE() #&& 4) != 0 && .collecting.try_lock()) {
+        DEFER {
+          .collecting.unlock();
+        }
+        .processor.wait(@minimum 0); // IORING_SQ_TASKRUN
+      }
     }
 
     DOC <$ Reserves the null completion identity for the scheduler. Ordinary registrations always have a non-null address. $>
@@ -134,6 +246,8 @@ PRIVATE(MODULE)
 
   DOC <$ Selects the ring for submissions on this thread. A completion callback submits follow-up work to the ring that delivered its event. $>
   ::uring_submission_ring INCLUDE_IF(OS_LINUX) VAR PER_THREAD MUT->uring_worker;
+  DOC <$ Identifies the local dispatch loop even while this thread drains a peer's ring. $>
+  ::uring_owner INCLUDE_IF(OS_LINUX) VAR PER_THREAD MUT->uring_worker;
   ::next_uring_producer_index INCLUDE_IF(OS_LINUX) VAR ATOMIC#SZ;
   ::uring_producer_index INCLUDE_IF(OS_LINUX) VAR PER_THREAD SZ := next_uring_producer_index.FETCH_ADD#ATOMIC_RELAXED(1);
 
@@ -150,7 +264,8 @@ PRIVATE(MODULE)
     DOC <$ Only the elected reaper uses this array. Slot zero is its optional eventfd. $>
     .descriptors VAR std::dynarr#(syscall::poll_descriptor);
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @allow_futex BOOL DEFAULT(TRUE))
+    .CONSTRUCTOR FUNCTION(@entries U32, @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()),
+      @allow_futex BOOL DEFAULT(TRUE), @cooperative BOOL DEFAULT(FALSE))
     {
       VAR constructed BOOL;
       DEFER { IF (constructed == FALSE) { .release(); } }
@@ -158,7 +273,7 @@ PRIVATE(MODULE)
       .descriptors.resize(workers + 1);
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(workers) DO
       {
-        VAR worker := NEW uring_worker :(@driver THIS, @entries entries);
+        VAR worker := NEW uring_worker :(@driver THIS, @entries entries, @cooperative cooperative);
         .workers.push_back(worker);
         IF (index == 0) { .futex_wait := allow_futex && worker->.supports_futex_wait(); }
         IF (.futex_wait == FALSE) { worker->.open_wake_counter(); }
@@ -302,12 +417,25 @@ PRIVATE(MODULE)
       DEFER { IF (external) { .update_waiting_role(@worker target); } }
       target->.submitting.lock();
       DEFER { target->.submitting.unlock(); }
+      IF (external == FALSE && target == uring_owner) {
+        target->.activity.record();
+        IF (target->.activity.batching && target->.rejected.count.LOAD#ATOMIC_ACQUIRE() == 0) {
+          target->.processor.enqueue(@operation operation);
+          IF (target->.processor.ring.queued_count() >= target->.batch_limit) {
+            target->.submit_batch();
+          }
+          RETURN;
+        }
+      }
+      target->.submit_batch();
       target->.processor.submit(@operation operation);
     }
 
     .collect_ring FUNCTION(@ring MUT->uring_worker, @activation U32, @wait_for_consumer BOOL DEFAULT(FALSE)): SZ
     {
-      IF (ring->.processor.has_completions() == FALSE) { RETURN 0; }
+      IF (ring->.has_completions() == FALSE) {
+        RETURN 0;
+      }
       IF (wait_for_consumer) { ring->.collecting.lock(); }
       ELSE IF (ring->.collecting.try_lock() == FALSE) { RETURN 0; }
       DEFER { ring->.collecting.unlock(); }
@@ -325,7 +453,10 @@ PRIVATE(MODULE)
         ring->.wake_armed := FALSE;
         IF (completion.result != 0 && completion.result != uring_wake_would_block) { THROW io_uring_error::wait_failed; }
       };
-      TRY { RETURN ring->.processor.dispatch_completions(@maximum 64, @notify notify); }
+      VAR rejected := ring->.rejected.dispatch(@processor ring->.processor);
+      TRY {
+        RETURN rejected + ring->.processor.dispatch_completions(@maximum 64 - rejected, @notify notify);
+      }
       CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
     }
 
@@ -337,11 +468,13 @@ PRIVATE(MODULE)
       {
         IF (waiter?? && waiter->.generation.LOAD#ATOMIC_SEQCST() != observed) { BREAK; }
         VAR ring := .workers[index];
+        IF (sample) {
+          ring->.flush_submissions(@wait_for_producer FALSE);
+        }
         VAR activation := ring->.activation.LOAD#ATOMIC_ACQUIRE();
         VAR eligible := activation == uring_unowned || (sample && activation > uring_unowned && ring->.sampled_activation == activation);
         IF (sample) { ring->.sampled_activation := activation; }
-        IF (eligible && ring->.processor.has_completions())
-        {
+        IF (eligible && ring->.has_completions()) {
           VAR collect := -< [=driver, =ring, =activation]
           { driver->.collect_ring(@ring ring, @activation activation, @wait_for_consumer activation == uring_unowned); };
           .scheduler->.publish_shared_completions(@collect collect);
@@ -363,9 +496,8 @@ PRIVATE(MODULE)
 
     .wait_as_reaper FUNCTION(@worker MUT->uring_worker, @observed U32) MUT
     {
-      LOOP WHILE(worker->.generation.LOAD#ATOMIC_SEQCST() == observed && worker->.processor.has_completions() == FALSE) DO
-      {
-        VAR now := uring_reap_time();
+      LOOP WHILE (worker->.generation.LOAD#ATOMIC_SEQCST() == observed && worker->.has_completions() == FALSE) DO {
+        VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
         VAR sample := now >= .next_sample;
         IF (sample) { .next_sample := now + uring_reap_period; }
         .collect_peers(@sample sample, @waiter worker, @observed observed);
@@ -380,7 +512,7 @@ PRIVATE(MODULE)
           descriptor.events := uring_wait_readable;
           count++;
         };
-        now := uring_reap_time();
+        now := RUNTIME_MODULE::monotonic_nanoseconds();
         IF (now < .next_sample)
         {
           VAR timeout uring_poll_timeout;
@@ -396,7 +528,9 @@ PRIVATE(MODULE)
       {
         worker->.collecting.lock();
         DEFER { worker->.collecting.unlock(); }
-        IF (worker->.generation.LOAD#ATOMIC_SEQCST() != observed || worker->.processor.has_completions()) { RETURN; }
+        IF (worker->.generation.LOAD#ATOMIC_SEQCST() != observed || worker->.has_completions()) {
+          RETURN;
+        }
         IF (.futex_wait && worker->.wake_armed == FALSE)
         {
           worker->.submit_wake_wait(@expected observed);
@@ -414,6 +548,7 @@ PRIVATE(MODULE)
     .work FUNCTION(@worker SZ) MUT
     {
       VAR ring := .workers[worker];
+      uring_owner := ring;
       uring_submission_ring := ring;
       ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
       .scheduler->.enter(@worker worker);
@@ -430,9 +565,10 @@ PRIVATE(MODULE)
         ring->.activation.STORE#ATOMIC_RELEASE(uring_unowned);
         .scheduler->.leave();
         uring_submission_ring := NULL;
+        uring_owner := NULL;
       }
       VAR driver := THIS<-;
-      VAR pending := -< [=ring] (): BOOL = ring->.processor.has_completions();
+      VAR pending := -< [=ring] (): BOOL = ring->.has_completions();
       VAR collect_local := -< [=driver, =ring] { driver->.collect_ring(@ring ring, @activation uring_at_boundary, @wait_for_consumer TRUE); };
       VAR next_activation U32 := uring_unowned + 1;
       VAR requested BOOL;
@@ -451,9 +587,14 @@ PRIVATE(MODULE)
           .scheduler->.run(activation);
           ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
           next_activation++;
+          IF ((next_activation #&& 63) == 0) {
+            ring->.service_submissions();
+          }
           IF (next_activation <= uring_unowned) { next_activation := uring_unowned + 1; }
           CONTINUE;
         }
+        ring->.activity := uring_activity();
+        ring->.flush_submissions(@wait_for_producer TRUE);
         IF (pending()) { .collect_peers(@sample FALSE); CONTINUE; }
         VAR observed := ring->.generation.LOAD#ATOMIC_SEQCST();
         VAR reaping := .begin_wait(@worker ring);

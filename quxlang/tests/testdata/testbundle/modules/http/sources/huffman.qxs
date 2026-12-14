@@ -1,0 +1,125 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Canonical HPACK and QPACK Huffman code ranges from RFC 7541 appendix B.
+    Indices in the first three tables are code lengths in bits. $>
+  ::first_code STATIC [31]U32 := [31]U32(% [
+    0, 0, 0, 0, 0, 0, 20, 92, 248,
+    0, 1016, 2042, 4090, 8184, 16380, 32764, 0, 0,
+    0, 524272, 1048550, 2097116, 4194258, 8388568, 16777194, 33554412, 67108832,
+    134217694, 268435426, 0, 1073741820
+  ]);
+  ::code_count STATIC [31]U32 := [31]U32(% [
+    0, 0, 0, 0, 0, 10, 26, 32, 6, 0, 5, 3, 2, 6, 2, 3,
+    0, 0, 0, 3, 8, 13, 26, 29, 12, 4, 15, 19, 29, 0, 4
+  ]);
+  ::symbol_offset STATIC [31]U32 := [31]U32(% [
+    0, 0, 0, 0, 0, 0, 10, 36, 68, 74, 74, 79, 82, 84, 90, 92,
+    95, 95, 95, 95, 98, 106, 119, 145, 174, 186, 190, 205, 224, 253, 253
+  ]);
+  ::huffman_symbols STATIC [257]U16 := [257]U16(% [
+    48, 49, 50, 97, 99, 101, 105, 111, 115, 116, 32, 37, 45, 46, 47, 51,
+    52, 53, 54, 55, 56, 57, 61, 65, 95, 98, 100, 102, 103, 104, 108, 109,
+    110, 112, 114, 117, 58, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76,
+    77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 89, 106, 107, 113, 118,
+    119, 120, 121, 122, 38, 42, 44, 59, 88, 90, 33, 34, 40, 41, 63, 39,
+    43, 124, 35, 62, 0, 36, 64, 91, 93, 126, 94, 125, 60, 96, 123, 92,
+    195, 208, 128, 130, 131, 162, 184, 194, 224, 226, 153, 161, 167, 172, 176, 177,
+    179, 209, 216, 217, 227, 229, 230, 129, 132, 133, 134, 136, 146, 154, 156, 160,
+    163, 164, 169, 170, 173, 178, 181, 185, 186, 187, 189, 190, 196, 198, 228, 232,
+    233, 1, 135, 137, 138, 139, 140, 141, 143, 147, 149, 150, 151, 152, 155, 157,
+    158, 165, 166, 168, 174, 175, 180, 182, 183, 188, 191, 197, 231, 239, 9, 142,
+    144, 145, 148, 159, 171, 206, 215, 225, 236, 237, 199, 207, 234, 235, 192, 193,
+    200, 201, 202, 205, 210, 213, 218, 219, 238, 240, 242, 243, 255, 203, 204, 211,
+    212, 214, 221, 222, 223, 241, 244, 245, 246, 247, 248, 250, 251, 252, 253, 254,
+    2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20,
+    21, 23, 24, 25, 26, 27, 28, 29, 30, 31, 127, 220, 249, 10, 13, 22,
+    256
+  ]);
+
+  DOC <$ Decodes an entire Huffman string. Only a prefix of EOS of up to seven bits is valid padding. $>
+  ::read_huffman FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    VAR length SZ;
+    VAR code U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      VAR byte U8 := input.data[index] AS U8;
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
+        code := (code #++ 1) #|| (((byte #-- (7 - bit)) #&& 1) AS U32);
+        length++;
+        VAR ordinal U32 := code - first_code[length];
+        IF (ordinal < code_count[length]) {
+          VAR symbol := huffman_symbols[(symbol_offset[length] + ordinal) AS SZ];
+          IF (symbol == 256) {
+            THROW error::bad_request;
+          }
+          output.write_byte(symbol AS CHECKED U8 AS BYTE);
+          length := 0;
+          code := 0;
+        } ELSE IF (length == 30) {
+          THROW error::bad_request;
+        }
+      }
+    }
+    IF (length > 7 || code != ((1 AS U32) #++ length) - 1) {
+      THROW error::bad_request;
+    }
+  }
+
+  DOC <$ Reads an HPACK prefix integer with at most 62 significant bits. $>
+  ::prefix_integer FUNCTION(@first U8, @mask U8, @reader MUT& io::byte_reader): U64
+  {
+    VAR value U64 := (first #&& mask) AS U64;
+    IF (value != (mask AS U64)) {
+      RETURN value;
+    }
+    VAR shift SZ;
+    LOOP DO {
+      VAR next := reader.number(1);
+      IF (shift > 56 || (shift == 56 && (next #&& 127) > 63)) {
+        THROW error::bad_request;
+      }
+      value += (next #&& 127) #++ shift;
+      IF (value > 4611686018427387903) {
+        THROW error::bad_request;
+      }
+      IF (next < 128) {
+        RETURN value;
+      }
+      shift += 7;
+    }
+  }
+
+  ::write_prefix FUNCTION(@value U64, @pattern U8, @mask U8, @output MUT& io::byte_writer)
+  {
+    IF (value < (mask AS U64)) {
+      output.write_byte((pattern #|| (value AS CHECKED U8)) AS BYTE);
+      RETURN;
+    }
+    output.write_byte((pattern #|| mask) AS BYTE);
+    VAR rest := value - (mask AS U64);
+    LOOP WHILE (rest >= 128) DO {
+      output.write_byte(((rest AS PARTIAL U8) #|| 128) AS BYTE);
+      rest #--= 7;
+    }
+    output.write_byte(rest AS CHECKED U8 AS BYTE);
+  }
+
+  ::literal_string FUNCTION(@first U8, @mask U8, @reader MUT& io::byte_reader, @output MUT& io::byte_writer)
+  {
+    VAR length := prefix_integer(@first first, @mask mask, @reader reader);
+    IF (length > (reader.remaining() AS U64)) {
+      THROW error::bad_request;
+    }
+    VAR field := reader.take(length AS CHECKED SZ);
+    IF ((first #&& (mask + 1)) != 0) {
+      read_huffman(@input field, @output output);
+    }
+    ELSE {
+      output.write(field);
+    }
+  }
+}

@@ -415,12 +415,20 @@ LANGUAGE QUXLANG EN 0.0;
     BR %r14
   }
 
-  ::futex_wait ASM_PROCEDURE X64
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+  DOC <$ The futex timeout matches the time fields in the selected Linux syscall ABI. $>
+  ::futex_timeout INCLUDE_IF(SIZEOF(UINTPTR) == 8 || ARCH_IS_RISCV32) ALIAS timespec64;
+  ::futex_timeout INCLUDE_IF(SIZEOF(UINTPTR) == 4 && ARCH_IS_RISCV32 == FALSE) IBC_STRUCT
   {
+    .seconds VAR I32;
+    .nanoseconds VAR I32;
+  }
+
+  ::futex_wait ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
+  {
+    MOV R10, RDX
     MOV RDX, RSI
     MOV RSI, 0
-    XOR R10, R10
     XOR R8, R8
     XOR R9, R9
     MOV RAX, 202
@@ -429,7 +437,7 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::futex_wait ASM_PROCEDURE X86
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
     PUSH EBX
     PUSH ESI
@@ -438,7 +446,7 @@ LANGUAGE QUXLANG EN 0.0;
     MOV EBX, [ESP+20]
     MOV ECX, 0
     MOV EDX, [ESP+24]
-    XOR ESI, ESI
+    MOV ESI, [ESP+28]
     XOR EDI, EDI
     XOR EBP, EBP
     MOV EAX, 240
@@ -452,15 +460,15 @@ LANGUAGE QUXLANG EN 0.0;
 
   DOC <$ Invokes the Linux ARM EABI futex_wait system call. $>
   ::futex_wait ASM_PROCEDURE ARM32
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
     SUB SP, SP, 16
     STR R4, [SP, 0]
     STR R5, [SP, 4]
     STR R7, [SP, 8]
+    MOV R3, R2
     MOV R2, R1
     MOV R1, 0
-    MOV R3, 0
     MOV R4, 0
     MOV R5, 0
     MOV R7, 240
@@ -473,11 +481,11 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::futex_wait ASM_PROCEDURE ARM64
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
+    MOV X3, X2
     MOV X2, X1
     MOV X1, 0
-    MOV X3, 0
     MOV X4, 0
     MOV X5, 0
     MOV X8, 98
@@ -487,11 +495,11 @@ LANGUAGE QUXLANG EN 0.0;
 
   DOC <$ Implements the Linux RISC-V futex wait operation. $>
   ::futex_wait ASM_PROCEDURE RISCV32
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
+    MV a3, a2
     MV a2, a1
     LI a1, 0
-    LI a3, 0
     LI a4, 0
     LI a5, 0
     LI a7, 422
@@ -501,11 +509,11 @@ LANGUAGE QUXLANG EN 0.0;
 
   DOC <$ Implements the Linux RISC-V futex wait operation. $>
   ::futex_wait ASM_PROCEDURE RISCV64
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
+    MV a3, a2
     MV a2, a1
     LI a1, 0
-    LI a3, 0
     LI a4, 0
     LI a5, 0
     LI a7, 98
@@ -514,14 +522,14 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   ::futex_wait ASM_PROCEDURE Z_ARCH
-    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32; RETURN I32)
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
   {
     AGHI %r15, -16
     STG %r6, 0(%r15)
     STG %r7, 8(%r15)
+    LGR %r5, %r4
     LGR %r4, %r3
     LGHI %r3, 0
-    LGHI %r5, 0
     LGHI %r6, 0
     LGHI %r7, 0
     LGHI %r1, 238

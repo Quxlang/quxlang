@@ -1,5 +1,31 @@
 LANGUAGE QUXLANG EN 0.0;
 
+DOC <$ Array pointers address the live range and its endpoint independently of reserved capacity. $>
+PRIVATE(MODULE) ::dynarr_array_pointers DUAL_TEST
+{
+  VAR values dynarr#I32;
+  VAR source CONST& dynarr#I32 := values;
+  TEST_ASSERT(values[&0]!?);
+  values.reserve(8);
+  TEST_ASSERT(source[&0]!?);
+  values.push_back(11);
+  values.push_back(13);
+  values.push_back(17);
+  VAR tail MUT=>>I32 := values[&1];
+  VAR first CONST=>>I32 := source[&0];
+  tail[1] := 19;
+  TEST_ASSERT(first[0] == 11 && first[1] == 13 && first[2] == 19);
+  TEST_ASSERT((values[&values.size()] - tail) == 2);
+  TEST_ASSERT((source[&source.size()] - first) == 3);
+}
+
+PRIVATE(MODULE) ::dynarr_constant_pointer_access STATIC_TEST EXPECT_COMPILATION_FAILURE
+{
+  VAR values dynarr#I32;
+  VAR source CONST& dynarr#I32 := values;
+  VAR invalid MUT=>>I32 := source[&0];
+}
+
 PRIVATE(MODULE) ::dynarr_operations_and_lifecycle_static_test STATIC_TEST
 {
   VAR values dynarr#(I32);

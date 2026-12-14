@@ -1,0 +1,128 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::deadline STRUCT MOVE_ONLY
+  {
+    .time VAR U64;
+    .notification VAR std::promise#VOID;
+  }
+}
+
+DOC <$ A shared monotonic timer queue. A single thread waits for the earliest deadline and publishes
+  futures to the requesting coroutine schedulers. The owner stops submissions before destruction. $>
+::timer_queue INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS) STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .mutex VAR std::unfair_mutex;
+    .changed VAR std::condition_variable;
+    .heap VAR std::dynarr#deadline;
+    .stopping VAR BOOL;
+    .worker VAR std::optional#std::thread;
+
+    .insert FUNCTION(@item deadline) MUT
+    {
+      VAR index SZ := .heap.size();
+      .heap.push_back(MOVE(item));
+      LOOP WHILE (index > 0) DO {
+        VAR parent SZ := (index - 1) / 2;
+        IF (.heap[index].time >= .heap[parent].time) {
+          BREAK;
+        }
+        .heap[index] <-> .heap[parent];
+        index := parent;
+      }
+      IF (index == 0) {
+        .changed.notify_one();
+      }
+    }
+
+    .take FUNCTION() MUT: deadline
+    {
+      IF (.heap.size() > 1) {
+        .heap[0] <-> .heap.back();
+      }
+      VAR item MUT& deadline := .heap.back();
+      VAR first deadline := MOVE(item);
+      .heap.pop_back();
+      VAR index SZ;
+      LOOP WHILE (index < (.heap.size() / 2)) DO {
+        VAR child SZ := index * 2 + 1;
+        IF (child + 1 < .heap.size() && .heap[child + 1].time < .heap[child].time) {
+          child++;
+        }
+        IF (.heap[child].time >= .heap[index].time) {
+          BREAK;
+        }
+        .heap[child] <-> .heap[index];
+        index := child;
+      }
+      RETURN MOVE(first);
+    }
+
+    .run FUNCTION() MUT
+    {
+      .mutex.lock();
+      LOOP WHILE (.stopping == FALSE) DO {
+        IF (.heap.empty()) {
+          .changed.wait(@locked_mutex .mutex);
+          CONTINUE;
+        }
+        VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
+        IF (.heap[0].time > now) {
+          VAR wait U64 := (.heap[0].time - now + 999999) / 1000000;
+          IF (wait > 4294967294) {
+            wait := 4294967294;
+          }
+          .changed.wait(@locked_mutex .mutex, @timeout_milliseconds wait AS CHECKED U32);
+          CONTINUE;
+        }
+        VAR ready := .take();
+        .mutex.unlock();
+        ready.notification.set_value();
+        .mutex.lock();
+      }
+      .mutex.unlock();
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    VAR queue MUT->timer_queue := THIS<-;
+    .worker.emplace(@ARG -< [=queue] { queue->.run(); });
+  }
+
+  DOC <$ Pending futures report broken_promise when the queue is destroyed before their deadlines. $>
+  .DESTRUCTOR FUNCTION()
+  {
+    .mutex.lock();
+    .stopping := TRUE;
+    .changed.notify_one();
+    .mutex.unlock();
+    .worker.value().join();
+  }
+
+  DOC <$ Returns a future that becomes ready after the specified interval in milliseconds. $>
+  .after FUNCTION(@milliseconds U32) MUT: std::future#VOID
+  {
+    VAR item deadline;
+    item.time := RUNTIME_MODULE::monotonic_nanoseconds() +? ((milliseconds AS U64) * 1000000);
+    VAR future := item.notification.get_future();
+    .mutex.lock();
+    DEFER {
+      .mutex.unlock();
+    }
+    .insert(@item MOVE(item));
+    RETURN MOVE(future);
+  }
+
+  DOC <$ Suspends the current coroutine until the interval elapses. $>
+  .delay FUNCTION(@milliseconds U32) ASYNC MUT
+  {
+    VAR completion := .after(@milliseconds milliseconds);
+    AWAIT(completion);
+  }
+}

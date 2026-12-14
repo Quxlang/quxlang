@@ -1,0 +1,61 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Opens a synchronous Windows file. Handles share access for readers, writers and file replacement.
+    Native paths consist of null-terminated UTF-16 code units. $>
+  ::open_windows INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32, @disposition U32): file
+  {
+    VAR encoded buffer;
+    encoded.reserve(path.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
+      IF (path[index] == 0) {
+        THROW (-1 AS I32);
+      }
+      encoded.push_back(path[index]);
+    }
+    VAR input buffer_const_ref :(@buffer encoded);
+    VAR native_path std::dynarr#U16;
+    native_path.reserve(input.size +? 1);
+    VAR position SZ;
+    LOOP WHILE (position < input.size) DO {
+      VAR scalar := read_utf8(@input input, @position position);
+      IF (scalar < 65536) {
+        native_path.push_back(scalar AS CHECKED U16);
+      } ELSE {
+        scalar -= 65536;
+        native_path.push_back((55296 + (scalar #-- 10)) AS CHECKED U16);
+        native_path.push_back((56320 + (scalar #&& 1023)) AS CHECKED U16);
+      }
+    }
+    native_path.push_back(0);
+    VAR handle := syscall::windows::create_file_w(@path native_path[&0], @desired_access access, @share_mode 7,
+      @security_attributes NULL, @creation_disposition disposition, @flags 128, @template_file NULL);
+    VAR descriptor io_descriptor_ref :(@native_handle handle);
+    IF (descriptor.is_valid() == FALSE) {
+      THROW syscall::windows::get_last_error() AS PARTIAL I32;
+    }
+    RETURN file(@native_ref file_ref(@descriptor descriptor));
+  }
+}
+
+DOC <$ Opens an existing UTF-8 path for reading. $>
+::open_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+{
+  RETURN open_windows(@path path, @access 2147483648, @disposition 3);
+}
+
+DOC <$ Opens a UTF-8 path for reading and writing and creates an absent file. $>
+::open_read_write INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+{
+  RETURN open_windows(@path path, @access 3221225472, @disposition 4);
+}
+
+DOC <$ Opens a UTF-8 path for reading and writing and truncates the file to zero bytes. $>
+::open_replace INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+{
+  RETURN open_windows(@path path, @access 3221225472, @disposition 2);
+}

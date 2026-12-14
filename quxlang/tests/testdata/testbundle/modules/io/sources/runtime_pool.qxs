@@ -1,0 +1,40 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Distributes a fixed worker budget over independent I/O runtimes. Each partition owns its scheduler,
+  kernel processor and operation queues. A connection stays on one partition for its lifetime. $>
+::runtime_pool INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .runtimes VAR std::dynarr#(std::unique_ptr#async_runtime);
+  }
+
+  .CONSTRUCTOR FUNCTION(@workers SZ, @partitions SZ DEFAULT(1), @entries U32 DEFAULT(256), @cooperative BOOL DEFAULT(FALSE))
+  {
+    IF (partitions == 0 || partitions > workers) {
+      THROW async_error::initialization_failed;
+    }
+    .runtimes.reserve(partitions);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(partitions) DO {
+      VAR count SZ := workers / partitions;
+      IF (index < (workers % partitions)) {
+        count++;
+      }
+      VAR runtime := NEW async_runtime :(@entries entries, @workers count, @cooperative cooperative);
+      .runtimes.push_back(std::unique_ptr#async_runtime(@pointer runtime));
+    }
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .runtimes.size();
+  }
+
+  DOC <$ Selects a runtime by round-robin sequence number. The reference borrows the pool. $>
+  .select FUNCTION(@ARG:sequence SZ) CONST: MUT& async_runtime
+  {
+    RETURN .runtimes[sequence % .runtimes.size()].get()->;
+  }
+}

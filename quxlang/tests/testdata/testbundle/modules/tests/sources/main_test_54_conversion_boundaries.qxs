@@ -2,6 +2,41 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::conversion_boundary_tests NAMESPACE
 {
+  DOC <$ Named integer conversions preserve a value when the destination resolves to the source type. $>
+  ::integer_identity DUAL_TEST
+  {
+    VAR largest U32 := (0 AS U32) #!!;
+    VAR source CONST& U32 := largest;
+    VAR assumed U32 := source AS ASSUME U32;
+    VAR checked U32 :(@CHECKED source);
+    VAR partial U32 := source AS PARTIAL U32;
+    TEST_ASSERT(assumed == largest && checked == largest && partial == largest);
+    VAR signed_value I5 := 0 - 16;
+    TEST_ASSERT((signed_value AS ASSUME I5) == signed_value);
+    TEST_ASSERT((signed_value AS CHECKED I5) == signed_value);
+    TEST_ASSERT((signed_value AS PARTIAL I5) == signed_value);
+  }
+
+  DOC <$ Conversion from a target-sized index has the same result on 32-bit and 64-bit targets. $>
+  ::target_sized_index DUAL_TEST
+  {
+    STATIC lanes SZ := 4;
+    VAR counter U32 := 7;
+    LOOP VALUE(lane SZ) FROM(0) UNTIL(lanes) DO {
+      VAR block := counter + (lane AS ASSUME U32);
+      TEST_ASSERT(block == 7 + (lane AS CHECKED U32));
+    }
+    counter += lanes AS ASSUME U32;
+    TEST_ASSERT(counter == 11);
+    TEST_ASSERT(((counter AS U64) AS CHECKED SZ) == 11);
+  }
+
+  ::partial_integer_rejects_widening STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR source U8 := 1;
+    VAR invalid := source AS PARTIAL U32;
+  }
+
   DOC <$ Explicit conversion modes agree at both representable signed endpoints. $>
   ::signed_limits TEMPLATE(@T TYPE, @minimum VALUE I64, @maximum VALUE I64) FUNCTION()
   {

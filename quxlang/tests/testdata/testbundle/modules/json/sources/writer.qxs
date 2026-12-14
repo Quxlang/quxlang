@@ -1,0 +1,195 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Encodes a constant member name and its separator with the same writer as a runtime key. $>
+  ::member_prefix FUNCTION(@ARG:name io::buffer_const_ref): std::string
+  {
+    VAR output io::byte_writer;
+    write_string(@value name, @output output);
+    output.write_byte(':');
+    VAR bytes := output.bytes();
+    VAR prefix std::string;
+    prefix.reserve(bytes.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      prefix.push_back(bytes.data[index]);
+    }
+    RETURN prefix;
+  }
+
+  ::encoded_key TEMPLATE(@T:name VALUE STRING_CONSTANT) NAMESPACE
+  {
+    ::prefix STATIC STRING_CONSTANT := member_prefix(name);
+  }
+}
+
+DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards partial output if an operation fails. $>
+::writer STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .output VAR MUT->io::byte_writer;
+    // Each bit records a container kind. The low bit represents the innermost container.
+    .objects VAR U64;
+    .depth VAR SZ;
+    .outer VAR std::dynarr#U64;
+    .comma VAR BOOL;
+    .value_expected VAR BOOL;
+
+    .before_key FUNCTION() MUT
+    {
+      IF (.value_expected || .depth == 0 || (.objects #&& 1) == 0) {
+        THROW error::invalid_sequence;
+      }
+      IF (.comma) {
+        .output->.write_byte(',');
+      }
+      .value_expected := TRUE;
+    }
+
+    .before_value FUNCTION() MUT
+    {
+      IF (.depth == 0) {
+        IF (.comma) {
+          THROW error::invalid_sequence;
+        }
+      } ELSE IF ((.objects #&& 1) != 0) {
+        IF (.value_expected == FALSE) {
+          THROW error::invalid_sequence;
+        }
+        .value_expected := FALSE;
+      } ELSE IF (.comma) {
+        .output->.write_byte(',');
+      }
+      .comma := TRUE;
+    }
+
+    .enter FUNCTION(@object BOOL) MUT
+    {
+      .before_value();
+      IF (.depth != 0 && (.depth % 64) == 0) {
+        .outer.push_back(.objects);
+        .objects := 0;
+      }
+      .depth++;
+      .objects #++= 1;
+      IF (object) {
+        .objects #||= 1;
+      }
+      .comma := FALSE;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@output MUT& io::byte_writer)
+  {
+    .output := output<-;
+  }
+
+  DOC <$ Opens an array whose members follow in insertion order. $>
+  .begin_array FUNCTION() MUT
+  {
+    .enter(@object FALSE);
+    .output->.write_byte('[');
+  }
+
+  DOC <$ Opens an object. Each key requires exactly one following value. $>
+  .begin_object FUNCTION() MUT
+  {
+    .enter(@object TRUE);
+    .output->.write_byte('{');
+  }
+
+  DOC <$ A constant member name is validated and escaped at compile time. $>
+  .constant_key TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION() MUT
+  {
+    .before_key();
+    .output->.write(encoded_key#(name)::prefix);
+  }
+
+  DOC <$ A dynamic member name is validated and escaped when written. $>
+  .key FUNCTION(@ARG:name io::buffer_const_ref) MUT
+  {
+    .before_key();
+    write_string(@value name, @output .output->);
+    .output->.write_byte(':');
+  }
+
+  .string FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  {
+    .before_value();
+    write_string(@value value, @output .output->);
+  }
+
+  .unsigned_integer FUNCTION(@ARG:value U64) MUT
+  {
+    .before_value();
+    .output->.write_unsigned(value);
+  }
+
+  .integer FUNCTION(@ARG:value I64) MUT
+  {
+    .before_value();
+    .output->.write_signed(value);
+  }
+
+  DOC <$ Appends a validated number, preserving its exact decimal spelling and exponent. $>
+  .number FUNCTION(@ARG:text io::buffer_const_ref) MUT
+  {
+    VAR index SZ;
+    scan_number(@input text, @position index);
+    IF (index != text.size) {
+      THROW error::syntax;
+    }
+    .before_value();
+    .output->.write(text);
+  }
+
+  .boolean FUNCTION(@ARG:value BOOL) MUT
+  {
+    .before_value();
+    IF (value) {
+      .output->.write("true");
+    }
+    ELSE {
+      .output->.write("false");
+    }
+  }
+
+  .null_value FUNCTION() MUT
+  {
+    .before_value();
+    .output->.write("null");
+  }
+
+  DOC <$ Closes the innermost array or object. $>
+  .end FUNCTION() MUT
+  {
+    IF (.depth == 0 || .value_expected) {
+      THROW error::invalid_sequence;
+    }
+    IF ((.objects #&& 1) != 0) {
+      .output->.write_byte('}');
+    }
+    ELSE {
+      .output->.write_byte(']');
+    }
+    .objects #--= 1;
+    .depth--;
+    IF (.depth != 0 && (.depth % 64) == 0) {
+      .objects := .outer.back();
+      .outer.pop_back();
+    }
+    .comma := TRUE;
+  }
+
+  DOC <$ Requires a complete top-level value and balanced containers. $>
+  .finish FUNCTION() CONST
+  {
+    IF (.depth != 0 || .comma == FALSE) {
+      THROW error::invalid_sequence;
+    }
+  }
+}

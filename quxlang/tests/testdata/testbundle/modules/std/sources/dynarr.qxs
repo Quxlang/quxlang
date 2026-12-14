@@ -577,6 +577,20 @@ DOC <$
     RETURN .length == 0;
   }
 
+  DOC <$ Compares the live elements in order. Capacity and storage identity do not affect the result. $>
+  .content_equals FUNCTION(@ARG:other CONST& dynarr#(T)) CONST: BOOL
+  {
+    IF (.length != other.size()) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.length) DO {
+      IF ((THIS[index] == other[index]) == FALSE) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
   DOC <$ Ensures capacity elements fit without changing the logical size. $>
   .reserve FUNCTION(@ARG:capacity SZ) MUT: VOID
   {
@@ -755,6 +769,28 @@ DOC <$
   {
     ASSERT(index < .length, "Dynamic-array index is out of range.");
     RETURN PUN .data[index] AS T;
+  }
+
+  DOC <$ Returns a mutable array pointer at index, including the one-past position. An empty array returns null. $>
+  .OPERATOR[&] FUNCTION(%index SZ) MUT: MUT=>>T
+  {
+    ASSERT(index <= .length, "Dynamic-array pointer index is out of range.");
+    IF (.length == 0) {
+      RETURN NULL;
+    }
+    VAR elements MUT=>>T := PUN .data AS T;
+    RETURN elements[&index];
+  }
+
+  DOC <$ Returns a constant array pointer at index, including the one-past position. An empty array returns null. $>
+  .OPERATOR[&] FUNCTION(%index SZ) CONST: CONST=>>T
+  {
+    ASSERT(index <= .length, "Dynamic-array pointer index is out of range.");
+    IF (.length == 0) {
+      RETURN NULL;
+    }
+    VAR elements CONST=>>T := PUN .data AS T;
+    RETURN elements[&index];
   }
 
   DOC <$ Returns a mutable iterator to the first element. $>

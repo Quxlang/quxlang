@@ -11104,13 +11104,42 @@ namespace quxlang
             co_return result;
         }
 
+        /** Projects a live object or an array of live objects through its typed storage. */
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_pun input) -> co_type< value_index >
         {
-            auto storage_ref = co_await co_generate_expr(bidx, input.value);
-            auto target_type = co_await this->co_resolve_type_symbol(bidx, input.as_type);
-            auto storage_ref_type = co_await co_expect_storage_reference(bidx, storage_ref, storage_reference_access::project, target_type);
-            auto result_ref = create_local_value(ptrref_type{.target = target_type, .ptr_class = pointer_class::ref, .qual = storage_ref_type.qual});
-            this->emit(bidx, vmir2::storage_pun{.from_storage = get_local_index(storage_ref), .as_type = target_type, .to_reference = get_local_index(result_ref)});
+            value_index operand = co_await co_generate_expr(bidx, input.value);
+            type_symbol const& target_type = co_await this->co_resolve_type_symbol(bidx, input.as_type);
+            type_symbol operand_type = current_type(bidx, operand);
+            type_symbol source_type = remove_ref(operand_type);
+            if (is_ptr(source_type))
+            {
+                ptrref_type elements = as< ptrref_type >(source_type);
+                if (elements.ptr_class != pointer_class::array || !typeis< storage >(elements.target))
+                {
+                    throw semantic_compilation_error("PUN requires a storage reference or an array pointer to typed storage");
+                }
+                // Every slot must have the stride and alignment of the projected element.
+                storage const& slots = as< storage >(elements.target);
+                if (slots.storable_types.size() != 1 || !slots.storable_types.contains(target_type))
+                {
+                    throw semantic_compilation_error("PUN of an array pointer requires TYPED_STORAGE(T) for the projected type T");
+                }
+                if (is_write_ref(operand_type))
+                {
+                    throw semantic_compilation_error("PUN requires a readable array pointer");
+                }
+                if (is_ref(operand_type))
+                {
+                    operand = load_reference_value(bidx, operand, source_type);
+                }
+                elements.target = target_type;
+                co_return cast_ptrref(bidx, operand, elements);
+            }
+
+            ptrref_type projected_reference = co_await co_expect_storage_reference(bidx, operand, storage_reference_access::project, target_type);
+            projected_reference.target = target_type;
+            value_index result_ref = create_local_value(projected_reference);
+            this->emit(bidx, vmir2::storage_pun{.from_storage = get_local_index(operand), .as_type = target_type, .to_reference = get_local_index(result_ref)});
             co_return result_ref;
         }
 

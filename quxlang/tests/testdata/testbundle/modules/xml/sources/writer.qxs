@@ -1,0 +1,149 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Offsets into the output preserve the opening name across buffer growth. $>
+  ::element_name STRUCT
+  {
+    .offset VAR SZ;
+    .length VAR SZ;
+  }
+
+  ::check_literal FUNCTION(@value io::buffer_const_ref, @forbidden io::buffer_const_ref)
+  {
+    VAR position SZ;
+    LOOP WHILE (position < value.size) DO {
+      IF (matches(@input value, @position position, @token forbidden)) {
+        THROW error::syntax;
+      }
+      check_character(io::read_utf8(@input value, @position position));
+    }
+  }
+}
+
+DOC <$ Writes a UTF-8 XML document into a borrowed byte writer. End tags reuse the corresponding opening names. $>
+::writer STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .output VAR MUT->io::byte_writer;
+    .stack VAR std::dynarr#element_name;
+    .attributes VAR attribute_index;
+    .open VAR BOOL;
+    .seen_root VAR BOOL;
+
+    .close_start FUNCTION() MUT
+    {
+      IF (.open) {
+        .output->.write_byte('>');
+        .attributes.clear();
+        .open := FALSE;
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@output MUT& io::byte_writer)
+  {
+    .output := output<-;
+  }
+
+  DOC <$ Begins the single document element or a child element. $>
+  .start FUNCTION(@ARG:name io::buffer_const_ref) MUT
+  {
+    IF (.stack.empty() && .seen_root) {
+      THROW error::invalid_sequence;
+    }
+    check_name(name);
+    .close_start();
+    .seen_root := TRUE;
+    .output->.write_byte('<');
+    VAR element element_name;
+    element.offset := .output->.size();
+    element.length := name.size;
+    .stack.push_back(element);
+    .output->.write(name);
+    .open := TRUE;
+  }
+
+  DOC <$ Adds a distinct attribute before any child content. $>
+  .attribute FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref) MUT
+  {
+    IF (.open == FALSE) {
+      THROW error::invalid_sequence;
+    }
+    check_name(name);
+    .attributes.insert(@storage .output->.bytes(), @name name, @offset .output->.size() +? 1);
+    .output->.write_byte(' ');
+    .output->.write(name);
+    .output->.write("=\"");
+    write_escaped(@value value, @output .output->, @attribute TRUE);
+    .output->.write_byte('"');
+  }
+
+  .text FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  {
+    IF (.stack.empty()) {
+      THROW error::invalid_sequence;
+    }
+    .close_start();
+    write_escaped(@value value, @output .output->);
+  }
+
+  .comment FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  {
+    check_literal(@value value, @forbidden "--");
+    IF (value.size != 0 && value.data[value.size - 1] == '-') {
+      THROW error::syntax;
+    }
+    .close_start();
+    .output->.write("<!--");
+    .output->.write(value);
+    .output->.write("-->");
+  }
+
+  .processing_instruction FUNCTION(@target io::buffer_const_ref, @value io::buffer_const_ref) MUT
+  {
+    check_name(target);
+    IF (ascii_equal(@left target, @lower "xml")) {
+      THROW error::invalid_name;
+    }
+    check_literal(@value value, @forbidden "?>");
+    .close_start();
+    .output->.write("<?");
+    .output->.write(target);
+    IF (value.size != 0) {
+      .output->.write_byte(' ');
+      .output->.write(value);
+    }
+    .output->.write("?>");
+  }
+
+  DOC <$ Closes the most recent start tag. Empty elements use the compact form. $>
+  .end FUNCTION() MUT
+  {
+    IF (.stack.empty()) {
+      THROW error::invalid_sequence;
+    }
+    IF (.open) {
+      .output->.write("/>");
+      .attributes.clear();
+      .open := FALSE;
+    } ELSE {
+      .output->.write("</");
+      VAR element CONST& element_name := .stack.back();
+      .output->.write(@offset element.offset, @size element.length);
+      .output->.write_byte('>');
+    }
+    .stack.pop_back();
+  }
+
+  .finish FUNCTION() CONST
+  {
+    IF (.seen_root == FALSE || .stack.empty() == FALSE) {
+      THROW error::invalid_sequence;
+    }
+  }
+}

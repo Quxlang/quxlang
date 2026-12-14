@@ -1,0 +1,29 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::timer_tests INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS) NAMESPACE
+{
+  DOC <$ An earlier request interrupts the timed wait. Destruction retires unexpired requests. $>
+  ::deadline_order UNIT_TEST
+  {
+    VAR pending std::future#VOID;
+    {
+      VAR timers timer_queue;
+      pending := timers.after(@milliseconds 60000);
+      VAR start := RUNTIME_MODULE::monotonic_nanoseconds();
+      VAR ready := timers.after(@milliseconds 2);
+      ready.get();
+      TEST_ASSERT(RUNTIME_MODULE::monotonic_nanoseconds() - start >= 2000000);
+      TEST_ASSERT(pending.is_ready() == FALSE);
+    }
+    VAR abandoned BOOL;
+    TRY {
+      pending.get();
+    }
+    CATCH failure CONST& std::broken_promise {
+      abandoned := TRUE;
+    }
+    TEST_ASSERT(abandoned);
+  }
+}

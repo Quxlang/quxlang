@@ -1,0 +1,435 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ One newly contiguous stream range. The range borrows the connection until the next receive or stream mutation.
+  A reset reports the application error code and final offset. $>
+::stream_event_view STRUCT
+{
+  .id VAR U64;
+  .offset VAR U64;
+  .data VAR io::buffer_const_ref;
+  .fin VAR BOOL;
+  .reset VAR BOOL;
+  .code VAR U64;
+}
+
+PRIVATE(MODULE)
+{
+  // A STREAM frame carries a type, a stream ID, an offset and a two-byte length.
+  ::maximum_frame_overhead STATIC SZ := 1 + 8 + 8 + 2;
+  ::fragment_size STATIC SZ := maximum_payload_size - maximum_frame_overhead;
+
+  ::stream_state STRUCT
+  {
+    .id VAR U64;
+    .input VAR reassembly;
+    .credit VAR receive_window;
+    .input_closed VAR BOOL;
+    .reset VAR BOOL;
+    .reset_code VAR U64;
+    .send_limit VAR U64;
+    .sent VAR U64;
+    .output_closed VAR BOOL;
+    .output_reset VAR BOOL;
+    .write_requested VAR BOOL;
+    .retiring VAR BOOL;
+    .queued VAR BOOL;
+
+    DOC <$ Each stream has at most one queued event. Further fragments extend that event until delivery. $>
+    .readable FUNCTION() CONST: BOOL
+    {
+      RETURN .input_closed == FALSE && .queued == FALSE &&
+        (.reset || .input.complete() || .credit.consumed != (.input.bytes().size AS U64));
+    }
+
+    .read FUNCTION(@ARG:result MUT& stream_event_view) MUT
+    {
+      VAR bytes := .input.bytes();
+      .queued := FALSE;
+      result.id := .id;
+      result.reset := .reset;
+      result.code := .reset_code;
+      result.fin := .input.complete() && .reset == FALSE;
+      IF (.reset) {
+        result.offset := .input.extent() AS U64;
+        .credit.consumed := result.offset;
+        result.data := io::buffer_const_ref();
+      } ELSE {
+        result.offset := .credit.consumed;
+        result.data := bytes.subrange(@offset addressable_size(.credit.consumed));
+        .credit.consumed := bytes.size AS U64;
+      }
+      .input_closed := .reset || result.fin;
+    }
+  }
+
+  DOC <$ Tracks active streams and the credit advertised by both endpoints. $>
+  ::stream_table STRUCT
+  {
+    .entries VAR std::map#[U64:stream_state];
+    .ready VAR std::list#U64;
+    // Requests with stream credit wait together for connection credit and retransmission space.
+    // A stopped stream must wake its writer even when the entire connection is blocked.
+    .writable VAR std::set#U64;
+    .stopped VAR std::set#U64;
+    .received VAR U64;
+    .sent VAR U64;
+    .peer VAR client_parameters;
+    .credit VAR receive_window;
+    .bidirectional VAR client_streams;
+    .unidirectional VAR client_streams;
+
+    .is_retired FUNCTION(@ARG:id U64) CONST: BOOL
+    {
+      IF ((id #&& 3) == 0) {
+        RETURN .bidirectional.contains_retired(id #-- 2);
+      }
+      RETURN (id #&& 3) == 2 && .unidirectional.contains_retired(id #-- 2);
+    }
+
+    DOC <$ Returns stream count credit when the application has released a stream and its final writes are acknowledged. $>
+    .reclaim FUNCTION(@limits:bounds CONST& limits, @delivery MUT& recovery) MUT
+    {
+      LOOP VALUE(id) IN(delivery.completed) DO {
+        VAR position := .entries.find(@key id);
+        IF (position == .entries.END() || position->.VALUE().retiring == FALSE || delivery.outstanding.contains(@key id)) {
+          CONTINUE;
+        }
+        IF ((id #&& 2) == 0) {
+          .bidirectional.retire(id #-- 2);
+        } ELSE {
+          .unidirectional.retire(id #-- 2);
+        }
+        .entries.erase(@key id);
+      }
+      delivery.completed.clear();
+      VAR frames io::byte_writer;
+      IF (.bidirectional.credit.advance(@window bounds.bidirectional_streams, @ceiling stream_count_limit)) {
+        frames.write_byte(18);
+        write_integer(@value .bidirectional.credit.limit(@window bounds.bidirectional_streams, @ceiling stream_count_limit), @output frames);
+      }
+      IF (.unidirectional.credit.advance(@window bounds.unidirectional_streams, @ceiling stream_count_limit)) {
+        frames.write_byte(19);
+        write_integer(@value .unidirectional.credit.limit(@window bounds.unidirectional_streams, @ceiling stream_count_limit), @output frames);
+      }
+      IF (frames.size() != 0) {
+        delivery.queue(@epoch level::application, @frames MOVE(frames), @limit bounds.queued_bytes);
+      }
+    }
+
+    DOC <$ Returns byte credit as the application receives data, including a reset's final size. $>
+    .read FUNCTION(@result MUT& stream_event_view, @limits:bounds CONST& limits, @delivery MUT& recovery) MUT: BOOL
+    {
+      IF (.ready.empty()) {
+        RETURN FALSE;
+      }
+      VAR id U64 := .ready.front();
+      .ready.pop_front();
+      VAR stream MUT& stream_state := .entries.at(@key id);
+      VAR previous U64 := stream.credit.consumed;
+      stream.read(result);
+      .credit.consumed += stream.credit.consumed - previous;
+      VAR frames io::byte_writer;
+      IF (stream.input_closed == FALSE && stream.credit.advance(@window bounds.stream_bytes, @ceiling stream_offset_limit)) {
+        frames.write_byte(17);
+        write_integer(@value stream.id, @output frames);
+        write_integer(@value stream.credit.limit(@window bounds.stream_bytes, @ceiling stream_offset_limit), @output frames);
+      }
+      IF (.credit.advance(@window bounds.connection_bytes, @ceiling maximum_integer)) {
+        frames.write_byte(16);
+        write_integer(@value .credit.limit(@window bounds.connection_bytes, @ceiling maximum_integer), @output frames);
+      }
+      IF (frames.size() != 0) {
+        delivery.queue(@epoch level::application, @frames MOVE(frames), @limit bounds.queued_bytes);
+      }
+      RETURN TRUE;
+    }
+
+    DOC <$ Retires a completed client stream after the last queued write has been acknowledged. $>
+    .retire FUNCTION(@id U64, @delivery MUT& recovery) MUT
+    {
+      VAR position := .entries.find(@key id);
+      IF ((id #&& 1) != 0 || position == .entries.END()) {
+        THROW error::invalid_state;
+      }
+      VAR stream MUT& stream_state := position->.VALUE();
+      IF (stream.input_closed == FALSE || stream.output_closed == FALSE) {
+        THROW error::invalid_state;
+      }
+      IF (stream.retiring == FALSE && delivery.outstanding.contains(@key id) == FALSE) {
+        delivery.completed.push_back(id);
+      }
+      IF (stream.write_requested) {
+        .stopped.erase(@key id);
+        stream.write_requested := FALSE;
+      }
+      stream.retiring := TRUE;
+    }
+
+    .existing FUNCTION(@ARG:id U64) CONST: CONST& stream_state
+    {
+      VAR position := .entries.find(@key id);
+      IF (position == .entries.END()) {
+        THROW error::invalid_state;
+      }
+      RETURN position->.VALUE();
+    }
+
+    DOC <$ Bit zero selects the initiator. Bit one selects a unidirectional stream. $>
+    .access FUNCTION(@id U64, @local BOOL, @limits:bounds CONST& limits) MUT: MUT& stream_state
+    {
+      IF (id > maximum_integer || .is_retired(id)) {
+        THROW error::stream_limit;
+      }
+      VAR server BOOL := (id #&& 1) != 0;
+      VAR single BOOL := (id #&& 2) != 0;
+      IF (single && server != local) {
+        THROW error::protocol;
+      }
+      VAR existing := .entries.find(@key id);
+      IF (existing != .entries.END()) {
+        RETURN existing->.VALUE();
+      }
+      IF (server != local) {
+        THROW error::protocol;
+      }
+      VAR ordinal U64 := id #-- 2;
+      VAR entry stream_state;
+      entry.id := id;
+      IF (server) {
+        IF (single) {
+          IF (ordinal >= .peer.unidirectional_streams) {
+            THROW error::stream_limit;
+          }
+          entry.send_limit := .peer.unidirectional;
+        } ELSE {
+          IF (ordinal >= .peer.bidirectional_streams) {
+            THROW error::stream_limit;
+          }
+          entry.send_limit := .peer.bidirectional_remote;
+        }
+      } ELSE IF (single) {
+        entry.output_closed := TRUE;
+        IF (ordinal >= .unidirectional.credit.limit(@window bounds.unidirectional_streams, @ceiling stream_count_limit)) {
+          THROW error::stream_limit;
+        }
+      } ELSE {
+        IF (ordinal >= .bidirectional.credit.limit(@window bounds.bidirectional_streams, @ceiling stream_count_limit)) {
+          THROW error::stream_limit;
+        }
+        entry.send_limit := .peer.bidirectional_local;
+      }
+      .entries.insert(@key id, @value MOVE(entry));
+      RETURN .entries.at(@key id);
+    }
+
+    DOC <$ The peer can update a locally initiated send side only after the server opens it.
+      An update on a client bidirectional stream can precede its first STREAM frame. $>
+    .peer_send_control FUNCTION(@id U64, @limits:bounds CONST& limits) MUT: MUT& stream_state
+    {
+      IF ((id #&& 3) == 2) {
+        THROW error::protocol;
+      }
+      IF ((id #&& 1) == 0) {
+        RETURN .access(@id id, @local FALSE, @limits bounds);
+      }
+      VAR position := .entries.find(@key id);
+      IF (position == .entries.END()) {
+        THROW error::protocol;
+      }
+      RETURN position->.VALUE();
+    }
+
+    DOC <$ Accounts for holes and final sizes against the connection credit before allocating stream storage. $>
+    .insert FUNCTION(@id U64, @offset U64, @data io::buffer_const_ref, @fin BOOL,
+      @limits:bounds CONST& limits, @reset BOOL DEFAULT(FALSE), @code U64 DEFAULT(0)) MUT
+    {
+      IF (.is_retired(id)) {
+        RETURN;
+      }
+      VAR stream MUT& stream_state := .access(@id id, @local FALSE, @limits bounds);
+      VAR old SZ := stream.input.extent();
+      VAR available U64 := .credit.limit(@window bounds.connection_bytes, @ceiling maximum_integer) - .received + (old AS U64);
+      VAR stream_limit U64 := stream.credit.limit(@window bounds.stream_bytes, @ceiling stream_offset_limit);
+      IF (available > stream_limit) {
+        available := stream_limit;
+      }
+      stream.input.insert(@offset offset, @data data, @fin fin, @limit addressable_size(available));
+      .received += (stream.input.extent() - old) AS U64;
+      IF (reset) {
+        stream.reset := TRUE;
+        stream.reset_code := code;
+      }
+      IF (stream.readable()) {
+        .ready.push_back(id);
+        stream.queued := TRUE;
+      }
+    }
+
+    .receive FUNCTION(@reader MUT& io::byte_reader, @kind U64, @limits:bounds CONST& limits) MUT
+    {
+      VAR id := read_integer(reader);
+      VAR offset U64;
+      IF ((kind #&& 4) != 0) {
+        offset := read_integer(reader);
+      }
+      VAR data io::buffer_const_ref;
+      IF ((kind #&& 2) != 0) {
+        data := read_field(reader);
+      }
+      ELSE {
+        data := reader.take(reader.remaining());
+      }
+      .insert(@id id, @offset offset, @data data, @fin (kind #&& 1) != 0, @limits bounds);
+    }
+
+    DOC <$ A MAX_STREAM_DATA frame can wake only the writer on the named stream. $>
+    .grant FUNCTION(@id U64, @limit U64, @limits:bounds CONST& limits) MUT
+    {
+      IF (.is_retired(id)) {
+        RETURN;
+      }
+      VAR stream MUT& stream_state := .peer_send_control(@id id, @limits bounds);
+      IF (limit > stream.send_limit) {
+        IF (stream.write_requested && stream.output_closed == FALSE && stream.send_limit == stream.sent) {
+          .writable.insert(id);
+        }
+        stream.send_limit := limit;
+      }
+    }
+
+    DOC <$ Registers one notification for an existing send side. Repeated registrations coalesce. $>
+    .request_write FUNCTION(@ARG:id U64) MUT
+    {
+      VAR position := .entries.find(@key id);
+      IF (position == .entries.END() || position->.VALUE().output_closed || (id #&& 3) == 2) {
+        THROW error::invalid_state;
+      }
+      VAR stream MUT& stream_state := position->.VALUE();
+      IF (stream.sent < stream.send_limit) {
+        .writable.insert(id);
+      }
+      stream.write_requested := TRUE;
+    }
+
+    DOC <$ All streams in the writable set have individual credit. The other two limits are shared. $>
+    .next_writable FUNCTION(@limits:bounds CONST& limits, @delivery CONST& recovery) MUT: std::optional#U64
+    {
+      VAR id U64;
+      IF (.stopped.empty() == FALSE) {
+        id := .stopped.BEGIN()->;
+        .stopped.erase(@key id);
+      } ELSE {
+        IF (.writable.empty() || .sent == .peer.maximum_data || bounds.queued_bytes - delivery.queued <= maximum_frame_overhead) {
+          RETURN NULL;
+        }
+        id := .writable.BEGIN()->;
+        .writable.erase(@key id);
+      }
+      .entries.at(@key id).write_requested := FALSE;
+      RETURN id;
+    }
+
+    DOC <$ Computes the largest write that fits both flow control windows and the retransmission queue. $>
+    .capacity FUNCTION(@stream CONST& stream_state, @limits:bounds CONST& limits, @delivery CONST& recovery) CONST: SZ
+    {
+      IF (stream.output_closed) {
+        RETURN 0;
+      }
+      VAR available SZ := bounds.queued_bytes - delivery.queued;
+      VAR full SZ := available / (fragment_size + maximum_frame_overhead);
+      VAR count SZ := full * fragment_size;
+      VAR remainder SZ := available % (fragment_size + maximum_frame_overhead);
+      IF (remainder > maximum_frame_overhead) {
+        count += remainder - maximum_frame_overhead;
+      }
+      VAR credit := stream.send_limit - stream.sent;
+      IF (.peer.maximum_data - .sent < credit) {
+        credit := .peer.maximum_data - .sent;
+      }
+      IF (credit < (count AS U64)) {
+        RETURN addressable_size(credit);
+      }
+      RETURN count;
+    }
+
+    DOC <$ Queues a complete range once both limits allow it. Flow control can defer a write without advancing offsets. $>
+    .write FUNCTION(@id U64, @data io::buffer_const_ref, @fin BOOL, @limits:bounds CONST& limits,
+      @delivery MUT& recovery) MUT: BOOL
+    {
+      VAR stream MUT& stream_state := .access(@id id, @local TRUE, @limits bounds);
+      IF (stream.output_closed) {
+        THROW error::invalid_state;
+      }
+      IF (data.size == 0) {
+        IF (fin == FALSE) {
+          RETURN TRUE;
+        }
+        IF (bounds.queued_bytes - delivery.queued < maximum_frame_overhead) {
+          RETURN FALSE;
+        }
+      } ELSE IF (data.size > .capacity(@stream stream, @limits bounds, @delivery delivery)) {
+        RETURN FALSE;
+      }
+      VAR offset SZ;
+      LOOP DO {
+        VAR count SZ := data.size - offset;
+        IF (count > fragment_size) {
+          count := fragment_size;
+        }
+        VAR frames io::byte_writer;
+        IF (fin && offset + count == data.size) {
+          frames.write_byte(15);
+        }
+        ELSE {
+          frames.write_byte(14);
+        }
+        write_integer(@value id, @output frames);
+        write_integer(@value stream.sent + (offset AS U64), @output frames);
+        write_field(@value data.subrange(@offset offset, @size count), @output frames);
+        delivery.queue(@epoch level::application, @frames MOVE(frames), @limit bounds.queued_bytes, @stream id);
+        offset += count;
+        IF (offset == data.size) {
+          BREAK;
+        }
+      }
+      stream.sent += data.size AS U64;
+      .sent += data.size AS U64;
+      stream.output_closed := fin;
+      IF (stream.write_requested) {
+        .writable.erase(@key id);
+        stream.write_requested := FALSE;
+      }
+      RETURN TRUE;
+    }
+
+    .stop FUNCTION(@id U64, @code U64, @delivery MUT& recovery, @limits:bounds CONST& limits) MUT
+    {
+      IF (.is_retired(id)) {
+        RETURN;
+      }
+      VAR stream MUT& stream_state := .peer_send_control(@id id, @limits bounds);
+      IF (stream.output_reset) {
+        RETURN;
+      }
+      IF (stream.output_closed && delivery.outstanding.contains(@key id) == FALSE) {
+        RETURN;
+      }
+      delivery.cancel_stream(id);
+      IF (stream.write_requested) {
+        .writable.erase(@key id);
+        .stopped.insert(id);
+      }
+      stream.output_closed := TRUE;
+      stream.output_reset := TRUE;
+      VAR frames io::byte_writer;
+      frames.write_byte(4);
+      write_integer(@value id, @output frames);
+      write_integer(@value code, @output frames);
+      write_integer(@value stream.sent, @output frames);
+      delivery.queue(@epoch level::application, @frames MOVE(frames), @limit bounds.queued_bytes, @stream id);
+    }
+  }
+}

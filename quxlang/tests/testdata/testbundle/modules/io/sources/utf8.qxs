@@ -1,0 +1,80 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Indicates a malformed UTF-8 sequence or a value outside the Unicode scalar range. $>
+::invalid_unicode STRUCT
+{
+}
+
+DOC <$ Decodes one UTF-8 scalar and advances position on success. Overlong encodings and surrogates are invalid. $>
+::read_utf8 FUNCTION(@input buffer_const_ref, @position MUT& SZ): U32
+{
+  IF (position >= input.size) {
+    THROW invalid_unicode();
+  }
+  VAR lead U8 := input.data[position] AS U8;
+  IF (lead < 128) {
+    position++;
+    RETURN lead AS U32;
+  }
+  VAR length SZ;
+  VAR scalar U32;
+  VAR minimum U32;
+  IF (lead >= 194 && lead < 224) {
+    length := 2;
+    scalar := (lead #&& 31) AS U32;
+    minimum := 128;
+  } ELSE IF (lead >= 224 && lead < 240) {
+    length := 3;
+    scalar := (lead #&& 15) AS U32;
+    minimum := 2048;
+  } ELSE IF (lead >= 240 && lead <= 244) {
+    length := 4;
+    scalar := (lead #&& 7) AS U32;
+    minimum := 65536;
+  } ELSE {
+    THROW invalid_unicode();
+  }
+  IF (input.size - position < length) {
+    THROW invalid_unicode();
+  }
+  LOOP VALUE(index SZ) FROM(1) UNTIL(length) DO {
+    VAR next U8 := input.data[position + index] AS U8;
+    IF ((next #&& 192) != 128) {
+      THROW invalid_unicode();
+    }
+    scalar := (scalar #++ 6) #|| ((next #&& 63) AS U32);
+  }
+  IF (scalar < minimum || scalar > 1114111 || (scalar >= 55296 && scalar <= 57343)) {
+    THROW invalid_unicode();
+  }
+  position += length;
+  RETURN scalar;
+}
+
+DOC <$ Encodes one Unicode scalar in the shortest UTF-8 form. $>
+::write_utf8 FUNCTION(@scalar U32, @output MUT& byte_writer)
+{
+  VAR remaining SZ;
+  IF (scalar < 128) {
+    output.write_byte(scalar AS CHECKED U8 AS BYTE);
+    RETURN;
+  } ELSE IF (scalar < 2048) {
+    output.write_byte((192 #|| (scalar #-- 6)) AS PARTIAL U8 AS BYTE);
+    remaining := 1;
+  } ELSE IF (scalar >= 55296 && scalar <= 57343) {
+    THROW invalid_unicode();
+  }
+  ELSE IF (scalar < 65536) {
+    output.write_byte((224 #|| (scalar #-- 12)) AS PARTIAL U8 AS BYTE);
+    remaining := 2;
+  } ELSE IF (scalar <= 1114111) {
+    output.write_byte((240 #|| (scalar #-- 18)) AS PARTIAL U8 AS BYTE);
+    remaining := 3;
+  } ELSE {
+    THROW invalid_unicode();
+  }
+  LOOP WHILE (remaining != 0) DO {
+    remaining--;
+    output.write_byte((128 #|| ((scalar #-- (remaining * 6)) #&& 63)) AS PARTIAL U8 AS BYTE);
+  }
+}

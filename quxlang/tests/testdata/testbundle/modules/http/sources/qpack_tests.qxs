@@ -1,0 +1,54 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::qpack_tests NAMESPACE
+{
+  DOC <$ The authority uses the Huffman literal from RFC 7541 appendix C.4.1. $>
+  ::request_section UNIT_TEST
+  {
+    VAR first [19]BYTE :[0, 0, 209, 215, 80, 140, 241, 227, 194, 229, 242, 58, 107, 160, 171, 144,
+      244, 255, 81];
+    VAR section io::byte_writer;
+    section.write(io::buffer_const_ref(@data first[&0], @size 19));
+    VAR target io::buffer_const_ref := "/baseline2?a=1&b=1";
+    section.write_byte(target.size AS CHECKED U8 AS BYTE);
+    section.write(target);
+    VAR fields request_fields;
+    decode_qpack(@input section.bytes(), @fields fields, @limits limits());
+    VAR message := fields.complete(@body "");
+    TEST_ASSERT(message.header("Host").value().content_equals("www.example.com"));
+    TEST_ASSERT(message.method.content_equals("GET"));
+    TEST_ASSERT(message.path.content_equals("/baseline2"));
+    TEST_ASSERT(message.query_value("a").value().content_equals("1"));
+    VAR reply response;
+    reply.body.write("2");
+    VAR encoded io::byte_writer;
+    TEST_ASSERT(encode_fields#(@qpack TRUE)(@response reply, @output encoded) == 143);
+    VAR expected [7]BYTE :[0, 0, 217, 245, 84, 1, 49];
+    TEST_ASSERT(encoded.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size 7)));
+  }
+
+  ::rejects FUNCTION(@ARG:input io::buffer_const_ref): BOOL
+  {
+    TRY {
+      VAR fields request_fields;
+      decode_qpack(@input input, @fields fields, @limits limits());
+    } CATCH DEFAULT {
+      RETURN TRUE;
+    }
+    RETURN FALSE;
+  }
+
+  ::bad_encodings UNIT_TEST
+  {
+    VAR dynamic [3]BYTE :[0, 0, 128];
+    VAR duplicate [4]BYTE :[0, 0, 209, 209];
+    VAR padding [5]BYTE :[0, 0, 80, 129, 255];
+    VAR eos [8]BYTE :[0, 0, 80, 132, 255, 255, 255, 255];
+    TEST_ASSERT(rejects(io::buffer_const_ref(@data dynamic[&0], @size 3)));
+    TEST_ASSERT(rejects(io::buffer_const_ref(@data duplicate[&0], @size 4)));
+    TEST_ASSERT(rejects(io::buffer_const_ref(@data padding[&0], @size 5)));
+    TEST_ASSERT(rejects(io::buffer_const_ref(@data eos[&0], @size 8)));
+  }
+}

@@ -1,0 +1,217 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Compares equal-length byte sequences without an early exit on a mismatched byte. $>
+::equal_bytes FUNCTION(@left io::buffer_const_ref, @right io::buffer_const_ref): BOOL
+{
+  IF (left.size != right.size) {
+    RETURN FALSE;
+  }
+  VAR difference BYTE;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(left.size) DO {
+    difference #||= left.data[index] #^^ right.data[index];
+  }
+  RETURN difference == 0;
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ The SHA-256 round constants are the fractional cube roots from FIPS 180-4, section 4.2.2. $>
+  ::round_constants STATIC [64]U32 := [64]U32(% [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+  ]);
+}
+
+DOC <$ A streaming SHA-256 hash. A digest snapshots the state so that additional input can follow. $>
+::sha256 STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .state VAR [8]U32;
+    .block VAR [64]BYTE;
+    .length VAR U64;
+
+    DOC <$ Incorporates one complete block into the chaining state. $>
+    .compress FUNCTION() MUT
+    {
+      VAR words [64]U32;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        VAR offset SZ := index * 4;
+        words[index] := ((.block[offset] AS U8 AS U32) #++ 24)
+          #|| ((.block[offset + 1] AS U8 AS U32) #++ 16)
+          #|| ((.block[offset + 2] AS U8 AS U32) #++ 8)
+          #|| (.block[offset + 3] AS U8 AS U32);
+      }
+      LOOP VALUE(index SZ) FROM(16) UNTIL(64) DO {
+        VAR x U32 := words[index - 15];
+        VAR y U32 := words[index - 2];
+        VAR lower U32 := (x #-% 7) #^^ (x #-% 18) #^^ (x #-- 3);
+        VAR upper U32 := (y #-% 17) #^^ (y #-% 19) #^^ (y #-- 10);
+        words[index] := words[index - 16] + lower + words[index - 7] + upper;
+      }
+      VAR a U32 := .state[0];
+      VAR b U32 := .state[1];
+      VAR c U32 := .state[2];
+      VAR d U32 := .state[3];
+      VAR e U32 := .state[4];
+      VAR f U32 := .state[5];
+      VAR g U32 := .state[6];
+      VAR h U32 := .state[7];
+      LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+        VAR sum1 U32 := (e #-% 6) #^^ (e #-% 11) #^^ (e #-% 25);
+        VAR choose U32 := g #^^ (e #&& (f #^^ g));
+        VAR first U32 := h + sum1 + choose + round_constants[index] + words[index];
+        VAR sum0 U32 := (a #-% 2) #^^ (a #-% 13) #^^ (a #-% 22);
+        VAR majority U32 := (a #&& b) #^^ ((a #^^ b) #&& c);
+        h := g;
+        g := f;
+        f := e;
+        e := d + first;
+        d := c;
+        c := b;
+        b := a;
+        a := first + sum0 + majority;
+      }
+      .state[0] += a;
+      .state[1] += b;
+      .state[2] += c;
+      .state[3] += d;
+      .state[4] += e;
+      .state[5] += f;
+      .state[6] += g;
+      .state[7] += h;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    .state := [8]U32(% [1779033703, 3144134277, 1013904242, 2773480762,
+      1359893119, 2600822924, 528734635, 1541459225]);
+  }
+
+  DOC <$ Appends the next bytes in message order. $>
+  .update FUNCTION(@ARG:input io::buffer_const_ref) MUT
+  {
+    VAR used SZ := (.length #&& 63) AS PARTIAL U8 AS SZ;
+    .length := .length +? (input.size AS U64);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      .block[used] := input.data[index];
+      used++;
+      IF (used == 64) {
+        .compress();
+        used := 0;
+      }
+    }
+  }
+
+  DOC <$ Returns the 32-byte big-endian message digest. $>
+  .digest FUNCTION() CONST: [32]BYTE
+  {
+    VAR snapshot sha256 := THIS;
+    VAR padding [72]BYTE;
+    padding[0] := 128;
+    VAR count SZ := 64 - (((.length + 8) #&& 63) AS PARTIAL U8 AS SZ);
+    VAR bits U64 := .length *? 8;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      padding[count + 7 - index] := (bits #-- (8 * index)) AS PARTIAL U8 AS BYTE;
+    }
+    snapshot.update(io::buffer_const_ref(@data padding[&0], @size count + 8));
+    VAR result [32]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+      result[index] := (snapshot.state[index / 4] #-- (24 - (index % 4) * 8)) AS PARTIAL U8 AS BYTE;
+    }
+    RETURN result;
+  }
+}
+
+DOC <$ Computes HMAC-SHA-256 over a sequence of message fragments. $>
+::hmac_sha256 STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .inner VAR sha256;
+    .outer VAR sha256;
+  }
+
+  .CONSTRUCTOR FUNCTION(@key io::buffer_const_ref)
+  {
+    VAR pad [64]BYTE;
+    IF (key.size > 64) {
+      VAR hash sha256;
+      hash.update(key);
+      VAR reduced := hash.digest();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+        pad[index] := reduced[index];
+      }
+    } ELSE {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(key.size) DO {
+        pad[index] := key.data[index];
+      }
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+      pad[index] #^^= 54;
+    }
+    .inner.update(io::buffer_const_ref(@data pad[&0], @size 64));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+      pad[index] #^^= 106;
+    }
+    .outer.update(io::buffer_const_ref(@data pad[&0], @size 64));
+  }
+
+  .update FUNCTION(@ARG:input io::buffer_const_ref) MUT
+  {
+    .inner.update(input);
+  }
+
+  .digest FUNCTION() CONST: [32]BYTE
+  {
+    VAR result sha256 := .outer;
+    VAR inner_digest := .inner.digest();
+    result.update(io::buffer_const_ref(@data inner_digest[&0], @size 32));
+    RETURN result.digest();
+  }
+}
+
+DOC <$ Extracts the 32-byte HKDF pseudorandom key with SHA-256 as specified in RFC 5869. $>
+::hkdf_extract FUNCTION(@salt io::buffer_const_ref, @input io::buffer_const_ref): [32]BYTE
+{
+  VAR extract hmac_sha256 :(@key salt);
+  extract.update(input);
+  RETURN extract.digest();
+}
+
+DOC <$ Expands an HKDF-SHA-256 key into at most 255 digest blocks. The output is independent of the input storage. $>
+::hkdf_expand FUNCTION(@key CONST& [32]BYTE, @info io::buffer_const_ref, @output io::buffer_ref)
+{
+  IF (output.size > 8160) {
+    THROW io::invalid_transfer_size();
+  }
+  VAR block [32]BYTE;
+  VAR counter [1]BYTE;
+  VAR position SZ;
+  LOOP WHILE (position < output.size) DO {
+    VAR expand hmac_sha256 :(@key io::buffer_const_ref(@data key[&0], @size 32));
+    IF (position != 0) {
+      expand.update(io::buffer_const_ref(@data block[&0], @size 32));
+    }
+    expand.update(info);
+    counter[0] := (1 + (position / 32)) AS CHECKED U8 AS BYTE;
+    expand.update(io::buffer_const_ref(@data counter[&0], @size 1));
+    block := expand.digest();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+      IF (position == output.size) {
+        BREAK;
+      }
+      output.data[position] := block[index];
+      position++;
+    }
+  }
+}

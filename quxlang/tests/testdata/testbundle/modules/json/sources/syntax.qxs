@@ -1,0 +1,189 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ The JSON value categories. Integer and fractional numbers share the number category. $>
+::kind ENUM [null_value DEFAULT, boolean, number, string, array, object];
+
+DOC <$ Distinguishes malformed input, invalid value access and writer sequencing errors. $>
+::error ENUM [syntax, wrong_type, missing_key, invalid_sequence];
+
+PRIVATE(MODULE)
+{
+  ::digit FUNCTION(@ARG:byte BYTE): BOOL
+  {
+    RETURN byte >= '0' && byte <= '9';
+  }
+
+  ::digits FUNCTION(@input io::buffer_const_ref, @position MUT& SZ)
+  {
+    VAR start SZ := position;
+    LOOP WHILE (position < input.size && digit(input.data[position])) DO {
+      position++;
+    }
+    IF (position == start) {
+      THROW error::syntax;
+    }
+  }
+
+  DOC <$ Scans one JSON number and leaves the cursor at the first byte after its exponent or significand. $>
+  ::scan_number FUNCTION(@input io::buffer_const_ref, @position MUT& SZ)
+  {
+    IF (position < input.size && input.data[position] == '-') {
+      position++;
+    }
+    IF (position < input.size && input.data[position] == '0') {
+      position++;
+    }
+    ELSE {
+      digits(@input input, @position position);
+    }
+    IF (position < input.size && input.data[position] == '.') {
+      position++;
+      digits(@input input, @position position);
+    }
+    IF (position < input.size && (input.data[position] == 'e' || input.data[position] == 'E')) {
+      position++;
+      IF (position < input.size && (input.data[position] == '+' || input.data[position] == '-')) {
+        position++;
+      }
+      digits(@input input, @position position);
+    }
+  }
+
+  ::hex_quad FUNCTION(@input io::buffer_const_ref, @position MUT& SZ): U32
+  {
+    IF (input.size - position < 4) {
+      THROW error::syntax;
+    }
+    VAR value U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      VAR digit U8 := input.data[position] AS U8;
+      position++;
+      IF (digit >= 48 && digit <= 57) {
+        digit -= 48;
+      }
+      ELSE IF (digit >= 65 && digit <= 70) {
+        digit -= 55;
+      }
+      ELSE IF (digit >= 97 && digit <= 102) {
+        digit -= 87;
+      }
+      ELSE {
+        THROW error::syntax;
+      }
+      value := value * 16 + (digit AS U32);
+    }
+    RETURN value;
+  }
+
+  DOC <$ Decodes the escape following a reverse solidus, combining UTF-16 surrogate pairs into one scalar. $>
+  ::escape FUNCTION(@input io::buffer_const_ref, @position MUT& SZ, @output MUT& io::byte_writer)
+  {
+    IF (position == input.size) {
+      THROW error::syntax;
+    }
+    VAR byte BYTE := input.data[position];
+    position++;
+    IF (byte == '"' || byte == '\\' || byte == '/') {
+      output.write_byte(byte);
+    }
+    ELSE IF (byte == 'b') {
+      output.write_byte(8);
+    }
+    ELSE IF (byte == 'f') {
+      output.write_byte(12);
+    }
+    ELSE IF (byte == 'n') {
+      output.write_byte(10);
+    }
+    ELSE IF (byte == 'r') {
+      output.write_byte(13);
+    }
+    ELSE IF (byte == 't') {
+      output.write_byte(9);
+    }
+    ELSE IF (byte == 'u') {
+      VAR scalar := hex_quad(@input input, @position position);
+      IF (scalar >= 55296 && scalar <= 56319) {
+        IF (input.size - position < 6 || input.data[position] != '\\' || input.data[position + 1] != 'u') {
+          THROW error::syntax;
+        }
+        position += 2;
+        VAR low := hex_quad(@input input, @position position);
+        IF (low < 56320 || low > 57343) {
+          THROW error::syntax;
+        }
+        scalar := 65536 + (scalar - 55296) * 1024 + (low - 56320);
+      } ELSE IF (scalar >= 56320 && scalar <= 57343) {
+        THROW error::syntax;
+      }
+      io::write_utf8(@scalar scalar, @output output);
+    } ELSE {
+      THROW error::syntax;
+    }
+  }
+
+  DOC <$ Appends the decoded UTF-8 bytes of a quoted string. $>
+  ::read_string FUNCTION(@input io::buffer_const_ref, @position MUT& SZ, @output MUT& io::byte_writer)
+  {
+    IF (position == input.size || input.data[position] != '"') {
+      THROW error::syntax;
+    }
+    position++;
+    VAR start SZ := position;
+    LOOP WHILE (position < input.size) DO {
+      VAR byte U8 := input.data[position] AS U8;
+      IF (byte < 32) {
+        THROW error::syntax;
+      }
+      IF (byte == 34 || byte == 92) {
+        output.write(input.subrange(@offset start, @size position - start));
+        position++;
+        IF (byte == 34) {
+          RETURN;
+        }
+        escape(@input input, @position position, @output output);
+        start := position;
+      } ELSE IF (byte >= 128) {
+        io::read_utf8(@input input, @position position);
+      }
+      ELSE {
+        position++;
+      }
+    }
+    THROW error::syntax;
+  }
+}
+
+DOC <$ Appends a quoted UTF-8 string with RFC 8259 escaping. The output contains both quotation marks. $>
+::write_string FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  VAR digits STRING_CONSTANT := "0123456789abcdef";
+  output.write_byte('"');
+  VAR start SZ;
+  VAR index SZ;
+  LOOP WHILE (index < value.size) DO {
+    VAR byte U8 := value.data[index] AS U8;
+    IF (byte == 34 || byte == 92 || byte < 32) {
+      output.write(value.subrange(@offset start, @size index - start));
+      IF (byte < 32) {
+        output.write("\\u00");
+        output.write_byte(digits.BEGIN()[(byte #-- 4) AS SZ]);
+        output.write_byte(digits.BEGIN()[(byte #&& 15) AS SZ]);
+      } ELSE {
+        output.write_byte('\\');
+        output.write_byte(byte AS BYTE);
+      }
+      index++;
+      start := index;
+    } ELSE IF (byte >= 128) {
+      io::read_utf8(@input value, @position index);
+    }
+    ELSE {
+      index++;
+    }
+  }
+  output.write(value.subrange(@offset start));
+  output.write_byte('"');
+}

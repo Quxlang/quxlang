@@ -23,12 +23,17 @@ statements in the module sources.
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
 | `io` | `io` | Files, descriptors, asynchronous I/O | Target-restricted |
 | `net` | `net` | IP addresses, TCP and UDP sockets | Target-restricted to Linux, macOS, and Windows |
+| [`crypto`](../standard-modules/crypto/index.md) | `crypto` | Cryptographic primitives and credentials | Experimental. Randomness uses Linux, macOS and Windows system interfaces. |
+| [`tls`](../standard-modules/tls/index.md) | `tls` | TLS 1.3 server | Experimental on native socket targets |
+| [`quic`](../standard-modules/quic/index.md) | `quic` | QUIC v1 server | Experimental on native socket targets |
+| [`http`](../standard-modules/http/index.md) | `http` | HTTP/1.1, HTTP/2 and HTTP/3 servers | Experimental on native socket targets |
+| [`json`](../standard-modules/json/index.md) | `json` | Document and writer | UTF-8 JSON |
+| [`xml`](../standard-modules/xml/index.md) | `xml` | Reader and writer | UTF-8 XML 1.0 subset |
 | `posix` | `posix` | Declarations of POSIX threading procedures | Target-restricted to macOS and to Linux x64 with the `glibc` environment |
 | `syscall` | `syscall` | Operating-system call interfaces | Target-restricted; one namespace for each operating system |
 | `RUNTIME` | `runtime` | Program startup, allocation, exception unwinding, thread runtime, CPU detection, unit-test and benchmark drivers | Implemented for every target in the test bundle |
 
-Every target of the test bundle maps all six modules, and every unit-test
-suite of the bundle includes the tests of all six modules.
+Every target of the test bundle maps these modules.
 
 The column headings in the tables below use the following abbreviations for
 target groups: **Linux** denotes every Linux target; **Linux static** and
@@ -42,9 +47,9 @@ not build.
 
 | Facility | Linux | macOS | Windows | JVM | Behavior on other targets |
 | --- | --- | --- | --- | --- | --- |
-| `std::args::count` | Yes | Yes | No | Yes | Compilation error: `std::args is not supported on this platform.` |
-| `std::args::at` | Yes | Yes | No | Yes | Same compilation error |
-| `std::args::address_at` | Yes | Yes | No | No | Same compilation error |
+| `std::args::count` | Yes | Yes | Yes | Yes | Compilation error: `std::args is not supported on this platform.` |
+| `std::args::at` | Yes | Yes | Yes | Yes | Same compilation error |
+| `std::args::address_at` | Yes | Yes | Yes | No | Same compilation error |
 | `std::env::count`, `std::env::at` | Yes | No | No | No | Compilation error: `std::env is not supported on this platform.` |
 | `std::standard_output`, `std::standard_input` | Yes | Yes | Yes | No | The declarations do not exist. |
 | `std::print`, `std::printf` | Yes | Yes | Yes | Yes | The functions write through `std::standard_output`, or through the Java standard output stream on the JVM. |
@@ -100,7 +105,8 @@ mark them as broken on a JVM target; see
 | Facility | Linux | macOS | Windows | JVM |
 | --- | --- | --- | --- | --- |
 | `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes |
-| `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | No | Yes |
+| `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes |
+| `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | No |
 | `io::create_temporary_path` | No | No | No | Yes |
 | `io::io_descriptor_ref` | Yes | Yes | Yes | No |
 | Asynchronous `read` and `write` members of `io::file` | Yes | Yes | Yes | No |
@@ -110,8 +116,8 @@ mark them as broken on a JVM target; see
 | `io::epoll_processor` and the `epoll` registration types | Yes | No | No | No |
 | `io::overlapped_processor` and its handle, request, and completion types | No | No | Yes | No |
 
-The module contains no function that opens a file by path on Windows. A
-Windows program constructs an `io::file_ref` from a native handle. The
+Windows path-based opening creates a synchronous handle with `CreateFileW`.
+Windows programs can also import an overlapped handle. The
 `async_runtime` cursor test writes and reads through a synchronous handle,
 and its positioned tests use an overlapped handle.
 
@@ -182,9 +188,8 @@ specifies the required declarations.
 | Command-line arguments of a unit-test suite | Linux, macOS, Windows, and the JVM |
 | Diagnostic output (`write`) | Linux, macOS, Windows, and the JVM; other targets produce the compilation error `Not implemented` |
 
-The unit-test driver reads command-line arguments on Windows through the
-Windows command-line interface, whereas `std::args` has no Windows
-implementation.
+The unit-test driver and `std::args` share the runtime's native argument
+storage. On Windows the runtime converts the parsed command line to UTF-8.
 
 On a JVM target the unit-test driver invokes each test without a `TRY` block.
 The driver therefore does not catch an exception that a test throws on that

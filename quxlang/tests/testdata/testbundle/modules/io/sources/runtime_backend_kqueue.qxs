@@ -54,7 +54,8 @@ PRIVATE(MODULE)
     DOC <$ The wake event carries no work. Its delivery returns a worker from its wait. $>
     ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event) {}
 
-    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2), @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()))
+    .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2),
+      @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
       :> .file_work:(@workers file_workers), .stream_work:(@workers file_workers)
     {
       .native_aio := kqueue_native_aio_available();

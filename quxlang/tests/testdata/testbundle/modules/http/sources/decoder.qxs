@@ -1,0 +1,414 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Applications can restrict request and connection sizes independently. Each default admits the full range of its type. $>
+::limits STRUCT
+{
+  .headers VAR SZ;
+  .body VAR SZ;
+  .chunk_metadata VAR SZ;
+  DOC <$ HTTP/2 bounds active streams and the total request and response bodies queued on a connection. $>
+  .concurrent_streams VAR U32;
+  .buffered_bodies VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@headers SZ DEFAULT((0 AS SZ) #!!), @body SZ DEFAULT((0 AS SZ) #!!),
+    @chunk_metadata SZ DEFAULT((0 AS SZ) #!!), @concurrent_streams U32 DEFAULT((0 AS U32) #!!),
+    @buffered_bodies SZ DEFAULT((0 AS SZ) #!!))
+  {
+    .headers := headers;
+    .body := body;
+    .chunk_metadata := chunk_metadata;
+    .concurrent_streams := concurrent_streams;
+    .buffered_bodies := buffered_bodies;
+  }
+}
+
+DOC <$ A decoder may require input, an interim response or dispatch of a completed request. $>
+::parse_result ENUM [need_input, send_continue, ready];
+
+PRIVATE(MODULE)
+{
+  ::stage ENUM [request_line DEFAULT, fields, fixed_body, chunk_size, chunk_data, trailers, complete];
+
+  DOC <$ Checks each extension name and its optional token or quoted value. The decoder ignores
+    extension semantics after checking the wire syntax. $>
+  ::validate_extensions FUNCTION(@ARG:input io::buffer_const_ref)
+  {
+    VAR position SZ;
+    LOOP WHILE (position < input.size) DO {
+      skip_whitespace(@input input, @position position);
+      IF (position == input.size || input.data[position] != ';') {
+        THROW error::bad_request;
+      }
+      position++;
+      skip_whitespace(@input input, @position position);
+      VAR start := position;
+      LOOP WHILE (position < input.size && token_character(input.data[position])) DO {
+        position++;
+      }
+      IF (start == position) {
+        THROW error::bad_request;
+      }
+      skip_whitespace(@input input, @position position);
+      IF (position == input.size || input.data[position] != '=') {
+        CONTINUE;
+      }
+      position++;
+      skip_whitespace(@input input, @position position);
+      IF (position == input.size) {
+        THROW error::bad_request;
+      }
+      IF (input.data[position] == '"') {
+        position++;
+        LOOP DO {
+          IF (position == input.size) {
+            THROW error::bad_request;
+          }
+          VAR byte := input.data[position] AS U8;
+          position++;
+          IF (byte == 34) {
+            BREAK;
+          }
+          IF (byte == 92) {
+            IF (position == input.size) {
+              THROW error::bad_request;
+            }
+            byte := input.data[position] AS U8;
+            position++;
+          }
+          IF ((byte < 32 && byte != 9) || byte == 127) {
+            THROW error::bad_request;
+          }
+        }
+      } ELSE {
+        start := position;
+        LOOP WHILE (position < input.size && token_character(input.data[position])) DO {
+          position++;
+        }
+        IF (start == position) {
+          THROW error::bad_request;
+        }
+      }
+    }
+  }
+
+  DOC <$ Decodes the chunk size with a checked bound before each multiply. $>
+  ::chunk_length FUNCTION(@line io::buffer_const_ref, @remaining SZ): SZ
+  {
+    VAR value SZ;
+    VAR index SZ;
+    LOOP WHILE (index < line.size) DO {
+      VAR digit U8 := line.data[index] AS U8;
+      IF (digit >= 48 && digit <= 57) {
+        digit -= 48;
+      }
+      ELSE IF (digit >= 65 && digit <= 70) {
+        digit -= 55;
+      }
+      ELSE IF (digit >= 97 && digit <= 102) {
+        digit -= 87;
+      }
+      ELSE {
+        BREAK;
+      }
+      IF ((digit AS SZ) > remaining || value > ((remaining - (digit AS SZ)) / 16)) {
+        THROW error::body_too_large;
+      }
+      value := value * 16 + (digit AS SZ);
+      index++;
+    }
+    IF (index == 0) {
+      THROW error::bad_request;
+    }
+    IF (index < line.size) {
+      validate_extensions(line.subrange(@offset index));
+    }
+    RETURN value;
+  }
+}
+
+DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive input growth and compaction. Chunk data is decoded in place. $>
+::request_decoder STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .bounds VAR limits;
+    .storage VAR io::buffer;
+    .begin VAR SZ;
+    .end VAR SZ;
+    .state VAR stage;
+    .position VAR SZ;
+    .line_start VAR SZ;
+    .method_length VAR SZ;
+    .target_end VAR SZ;
+    .fields_start VAR SZ;
+    .body_start VAR SZ;
+    .content_length VAR SZ;
+    .chunk_bytes VAR SZ;
+    .metadata VAR SZ;
+    .known_length VAR BOOL;
+    .chunked VAR BOOL;
+    .host VAR BOOL;
+    .expect_continue VAR BOOL;
+    .close VAR BOOL;
+
+    DOC <$ Scans only bytes that have not already been examined, including an incomplete final CR. $>
+    .next_line FUNCTION(@bytes io::buffer_const_ref, @limit SZ) MUT: BOOL
+    {
+      LOOP WHILE (.position < bytes.size) DO {
+        IF (.position - .line_start >= limit) {
+          THROW error::headers_too_large;
+        }
+        VAR character BYTE := bytes.data[.position];
+        IF (character == '\r') {
+          IF (.position + 1 == bytes.size) {
+            RETURN FALSE;
+          }
+          IF (bytes.data[.position + 1] != '\n') {
+            THROW error::bad_request;
+          }
+          .position += 2;
+          IF (.position - .line_start > limit) {
+            THROW error::headers_too_large;
+          }
+          RETURN TRUE;
+        }
+        IF (character == '\n') {
+          THROW error::bad_request;
+        }
+        .position++;
+      }
+      RETURN FALSE;
+    }
+
+    .request_line FUNCTION(@ARG:line io::buffer_const_ref) MUT
+    {
+      .method_length := find_byte(@input line, @value ' ');
+      IF (.method_length >= line.size || valid_token(line.subrange(@offset 0, @size .method_length)) == FALSE) {
+        THROW error::bad_request;
+      }
+      VAR start SZ := .method_length + 1;
+      .target_end := find_byte(@input line, @start start, @value ' ');
+      IF (.target_end == line.size || valid_target(line.subrange(@offset start, @size .target_end - start)) == FALSE ||
+        line.subrange(@offset .target_end + 1).content_equals("HTTP/1.1") == FALSE) {
+        THROW error::bad_request;
+      }
+      .fields_start := .position;
+      .state := stage::fields;
+    }
+
+    .length_field FUNCTION(@ARG:value io::buffer_const_ref) MUT
+    {
+      IF (.known_length || .chunked) {
+        THROW error::bad_request;
+      }
+      .known_length := TRUE;
+      .content_length := parse_length(@value value, @maximum .bounds.body);
+    }
+
+    DOC <$ Validates a complete field line. Trailers cannot change message framing or routing. $>
+    .field FUNCTION(@line io::buffer_const_ref, @trailer BOOL) MUT
+    {
+      VAR colon := find_byte(@input line, @value ':');
+      IF (colon == line.size) {
+        THROW error::bad_request;
+      }
+      VAR name := line.subrange(@offset 0, @size colon);
+      VAR value := trim(line.subrange(@offset colon + 1));
+      IF (valid_token(name) == FALSE || valid_field_value(value) == FALSE) {
+        THROW error::bad_request;
+      }
+      IF (token_equals(@left name, @right "Host")) {
+        IF (trailer || .host || valid_host(value) == FALSE) {
+          THROW error::bad_request;
+        }
+        .host := TRUE;
+      } ELSE IF (token_equals(@left name, @right "Content-Length")) {
+        IF (trailer) {
+          THROW error::bad_request;
+        }
+        .length_field(value);
+      } ELSE IF (token_equals(@left name, @right "Transfer-Encoding")) {
+        IF (trailer || .known_length || .chunked || token_equals(@left value, @right "chunked") == FALSE) {
+          THROW error::bad_request;
+        }
+        .chunked := TRUE;
+      } ELSE IF (token_equals(@left name, @right "Connection")) {
+        IF (trailer) {
+          THROW error::bad_request;
+        }
+        IF (contains_token(@value value, @token "close")) {
+          .close := TRUE;
+        }
+      } ELSE IF (token_equals(@left name, @right "Expect")) {
+        IF (trailer || token_equals(@left value, @right "100-continue") == FALSE) {
+          THROW error::expectation_failed;
+        }
+        .expect_continue := TRUE;
+      }
+    }
+
+    DOC <$ Advances a request boundary while retaining any bytes of a subsequent pipelined request. $>
+    .advance FUNCTION() MUT
+    {
+      .begin += .position;
+      IF (.begin == .end) {
+        .begin := 0;
+        .end := 0;
+      }
+      .state := stage::request_line;
+      .position := 0;
+      .line_start := 0;
+      .content_length := 0;
+      .metadata := 0;
+      .known_length := FALSE;
+      .chunked := FALSE;
+      .host := FALSE;
+      .close := FALSE;
+      .expect_continue := FALSE;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@limits:bounds limits DEFAULT(limits()), @capacity SZ DEFAULT(2048))
+  {
+    .bounds := bounds;
+    IF (capacity == 0) {
+      THROW io::invalid_transfer_size();
+    }
+    .storage.resize(capacity);
+  }
+
+  DOC <$ Borrows writable space after need_input. The next commit must describe the received prefix. $>
+  .input FUNCTION() MUT: io::buffer_ref
+  {
+    IF (.end == .storage.size() && .begin != 0) {
+      VAR bytes := io::buffer_ref(@buffer .storage);
+      .end -= .begin;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.end) DO {
+        bytes.data[index] := bytes.data[.begin + index];
+      }
+      .begin := 0;
+    }
+    IF (.end == .storage.size()) {
+      .storage.resize(.end *? 2);
+    }
+    RETURN io::buffer_ref(@buffer .storage).subrange(@offset .end);
+  }
+
+  .commit FUNCTION(@ARG:count SZ) MUT
+  {
+    IF (count > .storage.size() - .end) {
+      THROW io::invalid_transfer_size();
+    }
+    .end += count;
+  }
+
+  DOC <$ Consumes complete lines and body segments. A subsequent parse retires a previously completed request. $>
+  .parse FUNCTION() MUT: parse_result
+  {
+    IF (.state == stage::complete) {
+      .advance();
+    }
+    VAR bytes := io::buffer_ref(@buffer .storage).subrange(@offset .begin, @size .end - .begin);
+    LOOP DO {
+      IF (.state == stage::fixed_body) {
+        IF (bytes.size - .position < .content_length) {
+          RETURN parse_result::need_input;
+        }
+        .position += .content_length;
+        .state := stage::complete;
+        RETURN parse_result::ready;
+      }
+      IF (.state == stage::chunk_data) {
+        VAR available SZ := bytes.size - .position;
+        IF (available < 2 || .chunk_bytes > available - 2) {
+          RETURN parse_result::need_input;
+        }
+        VAR end SZ := .position + .chunk_bytes;
+        IF (bytes.data[end] != '\r' || bytes.data[end + 1] != '\n') {
+          THROW error::bad_request;
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.chunk_bytes) DO {
+          bytes.data[.body_start + .content_length + index] := bytes.data[.position + index];
+        }
+        .content_length += .chunk_bytes;
+        .position := end + 2;
+        .line_start := .position;
+        .state := stage::chunk_size;
+      }
+      VAR header BOOL := .state == stage::request_line || .state == stage::fields;
+      VAR limit SZ;
+      IF (header) {
+        limit := .bounds.headers - .line_start;
+      }
+      ELSE {
+        limit := .bounds.chunk_metadata - .metadata;
+      }
+      IF (.next_line(@bytes bytes, @limit limit) == FALSE) {
+        RETURN parse_result::need_input;
+      }
+      VAR line := bytes.subrange(@offset .line_start, @size .position - .line_start - 2);
+      IF (header == FALSE) {
+        .metadata += .position - .line_start;
+      }
+      .line_start := .position;
+      IF (.state == stage::request_line) {
+        .request_line(line);
+      } ELSE IF (.state == stage::fields) {
+        IF (line.size != 0) {
+          .field(@line line, @trailer FALSE);
+          CONTINUE;
+        }
+        IF (.host == FALSE) {
+          THROW error::bad_request;
+        }
+        .body_start := .position;
+        IF (.chunked) {
+          .state := stage::chunk_size;
+        }
+        ELSE {
+          .state := stage::fixed_body;
+        }
+        IF (.expect_continue && (.chunked || .content_length != 0)) {
+          RETURN parse_result::send_continue;
+        }
+      } ELSE IF (.state == stage::chunk_size) {
+        .chunk_bytes := chunk_length(@line line, @remaining .bounds.body - .content_length);
+        IF (.chunk_bytes == 0) {
+          .state := stage::trailers;
+        }
+        ELSE {
+          IF (.bounds.chunk_metadata - .metadata < 2) {
+            THROW error::headers_too_large;
+          }
+          .metadata += 2;
+          .state := stage::chunk_data;
+        }
+      } ELSE {
+        IF (line.size != 0) {
+          .field(@line line, @trailer TRUE);
+          CONTINUE;
+        }
+        .state := stage::complete;
+        RETURN parse_result::ready;
+      }
+    }
+  }
+
+  DOC <$ Borrows the completed request until the next decoder operation. $>
+  .current FUNCTION() CONST: request_view
+  {
+    IF (.state != stage::complete) {
+      THROW error::bad_request;
+    }
+    VAR bytes := io::buffer_const_ref(@buffer .storage).subrange(@offset .begin, @size .position);
+    VAR result request_view;
+    result.method := bytes.subrange(@offset 0, @size .method_length);
+    result.set_target(bytes.subrange(@offset .method_length + 1, @size .target_end - .method_length - 1));
+    result.headers := bytes.subrange(@offset .fields_start, @size .body_start - .fields_start - 2);
+    result.body := bytes.subrange(@offset .body_start, @size .content_length);
+    result.close := .close;
+    RETURN result;
+  }
+}

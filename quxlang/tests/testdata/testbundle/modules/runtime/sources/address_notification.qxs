@@ -114,24 +114,37 @@ DOC <$
 
 DOC <$
   Atomically compares the complete aligned 32-bit word with expected before
-  sleeping. Returns after a changed value, notification, or spurious wakeup.
+  sleeping. A changed value, notification, relative timeout, or spurious wakeup ends the wait.
+  The maximum U32 timeout selects an indefinite wait.
   The caller retries its atomic ownership acquisition after every return.
   $>
-::wait_at_u32_address FUNCTION(@address ADDRESS, @expected U32)
+::wait_at_u32_address FUNCTION(@address ADDRESS, @expected U32, @milliseconds U32 DEFAULT(4294967295))
 {
-  STATIC_IF(OS_LINUX)
-  {
-    syscall::linux::futex_wait(@address address, @expected expected AS PARTIAL I32);
+  IF (milliseconds == 0) {
+    RETURN;
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
-  {
-    syscall::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
+  STATIC_IF(OS_LINUX) {
+    VAR duration syscall::linux::futex_timeout;
+    VAR timeout CONST->syscall::linux::futex_timeout;
+    IF (milliseconds != 4294967295) {
+      duration.seconds := (milliseconds / 1000) AS CHECKED I32;
+      duration.nanoseconds := ((milliseconds % 1000) * 1000000) AS CHECKED I32;
+      timeout := duration<-;
+    }
+    syscall::linux::futex_wait(@address address, @expected expected AS PARTIAL I32, @timeout timeout);
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
-  {
+  STATIC_ELSE STATIC_IF(OS_MACOS) {
+    IF (milliseconds == 4294967295) {
+      syscall::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
+    } ELSE {
+      syscall::macos::wait_on_address_with_timeout(@address address, @value expected AS U64, @size SIZEOF(U32),
+        @flags 0, @clock 32, @nanoseconds (milliseconds AS U64) * 1000000);
+    }
+  }
+  STATIC_ELSE STATIC_IF(OS_WINDOWS) {
     VAR compared I32 := expected AS PARTIAL I32;
     syscall::windows::wait_on_address(@address address, @compare_address compared<-,
-      @address_size SIZEOF(U32), @milliseconds 4294967295);
+      @address_size SIZEOF(U32), @milliseconds milliseconds);
   }
   STATIC_ELSE { UNIMPLEMENTED; }
 }

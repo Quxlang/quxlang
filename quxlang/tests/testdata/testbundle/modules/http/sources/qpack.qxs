@@ -1,0 +1,60 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Decodes a complete QPACK field section with dynamic table capacity zero. $>
+  ::decode_qpack FUNCTION(@input io::buffer_const_ref, @fields MUT& request_fields,
+    @limits:bounds CONST& limits, @trailer BOOL DEFAULT(FALSE))
+  {
+    VAR reader io::byte_reader :(@input input);
+    IF (reader.number(1) != 0) {
+      THROW error::bad_request;
+    }
+    VAR delta U8 := reader.number(1) AS CHECKED U8;
+    IF (delta >= 128) {
+      THROW error::bad_request;
+    }
+    prefix_integer(@first delta, @mask 127, @reader reader);
+    VAR name io::byte_writer;
+    VAR value io::byte_writer;
+    LOOP WHILE (reader.remaining() != 0) DO {
+      VAR first U8 := reader.number(1) AS CHECKED U8;
+      VAR field_name io::buffer_const_ref;
+      IF ((first #&& 128) != 0) {
+        IF ((first #&& 64) == 0) {
+          THROW error::bad_request;
+        }
+        VAR index := prefix_integer(@first first, @mask 63, @reader reader);
+        IF (index >= 99) {
+          THROW error::bad_request;
+        }
+        VAR position SZ := index AS CHECKED SZ;
+        fields.append(@name qpack_names[position], @value qpack_values[position],
+          @limits bounds, @secure TRUE, @trailer trailer);
+        CONTINUE;
+      }
+      IF ((first #&& 64) != 0) {
+        IF ((first #&& 16) == 0) {
+          THROW error::bad_request;
+        }
+        VAR index := prefix_integer(@first first, @mask 15, @reader reader);
+        IF (index >= 99) {
+          THROW error::bad_request;
+        }
+        field_name := qpack_names[index AS CHECKED SZ];
+      } ELSE IF ((first #&& 32) != 0) {
+        name.clear();
+        literal_string(@first first, @mask 7, @reader reader, @output name);
+        field_name := name.bytes();
+      } ELSE {
+        THROW error::bad_request;
+      }
+      value.clear();
+      VAR length U8 := reader.number(1) AS CHECKED U8;
+      literal_string(@first length, @mask 127, @reader reader, @output value);
+      fields.append(@name field_name, @value value.bytes(), @limits bounds, @secure TRUE, @trailer trailer);
+    }
+  }
+}

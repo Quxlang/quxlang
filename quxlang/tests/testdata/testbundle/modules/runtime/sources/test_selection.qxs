@@ -1,47 +1,11 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
-
 DOC <$ Reads the length of a process argument in UTF-16 code units. $>
 ::test_java_string_length INCLUDE_IF(ARCH_IS_JVM)
   EXTERN_PROCEDURE["java/lang/String":"length"] CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_string; RETURN I32);
 DOC <$ Reads a Unicode code point at a UTF-16 argument offset. $>
 ::test_java_string_character INCLUDE_IF(ARCH_IS_JVM)
   EXTERN_PROCEDURE["java/lang/String":"codePointAt"] CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_string, @index I32; RETURN I32);
-::test_windows_count INCLUDE_IF(OS_WINDOWS) VAR I32;
-::test_windows_arguments INCLUDE_IF(OS_WINDOWS) VAR CONST=>> CONST=>>U16;
-
-DOC <$ Owns any platform argument storage for the duration of the test runner. $>
-::test_command_arguments STRUCT
-{
-  DOC <$ Prepares platform argument storage when the loader does not supply an argument vector. $>
-  .CONSTRUCTOR FUNCTION()
-  {
-    STATIC_IF(OS_WINDOWS)
-    {
-      test_windows_arguments := syscall::windows::command_line_to_argv_w(@command syscall::windows::get_command_line_w(), @count test_windows_count<-);
-      IF ((test_windows_arguments??) == FALSE)
-      {
-        THROW syscall::windows::get_last_error();
-      }
-    }
-  }
-  DOC <$ Releases platform argument storage after all text views have been consumed. $>
-  .DESTRUCTOR FUNCTION()
-  {
-    STATIC_IF(OS_WINDOWS) { syscall::windows::local_free(@memory IBC_GETADDR(@PTR test_windows_arguments)); }
-  }
-}
-
-DOC <$ Counts process arguments, including the launcher at index zero. $>
-::test_argument_count FUNCTION(): SZ
-{
-  STATIC_IF(OS_MACOS) { RETURN macos_argument_count; }
-  STATIC_ELSE STATIC_IF(OS_LINUX) { RETURN linux_argument_count; }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN test_windows_count AS CHECKED SZ; }
-  STATIC_ELSE STATIC_IF(ARCH_IS_JVM) { RETURN jvm_command_argument_count() AS ASSUME SZ; }
-  STATIC_ELSE { COMPILATION_ERROR ON_LOWER "Test command-line arguments are unavailable on this target."; }
-}
 
 DOC <$ Borrows either a test-name constant or a process argument, with an optional prefix offset. $>
 ::test_text STRUCT
@@ -68,17 +32,9 @@ DOC <$ Borrows either a test-name constant or a process argument, with an option
         IF (position >= (test_java_string_length(@THIS value) AS ASSUME SZ)) { RETURN 0; }
         RETURN test_java_string_character(@THIS value, @index (position AS ASSUME I32)) AS ASSUME U32;
       }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS)
-      {
-        RETURN test_windows_arguments[.argument][position] AS U32;
-      }
       STATIC_ELSE
       {
-        VAR address ADDRESS;
-        STATIC_IF(OS_MACOS) { address := macos_arguments[.argument]; }
-        STATIC_ELSE STATIC_IF(OS_LINUX) { address := linux_arguments[.argument]; }
-        STATIC_ELSE { COMPILATION_ERROR ON_LOWER "Test arguments are unavailable on this target."; }
-        VAR bytes IBC CONST=>>BYTE := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR address);
+        VAR bytes := command_argument_bytes(@index .argument);
         RETURN bytes[position] AS U8 AS U32;
       }
     }
@@ -90,11 +46,14 @@ DOC <$ Borrows either a test-name constant or a process argument, with an option
     VAR first U32 := .raw(@position position + .offset);
     IF (first == 0) { RETURN 0; }
     position ++;
-    STATIC_IF(OS_WINDOWS || ARCH_IS_JVM)
+    STATIC_IF(ARCH_IS_JVM)
     {
       IF (.command)
       {
-        STATIC_IF(ARCH_IS_JVM) { IF (first >= 65536) { position ++; RETURN first; } }
+        IF (first >= 65536) {
+          position ++;
+          RETURN first;
+        }
         IF (first >= 55296 && first < 56320)
         {
           VAR second U32 := .raw(@position position + .offset);

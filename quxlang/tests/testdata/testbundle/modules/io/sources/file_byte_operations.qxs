@@ -136,8 +136,13 @@ PRIVATE(MODULE)
     {
       STATIC_IF(SAME_TYPES(storage_type, buffer))
       {
-        STATIC_IF(writing == FALSE) { .storage.resize(.request.count.allocation_size(@available .storage.size())); }
-        .remaining := borrow_buffer(@buffer .storage);
+        STATIC_IF(writing) {
+          .remaining := buffer_const_ref(@buffer .storage);
+        }
+        STATIC_ELSE {
+          .storage.resize(.request.count.allocation_size(@available .storage.size()));
+          .remaining := buffer_ref(@buffer .storage);
+        }
       }
       STATIC_ELSE { .remaining := .storage; }
       .remaining.size := .request.count.prefix(@available .remaining.size);

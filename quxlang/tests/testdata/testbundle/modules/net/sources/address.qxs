@@ -21,6 +21,35 @@ DOC <$ The endpoint type identifies an IP address, a host-order port, and an IPv
   .address VAR ip_address;
   .port VAR U16;
   .scope_id VAR U32;
+
+  DOC <$ Orders endpoints by port, scope, address family and network address bytes. $>
+  .OPERATOR<=> FUNCTION(@OTHER CONST& endpoint) CONST: ORDER
+  {
+    RETURN_UNEQUAL .port <=> OTHER.port;
+    RETURN_UNEQUAL .scope_id <=> OTHER.scope_id;
+    MATCH .address AS left {
+      TYPE ipv4_address {
+        MATCH OTHER.address AS right {
+          TYPE ipv4_address {
+            RETURN left.data <=> right.data;
+          }
+          TYPE ipv6_address {
+            RETURN ORDER::LESS;
+          }
+        }
+      }
+      TYPE ipv6_address {
+        MATCH OTHER.address AS right {
+          TYPE ipv4_address {
+            RETURN ORDER::GREATER;
+          }
+          TYPE ipv6_address {
+            RETURN left.data <=> right.data;
+          }
+        }
+      }
+    }
+  }
 }
 
 DOC <$ The error type identifies portable socket failures. Native error numbers are translated at the platform boundary. $>

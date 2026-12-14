@@ -37,6 +37,9 @@ PRIVATE(MODULE)
   ::uring_timeout_result STATIC I32 := -62;
   DOC <$ Selects direct submission queue indexing on kernels that support IORING_SETUP_NO_SQARRAY. $>
   ::uring_no_submission_array STATIC U32 := 65536;
+  DOC <$ Allows the submitting task to process completions on its next kernel transition.
+    IORING_SETUP_TASKRUN_FLAG exposes pending task work to a polling owner. $>
+  ::uring_cooperative_flags STATIC U32 := 768;
 
   DOC <$ Owns the native Linux submission and completion queues. Each client selects its completion identity and dispatch policy. $>
   ::linux_uring_ring INCLUDE_IF(OS_LINUX) STRUCT ROOTED
@@ -79,7 +82,8 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Creates a ring with named queue capacities. Single-issuer mode binds submission to the creating thread. Setup requires a shared submission/completion mapping and kernel completion-overflow retention. $>
-    .CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512), @single_issuer BOOL DEFAULT(TRUE))
+    .CONSTRUCTOR FUNCTION(@submission_entries U32 DEFAULT(256), @completion_entries U32 DEFAULT(512),
+      @single_issuer BOOL DEFAULT(TRUE), @cooperative BOOL DEFAULT(FALSE))
     {
       .descriptor := -1;
       VAR initialized BOOL;
@@ -87,15 +91,24 @@ PRIVATE(MODULE)
       VAR parameters syscall::linux::io_uring_parameters;
       VAR flags U32 := 8; // IORING_SETUP_CQSIZE
       IF (single_issuer) { flags := flags #|| 4096; }
-      parameters.flags := flags #|| uring_no_submission_array;
-      parameters.completion_entries := completion_entries;
-      .descriptor := syscall::linux::io_uring_setup(@entries submission_entries, @parameters parameters<-);
-      IF (.descriptor == -22) // Older kernels reject unknown setup flags with EINVAL.
-      {
+      VAR optional := uring_no_submission_array;
+      IF (cooperative) {
+        optional := optional #|| uring_cooperative_flags;
+      }
+      LOOP DO {
         parameters := syscall::linux::io_uring_parameters();
-        parameters.flags := flags;
+        parameters.flags := flags #|| optional;
         parameters.completion_entries := completion_entries;
         .descriptor := syscall::linux::io_uring_setup(@entries submission_entries, @parameters parameters<-);
+        IF (.descriptor != -22 || optional == 0) {
+          BREAK;
+        }
+        // Older kernels reject unknown setup flags with EINVAL.
+        IF ((optional #&& uring_no_submission_array) != 0) {
+          optional := optional #&& uring_cooperative_flags;
+        } ELSE {
+          optional := 0;
+        }
       }
       IF (.descriptor < 0) { THROW io_uring_error::initialization_failed; }
       // IORING_FEAT_SINGLE_MMAP and IORING_FEAT_NODROP define the required ring layout and retention contract.
@@ -157,18 +170,33 @@ PRIVATE(MODULE)
     .publish FUNCTION(@tail U32) MUT
     { .submission_tail->.STORE#ATOMIC_RELEASE(tail + 1); }
 
-    DOC <$ Submits pending entries through a fixed producer tail. A full submission returns directly. Interrupted or partial submissions retry the unconsumed suffix. $>
-    .enter_submissions FUNCTION(@tail U32, @remaining U32) MUT
+    DOC <$ Returns the number of published entries that the kernel has yet to consume. The producer serializes updates to the queue. $>
+    .queued_count FUNCTION() CONST: U32
+    {
+      RETURN .submission_tail->.LOAD#ATOMIC_ACQUIRE() - .submission_head->.LOAD#ATOMIC_ACQUIRE();
+    }
+
+    DOC <$ Submits through a fixed tail. Interrupted and partial submissions retry the unconsumed suffix.
+      Zero indicates success. A negative errno applies to the unconsumed entries. $>
+    .enter_submissions FUNCTION(@tail U32, @remaining U32) MUT: I32
     {
       LOOP WHILE (remaining != 0) DO
       {
         VAR result I32 := syscall::linux::io_uring_enter(@descriptor .descriptor,
           @submission_count remaining, @minimum_completion_count 0, @flags 0,
           @signal_mask NULL, @signal_mask_size 0);
-        IF (result == (remaining AS ASSUME I32)) { RETURN; }
-        IF (result != uring_interrupted_result && result <= 0) { THROW io_uring_error::submission_failed; }
+        IF (result == (remaining AS CHECKED I32)) {
+          RETURN 0;
+        }
         remaining := tail - .submission_head->.LOAD#ATOMIC_ACQUIRE();
+        IF (remaining != 0 && result != uring_interrupted_result && result <= 0) {
+          IF (result == 0) {
+            RETURN -11; // EAGAIN
+          }
+          RETURN result;
+        }
       };
+      RETURN 0;
     }
 
     DOC <$ Submits one prepared entry on an empty submission queue. If the kernel rejects the entry, the producer withdraws it before reporting the failure. $>
@@ -176,15 +204,9 @@ PRIVATE(MODULE)
     {
       VAR end U32 := tail + 1;
       .publish(@tail tail);
-      TRY { .enter_submissions(@tail end, @remaining 1); }
-      CATCH DEFAULT
-      {
-        // Only the serialized producer can advance the submission head through io_uring_enter.
-        IF (.submission_head->.LOAD#ATOMIC_ACQUIRE() != end)
-        {
-          .submission_tail->.STORE#ATOMIC_RELEASE(tail);
-          RETHROW;
-        }
+      IF (.enter_submissions(@tail end, @remaining 1) < 0) {
+        .submission_tail->.STORE#ATOMIC_RELEASE(tail);
+        THROW io_uring_error::submission_failed;
       }
     }
 
@@ -192,7 +214,9 @@ PRIVATE(MODULE)
     .flush FUNCTION() MUT
     {
       VAR tail U32 := .submission_tail->.LOAD#ATOMIC_RELAXED();
-      .enter_submissions(@tail tail, @remaining tail - .submission_head->.LOAD#ATOMIC_ACQUIRE());
+      IF (.enter_submissions(@tail tail, @remaining tail - .submission_head->.LOAD#ATOMIC_ACQUIRE()) < 0) {
+        THROW io_uring_error::submission_failed;
+      }
     }
 
     DOC <$ Returns an advisory snapshot of published completion availability. The result does not consume records or execute callbacks. $>

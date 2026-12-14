@@ -417,7 +417,7 @@ PRIVATE(MODULE)
     {
       VAR request := io::transfer_count(...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
-      .read_bytes(@buffer_ref io::borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+      .read_bytes(@buffer_ref io::buffer_ref(@buffer bytes), ...FORWARD PACK(limits));
       RETURN MOVE(bytes);
     }
 
@@ -427,7 +427,7 @@ PRIVATE(MODULE)
       VAR request := io::transfer_count(@read_count read_count, ...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
       VAR transferred SZ;
-      .read_bytes(@read_count transferred, @buffer_ref io::borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+      .read_bytes(@read_count transferred, @buffer_ref io::buffer_ref(@buffer bytes), ...FORWARD PACK(limits));
       bytes.resize(transferred);
       read_count := transferred;
       RETURN MOVE(bytes);
@@ -457,13 +457,13 @@ PRIVATE(MODULE)
     DOC <$ The write_bytes function completes the owned buffer and returns its size. $>
     .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) CONST: SZ
     {
-      RETURN .write_bytes(@buffer_ref io::borrow_buffer(@buffer bytes));
+      RETURN .write_bytes(@buffer_ref io::buffer_const_ref(@buffer bytes));
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
     .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) CONST: SZ
     {
-      RETURN .write_bytes_partial(@buffer_ref io::borrow_buffer(@buffer bytes));
+      RETURN .write_bytes_partial(@buffer_ref io::buffer_const_ref(@buffer bytes));
     }
 
     DOC <$ The read fills the supplied storage and returns VOID. An optional read_count output permits early EOF and receives the transferred count. $>
@@ -509,7 +509,7 @@ PRIVATE(MODULE)
     {
       VAR request := io::transfer_count(...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
-      .read_bytes(@buffer_ref io::borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+      .read_bytes(@buffer_ref io::buffer_ref(@buffer bytes), ...FORWARD PACK(limits));
       RETURN MOVE(bytes);
     }
 
@@ -519,7 +519,7 @@ PRIVATE(MODULE)
       VAR request := io::transfer_count(@read_count read_count, ...limits);
       bytes.resize(request.allocation_size(@available bytes.size()));
       VAR transferred SZ;
-      .read_bytes(@read_count transferred, @buffer_ref io::borrow_buffer(@buffer bytes), ...FORWARD PACK(limits));
+      .read_bytes(@read_count transferred, @buffer_ref io::buffer_ref(@buffer bytes), ...FORWARD PACK(limits));
       bytes.resize(transferred);
       read_count := transferred;
       RETURN MOVE(bytes);
@@ -549,13 +549,13 @@ PRIVATE(MODULE)
     DOC <$ The write_bytes function completes the owned buffer and returns its size. $>
     .write_bytes INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
-      RETURN .write_bytes(@buffer_ref io::borrow_buffer(@buffer bytes));
+      RETURN .write_bytes(@buffer_ref io::buffer_const_ref(@buffer bytes));
     }
 
     DOC <$ The write_bytes_partial function performs one transfer and returns its byte count. $>
     .write_bytes_partial INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer:bytes io::buffer) ASYNC(AUTO& AUTO(controller_type)) CONST ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ
     {
-      RETURN .write_bytes_partial(@buffer_ref io::borrow_buffer(@buffer bytes));
+      RETURN .write_bytes_partial(@buffer_ref io::buffer_const_ref(@buffer bytes));
     }
 
 

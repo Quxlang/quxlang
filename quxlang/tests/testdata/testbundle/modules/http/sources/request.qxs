@@ -1,0 +1,204 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ Describes a request failure that terminates HTTP/1.1 framing on a connection. $>
+::error ENUM [bad_request, body_too_large, headers_too_large, expectation_failed, invalid_response];
+
+DOC <$ Compares HTTP tokens with ASCII case folding. $>
+::token_equals FUNCTION(@left io::buffer_const_ref, @right io::buffer_const_ref): BOOL
+{
+  IF (left.size != right.size) {
+    RETURN FALSE;
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(left.size) DO {
+    VAR a U8 := left.data[index] AS U8;
+    VAR b U8 := right.data[index] AS U8;
+    IF (a != b) {
+      IF (a >= 65 && a <= 90) {
+        a += 32;
+      }
+      IF (b >= 65 && b <= 90) {
+        b += 32;
+      }
+      IF (a != b) {
+        RETURN FALSE;
+      }
+    }
+  }
+  RETURN TRUE;
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Returns the position of the next delimiter or the end of the range. $>
+  ::find_byte FUNCTION(@input io::buffer_const_ref, @value BYTE, @start SZ DEFAULT(0)): SZ
+  {
+    VAR index SZ := start;
+    LOOP WHILE (index < input.size && input.data[index] != value) DO {
+      index++;
+    }
+    RETURN index;
+  }
+
+  ::skip_whitespace FUNCTION(@input io::buffer_const_ref, @position MUT& SZ)
+  {
+    LOOP WHILE (position < input.size && (input.data[position] == 32 || input.data[position] == 9)) DO {
+      position++;
+    }
+  }
+
+  DOC <$ Removes optional horizontal whitespace from an HTTP field or list element. $>
+  ::trim FUNCTION(@ARG:input io::buffer_const_ref): io::buffer_const_ref
+  {
+    VAR start SZ;
+    VAR end SZ := input.size;
+    skip_whitespace(@input input, @position start);
+    LOOP WHILE (start < end && (input.data[end - 1] == 32 || input.data[end - 1] == 9)) DO {
+      end--;
+    }
+    RETURN input.subrange(@offset start, @size end - start);
+  }
+
+  ::token_character FUNCTION(@ARG:byte BYTE): BOOL
+  {
+    VAR value U8 := byte AS U8;
+    RETURN (value >= 48 && value <= 57) || (value >= 65 && value <= 90) ||
+      (value >= 97 && value <= 122) || value == 33 || (value >= 35 && value <= 39) ||
+      value == 42 || value == 43 || value == 45 || value == 46 || value == 94 || value == 95 ||
+      value == 96 || value == 124 || value == 126;
+  }
+
+  ::valid_token FUNCTION(@ARG:input io::buffer_const_ref): BOOL
+  {
+    IF (input.size == 0) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      IF (token_character(input.data[index]) == FALSE) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  ::valid_field_value FUNCTION(@ARG:input io::buffer_const_ref): BOOL
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      VAR value U8 := input.data[index] AS U8;
+      IF ((value < 32 && value != 9) || value == 127) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  DOC <$ Accepts an origin-form request target and rejects fragments and control bytes. $>
+  ::valid_target FUNCTION(@ARG:target io::buffer_const_ref): BOOL
+  {
+    IF (target.size == 0 || target.data[0] != '/') {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(target.size) DO {
+      VAR byte U8 := target.data[index] AS U8;
+      IF (byte <= 32 || byte >= 127 || byte == 35 || byte == 92) {
+        RETURN FALSE;
+      }
+      IF (byte == 37 && (target.size - index < 3 || hexadecimal_digit(target.data[index + 1]) == FALSE ||
+        hexadecimal_digit(target.data[index + 2]) == FALSE)) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  ::parse_length FUNCTION(@value io::buffer_const_ref, @maximum SZ): SZ
+  {
+    IF (value.size == 0) {
+      THROW error::bad_request;
+    }
+    VAR length SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(value.size) DO {
+      VAR code U8 := value.data[index] AS U8;
+      IF (code < 48 || code > 57) {
+        THROW error::bad_request;
+      }
+      VAR digit SZ := (code - 48) AS SZ;
+      IF (digit > maximum || length > ((maximum - digit) / 10)) {
+        THROW error::body_too_large;
+      }
+      length := length * 10 + digit;
+    }
+    RETURN length;
+  }
+}
+
+DOC <$ Searches a comma-separated field value for a case-insensitive token. $>
+::contains_token FUNCTION(@value io::buffer_const_ref, @token io::buffer_const_ref): BOOL
+{
+  VAR start SZ;
+  LOOP WHILE (start < value.size) DO {
+    VAR end := find_byte(@input value, @start start, @value ',');
+    IF (token_equals(@left trim(value.subrange(@offset start, @size end - start)), @right token)) {
+      RETURN TRUE;
+    }
+    start := end + 1;
+  }
+  RETURN FALSE;
+}
+
+DOC <$ A request view borrows the decoded input through the handler invocation. Path and query values retain their original percent encoding. $>
+::request_view STRUCT
+{
+  .method VAR io::buffer_const_ref;
+  .target VAR io::buffer_const_ref;
+  .path VAR io::buffer_const_ref;
+  .query VAR io::buffer_const_ref;
+  .headers VAR io::buffer_const_ref;
+  .body VAR io::buffer_const_ref;
+  .close VAR BOOL;
+
+  PRIVATE(MODULE) .set_target FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  {
+    .target := value;
+    VAR question := find_byte(@input value, @value '?');
+    .path := value.subrange(@offset 0, @size question);
+    .query := io::buffer_const_ref();
+    IF (question < value.size) {
+      .query := value.subrange(@offset question + 1);
+    }
+  }
+
+  DOC <$ Returns the first matching query parameter. An empty value is distinct from an absent parameter. $>
+  .query_value FUNCTION(@ARG:name io::buffer_const_ref) CONST: std::optional#io::buffer_const_ref
+  {
+    VAR start SZ;
+    LOOP WHILE (start < .query.size) DO {
+      VAR end := find_byte(@input .query, @start start, @value '&');
+      VAR pair := .query.subrange(@offset start, @size end - start);
+      VAR separator := find_byte(@input pair, @value '=');
+      IF (separator < pair.size && pair.subrange(@offset 0, @size separator).content_equals(name)) {
+        RETURN pair.subrange(@offset separator + 1);
+      }
+      start := end + 1;
+    }
+    RETURN NULL;
+  }
+
+  DOC <$ Returns the first matching field value with optional whitespace removed. $>
+  .header FUNCTION(@ARG:name io::buffer_const_ref) CONST: std::optional#io::buffer_const_ref
+  {
+    VAR start SZ;
+    LOOP WHILE (start < .headers.size) DO {
+      VAR end := find_byte(@input .headers, @start start, @value '\r');
+      VAR line := .headers.subrange(@offset start, @size end - start);
+      VAR colon := find_byte(@input line, @value ':');
+      IF (colon < line.size && token_equals(@left line.subrange(@offset 0, @size colon), @right name)) {
+        RETURN trim(line.subrange(@offset colon + 1));
+      }
+      start := end + 2;
+    }
+    RETURN NULL;
+  }
+}

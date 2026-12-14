@@ -1,0 +1,175 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Rejects a peer key that yields an all-zero X25519 result. $>
+::invalid_peer_key STRUCT
+{
+}
+
+PRIVATE(MODULE)
+{
+  ::limb_mask STATIC U128 := 2251799813685247;
+
+  DOC <$ Represents a residue modulo 2^255 - 19 with five radix-2^51 limbs. $>
+  ::field_element STRUCT
+  {
+    .limbs VAR [5]U128;
+
+    DOC <$ Carries into the next limb and folds bit 255 back into the low limb. $>
+    .carry FUNCTION() MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+        .limbs[index + 1] += .limbs[index] #-- 51;
+        .limbs[index] #&&= limb_mask;
+      }
+      .limbs[0] += (.limbs[4] #-- 51) * 19;
+      .limbs[4] #&&= limb_mask;
+    }
+
+    .OPERATOR+ FUNCTION(@OTHER CONST& field_element) CONST: field_element
+    {
+      VAR sum field_element;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+        sum.limbs[index] := .limbs[index] + OTHER.limbs[index];
+      }
+      RETURN sum;
+    }
+
+    DOC <$ Four redundant moduli keep the ladder's unreduced differences nonnegative. $>
+    .OPERATOR- FUNCTION(@OTHER CONST& field_element) CONST: field_element
+    {
+      VAR difference field_element;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+        difference.limbs[index] := .limbs[index] + 4 * limb_mask - OTHER.limbs[index];
+      }
+      difference.limbs[0] -= 72;
+      RETURN difference;
+    }
+
+    DOC <$ Multiplies the two polynomials and reduces higher terms using 2^255 = 19 in the field. $>
+    .OPERATOR* FUNCTION(@OTHER CONST& field_element) CONST: field_element
+    {
+      VAR product field_element;
+      LOOP VALUE(row SZ) FROM(0) UNTIL(5) DO {
+        LOOP VALUE(column SZ) FROM(0) UNTIL(5 - row) DO {
+          product.limbs[row + column] += .limbs[row] * OTHER.limbs[column];
+        }
+        LOOP VALUE(column SZ) FROM(5 - row) UNTIL(5) DO {
+          product.limbs[row + column - 5] += .limbs[row] * OTHER.limbs[column] * 19;
+        }
+      }
+      product.carry();
+      product.carry();
+      RETURN product;
+    }
+
+    DOC <$ Computes the inverse with the fixed public exponent 2^255 - 21. $>
+    .inverse FUNCTION() CONST: field_element
+    {
+      VAR power field_element;
+      power.limbs[0] := 1;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(255) DO {
+        power := power * power;
+        IF (index != 250 && index != 252) {
+          power := power * THIS;
+        }
+      }
+      RETURN power;
+    }
+
+    DOC <$ Encodes the canonical representative using the carry out of the residue plus nineteen. $>
+    .encode FUNCTION() CONST: [32]BYTE
+    {
+      VAR reduced field_element := THIS;
+      reduced.carry();
+      reduced.carry();
+      VAR carry U128 := 19;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+        carry := (reduced.limbs[index] + carry) #-- 51;
+      }
+      carry *= 19;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+        VAR value U128 := reduced.limbs[index] + carry;
+        reduced.limbs[index] := value #&& limb_mask;
+        carry := value #-- 51;
+      }
+      VAR result [32]BYTE;
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(255) DO {
+        VAR digit := (reduced.limbs[bit / 51] #-- (bit % 51)) #&& 1;
+        result[bit / 8] #||= (digit AS PARTIAL U8 AS BYTE) #++ (bit % 8);
+      }
+      RETURN result;
+    }
+  }
+
+  DOC <$ Exchanges coordinates when the supplied scalar bit is one. $>
+  ::conditional_swap FUNCTION(@left MUT& field_element, @right MUT& field_element, @bit U128)
+  {
+    VAR mask U128 := 0 - bit;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(5) DO {
+      VAR change U128 := mask #&& (left.limbs[index] #^^ right.limbs[index]);
+      left.limbs[index] #^^= change;
+      right.limbs[index] #^^= change;
+    }
+  }
+}
+
+DOC <$ Computes the RFC 7748 X25519 function with scalar clamping and a fixed 255-step Montgomery ladder. $>
+::x25519 FUNCTION(@scalar CONST& [32]BYTE, @point CONST& [32]BYTE): [32]BYTE
+{
+  VAR key [32]BYTE := scalar;
+  key[0] #&&= 248;
+  key[31] #&&= 127;
+  key[31] #||= 64;
+  VAR x1 field_element;
+  LOOP VALUE(bit SZ) FROM(0) UNTIL(255) DO {
+    VAR digit BYTE := (point[bit / 8] #-- (bit % 8)) #&& 1;
+    x1.limbs[bit / 51] #||= (digit AS U8 AS U128) #++ (bit % 51);
+  }
+  VAR x2 field_element;
+  VAR z2 field_element;
+  VAR x3 field_element := x1;
+  VAR z3 field_element;
+  VAR coefficient field_element;
+  x2.limbs[0] := 1;
+  z3.limbs[0] := 1;
+  coefficient.limbs[0] := 121665;
+  VAR previous U128;
+  LOOP VALUE(step SZ) FROM(0) UNTIL(255) DO {
+    VAR index SZ := 254 - step;
+    VAR bit U128 := ((key[index / 8] #-- (index % 8)) #&& 1) AS U8 AS U128;
+    conditional_swap(@left x2, @right x3, @bit previous #^^ bit);
+    conditional_swap(@left z2, @right z3, @bit previous #^^ bit);
+    previous := bit;
+    VAR a := x2 + z2;
+    VAR aa := a * a;
+    VAR b := x2 - z2;
+    VAR bb := b * b;
+    VAR e := aa - bb;
+    VAR da := (x3 - z3) * a;
+    VAR cb := (x3 + z3) * b;
+    VAR sum := da + cb;
+    VAR difference := da - cb;
+    x3 := sum * sum;
+    z3 := x1 * (difference * difference);
+    x2 := aa * bb;
+    z2 := e * (aa + coefficient * e);
+  }
+  // Clamping fixes the last scalar bit to zero, so the final swap is the identity.
+  VAR result := (x2 * z2.inverse()).encode();
+  VAR combined BYTE;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+    combined #||= result[index];
+  }
+  IF (combined == 0) {
+    THROW invalid_peer_key();
+  }
+  RETURN result;
+}
+
+DOC <$ Derives the X25519 public key corresponding to a 32-byte private scalar. $>
+::x25519_public FUNCTION(@scalar CONST& [32]BYTE): [32]BYTE
+{
+  VAR base [32]BYTE;
+  base[0] := 9;
+  RETURN x25519(@scalar scalar, @point base);
+}

@@ -1,0 +1,176 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+
+DOC <$ Owns a server signing key and its leaf-first chain encoded as a TLS 1.3 Certificate message. $>
+::server_identity STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .key VAR crypto::rsa_private_key;
+    .certificate VAR io::byte_writer;
+  }
+
+  .CONSTRUCTOR FUNCTION(@certificates io::buffer_const_ref, @private_key io::buffer_const_ref)
+    :> .key:(@pem private_key)
+  {
+    VAR reader crypto::pem_reader :(@input certificates);
+    VAR entries io::byte_writer;
+    LOOP WHILE (reader.empty() == FALSE) DO {
+      VAR certificate := reader.read(@label "CERTIFICATE");
+      VAR der io::buffer_const_ref :(@buffer certificate);
+      IF (entries.size() == 0) {
+        .key.check_certificate(@certificate der);
+      }
+      entries.vector(@value der, @width 3);
+      entries.number(@value 0, @width 2);
+    }
+    IF (entries.size() == 0) {
+      THROW crypto::invalid_key();
+    }
+    .certificate.write_byte(11);
+    .certificate.number(@value (entries.size() AS U64) + 4, @width 3);
+    .certificate.write_byte(0);
+    .certificate.vector(@value entries.bytes(), @width 3);
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Emits a ServerHello that selects TLS 1.3, X25519 and an offered SHA-256 cipher suite. $>
+  ::server_hello FUNCTION(@suite cipher_suite, @session io::buffer_const_ref, @point CONST& [32]BYTE, @output MUT& io::byte_writer)
+  {
+    output.write_byte(2);
+    output.number(@value 86 + (session.size AS U64), @width 3);
+    output.number(@value 771, @width 2);
+    crypto::secure_random(@output output.extend(32));
+    output.vector(@value session, @width 1);
+    IF (suite == cipher_suite::aes128_gcm) {
+      output.number(@value 4865, @width 2);
+    }
+    ELSE {
+      output.number(@value 4867, @width 2);
+    }
+    output.write_byte(0);
+    output.number(@value 46, @width 2);
+    output.number(@value 43, @width 2);
+    output.number(@value 2, @width 2);
+    output.number(@value 772, @width 2);
+    output.number(@value 51, @width 2);
+    output.number(@value 36, @width 2);
+    output.number(@value 29, @width 2);
+    output.vector(@value io::buffer_const_ref(@data point[&0], @size 32), @width 2);
+  }
+
+  DOC <$ Encodes the negotiated application protocol and the optional QUIC transport parameters. $>
+  ::encrypted_extensions FUNCTION(@protocol io::buffer_const_ref, @parameters io::buffer_const_ref,
+    @output MUT& io::byte_writer)
+  {
+    VAR fields io::byte_writer;
+    IF (protocol.size != 0) {
+      fields.number(@value 16, @width 2);
+      fields.number(@value (protocol.size AS U64) + 3, @width 2);
+      fields.number(@value (protocol.size AS U64) + 1, @width 2);
+      fields.vector(@value protocol, @width 1);
+    }
+    IF (parameters.size != 0) {
+      fields.number(@value 57, @width 2);
+      fields.vector(@value parameters, @width 2);
+    }
+    output.write_byte(8);
+    output.number(@value (fields.size() AS U64) + 2, @width 3);
+    output.vector(@value fields.bytes(), @width 2);
+  }
+
+  DOC <$ Signs the server context and transcript through Certificate. $>
+  ::certificate_verify FUNCTION(@key CONST& crypto::rsa_private_key,
+    @transcript CONST& crypto::sha256, @output MUT& io::byte_writer)
+  {
+    VAR signed_message crypto::sha256;
+    VAR spaces [64]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+      spaces[index] := 32;
+    }
+    signed_message.update(io::buffer_const_ref(@data spaces[&0], @size 64));
+    signed_message.update("TLS 1.3, server CertificateVerify\0");
+    VAR digest := transcript.digest();
+    signed_message.update(io::buffer_const_ref(@data digest[&0], @size 32));
+    VAR signature io::byte_writer;
+    key.sign_pss_sha256(@digest signed_message.digest(), @output signature);
+    output.write_byte(15);
+    output.number(@value (signature.size() AS U64) + 4, @width 3);
+    output.number(@value 2052, @width 2);
+    output.vector(@value signature.bytes(), @width 2);
+  }
+}
+
+DOC <$ A server handshake produces separate handshake and application traffic secrets for TLS or QUIC. Application input requires a verified client Finished. $>
+::server_handshake STRUCT
+{
+  .suite VAR cipher_suite;
+  .client_handshake VAR [32]BYTE;
+  .server_handshake_secret VAR [32]BYTE;
+  .client_application VAR [32]BYTE;
+  .server_application VAR [32]BYTE;
+  .peer_parameters VAR io::buffer_const_ref;
+  PRIVATE(CLASS)
+  {
+    .expected VAR [32]BYTE;
+  }
+
+  DOC <$ Produces the unprotected ServerHello and the handshake-key flight in separate output buffers. Peer parameters borrow the ClientHello storage. $>
+  .CONSTRUCTOR FUNCTION(@identity CONST& server_identity, @message io::buffer_const_ref,
+    @protocol io::buffer_const_ref, @parameters io::buffer_const_ref DEFAULT(io::buffer_const_ref()),
+    @hello MUT& io::byte_writer, @flight MUT& io::byte_writer, @require_protocol BOOL DEFAULT(FALSE))
+  {
+    VAR client client_hello_view :(@message message, @protocol protocol, @datagram parameters.size != 0);
+    IF (require_protocol && client.negotiated == FALSE) {
+      THROW error::unsupported_protocol;
+    }
+    .suite := client.suite;
+    .peer_parameters := client.parameters;
+    VAR scalar [32]BYTE;
+    crypto::secure_random(@output io::buffer_ref(@data scalar[&0], @size 32));
+    VAR shared := crypto::x25519(@scalar scalar, @point client.point);
+    server_hello(@suite .suite, @session client.session, @point crypto::x25519_public(@scalar scalar), @output hello);
+    VAR transcript crypto::sha256;
+    transcript.update(message);
+    transcript.update(hello.bytes());
+    VAR zeros [32]BYTE;
+    VAR zero io::buffer_const_ref :(@data zeros[&0], @size 32);
+    VAR early := crypto::hkdf_extract(@salt zero, @input zero);
+    VAR secret := next_secret(@secret early, @input shared);
+    .client_handshake := derive_secret(@secret secret, @label "c hs traffic", @transcript transcript);
+    .server_handshake_secret := derive_secret(@secret secret, @label "s hs traffic", @transcript transcript);
+    VAR selected io::buffer_const_ref;
+    IF (client.negotiated) {
+      selected := protocol;
+    }
+    encrypted_extensions(@protocol selected, @parameters parameters, @output flight);
+    flight.write(identity.certificate.bytes());
+    transcript.update(flight.bytes());
+    VAR position SZ := flight.size();
+    certificate_verify(@key identity.key, @transcript transcript, @output flight);
+    transcript.update(flight.bytes().subrange(@offset position));
+    position := flight.size();
+    VAR verify := finished(@secret .server_handshake_secret, @transcript transcript);
+    flight.write_byte(20);
+    flight.vector(@value io::buffer_const_ref(@data verify[&0], @size 32), @width 3);
+    transcript.update(flight.bytes().subrange(@offset position));
+    .expected := finished(@secret .client_handshake, @transcript transcript);
+    VAR master := next_secret(@secret secret, @input zeros);
+    .client_application := derive_secret(@secret master, @label "c ap traffic", @transcript transcript);
+    .server_application := derive_secret(@secret master, @label "s ap traffic", @transcript transcript);
+  }
+
+  DOC <$ Verifies the complete client Finished message before delivering application data. $>
+  .verify_finished FUNCTION(@message io::buffer_const_ref) CONST
+  {
+    VAR reader io::byte_reader :(@input message);
+    IF (message.size != 36 || reader.number(1) != 20 || reader.number(3) != 32 ||
+      crypto::equal_bytes(@left reader.take(32), @right io::buffer_const_ref(@data .expected[&0], @size 32)) == FALSE) {
+      THROW error::invalid_finished;
+    }
+  }
+}

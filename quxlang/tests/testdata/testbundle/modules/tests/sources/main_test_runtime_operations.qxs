@@ -35,7 +35,7 @@ IMPORT syscall;
     VAR payload io::buffer;
     payload.push_back(21 AS BYTE);
     payload.push_back(34 AS BYTE);
-    VAR data io::buffer_ref := io::borrow_buffer(@buffer payload);
+    VAR data io::buffer_ref :(@buffer payload);
     VAR write := runtime.submit_write_bytes(@descriptor file.reference().descriptor, @buffer_ref data, @offset 0);
     TEST_ASSERT(write.get() == 2);
     payload[0] := 99;

@@ -6,33 +6,16 @@ IMPORT syscall;
   EXTERN_PROCEDURE["java/lang/System":"nanoTime"]
   CALLABLE CALLCONV JVM_STATIC(; RETURN I64);
 
-DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
-::BENCHMARK_CLOCK INCLUDE_IF(OS_LINUX) FUNCTION(): U64
+DOC <$ Reports a benchmark diagnostic if the native clock cannot supply a timestamp. $>
+::BENCHMARK_CLOCK INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(): U64
 {
-  VAR stamp syscall::timespec64;
-  IF (syscall::linux::clock_gettime(@clock 1, @output stamp<-) != 0)
-  { BENCHMARK_ERROR(@MESSAGE "Monotonic benchmark clock failed."); }
-  RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
-}
-
-::BENCHMARK_CLOCK INCLUDE_IF(OS_MACOS) FUNCTION(): U64
-{
-  VAR stamp syscall::timespec64;
-  IF (syscall::macos::clock_gettime(@clock 6, @output stamp<-) != 0)
-  { BENCHMARK_ERROR(@MESSAGE "Monotonic benchmark clock failed."); }
-  RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
-}
-
-::BENCHMARK_CLOCK INCLUDE_IF(OS_WINDOWS) FUNCTION(): U64
-{
-  VAR counter I64;
-  VAR frequency I64;
-  IF (syscall::windows::query_performance_counter(@output counter<-) == 0
-    || syscall::windows::query_performance_frequency(@output frequency<-) == 0 || frequency <= 0)
-  { BENCHMARK_ERROR(@MESSAGE "Monotonic benchmark clock failed."); }
-  VAR ticks U64 := counter AS CHECKED U64;
-  VAR rate U64 := frequency AS CHECKED U64;
-  RETURN ((ticks / rate) *? 1000000000) +? (((ticks % rate) *? 1000000000) / rate);
+  TRY {
+    RETURN monotonic_nanoseconds();
+  }
+  CATCH failure CONST& clock_failure {
+    BENCHMARK_ERROR(@MESSAGE "Monotonic benchmark clock failed.");
+    RETHROW;
+  }
 }
 
 ::BENCHMARK_CLOCK INCLUDE_IF(ARCH_IS_JVM) FUNCTION(): U64

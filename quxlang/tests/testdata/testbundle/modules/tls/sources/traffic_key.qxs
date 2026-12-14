@@ -1,0 +1,62 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+IMPORT std;
+
+DOC <$ Both server cipher suites use SHA-256 for the TLS 1.3 transcript and key schedule. $>
+::cipher_suite ENUM [aes128_gcm DEFAULT, chacha20_poly1305];
+
+DOC <$ Holds the AEAD key and static IV for one direction and encryption level of a TLS or QUIC connection. $>
+::traffic_key STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .initial VAR [12]BYTE;
+    .chacha VAR [32]BYTE;
+    .aes VAR std::optional#crypto::aes128_gcm;
+
+    .nonce FUNCTION(@ARG:sequence U64) CONST: [12]BYTE
+    {
+      VAR result [12]BYTE := .initial;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+        result[11 - index] #^^= (sequence #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      }
+      RETURN result;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@suite cipher_suite, @secret CONST& [32]BYTE,
+    @key_label io::buffer_const_ref DEFAULT("key"), @iv_label io::buffer_const_ref DEFAULT("iv"))
+  {
+    expand_label(@secret secret, @label iv_label, @output io::buffer_ref(@data .initial[&0], @size 12));
+    IF (suite == cipher_suite::aes128_gcm) {
+      VAR key [16]BYTE;
+      expand_label(@secret secret, @label key_label, @output io::buffer_ref(@data key[&0], @size 16));
+      .aes.emplace(@key key);
+    } ELSE {
+      expand_label(@secret secret, @label key_label, @output io::buffer_ref(@data .chacha[&0], @size 32));
+    }
+  }
+
+  DOC <$ Seals a record or packet in place. Each sequence number must be unique under this key. $>
+  .seal FUNCTION(@sequence U64, @associated io::buffer_const_ref, @data io::buffer_ref) CONST: [16]BYTE
+  {
+    VAR nonce := .nonce(sequence);
+    IF (.aes.has_value()) {
+      RETURN .aes.value().seal(@nonce nonce, @associated associated, @data data);
+    }
+    RETURN crypto::chacha20_poly1305_seal(@key .chacha, @nonce nonce, @associated associated, @data data);
+  }
+
+  DOC <$ Authenticates a record or packet and decrypts it only on success. $>
+  .open FUNCTION(@sequence U64, @associated io::buffer_const_ref, @data io::buffer_ref,
+    @tag io::buffer_const_ref) CONST: BOOL
+  {
+    VAR nonce := .nonce(sequence);
+    IF (.aes.has_value()) {
+      RETURN .aes.value().open(@nonce nonce, @associated associated, @data data, @tag tag);
+    }
+    RETURN crypto::chacha20_poly1305_open(@key .chacha, @nonce nonce, @associated associated, @data data, @tag tag);
+  }
+}

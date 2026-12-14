@@ -1,0 +1,138 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ The largest TLS 1.3 ClientHello includes a four-byte handshake header, version, random,
+  session ID, cipher suites, the null compression method and the extensions vector (RFC 8446 section 4.1.2). $>
+::largest_client_hello STATIC SZ := 4 + 2 + 32 + (1 + 32) + (2 + 65534) + (1 + 1) + (2 + 65535);
+
+DOC <$ Indicates why the server terminated a TLS connection. $>
+::error ENUM [malformed, incompatible, unsupported_protocol, invalid_record, bad_tag,
+  invalid_finished, peer_alert, truncated, key_exhausted, unexpected_message];
+
+PRIVATE(MODULE)
+{
+  DOC <$ Searches a vector of two-byte code points and rejects partial entries. $>
+  ::offered FUNCTION(@list io::buffer_const_ref, @code U64): BOOL
+  {
+    IF (list.size == 0 || (list.size % 2) != 0) {
+      THROW error::malformed;
+    }
+    VAR reader io::byte_reader :(@input list);
+    LOOP WHILE (reader.remaining() != 0) DO {
+      IF (reader.number(2) == code) {
+        RETURN TRUE;
+      }
+    }
+    RETURN FALSE;
+  }
+
+  DOC <$ Parses a complete ClientHello, including the four-byte handshake header. $>
+  ::client_hello_view STRUCT
+  {
+    .suite VAR cipher_suite;
+    .session VAR io::buffer_const_ref;
+    .point VAR [32]BYTE;
+    .negotiated VAR BOOL;
+    .parameters VAR io::buffer_const_ref;
+
+    .CONSTRUCTOR FUNCTION(@message io::buffer_const_ref, @protocol io::buffer_const_ref, @datagram BOOL)
+    {
+      VAR reader io::byte_reader :(@input message);
+      IF (reader.number(1) != 1 || reader.number(3) != (reader.remaining() AS U64)
+        || reader.number(2) != 771) {
+        THROW error::malformed;
+      }
+      reader.take(32);
+      .session := reader.vector(1);
+      IF (.session.size > 32 || (datagram && .session.size != 0)) {
+        THROW error::malformed;
+      }
+      VAR suites := reader.vector(2);
+      IF (offered(@list suites, @code 4867)) {
+        .suite := cipher_suite::chacha20_poly1305;
+      }
+      ELSE IF (offered(@list suites, @code 4865) == FALSE) {
+        THROW error::incompatible;
+      }
+      IF (reader.vector(1).content_equals("\0") == FALSE) {
+        THROW error::malformed;
+      }
+      VAR extensions io::byte_reader :(@input reader.vector(2));
+      IF (reader.remaining() != 0) {
+        THROW error::malformed;
+      }
+      VAR seen io::buffer;
+      seen.resize(8192);
+      VAR version BOOL;
+      VAR signature BOOL;
+      VAR group BOOL;
+      VAR share BOOL;
+      VAR transport BOOL;
+      LOOP WHILE (extensions.remaining() != 0) DO {
+        VAR kind SZ := extensions.number(2) AS CHECKED SZ;
+        VAR mask BYTE := (1 AS BYTE) #++ (kind % 8);
+        IF ((seen[kind / 8] #&& mask) != 0) {
+          THROW error::malformed;
+        }
+        seen[kind / 8] #||= mask;
+        VAR value := extensions.vector(2);
+        VAR field io::byte_reader :(@input value);
+        IF (kind == 43) {
+          version := offered(@list field.vector(1), @code 772);
+        } ELSE IF (kind == 13) {
+          signature := offered(@list field.vector(2), @code 2052);
+        } ELSE IF (kind == 10) {
+          group := offered(@list field.vector(2), @code 29);
+        } ELSE IF (kind == 51) {
+          VAR keys io::byte_reader :(@input field.vector(2));
+          LOOP WHILE (keys.remaining() != 0) DO {
+            VAR curve U64 := keys.number(2);
+            VAR key := keys.vector(2);
+            IF (curve == 29) {
+              IF (share || key.size != 32) {
+                THROW error::malformed;
+              }
+              LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+                .point[index] := key.data[index];
+              }
+              share := TRUE;
+            }
+          }
+        } ELSE IF (kind == 16) {
+          VAR protocols io::byte_reader :(@input field.vector(2));
+          LOOP WHILE (protocols.remaining() != 0) DO {
+            VAR offered_protocol := protocols.vector(1);
+            IF (offered_protocol.size == 0) {
+              THROW error::malformed;
+            }
+            IF (offered_protocol.content_equals(protocol)) {
+              .negotiated := TRUE;
+            }
+          }
+          IF (.negotiated == FALSE) {
+            THROW error::unsupported_protocol;
+          }
+        } ELSE IF (kind == 57) {
+          IF (datagram == FALSE) {
+            THROW error::malformed;
+          }
+          .parameters := value;
+          transport := TRUE;
+          CONTINUE;
+        } ELSE {
+          CONTINUE;
+        }
+        IF (field.remaining() != 0) {
+          THROW error::malformed;
+        }
+      }
+      IF (version == FALSE || group == FALSE || signature == FALSE || share == FALSE) {
+        THROW error::incompatible;
+      }
+      IF (datagram && (transport == FALSE || .negotiated == FALSE)) {
+        THROW error::unsupported_protocol;
+      }
+    }
+  }
+}

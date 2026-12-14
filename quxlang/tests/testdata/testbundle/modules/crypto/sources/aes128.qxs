@@ -1,0 +1,126 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Each byte lane contains one low bit. Each word contains one low byte. $>
+  ::lane_bit STATIC U128 := 1334440654591915542993625911497130241;
+  ::row_mask STATIC U128 := 20203181445841325826244859658495;
+
+  DOC <$ Multiplies sixteen independent bytes by x modulo x^8 + x^4 + x^3 + x + 1. $>
+  ::double_bytes FUNCTION(@ARG:value U128): U128
+  {
+    VAR high := (value #-- 7) #&& lane_bit;
+    RETURN ((value #&& (lane_bit * 127)) #++ 1) #^^ (high * 27);
+  }
+
+  ::multiply_bytes FUNCTION(@left U128, @right U128): U128
+  {
+    VAR product U128;
+    VAR factor U128 := left;
+    LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
+      VAR selected := ((right #-- bit) #&& lane_bit) * 255;
+      product #^^= factor #&& selected;
+      factor := double_bytes(factor);
+    }
+    RETURN product;
+  }
+
+  DOC <$ Evaluates the AES substitution with an addition chain for inversion in GF(256) and an affine map.
+    The memory access pattern is independent of the state and the key. $>
+  ::substitute_bytes FUNCTION(@ARG:value U128): U128
+  {
+    VAR square := multiply_bytes(@left value, @right value);
+    VAR cube := multiply_bytes(@left square, @right value);
+    VAR sixth := multiply_bytes(@left cube, @right cube);
+    VAR twelfth := multiply_bytes(@left sixth, @right sixth);
+    VAR fifteenth := multiply_bytes(@left twelfth, @right cube);
+    VAR power := fifteenth;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      power := multiply_bytes(@left power, @right power);
+    }
+    power := multiply_bytes(@left power, @right twelfth);
+    VAR inverse := multiply_bytes(@left power, @right square);
+    VAR result := inverse #^^ (lane_bit * 99);
+    LOOP VALUE(shift SZ) FROM(1) UNTIL(5) DO {
+      VAR low := lane_bit * (((1 AS U128) #++ shift) - 1);
+      result #^^= ((inverse #++ shift) #&& (low #!!)) #|| ((inverse #-- (8 - shift)) #&& low);
+    }
+    RETURN result;
+  }
+
+  DOC <$ AES states use network byte order. Each 32-bit word holds one column. $>
+  ::shift_rows FUNCTION(@ARG:state U128): U128
+  {
+    RETURN (state #&& (row_mask #++ 24)) #|| ((state #+% 32) #&& (row_mask #++ 16))
+      #|| ((state #+% 64) #&& (row_mask #++ 8)) #|| ((state #+% 96) #&& row_mask);
+  }
+
+  ::mix_columns FUNCTION(@ARG:state U128): U128
+  {
+    VAR adjacent := ((state #++ 8) #&& (row_mask #!!)) #|| ((state #-- 24) #&& row_mask);
+    VAR pair := state #^^ adjacent;
+    VAR rows := row_mask * 257;
+    VAR opposite := ((pair #++ 16) #&& (rows #!!)) #|| ((pair #-- 16) #&& rows);
+    RETURN state #^^ pair #^^ opposite #^^ double_bytes(pair);
+  }
+
+  ::block_value FUNCTION(@ARG:block CONST& [16]BYTE): U128
+  {
+    VAR value U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      value := (value #++ 8) #|| (block[index] AS U8 AS U128);
+    }
+    RETURN value;
+  }
+
+  ::block_bytes FUNCTION(@ARG:value U128): [16]BYTE
+  {
+    VAR result [16]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      result[15 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+    RETURN result;
+  }
+}
+
+DOC <$ FIPS 197 AES-128 encryption with the eleven expanded round keys. $>
+::aes128 STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .keys VAR [11]U128;
+  }
+
+  .CONSTRUCTOR FUNCTION(@key CONST& [16]BYTE)
+  {
+    VAR current := block_value(key);
+    .keys[0] := current;
+    VAR constant U8 := 1;
+    LOOP VALUE(round SZ) FROM(1) UNTIL(11) DO {
+      VAR word U32 := (current AS PARTIAL U32) #+% 8;
+      word := (substitute_bytes(word AS U128) AS PARTIAL U32) #^^ ((constant AS U32) #++ 24);
+      current #^^= (word AS U128) #++ 96;
+      current #^^= current #-- 32;
+      current #^^= current #-- 64;
+      .keys[round] := current;
+      constant := (constant #++ 1) #^^ ((constant #-- 7) * 27);
+    }
+  }
+
+  PRIVATE(MODULE) .encrypt FUNCTION(@ARG:input U128) CONST: U128
+  {
+    VAR state U128 := input #^^ .keys[0];
+    LOOP VALUE(round SZ) FROM(1) UNTIL(10) DO {
+      state := mix_columns(shift_rows(substitute_bytes(state))) #^^ .keys[round];
+    }
+    RETURN shift_rows(substitute_bytes(state)) #^^ .keys[10];
+  }
+
+  DOC <$ Encrypts one block. Authenticated messages use aes128_gcm. $>
+  .encrypt_block FUNCTION(@ARG:input CONST& [16]BYTE) CONST: [16]BYTE
+  {
+    RETURN block_bytes(.encrypt(block_value(input)));
+  }
+}

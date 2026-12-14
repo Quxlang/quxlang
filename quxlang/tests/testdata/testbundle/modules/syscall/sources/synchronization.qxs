@@ -76,6 +76,11 @@ LANGUAGE QUXLANG EN 0.0;
   ::wait_on_address EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_sync_wait_on_address"]
     CALLABLE CALLCONV CCALL(@address ADDRESS, @value U64, @size SZ, @flags U32; RETURN I32);
 
+  DOC <$ Waits for a changed address value, a wake request, or a relative nanosecond timeout. $>
+  ::wait_on_address_with_timeout EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_sync_wait_on_address_with_timeout"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @value U64, @size SZ, @flags U32, @clock U32,
+      @nanoseconds U64; RETURN I32);
+
   DOC <$ Wakes one address waiter using macOS 14.4 or later. $>
   ::wake_by_address_any EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_sync_wake_by_address_any"]
     CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @flags U32; RETURN I32);

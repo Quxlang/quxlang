@@ -1,0 +1,33 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT xml;
+
+::main FUNCTION(): I32
+{
+  VAR bytes io::byte_writer;
+  VAR output xml::writer :(@output bytes);
+  output.start("items");
+  output.start("item");
+  output.attribute(@name "category", @value "tea & coffee");
+  output.text("tea");
+  output.end();
+  output.end();
+  output.finish();
+
+  VAR input xml::reader :(@input bytes.bytes());
+  VAR count SZ;
+  LOOP DO {
+    VAR event := input.next();
+    IF (event == xml::event::end_document) {
+      BREAK;
+    }
+    IF (event == xml::event::start_element && input.name().content_equals("item") &&
+      input.attribute("category").content_equals("tea & coffee")) {
+      count++;
+    }
+  }
+  std::printfln#("Items {}")(% [count]);
+  RETURN 0;
+}

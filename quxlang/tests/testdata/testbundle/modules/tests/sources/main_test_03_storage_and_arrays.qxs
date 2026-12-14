@@ -448,6 +448,101 @@ LANGUAGE QUXLANG EN 0.0;
 
 
 
+DOC <$ An array projection preserves the slot offset and exposes the same live elements as scalar PUN. $>
+::typed_storage_array_projection DUAL_TEST
+{
+  VAR slots [3]TYPED_STORAGE(I32);
+  PLACE AT(slots[0]) I32 := 13;
+  PLACE AT(slots[1]) I32 := 17;
+  PLACE AT(slots[2]) I32 := 19;
+  VAR first MUT=>>TYPED_STORAGE(I32) := slots[&0];
+  VAR elements MUT=>>I32 := PUN first AS I32;
+  VAR tail CONST=>>TYPED_STORAGE(I32) := first[&1];
+  VAR view CONST=>>I32 := PUN tail AS I32;
+  TEST_ASSERT(view[0] == 17 && view[1] == 19);
+  TEST_ASSERT(SAME_TYPES(TYPEOF(PUN first AS I32), MUT=>>I32));
+  TEST_ASSERT(SAME_TYPES(TYPEOF(PUN tail AS I32), CONST=>>I32));
+  elements[1] := 23;
+  TEST_ASSERT(view[0] == 23 && (PUN first[1] AS I32) == 23);
+  TEST_ASSERT(((PUN slots[&2] AS I32) - elements) == 2);
+  TEST_ASSERT(((PUN slots[&3] AS I32) - elements) == 3);
+  VAR empty MUT=>>TYPED_STORAGE(I32);
+  TEST_ASSERT((PUN empty AS I32)!?);
+  DESTROY AT(slots[2]) I32;
+  DESTROY AT(slots[1]) I32;
+  DESTROY AT(slots[0]) I32;
+}
+
+DOC <$ Each projection selects one active layer while preserving its enclosing array. $>
+::nested_typed_storage_array_projection DUAL_TEST
+{
+  VAR slots [2]TYPED_STORAGE(TYPED_STORAGE(I32));
+  PLACE AT(slots[0]) TYPED_STORAGE(I32);
+  PLACE AT(slots[1]) TYPED_STORAGE(I32);
+  VAR inner := PUN slots[&0] AS TYPED_STORAGE(I32);
+  PLACE AT(inner[0]) I32 := 3;
+  PLACE AT(inner[1]) I32 := 5;
+  VAR values := PUN inner AS I32;
+  TEST_ASSERT(values[1] == 5 && (values[&1] - values) == 1);
+  DESTROY AT(inner[1]) I32;
+  DESTROY AT(inner[0]) I32;
+  DESTROY AT(slots[1]) TYPED_STORAGE(I32);
+  DESTROY AT(slots[0]) TYPED_STORAGE(I32);
+}
+
+::typed_storage_array_rejects_alternative_types STATIC_TEST EXPECT_COMPILATION_FAILURE
+{
+  VAR slots [2]TYPED_STORAGE(I32, I64);
+  VAR invalid := PUN slots[&0] AS I32;
+}
+
+::typed_storage_array_rejects_aligned_storage STATIC_TEST EXPECT_COMPILATION_FAILURE
+{
+  VAR slots [2]ALIGNED_STORAGE(16, 8);
+  VAR invalid := PUN slots[&0] AS I32;
+}
+
+::typed_storage_array_rejects_unrelated_type STATIC_TEST EXPECT_COMPILATION_FAILURE
+{
+  VAR slots [2]TYPED_STORAGE(I32);
+  VAR invalid := PUN slots[&0] AS U32;
+}
+
+::typed_storage_array_preserves_constant_access STATIC_TEST EXPECT_COMPILATION_FAILURE
+{
+  VAR slots [1]TYPED_STORAGE(I32);
+  VAR source CONST=>>TYPED_STORAGE(I32) := slots[&0];
+  VAR invalid MUT=>>I32 := PUN source AS I32;
+}
+
+::typed_storage_array_requires_live_element STATIC_TEST EXPECT_FAIL
+{
+  VAR slots [2]TYPED_STORAGE(I32);
+  PLACE AT(slots[0]) I32 := 1;
+  VAR invalid := PUN slots[&1] AS I32;
+  DESTROY AT(slots[0]) I32;
+}
+
+::typed_storage_array_rejects_inactive_element_access STATIC_TEST EXPECT_FAIL
+{
+  VAR slots [2]TYPED_STORAGE(I32);
+  PLACE AT(slots[0]) I32 := 1;
+  VAR values := PUN slots[&0] AS I32;
+  VAR invalid I32 := values[1];
+  DESTROY AT(slots[0]) I32;
+}
+
+::typed_storage_array_rejects_destroyed_element STATIC_TEST EXPECT_FAIL
+{
+  VAR slots [2]TYPED_STORAGE(I32);
+  PLACE AT(slots[0]) I32 := 1;
+  PLACE AT(slots[1]) I32 := 2;
+  VAR values := PUN slots[&0] AS I32;
+  DESTROY AT(slots[1]) I32;
+  VAR invalid I32 := (values + 1)->;
+  DESTROY AT(slots[0]) I32;
+}
+
 ::constexpr_alloc_i32_helper FUNCTION(): I32
 {
   VAR slot_ptr -> TYPED_STORAGE(I32) := CONSTEXPR_ALLOC#I32();

@@ -1,0 +1,49 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT syscall;
+
+DOC <$ Reports failure of the operating system's cryptographic random source. $>
+::entropy_failure STRUCT
+{
+}
+
+DOC <$ Fills the output with cryptographic randomness. A failure invalidates the entire output. $>
+::secure_random INCLUDE_IF(OS_LINUX) FUNCTION(@output io::buffer_ref)
+{
+  VAR offset SZ;
+  LOOP WHILE (offset < output.size) DO {
+    VAR count := syscall::linux::getrandom(@output output.data[&offset], @length output.size - offset, @flags 0);
+    IF (count == (0 AS SZ) - 4) {
+      CONTINUE;
+    }
+    IF (count == 0 || count > output.size - offset) {
+      THROW entropy_failure();
+    }
+    offset += count;
+  }
+}
+
+DOC <$ Darwin getentropy accepts up to 256 bytes per invocation. $>
+::secure_random INCLUDE_IF(OS_MACOS) FUNCTION(@output io::buffer_ref)
+{
+  VAR offset SZ;
+  LOOP WHILE (offset < output.size) DO {
+    VAR count SZ := output.size - offset;
+    IF (count > 256) {
+      count := 256;
+    }
+    IF (syscall::macos::getentropy(@output output.data[&offset], @length count) != 0) {
+      THROW entropy_failure();
+    }
+    offset += count;
+  }
+}
+
+DOC <$ Obtains fresh bytes from the Windows process random source. $>
+::secure_random INCLUDE_IF(OS_WINDOWS) FUNCTION(@output io::buffer_ref)
+{
+  IF (output.size != 0 && syscall::windows::process_random(@output output.data, @length output.size) == 0) {
+    THROW entropy_failure();
+  }
+}

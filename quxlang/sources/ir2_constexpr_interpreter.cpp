@@ -196,6 +196,8 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
         std::optional< type_symbol > type_index_value;
         std::optional< pointer_impl > ref;
         std::optional< std::weak_ptr< local > > member_of;
+        /// Position in the enclosing array when this local is an array element.
+        std::size_t array_index = 0;
         std::optional< std::weak_ptr< local > > complete_object;
         struct_subobject_id inheritance_subobject;
         std::optional< type_symbol > active_polymorphic_type;
@@ -804,8 +806,17 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     bool pointer_is_one_past_the_end(pointer_impl ptr);
     bool pointer_invalidated(pointer_impl ptr);
     bool pointer_targets_object(pointer_impl ptr);
-    std::optional< std::weak_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > > pointer_memberof(pointer_impl ptr);
-    std::int64_t pointer_offset_in_array(std::shared_ptr< local > array, pointer_impl ptr);
+    /** Identifies an element or the one-past position within a live array. */
+    struct array_position
+    {
+        std::shared_ptr< local > array;
+        std::size_t index;
+    };
+
+    /** Resolves a pointer through its enclosing storage slots to an array position. */
+    array_position position_in_array(pointer_impl const& pointer);
+    /** Locates the live element for a typed array access, allowing addresses at the end of a live prefix. */
+    std::shared_ptr< local > array_element_for_access(std::shared_ptr< local > element, ptrref_type const& access);
     pointer_impl pointer_arith(pointer_impl input, std::int64_t offset, type_symbol type);
     std::strong_ordering pointer_compare(pointer_impl a, pointer_impl b);
     constexpr_allocation& register_constexpr_allocation(constexpr_allocation allocation);
@@ -3749,6 +3760,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         auto element = create_object_skeleton(cal.storage_type, element_address(*root, cal.storage_type, i));
         begin_lifetime(element);
         element->member_of = root;
+        element->array_index = static_cast< std::size_t >(i);
         root->array_members.push_back(element);
         elements.push_back(std::move(element));
     }
@@ -4067,8 +4079,9 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     if (typeis< ptrref_type >(source_type) && typeis< ptrref_type >(target_type) && as< ptrref_type >(source_type).ptr_class == pointer_class::array && as< ptrref_type >(target_type).ptr_class == pointer_class::array && local_ptr_result->ref.has_value() && local_ptr_result->ref->pointer_target.has_value())
     {
         std::shared_ptr< local > object = local_ptr_result->ref->pointer_target->lock();
+        type_symbol const& source = as< ptrref_type >(source_type).target;
         type_symbol const& target = as< ptrref_type >(target_type).target;
-        if (object && typeis< storage >(as< ptrref_type >(source_type).target) && !typeis< storage >(target))
+        if (object && typeis< storage >(source) && as< storage >(source).storable_types.contains(target))
         {
             if (!object->stored_object || object->storage_active_type != std::optional< type_symbol >(target))
             {
@@ -4076,7 +4089,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             }
             local_ptr_result->ref = make_pointer_to(object->stored_object);
         }
-        else if (object && typeis< storage >(target) && object->storage_owner.has_value())
+        else if (object && typeis< storage >(target) && as< storage >(target).storable_types.contains(source) && object->storage_owner.has_value())
         {
             std::shared_ptr< local > owner = object->storage_owner->lock();
             if (!owner || owner->actual_type != std::optional< type_symbol >(target))
@@ -4428,7 +4441,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         }
         throw quxlang::compiler_bug("pointer missing value in " + to_string(frame.type.get()) + " slot " + std::to_string(drp.from_pointer));
     }
-    if (pointer_invalidated(ptr->ref.value()))
+    if (pointer_invalidated(ptr->ref.value()) || !pointer_targets_object(ptr->ref.value()))
     {
         throw constexpr_logic_execution_error("dereference pointer to invalid storage location");
     }
@@ -4440,9 +4453,11 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("dereference pointer to invalid storage location");
     }
 
-    pointer_impl pointer_to_target = make_pointer_to(pointer_target);
-
-    ref->ref = pointer_to_target;
+    if (as< ptrref_type >(get_local_type(drp.from_pointer)).ptr_class == pointer_class::array)
+    {
+        pointer_target = array_element_for_access(pointer_target, as< ptrref_type >(get_local_type(drp.to_reference)));
+    }
+    ref->ref = make_pointer_to(pointer_target);
 }
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::load_from_ref const& lfr)
 {
@@ -4585,6 +4600,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 target->array_members.at(i) = create_object_skeleton(member_type, element_address(*target, member_type, i));
             }
             target->array_members.at(i)->member_of = target;
+            target->array_members.at(i)->array_index = i;
             copy_local_value(target->array_members.at(i), source_member);
         }
 
@@ -6393,125 +6409,78 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
     return true;
 }
-std::optional< std::weak_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > > quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::pointer_memberof(pointer_impl input)
+quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::array_position quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::position_in_array(pointer_impl const& pointer)
 {
-    assert(!pointer_is_nullptr(input));
-
-    if (pointer_is_one_past_the_end(input))
+    if (pointer.one_past_the_end.has_value())
     {
-        // One-past-the-end pointer
-        auto arry = input.one_past_the_end.value();
-        return arry;
+        std::shared_ptr< local > array = pointer.one_past_the_end->lock();
+        if (!array)
+        {
+            throw constexpr_logic_execution_error("The array endpoint has expired");
+        }
+        return {.array = array, .index = array->array_members.size()};
     }
-    else
+
+    std::shared_ptr< local > slot = pointer.pointer_target.has_value() ? pointer.pointer_target->lock() : nullptr;
+    while (slot && slot->storage_owner.has_value())
     {
-        assert(!input.one_past_the_end.has_value());
-
-        auto target_object = input.pointer_target.value().lock();
-
-        if (target_object == nullptr)
-        {
-            throw constexpr_logic_execution_error("pointer arithmetic on pointer to already invalidated storage is UB");
-        }
-
-        if (target_object->storage_owner.has_value())
-        {
-            std::shared_ptr< local > owner = target_object->storage_owner->lock();
-            if (owner && owner->member_of.has_value())
-            {
-                return owner->member_of;
-            }
-        }
-        return target_object->member_of;
+        slot = slot->storage_owner->lock();
     }
+    if (!slot || !slot->member_of.has_value())
+    {
+        throw constexpr_logic_execution_error("Pointer arithmetic requires an array element or endpoint");
+    }
+    std::shared_ptr< local > array = slot->member_of->lock();
+    if (!array || slot->array_index >= array->array_members.size() || array->array_members[slot->array_index] != slot)
+    {
+        throw constexpr_logic_execution_error("The pointer does not designate a live array element");
+    }
+    return {.array = std::move(array), .index = slot->array_index};
 }
-std::int64_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::pointer_offset_in_array(std::shared_ptr< local > array, pointer_impl ptr)
+
+std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::array_element_for_access(std::shared_ptr< local > element, ptrref_type const& access)
 {
-    assert(!pointer_is_nullptr(ptr));
-    assert(array != nullptr);
-    assert(pointer_memberof(ptr).value().lock() == array);
-    assert(!pointer_invalidated(ptr));
-
-    if (pointer_is_one_past_the_end(ptr))
+    while (element->actual_type.has_value() && *element->actual_type != access.target && typeis< storage >(*element->actual_type))
     {
-        return static_cast< std::int64_t >(array->array_members.size());
-    }
-
-    assert(ptr.pointer_target.has_value());
-
-    auto target = ptr.pointer_target.value().lock();
-    if (!target)
-    {
-        throw compiler_bug("how");
-    }
-
-    for (std::size_t i = 0; i < array->array_members.size(); i++)
-    {
-        if (array->array_members[i] == target || array->array_members[i]->stored_object == target)
+        if (!element->storage_active_type.has_value() || !element->stored_object)
         {
-            return static_cast< std::int64_t >(i);
+            if (access.ptr_class == pointer_class::ref)
+            {
+                throw constexpr_logic_execution_error("Array storage has no live payload of " + to_string(access.target));
+            }
+            break;
         }
+        element = element->stored_object;
     }
-
-    throw compiler_bug("pointer target not found in array");
+    return element;
 }
 
 quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::pointer_impl quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::pointer_arith(pointer_impl input, std::int64_t offset, type_symbol type)
 {
-    std::shared_ptr< local > arry = nullptr;
-
-    if (pointer_is_nullptr(input))
-    {
-        // NULLPTR
-        if (offset == 0)
-        {
-            // Offset of +- 0 on nullptr is valid and produces a null pointer
-            return input;
-        }
-
-        throw constexpr_logic_execution_error("Error executing pointer arithmetic on null pointer");
-    }
-
-    if (pointer_invalidated(input))
+    if (pointer_is_nullptr(input) || pointer_invalidated(input))
     {
         if (offset == 0)
         {
-            // Offset of +- 0 on invalidated pointer is valid and produces the same invalidated pointer
             return input;
         }
-
-        throw constexpr_logic_execution_error("Error executing pointer arithmetic on invalidated pointer");
+        throw constexpr_logic_execution_error("Pointer arithmetic requires a valid non-null array pointer");
     }
 
-    // if not nullptr, we must be a member of an array:
-    arry = pointer_memberof(input).value().lock();
-
-    // TODO: Verify this calculation doesn't overflow
-    std::int64_t new_position = pointer_offset_in_array(arry, input) + offset;
-
-    if (new_position < 0)
+    array_position position = position_in_array(input);
+    std::int64_t index = static_cast< std::int64_t >(position.index);
+    std::int64_t remaining = static_cast< std::int64_t >(position.array->array_members.size() - position.index);
+    if (offset < -index || offset > remaining)
     {
         throw constexpr_logic_execution_error("pointer arithmetic: constructing pointer out of bounds is UB");
     }
-    else if (new_position == arry->array_members.size())
+    if (offset == remaining)
     {
-        return make_end_pointer(arry);
+        return make_end_pointer(position.array);
     }
-    else if (new_position > arry->array_members.size())
-    {
-        throw constexpr_logic_execution_error("pointer arithmetic: constructing pointer out of bounds is UB");
-    }
-    else
-    {
-        std::shared_ptr< local > target = arry->array_members[new_position];
-        type_symbol element_type = as< ptrref_type >(type).target;
-        if (target->actual_type != std::optional< type_symbol >(element_type) && target->stored_object && target->storage_active_type == std::optional< type_symbol >(element_type))
-        {
-            target = target->stored_object;
-        }
-        return make_pointer_to(target);
-    }
+    std::size_t target_index = static_cast< std::size_t >(index + offset);
+    return make_pointer_to(array_element_for_access(position.array->array_members[target_index], as< ptrref_type >(type)));
 }
+
 /** Orders symbolic pointers without consulting allocation validity or host addresses. */
 std::strong_ordering quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::pointer_compare(pointer_impl a, pointer_impl b)
 {
@@ -7403,6 +7372,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                                 init_storage(local_value->array_members.at(i), array_type.element_type);
                             }
                             local_value->array_members.at(i)->member_of = local_value;
+                            local_value->array_members.at(i)->array_index = i;
                         }
                     }))
             {
@@ -9455,15 +9425,18 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto from = load_as_pointer(pdf.from, true);
     auto to = load_as_pointer(pdf.to, true);
 
-    auto from_array = pointer_memberof(from);
-    auto to_array = pointer_memberof(to);
-    if (!from_array.has_value() || !to_array.has_value() || from_array->lock() != to_array->lock())
+    if (pointer_invalidated(from) || pointer_invalidated(to))
+    {
+        throw constexpr_logic_execution_error("Pointer difference requires valid array pointers");
+    }
+    array_position from_position = position_in_array(from);
+    array_position to_position = position_in_array(to);
+    if (from_position.array != to_position.array)
     {
         throw constexpr_logic_execution_error("pointer difference requires pointers into the same array");
     }
 
-    auto array = from_array->lock();
-    auto diff = pointer_offset_in_array(array, from) - pointer_offset_in_array(array, to);
+    std::int64_t diff = static_cast< std::int64_t >(from_position.index) - static_cast< std::int64_t >(to_position.index);
     auto result_type = get_local_type(pdf.result);
     auto byte_result = bytemath::unlimited_to_fixed(get_fixed_int_options(result_type), bytemath::sle_int_unlimited{diff});
     if (byte_result.result_is_undefined)

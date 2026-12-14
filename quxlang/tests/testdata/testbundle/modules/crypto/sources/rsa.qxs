@@ -1,0 +1,344 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ A private operation failed public verification or the credentials disagree. $>
+::invalid_key STRUCT
+{
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Reads the modulus and public exponent shared by the PKCS #1 public and private key encodings. $>
+  ::public_modulus FUNCTION(@ARG:fields MUT& io::byte_reader): io::buffer_const_ref
+  {
+    VAR modulus := der_integer(fields);
+    VAR exponent := der_integer(fields);
+    VAR expected [3]BYTE :[1, 0, 1];
+    IF (exponent.content_equals(io::buffer_const_ref(@data expected[&0], @size 3)) == FALSE ||
+      modulus.size < 256 || (modulus.size == 256 && (modulus.data[0] AS U8) < 128) ||
+      (modulus.data[modulus.size - 1] #&& 1) == 0) {
+      THROW invalid_key();
+    }
+    RETURN modulus;
+  }
+
+  DOC <$ Expands a big-endian magnitude into zero-padded little-endian words. $>
+  ::magnitude FUNCTION(@bytes io::buffer_const_ref, @words SZ): std::dynarr#U64
+  {
+    IF (bytes.size == 0 || (bytes.size - 1) / 8 >= words) {
+      THROW invalid_key();
+    }
+    VAR result std::dynarr#U64;
+    result.resize(words);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      VAR digit U64 := bytes.data[bytes.size - 1 - index] AS U8 AS U64;
+      result[index / 8] #||= digit #++ ((index % 8) * 8);
+    }
+    RETURN MOVE(result);
+  }
+
+  DOC <$ Returns the borrow after subtracting the subtrahend from the low words in place. $>
+  ::subtract FUNCTION(@value MUT& std::dynarr#U64, @subtrahend CONST& std::dynarr#U64, @words SZ): U64
+  {
+    VAR borrow U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(words) DO {
+      VAR difference U128 := (value[index] AS U128) - (subtrahend[index] AS U128) - borrow;
+      value[index] := difference AS PARTIAL U64;
+      borrow := difference #-- 127;
+    }
+    RETURN borrow AS PARTIAL U64;
+  }
+
+  DOC <$ Adds a word multiple to a multiword integer and returns the final carry. $>
+  ::add_product FUNCTION(@value MUT& std::dynarr#U64, @factor U64, @multiplicand CONST& std::dynarr#U64,
+    @words SZ, @offset SZ DEFAULT(0)): U64
+  {
+    VAR carry U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(words) DO {
+      VAR product U128 := (multiplicand[index] AS U128) * (factor AS U128) + (value[offset + index] AS U128) + carry;
+      value[offset + index] := product AS PARTIAL U64;
+      carry := product #-- 64;
+    }
+    RETURN carry AS PARTIAL U64;
+  }
+
+  DOC <$ Encodes a SHA-256 digest as EMSA-PSS with a fresh 32-byte salt and MGF1-SHA-256. $>
+  ::pss_encoding FUNCTION(@digest CONST& [32]BYTE, @output io::buffer_ref, @bits SZ)
+  {
+    VAR salt [32]BYTE;
+    secure_random(@output io::buffer_ref(@data salt[&0], @size 32));
+    VAR hash sha256;
+    VAR zero [8]BYTE;
+    hash.update(io::buffer_const_ref(@data zero[&0], @size 8));
+    hash.update(io::buffer_const_ref(@data digest[&0], @size 32));
+    hash.update(io::buffer_const_ref(@data salt[&0], @size 32));
+    VAR seed := hash.digest();
+    VAR length SZ := output.size - 33;
+    // MGF1 encodes the block index as a four-byte big-endian integer.
+    IF ((length AS U64) > ((1 AS U64) #++ 37)) {
+      THROW invalid_key();
+    }
+    VAR counter [4]BYTE;
+    VAR offset SZ;
+    LOOP WHILE (offset < length) DO {
+      VAR generator sha256;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+        counter[3 - index] := ((offset / 32) #-- (8 * index)) AS PARTIAL U8 AS BYTE;
+      }
+      generator.update(io::buffer_const_ref(@data seed[&0], @size 32));
+      generator.update(io::buffer_const_ref(@data counter[&0], @size 4));
+      VAR mask := generator.digest();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+        IF (offset == length) {
+          BREAK;
+        }
+        output.data[offset] := mask[index];
+        offset++;
+      }
+    }
+    output.data[length - 33] #^^= 1;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
+      output.data[length - 32 + index] #^^= salt[index];
+      output.data[length + index] := seed[index];
+    }
+    output.data[0] #&&= (255 AS BYTE) #-- (output.size * 8 - bits);
+    output.data[output.size - 1] := 188;
+  }
+}
+
+DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least 2048 bits. $>
+::rsa_private_key STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    // EMSA-PSS uses one bit less than the modulus. The Montgomery residues carry one extra word.
+    .encoding_bits VAR SZ;
+    .words VAR SZ;
+    .modulus VAR std::dynarr#U64;
+    .exponent VAR std::dynarr#U64;
+    .totient VAR std::dynarr#U64;
+    .factor VAR U64;
+    .one VAR std::dynarr#U64;
+    .square VAR std::dynarr#U64;
+
+    DOC <$ Reduces a value below twice the modulus. The extra word carries a possible overflow. $>
+    .reduce FUNCTION(@ARG:value MUT& std::dynarr#U64) CONST
+    {
+      VAR borrow := subtract(@value value, @subtrahend .modulus, @words .words);
+      VAR mask U64 := 0 - (borrow #&& (value[.words] #^^ 1));
+      VAR carry U128;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
+        VAR sum U128 := (value[index] AS U128) + ((.modulus[index] #&& mask) AS U128) + carry;
+        value[index] := sum AS PARTIAL U64;
+        carry := sum #-- 64;
+      }
+      value[.words] := 0;
+    }
+
+    DOC <$ Montgomery multiplication interleaves each partial product with cancellation of its low word.
+      The destination retains its allocation between products and must be distinct from the inputs. $>
+    .multiply FUNCTION(@left CONST& std::dynarr#U64, @right CONST& std::dynarr#U64, @result MUT& std::dynarr#U64) CONST
+    {
+      result.clear();
+      result.resize(.words + 1);
+      LOOP VALUE(row SZ) FROM(0) UNTIL(.words) DO {
+        VAR top U128 := (result[.words] AS U128) +
+          (add_product(@value result, @factor left[row], @multiplicand right, @words .words) AS U128);
+        VAR multiplier U64 := result[0] * .factor;
+        top += add_product(@value result, @factor multiplier, @multiplicand .modulus, @words .words) AS U128;
+        LOOP VALUE(index SZ) FROM(1) UNTIL(.words) DO {
+          result[index - 1] := result[index];
+        }
+        result[.words - 1] := top AS PARTIAL U64;
+        result[.words] := (top #-- 64) AS PARTIAL U64;
+      }
+      .reduce(result);
+    }
+
+    DOC <$ Adds a fresh 128-bit multiple of the totient to the private exponent for each signature. $>
+    .blinded_exponent FUNCTION() CONST: std::dynarr#U64
+    {
+      VAR random [16]BYTE;
+      secure_random(@output io::buffer_ref(@data random[&0], @size 16));
+      VAR factors io::byte_reader :(@input io::buffer_const_ref(@data random[&0], @size 16));
+      VAR exponent := .exponent;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+        VAR factor U64 := factors.number(8);
+        VAR carry U128;
+        LOOP VALUE(word SZ) FROM(0) UNTIL(.words) DO {
+          VAR product U128 := (.totient[word] AS U128) * (factor AS U128)
+            + (exponent[word + index] AS U128) + carry;
+          exponent[word + index] := product AS PARTIAL U64;
+          carry := product #-- 64;
+        }
+        exponent[.words + index] := carry AS PARTIAL U64;
+      }
+      RETURN MOVE(exponent);
+    }
+
+    DOC <$ Computes the private power with a fixed schedule for each key width. $>
+    .sign FUNCTION(@encoded CONST& std::dynarr#U64) CONST: std::dynarr#U64
+    {
+      VAR base std::dynarr#U64;
+      .multiply(@left encoded, @right .square, @result base);
+      VAR result := .one;
+      VAR exponent := .blinded_exponent();
+      VAR squared std::dynarr#U64;
+      VAR product std::dynarr#U64;
+      VAR count SZ := (.words + 2) *? 64;
+      LOOP VALUE(step SZ) FROM(0) UNTIL(count) DO {
+        VAR bit SZ := count - step - 1;
+        VAR mask U64 := 0 - ((exponent[bit / 64] #-- (bit % 64)) #&& 1);
+        .multiply(@left result, @right result, @result squared);
+        .multiply(@left squared, @right base, @result product);
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
+          result[index] := (squared[index] #&& (mask #!!)) #|| (product[index] #&& mask);
+        }
+      }
+      base.clear();
+      base.resize(.words);
+      base[0] := 1;
+      .multiply(@left result, @right base, @result product);
+      RETURN MOVE(product);
+    }
+
+    DOC <$ Verifies the private operation by raising the signature to the public exponent 65537. $>
+    .verify FUNCTION(@signature CONST& std::dynarr#U64, @encoded CONST& std::dynarr#U64) CONST
+    {
+      VAR power std::dynarr#U64;
+      VAR next std::dynarr#U64;
+      .multiply(@left signature, @right .square, @result power);
+      LOOP VALUE(round SZ) FROM(0) UNTIL(16) DO {
+        .multiply(@left power, @right power, @result next);
+        power <-> next;
+      }
+      .multiply(@left power, @right signature, @result next);
+      IF (next.content_equals(encoded) == FALSE) {
+        THROW invalid_key();
+      }
+    }
+  }
+
+  DOC <$ Imports an unencrypted PKCS #1 or PKCS #8 PEM private key. $>
+  .CONSTRUCTOR FUNCTION(@pem io::buffer_const_ref)
+  {
+    VAR reader pem_reader :(@input pem);
+    VAR wrapped := reader.starts_with("-----BEGIN PRIVATE KEY-----");
+    VAR label STRING_CONSTANT := "RSA PRIVATE KEY";
+    IF (wrapped) {
+      label := "PRIVATE KEY";
+    }
+    VAR der := reader.read(@label label);
+    IF (reader.empty() == FALSE) {
+      THROW invalid_encoding();
+    }
+    VAR fields := private_key_fields(@input io::buffer_const_ref(@buffer der), @wrapped wrapped);
+    VAR modulus := public_modulus(fields);
+    VAR leading SZ;
+    VAR high U8 := modulus.data[0] AS U8;
+    LOOP WHILE (high < 128) DO {
+      high #++= 1;
+      leading++;
+    }
+    .encoding_bits := modulus.size *? 8 - leading - 1;
+    .words := (.encoding_bits / 64) + 1;
+    .modulus := magnitude(@bytes modulus, @words .words + 1);
+    VAR encoded_exponent := der_integer(fields);
+    VAR first_factor := der_integer(fields);
+    VAR second_factor := der_integer(fields);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
+      der_integer(fields);
+    }
+    IF (fields.remaining() != 0) {
+      THROW invalid_encoding();
+    }
+    IF (encoded_exponent.size > modulus.size || first_factor.size < 2 || second_factor.size < 2 ||
+      first_factor.size > modulus.size || second_factor.size > modulus.size ||
+      first_factor.size > modulus.size - second_factor.size + 1) {
+      THROW invalid_key();
+    }
+    .exponent := magnitude(@bytes encoded_exponent, @words .words + 2);
+    VAR difference := .exponent;
+    IF ((.exponent[0] #&& 1) == 0 || subtract(@value difference, @subtrahend .modulus, @words .words) == 0) {
+      THROW invalid_key();
+    }
+    VAR first := magnitude(@bytes first_factor, @words .words + 1);
+    VAR second := magnitude(@bytes second_factor, @words .words + 1);
+    IF ((first[0] #&& second[0] #&& 1) == 0 || first.content_equals(second)) {
+      THROW invalid_key();
+    }
+    VAR product std::dynarr#U64;
+    product.resize(.words + 1);
+    VAR first_words := (first_factor.size + 7) / 8;
+    VAR second_words := (second_factor.size + 7) / 8;
+    LOOP VALUE(row SZ) FROM(0) UNTIL(first_words) DO {
+      product[row + second_words] := add_product(@value product, @factor first[row], @multiplicand second,
+        @words second_words, @offset row);
+    }
+    IF (product.content_equals(.modulus) == FALSE) {
+      THROW invalid_key();
+    }
+    // The low word of an odd factor can be decremented without propagating a borrow.
+    first[0]--;
+    .totient := .modulus;
+    subtract(@value .totient, @subtrahend first, @words .words);
+    subtract(@value .totient, @subtrahend second, @words .words);
+    // Newton iteration doubles the number of correct inverse bits each round.
+    .factor := 1;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+      .factor *= 2 - .modulus[0] * .factor;
+    }
+    .factor := 0 - .factor;
+    .square.resize(.words + 1);
+    .square[0] := 1;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.words *? 128) DO {
+      VAR carry U64;
+      LOOP VALUE(word SZ) FROM(0) UNTIL(.words) DO {
+        VAR next U64 := .square[word] #-- 63;
+        .square[word] := (.square[word] #++ 1) #|| carry;
+        carry := next;
+      }
+      .square[.words] := carry;
+      .reduce(.square);
+      IF (index + 1 == .words * 64) {
+        .one := .square;
+      }
+    }
+  }
+
+  DOC <$ Confirms that a local X.509 certificate specifies the signing key's modulus and public exponent. $>
+  .check_certificate FUNCTION(@certificate io::buffer_const_ref) CONST
+  {
+    VAR info io::byte_reader :(@input certificate_public_key(@certificate certificate));
+    rsa_algorithm(info);
+    VAR bits io::byte_reader :(@input der_field(@reader info, @tag 3));
+    IF (bits.number(1) != 0) {
+      THROW invalid_key();
+    }
+    VAR key io::byte_reader :(@input der_field(@reader bits, @tag 48));
+    VAR modulus := public_modulus(key);
+    IF (modulus.size != (.encoding_bits / 8) + 1 ||
+      magnitude(@bytes modulus, @words .words + 1).content_equals(.modulus) == FALSE ||
+      key.remaining() != 0 || bits.remaining() != 0 || info.remaining() != 0) {
+      THROW invalid_key();
+    }
+  }
+
+  DOC <$ Appends an RSA-PSS signature of a SHA-256 digest to the supplied output. $>
+  .sign_pss_sha256 FUNCTION(@digest CONST& [32]BYTE, @output MUT& io::byte_writer) CONST
+  {
+    VAR encoding io::buffer;
+    encoding.resize(((.encoding_bits - 1) / 8) + 1);
+    pss_encoding(@digest digest, @output io::buffer_ref(@buffer encoding), @bits .encoding_bits);
+    VAR encoded := magnitude(@bytes io::buffer_const_ref(@buffer encoding), @words .words + 1);
+    VAR signature := .sign(@encoded encoded);
+    .verify(@signature signature, @encoded encoded);
+    VAR length SZ := (.encoding_bits / 8) + 1;
+    VAR destination := output.extend(length);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+      destination.data[length - 1 - index] := (signature[index / 8] #-- (8 * (index % 8))) AS PARTIAL U8 AS BYTE;
+    }
+  }
+}

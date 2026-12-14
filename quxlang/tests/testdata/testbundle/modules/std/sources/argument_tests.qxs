@@ -1,0 +1,21 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::argument_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
+{
+  DOC <$ Each copied argument has the same bytes as its stable null-terminated process view. $>
+  ::native_views UNIT_TEST
+  {
+    VAR count := args::count();
+    TEST_ASSERT(count > 0);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR address := args::address_at(@index index);
+      VAR value := args::at(@index index);
+      TEST_ASSERT(address?? && address == args::address_at(@index index));
+      VAR bytes := RUNTIME_MODULE::command_argument_bytes(@index index);
+      LOOP VALUE(position SZ) FROM(0) UNTIL(value.size()) DO {
+        TEST_ASSERT(value[position] == bytes[position]);
+      }
+      TEST_ASSERT(bytes[value.size()] == 0);
+    }
+  }
+}

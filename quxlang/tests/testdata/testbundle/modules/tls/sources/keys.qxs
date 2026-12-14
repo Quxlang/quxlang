@@ -1,0 +1,55 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+
+DOC <$ Derives TLS 1.3 and QUIC key material using the SHA-256 HKDF label encoding in RFC 8446, section 7.1. $>
+::expand_label FUNCTION(@secret CONST& [32]BYTE, @label io::buffer_const_ref,
+  @context io::buffer_const_ref DEFAULT(io::buffer_const_ref()), @output io::buffer_ref)
+{
+  IF (label.size == 0 || label.size > 249 || context.size > 255 || output.size > 8160) {
+    THROW io::invalid_transfer_size();
+  }
+  VAR info io::byte_writer;
+  info.reserve(10 + label.size + context.size);
+  info.number(@value output.size AS U64, @width 2);
+  info.write_byte((6 + label.size) AS CHECKED U8 AS BYTE);
+  info.write("tls13 ");
+  info.write(label);
+  info.vector(@value context, @width 1);
+  crypto::hkdf_expand(@key secret, @info info.bytes(), @output output);
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Binds a traffic secret to the transcript through the last included handshake message. $>
+  ::derive_secret FUNCTION(@secret CONST& [32]BYTE, @label io::buffer_const_ref,
+    @transcript CONST& crypto::sha256): [32]BYTE
+  {
+    VAR digest := transcript.digest();
+    VAR result [32]BYTE;
+    expand_label(@secret secret, @label label, @context io::buffer_const_ref(@data digest[&0], @size 32),
+      @output io::buffer_ref(@data result[&0], @size 32));
+    RETURN result;
+  }
+
+  DOC <$ Advances the TLS key schedule from an early or handshake secret. $>
+  ::next_secret FUNCTION(@secret CONST& [32]BYTE, @input CONST& [32]BYTE): [32]BYTE
+  {
+    VAR empty crypto::sha256;
+    VAR salt := derive_secret(@secret secret, @label "derived", @transcript empty);
+    RETURN crypto::hkdf_extract(@salt io::buffer_const_ref(@data salt[&0], @size 32),
+      @input io::buffer_const_ref(@data input[&0], @size 32));
+  }
+
+  DOC <$ Computes the Finished authenticator for one side of a TLS 1.3 handshake. $>
+  ::finished FUNCTION(@secret CONST& [32]BYTE, @transcript CONST& crypto::sha256): [32]BYTE
+  {
+    VAR key [32]BYTE;
+    expand_label(@secret secret, @label "finished", @output io::buffer_ref(@data key[&0], @size 32));
+    VAR authenticator crypto::hmac_sha256 :(@key io::buffer_const_ref(@data key[&0], @size 32));
+    VAR digest := transcript.digest();
+    authenticator.update(io::buffer_const_ref(@data digest[&0], @size 32));
+    RETURN authenticator.digest();
+  }
+}

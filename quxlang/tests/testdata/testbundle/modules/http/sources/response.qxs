@@ -1,0 +1,153 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Supplies conventional reason phrases for common response statuses. $>
+  ::reason_phrase FUNCTION(@ARG:status U16): STRING_CONSTANT
+  {
+    IF (status == 200) {
+      RETURN "OK";
+    }
+    IF (status == 201) {
+      RETURN "Created";
+    }
+    IF (status == 204) {
+      RETURN "No Content";
+    }
+    IF (status == 301) {
+      RETURN "Moved Permanently";
+    }
+    IF (status == 302) {
+      RETURN "Found";
+    }
+    IF (status == 304) {
+      RETURN "Not Modified";
+    }
+    IF (status == 400) {
+      RETURN "Bad Request";
+    }
+    IF (status == 403) {
+      RETURN "Forbidden";
+    }
+    IF (status == 404) {
+      RETURN "Not Found";
+    }
+    IF (status == 405) {
+      RETURN "Method Not Allowed";
+    }
+    IF (status == 413) {
+      RETURN "Content Too Large";
+    }
+    IF (status == 417) {
+      RETURN "Expectation Failed";
+    }
+    IF (status == 431) {
+      RETURN "Request Header Fields Too Large";
+    }
+    IF (status == 500) {
+      RETURN "Internal Server Error";
+    }
+    IF (status == 503) {
+      RETURN "Service Unavailable";
+    }
+    RETURN "";
+  }
+}
+
+DOC <$ A handler supplies a status, media type, additional fields and representation. The server owns response framing. $>
+::response STRUCT
+{
+  .status VAR U16;
+  .body VAR io::byte_writer;
+  .close VAR BOOL;
+  PRIVATE(MODULE)
+  {
+    .fields VAR io::byte_writer;
+  }
+
+  PRIVATE(CLASS)
+  {
+    .media_type VAR io::byte_writer;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    .reset();
+  }
+
+  DOC <$ Initializes a new text response and reuses existing allocations. $>
+  .reset FUNCTION() MUT
+  {
+    .status := 200;
+    .media_type.clear();
+    .close := FALSE;
+    .body.clear();
+    .fields.clear();
+  }
+
+  DOC <$ Copies the media type into the response. An empty value restores the default text media type. $>
+  .set_content_type FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  {
+    IF (valid_field_value(value) == FALSE || trim(value).size != value.size) {
+      THROW error::invalid_response;
+    }
+    .media_type.clear();
+    .media_type.write(value);
+  }
+
+  DOC <$ Borrows the response media type until the next update or reset. $>
+  .content_type FUNCTION() CONST: io::buffer_const_ref
+  {
+    IF (.media_type.size() == 0) {
+      RETURN "text/plain";
+    }
+    RETURN .media_type.bytes();
+  }
+
+  DOC <$ Appends an additional end-to-end field. The server generates the framing, type and connection fields. $>
+  .add_header FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref) MUT
+  {
+    IF (valid_token(name) == FALSE || valid_field_value(value) == FALSE || trim(value).size != value.size ||
+      token_equals(@left name, @right "Content-Length") || token_equals(@left name, @right "Transfer-Encoding") ||
+      token_equals(@left name, @right "Keep-Alive") || token_equals(@left name, @right "Upgrade") ||
+      token_equals(@left name, @right "Proxy-Connection") || token_equals(@left name, @right "TE") ||
+      token_equals(@left name, @right "Connection") || token_equals(@left name, @right "Content-Type")) {
+      THROW error::invalid_response;
+    }
+    .fields.write(name);
+    .fields.write(": ");
+    .fields.write(value);
+    .fields.write("\r\n");
+  }
+
+  DOC <$ Appends a complete HTTP/1.1 response. HEAD carries the representation length without the body octets. $>
+  .encode FUNCTION(@output MUT& io::byte_writer, @head BOOL, @close BOOL) CONST
+  {
+    IF (.status < 200 || .status > 599) {
+      THROW error::invalid_response;
+    }
+    VAR representation BOOL := .status != 204 && .status != 304;
+    output.write("HTTP/1.1 ");
+    output.write_unsigned(.status AS U64);
+    output.write_byte(32);
+    output.write(reason_phrase(.status));
+    output.write("\r\n");
+    IF (representation) {
+      output.write("Content-Type: ");
+      output.write(.content_type());
+      output.write("\r\nContent-Length: ");
+      output.write_unsigned(.body.size() AS U64);
+      output.write("\r\n");
+    }
+    output.write(.fields.bytes());
+    IF (close || .close) {
+      output.write("Connection: close\r\n");
+    }
+    output.write("\r\n");
+    IF (representation && head == FALSE) {
+      output.write(.body.bytes());
+    }
+  }
+}

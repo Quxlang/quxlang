@@ -25,7 +25,7 @@ The audit used commit `cde605fd` as its baseline. Commit `66800906` recorded the
 | QXR-020 | LLVM lowering records that destruction has started before emitting a destructor call's exceptional path. Completed cleanup retires the slot metadata. |
 | QXR-021 | Withdrawn after clarification of the contract. Lifecycle traits report the selected operation's exception guarantee. Argument preparation takes place in the caller's exception context. |
 | QXR-022 | Constructor condition normalization strips nested source locations from lifecycle traits. |
-| QXR-023 | Unsupported native exception storage alignment selects the allocation-failure sentinel. |
+| QXR-023 | Native exception storage supports extended power-of-two alignment. The `overaligned_exception_storage` test checks 8192-byte alignment in the typed handler. Allocation failure selects the permanent out-of-memory sentinel. |
 | QXR-024 | The integration harness uses the current CLI, locates the prefix documentation for the benchmark clock, and recognizes the coroutine benchmark cases. |
 | QXR-025 | Commit `bec50742` removed the incorrect merge from ordinary calls. Exceptional transfer restores the pre-`TRY` ownership state. A focused test confirmed that a handler can initialize the destination again after rollback. |
 | QXR-026 | The worker pool retains the stop count across posting failures and transfers that count with pool ownership. |
