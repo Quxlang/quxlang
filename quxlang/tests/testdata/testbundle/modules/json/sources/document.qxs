@@ -5,14 +5,15 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Entries occupy preorder positions. The next index skips the complete subtree. $>
+  DOC <$ Entries occupy preorder positions. The next index skips the complete subtree.
+    Scalar ranges include string delimiters. Escaped strings require quoting after decoding. $>
   ::entry STRUCT
   {
     .type VAR kind;
+    .escaped VAR BOOL;
     .offset VAR SZ;
     .length VAR SZ;
     .next VAR SZ;
-    .truth VAR BOOL;
   }
 
   ::skip_space FUNCTION(@input io::buffer_const_ref, @position MUT& SZ)
@@ -56,56 +57,61 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
     .entries VAR std::dynarr#entry;
     .storage VAR io::byte_writer;
 
-    .append_string FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    .append_string FUNCTION(@text MUT& text_decoder, @position MUT& SZ) MUT
     {
       VAR item entry;
       item.type := kind::string;
-      item.offset := .storage.size();
-      read_string(@input input, @position position, @output .storage);
-      item.length := .storage.size() - item.offset;
+      item.offset := text.offset(position);
+      item.escaped := text.read_string(position);
+      item.length := text.offset(position) - item.offset;
       item.next := .entries.size() + 1;
       .entries.push_back(item);
     }
 
-    .member_name FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    .member_name FUNCTION(@text MUT& text_decoder, @position MUT& SZ) MUT
     {
-      .append_string(@input input, @position position);
-      skip_space(@input input, @position position);
-      IF (position == input.size || input.data[position] != ':') {
+      .append_string(@text text, @position position);
+      skip_space(@input text.input, @position position);
+      IF (position == text.input.size || text.input.data[position] != ':') {
         THROW error::syntax;
       }
       position++;
     }
 
-    .scalar FUNCTION(@input io::buffer_const_ref, @position MUT& SZ) MUT
+    .scalar FUNCTION(@text MUT& text_decoder, @position MUT& SZ) MUT
     {
-      VAR first BYTE := input.data[position];
+      VAR first BYTE := text.input.data[position];
       IF (first == '"') {
-        .append_string(@input input, @position position);
+        .append_string(@text text, @position position);
         RETURN;
       }
       VAR item entry;
       item.next := .entries.size() + 1;
+      VAR start := position;
+      item.offset := text.offset(start);
       IF (first == 'n') {
-        literal(@input input, @position position, @word "null");
+        literal(@input text.input, @position position, @word "null");
       } ELSE IF (first == 't' || first == 'f') {
         item.type := kind::boolean;
-        item.truth := first == 't';
-        IF (item.truth) {
-          literal(@input input, @position position, @word "true");
+        IF (first == 't') {
+          literal(@input text.input, @position position, @word "true");
         }
         ELSE {
-          literal(@input input, @position position, @word "false");
+          literal(@input text.input, @position position, @word "false");
         }
       } ELSE {
         item.type := kind::number;
-        VAR start SZ := position;
-        scan_number(@input input, @position position);
-        item.offset := .storage.size();
-        item.length := position - start;
-        .storage.write(input.subrange(@offset start, @size item.length));
+        scan_number(@input text.input, @position position);
       }
+      item.length := position - start;
       .entries.push_back(item);
+    }
+
+    DOC <$ Returns a complete scalar token whose source spelling needs no escaping. $>
+    .token FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+    {
+      VAR item CONST& entry := .entries[index];
+      RETURN .storage.bytes().subrange(@offset item.offset, @size item.length);
     }
 
     .at FUNCTION(@ARG:index SZ) CONST: CONST& entry
@@ -122,13 +128,14 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
   {
     VAR position SZ;
     VAR parents std::dynarr#SZ;
-    .storage.reserve(input.size);
+    skip_space(@input input, @position position);
+    VAR text text_decoder :(@input input, @start position);
     LOOP WHILE (.entries.empty() || parents.empty() == FALSE) DO {
-      skip_space(@input input, @position position);
-      IF (position == input.size) {
-        THROW error::syntax;
-      }
       IF (parents.empty() == FALSE) {
+        skip_space(@input input, @position position);
+        IF (position == input.size) {
+          THROW error::syntax;
+        }
         VAR parent SZ := parents.back();
         VAR object BOOL := .entries[parent].type == kind::object;
         VAR token BYTE := input.data[position];
@@ -146,7 +153,7 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
           skip_space(@input input, @position position);
         }
         IF (object) {
-          .member_name(@input input, @position position);
+          .member_name(@text text, @position position);
           skip_space(@input input, @position position);
         }
         .entries[parent].length++;
@@ -165,13 +172,16 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
         .entries.push_back(item);
         position++;
       } ELSE {
-        .scalar(@input input, @position position);
+        .scalar(@text text, @position position);
       }
     }
+    VAR end := position;
     skip_space(@input input, @position position);
     IF (position != input.size) {
       THROW error::syntax;
     }
+    text.copy_until(end);
+    .storage <-> text.bytes;
   }
 
   .type FUNCTION(@ARG:index SZ) CONST: kind
@@ -199,7 +209,10 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
   .text FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
   {
     VAR item CONST& entry := .at(index);
-    IF (item.type != kind::string && item.type != kind::number) {
+    IF (item.type == kind::string) {
+      RETURN .storage.bytes().subrange(@offset item.offset + 1, @size item.length - 2);
+    }
+    IF (item.type != kind::number) {
       THROW error::wrong_type;
     }
     RETURN .storage.bytes().subrange(@offset item.offset, @size item.length);
@@ -220,7 +233,7 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
     IF (item.type != kind::boolean) {
       THROW error::wrong_type;
     }
-    RETURN item.truth;
+    RETURN .storage.bytes().data[item.offset] == 't';
   }
 
   DOC <$ Reads an unsigned integer token with checked decimal arithmetic. $>
@@ -274,7 +287,11 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
     VAR limit SZ := .after(index);
     LOOP WHILE (position < limit) DO {
       IF (parents.empty() == FALSE && .entries[parents.back()].type == kind::object) {
-        output.key(.text(position));
+        IF (.entries[position].escaped) {
+          output.key(.text(position));
+        } ELSE {
+          output.key_token(.token(position));
+        }
         position++;
       }
       VAR category := .entries[position].type;
@@ -284,14 +301,10 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
       } ELSE IF (category == kind::array) {
         output.begin_array();
         parents.push_back(position);
-      } ELSE IF (category == kind::string) {
+      } ELSE IF (.entries[position].escaped) {
         output.string(.text(position));
-      } ELSE IF (category == kind::number) {
-        output.number(.text(position));
-      } ELSE IF (category == kind::boolean) {
-        output.boolean(.entries[position].truth);
       } ELSE {
-        output.null_value();
+        output.value_token(.token(position));
       }
       position++;
       LOOP WHILE (parents.empty() == FALSE && .entries[parents.back()].next == position) DO {

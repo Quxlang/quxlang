@@ -18,7 +18,8 @@ PRIVATE(MODULE)
   ::uring_unowned STATIC U32 := 1; // The ring has no running owner.
   ::uring_reap_period STATIC U64 := 5000000;
   ::uring_batch_limit STATIC U32 := 32;
-  ::uring_activity_interval STATIC U64 := 160000;
+  // At 100,000 submissions per second, each submission takes 10,000 nanoseconds on average.
+  ::uring_activity_interval STATIC U64 := (uring_batch_limit AS U64) * 10000;
   ::uring_wait_readable STATIC I16 := 1; // POLLIN
   ::uring_wake_would_block STATIC I32 := -11; // EAGAIN
   ::uring_worker_role ENUM [absent, idle, reaper, io_wait, cpu_busy];
@@ -31,8 +32,9 @@ PRIVATE(MODULE)
   }
   ::uring_poll_timeout INCLUDE_IF(OS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
 
-  DOC <$ Measures consecutive submissions by one running worker. Sixteen operations per 160 microseconds
-    qualify as a busy loop. A wait resets both the measurement and the decision. $>
+  DOC <$ Measures one worker's submission rate over a full batch. Sampling at this interval
+    reduces switches between immediate and queued writes during bursts of varying cost.
+    A wait resets both the measurement and the decision. $>
   ::uring_activity INCLUDE_IF(OS_LINUX) STRUCT
   {
     .operations VAR U32;
@@ -42,7 +44,7 @@ PRIVATE(MODULE)
     .record FUNCTION() MUT
     {
       .operations++;
-      IF (.operations == 16) {
+      IF (.operations == uring_batch_limit) {
         VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
         .batching := .sample != 0 && now - .sample <= uring_activity_interval;
         .sample := now;

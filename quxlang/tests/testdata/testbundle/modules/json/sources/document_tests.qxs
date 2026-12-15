@@ -42,6 +42,21 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     TEST_ASSERT(buffer.bytes().content_equals("[{\"list\":[[],{}],\"tail\":true},0]"));
   }
 
+  DOC <$ The document owns the scalar spellings and decoded strings even when the input is overwritten. $>
+  ::owned_tokens UNIT_TEST
+  {
+    VAR bytes io::byte_writer;
+    bytes.write("  { \"a\\\"\" : \"\\u005c\\n\", \"\" : -0.50E+1, \"a\\\"\" : [true,false,null,\"ok\"] }  ");
+    VAR source document :(@input bytes.bytes());
+    bytes.clear();
+    VAR output writer :(@output bytes);
+    source.serialize(@output output);
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals("{\"a\\\"\":\"\\\\\\u000a\",\"\":-0.50E+1,\"a\\\"\":[true,false,null,\"ok\"]}"));
+    TEST_ASSERT(source.string(source.member(@object 0, @name "a\"")).content_equals("\\\n"));
+    TEST_ASSERT(source.text(source.member(@object 0, @name "")).content_equals("-0.50E+1"));
+  }
+
   ::numeric_limits UNIT_TEST
   {
     VAR source document :(@input "[-9223372036854775808,18446744073709551615,18446744073709551616,1e2,-0]");
@@ -147,6 +162,40 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     output.end();
     output.finish();
     TEST_ASSERT(bytes.bytes().content_equals("{\"line\\u000a\\\"\\\\\":true,\"text\\u0000\":null,\"end\":2}"));
+  }
+
+  DOC <$ Escaping a string preserves its plain prefix, multibyte scalars and subsequent values. $>
+  ::string_segments DUAL_TEST
+  {
+    VAR mixed [13]BYTE :['p', 'r', 'e', 240, 157, 132, 158, '"', 0, '\\', 'e', 'n', 'd'];
+    VAR text io::buffer_const_ref :(@data mixed[&0], @size 13);
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_array();
+    output.string("plain");
+    output.string(text);
+    output.string("");
+    output.end();
+    output.finish();
+    VAR decoded document :(@input bytes.bytes());
+    TEST_ASSERT(decoded.string(1).content_equals("plain"));
+    TEST_ASSERT(decoded.string(2).content_equals(text));
+    TEST_ASSERT(decoded.string(3).size == 0);
+  }
+
+  DOC <$ An incomplete UTF-8 sequence after an ASCII prefix must fail during encoding. $>
+  ::invalid_string_suffix UNIT_TEST
+  {
+    VAR incomplete [5]BYTE :['a', 'b', 'c', 226, 130];
+    VAR bytes io::byte_writer;
+    VAR rejected BOOL;
+    TRY {
+      write_string(@value io::buffer_const_ref(@data incomplete[&0], @size 5), @output bytes);
+    }
+    CATCH reason CONST& io::invalid_unicode {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
   }
 
   ::writer_sequences UNIT_TEST

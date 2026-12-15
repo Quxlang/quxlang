@@ -48,12 +48,12 @@ PRIVATE(MODULE)
       value[index] := difference AS PARTIAL U64;
       borrow := difference #-- 127;
     }
-    RETURN borrow AS PARTIAL U64;
+    RETURN borrow AS CHECKED U64;
   }
 
   DOC <$ Adds a word multiple to a multiword integer and returns the final carry. $>
   ::add_product FUNCTION(@value MUT& std::dynarr#U64, @factor U64, @multiplicand CONST& std::dynarr#U64,
-    @words SZ, @offset SZ DEFAULT(0)): U64
+    @words SZ, @offset SZ): U64
   {
     VAR carry U128;
     LOOP VALUE(index SZ) FROM(0) UNTIL(words) DO {
@@ -61,7 +61,7 @@ PRIVATE(MODULE)
       value[offset + index] := product AS PARTIAL U64;
       carry := product #-- 64;
     }
-    RETURN carry AS PARTIAL U64;
+    RETURN carry AS CHECKED U64;
   }
 
   DOC <$ Encodes a SHA-256 digest as EMSA-PSS with a fresh 32-byte salt and MGF1-SHA-256. $>
@@ -144,15 +144,24 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
       result.clear();
       result.resize(.words + 1);
       LOOP VALUE(row SZ) FROM(0) UNTIL(.words) DO {
-        VAR top U128 := (result[.words] AS U128) +
-          (add_product(@value result, @factor left[row], @multiplicand right, @words .words) AS U128);
-        VAR multiplier U64 := result[0] * .factor;
-        top += add_product(@value result, @factor multiplier, @multiplicand .modulus, @words .words) AS U128;
+        VAR factor := left[row];
+        VAR initial := (factor AS U128) * (right[0] AS U128) + (result[0] AS U128);
+        // The reduction cancels the low word. Each later word goes directly to its shifted position.
+        VAR low := initial AS PARTIAL U64;
+        VAR multiplier := low * .factor;
+        VAR product_carry := initial #-- 64;
+        VAR reduction_carry := ((low AS U128) + (multiplier AS U128) * (.modulus[0] AS U128)) #-- 64;
         LOOP VALUE(index SZ) FROM(1) UNTIL(.words) DO {
-          result[index - 1] := result[index];
+          VAR product := (factor AS U128) * (right[index] AS U128) + (result[index] AS U128) + product_carry;
+          product_carry := product #-- 64;
+          VAR reduced := (multiplier AS U128) * (.modulus[index] AS U128)
+            + (product AS PARTIAL U64 AS U128) + reduction_carry;
+          result[index - 1] := reduced AS PARTIAL U64;
+          reduction_carry := reduced #-- 64;
         }
+        VAR top := (result[.words] AS U128) + product_carry + reduction_carry;
         result[.words - 1] := top AS PARTIAL U64;
-        result[.words] := (top #-- 64) AS PARTIAL U64;
+        result[.words] := (top #-- 64) AS CHECKED U64;
       }
       .reduce(result);
     }
@@ -166,41 +175,68 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
       VAR exponent := .exponent;
       LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
         VAR factor U64 := factors.number(8);
-        VAR carry U128;
-        LOOP VALUE(word SZ) FROM(0) UNTIL(.words) DO {
-          VAR product U128 := (.totient[word] AS U128) * (factor AS U128)
-            + (exponent[word + index] AS U128) + carry;
-          exponent[word + index] := product AS PARTIAL U64;
-          carry := product #-- 64;
-        }
-        exponent[.words + index] := carry AS PARTIAL U64;
+        exponent[.words + index] := add_product(@value exponent, @factor factor, @multiplicand .totient,
+          @words .words, @offset index);
       }
       RETURN MOVE(exponent);
     }
 
-    DOC <$ Computes the private power with a fixed schedule for each key width. $>
+    DOC <$ Each four-bit window of the blinded exponent uses four squarings and one multiplication.
+      The selection reads every power in the same order, including for a zero digit. $>
     .sign FUNCTION(@encoded CONST& std::dynarr#U64) CONST: std::dynarr#U64
     {
+      STATIC window_bits SZ := 4;
+      STATIC windows_per_word SZ := 64 / window_bits;
+      STATIC power_count SZ := (1 AS SZ) #++ window_bits;
       VAR base std::dynarr#U64;
       .multiply(@left encoded, @right .square, @result base);
-      VAR result := .one;
-      VAR exponent := .blinded_exponent();
-      VAR squared std::dynarr#U64;
+      // Store the same word of all powers contiguously so selection can scan one complete row.
+      VAR powers std::dynarr#U64;
+      powers.resize(.words *? power_count);
       VAR product std::dynarr#U64;
-      VAR count SZ := (.words + 2) *? 64;
-      LOOP VALUE(step SZ) FROM(0) UNTIL(count) DO {
-        VAR bit SZ := count - step - 1;
-        VAR mask U64 := 0 - ((exponent[bit / 64] #-- (bit % 64)) #&& 1);
-        .multiply(@left result, @right result, @result squared);
-        .multiply(@left squared, @right base, @result product);
+      VAR selected := .one;
+      LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+        IF (candidate != 0) {
+          .multiply(@left selected, @right base, @result product);
+          selected <-> product;
+        }
         LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
-          result[index] := (squared[index] #&& (mask #!!)) #|| (product[index] #&& mask);
+          powers[index * power_count + candidate] := selected[index];
         }
       }
-      base.clear();
-      base.resize(.words);
-      base[0] := 1;
-      .multiply(@left result, @right base, @result product);
+      VAR result := .one;
+      VAR exponent := .blinded_exponent();
+      VAR count SZ := exponent.size() *? windows_per_word;
+      LOOP VALUE(step SZ) FROM(0) UNTIL(count) DO {
+        VAR window SZ := count - step - 1;
+        VAR shift := (window % windows_per_word) * window_bits;
+        VAR digit := (exponent[window / windows_per_word] #-- shift) #&& ((power_count - 1) AS U64);
+        // Materialize the masks before scanning the table. Combining comparison and load
+        // lets optimizers skip loads based on the private digit.
+        VAR masks [power_count]U64;
+        LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+          // Only zero underflows into the high bit when subtracting one from a four-bit value.
+          VAR difference := (candidate AS U64) #^^ digit;
+          masks[candidate] := 0 - ((difference - 1) #-- 63);
+        }
+        LOOP VALUE(bit SZ) FROM(0) UNTIL(window_bits) DO {
+          .multiply(@left result, @right result, @result product);
+          result <-> product;
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
+          VAR word U64;
+          LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+            word #||= powers[index * power_count + candidate] #&& masks[candidate];
+          }
+          selected[index] := word;
+        }
+        .multiply(@left result, @right selected, @result product);
+        result <-> product;
+      }
+      selected.clear();
+      selected.resize(.words);
+      selected[0] := 1;
+      .multiply(@left result, @right selected, @result product);
       RETURN MOVE(product);
     }
 

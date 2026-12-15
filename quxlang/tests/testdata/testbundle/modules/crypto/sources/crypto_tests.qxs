@@ -81,6 +81,50 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     TEST_ASSERT(hash.digest() == hex#(@count 32)("12af91d9cb448151d25d3b6d1271500ffa61e8e04b066825c5a95231289d954c"));
   }
 
+  DOC <$ The ciphertext spans two KiB, one full block and a three-byte tail.
+    The expected tag covers the entire ciphertext and the six bytes of associated data. $>
+  ::chacha20_poly1305_unaligned UNIT_TEST
+  {
+    VAR key := hex#(@count 32)("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    VAR nonce := hex#(@count 12)("000102030405060708090a0b");
+    VAR bytes [2117]BYTE;
+    bytes[0] := 1;
+    bytes[2116] := 2;
+    VAR data io::buffer_ref :(@data bytes[&1], @size 2115);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      data.data[index] := index AS PARTIAL U8 AS BYTE;
+    }
+    VAR tag := chacha20_poly1305_seal(@key key, @nonce nonce, @associated "header", @data data);
+    TEST_ASSERT(tag == hex#(@count 16)("86cfece6f4b0d20a09271068bee11cf2"));
+    TEST_ASSERT(bytes[0] == 1 && bytes[2116] == 2);
+    TEST_ASSERT(chacha20_poly1305_open(@key key, @nonce nonce, @associated "header", @data data,
+      @tag io::buffer_const_ref(@data tag[&0], @size 16)));
+    TEST_ASSERT(bytes[0] == 1 && bytes[2116] == 2);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      TEST_ASSERT(data.data[index] == (index AS PARTIAL U8 AS BYTE));
+    }
+  }
+
+  DOC <$ With multiplier one, two full blocks can sum to one below, exactly at or one above 2^130 - 5. $>
+  ::poly1305_reduction UNIT_TEST
+  {
+    VAR key [16]U32;
+    key[0] := 1;
+    VAR largest := (0 AS U128) #!!;
+    VAR below poly1305 :(@block key);
+    below.absorb(largest);
+    below.absorb(largest - 4);
+    TEST_ASSERT(below.finish() == hex#(@count 16)("faffffffffffffffffffffffffffffff"));
+    VAR equal poly1305 :(@block key);
+    equal.absorb(largest);
+    equal.absorb(largest - 3);
+    TEST_ASSERT(equal.finish() == hex#(@count 16)("00000000000000000000000000000000"));
+    VAR above poly1305 :(@block key);
+    above.absorb(largest);
+    above.absorb(largest - 2);
+    TEST_ASSERT(above.finish() == hex#(@count 16)("01000000000000000000000000000000"));
+  }
+
   ::rfc8439_aead UNIT_TEST
   {
     VAR key := hex#(@count 32)("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");

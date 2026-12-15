@@ -94,7 +94,7 @@ func verifyStream(s listeners, address, protocol string) {
 
 	// A TLS 1.3 record adds the inner content type to each application write.
 	if protocol != "" {
-		for _, size := range []int{62, 63, 64, 254, 255, 256, 510, 511, 512} {
+		for _, size := range []int{62, 63, 64, 254, 255, 256, 510, 511, 512, 1022, 1023, 1024, 2046, 2047, 2048} {
 			body := randomBytes(size)
 			send(conn, fmt.Appendf(nil, "POST /echo HTTP/1.1\r\n%sContent-Length: %d\r\n\r\n", host, size))
 			send(conn, body)

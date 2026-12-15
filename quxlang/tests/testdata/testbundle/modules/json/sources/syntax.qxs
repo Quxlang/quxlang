@@ -124,66 +124,111 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ Appends the decoded UTF-8 bytes of a quoted string. $>
-  ::read_string FUNCTION(@input io::buffer_const_ref, @position MUT& SZ, @output MUT& io::byte_writer)
+  DOC <$ The decoder copies each uninterrupted span of source text once. Only escapes change its length.
+    The pending span starts immediately after the preceding escape. $>
+  ::text_decoder STRUCT
   {
-    IF (position == input.size || input.data[position] != '"') {
-      THROW error::syntax;
+    .input VAR io::buffer_const_ref;
+    .pending VAR SZ;
+    .bytes VAR io::byte_writer;
+
+    .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref, @start SZ)
+    {
+      .input := input;
+      .pending := start;
+      .bytes.reserve(input.size - start);
     }
-    position++;
-    VAR start SZ := position;
-    LOOP WHILE (position < input.size) DO {
-      VAR byte U8 := input.data[position] AS U8;
-      IF (byte < 32) {
+
+    DOC <$ Computes a decoded offset for a position in the pending span. $>
+    .offset FUNCTION(@ARG:position SZ) CONST: SZ
+    {
+      RETURN .bytes.size() + (position - .pending);
+    }
+
+    DOC <$ Copies the pending span up to the next escape or the end of the document. $>
+    .copy_until FUNCTION(@ARG:position SZ) MUT
+    {
+      .bytes.write(.input.subrange(@offset .pending, @size position - .pending));
+    }
+
+    DOC <$ Validates a quoted string and replaces each escape with its decoded UTF-8 bytes.
+      The result indicates whether the string contained any escapes. $>
+    .read_string FUNCTION(@ARG:position MUT& SZ) MUT: BOOL
+    {
+      IF (position == .input.size || .input.data[position] != '"') {
         THROW error::syntax;
       }
-      IF (byte == 34 || byte == 92) {
-        output.write(input.subrange(@offset start, @size position - start));
-        position++;
+      VAR start := position;
+      VAR cursor := start + 1;
+      LOOP WHILE (cursor < .input.size) DO {
+        VAR byte := .input.data[cursor] AS U8;
         IF (byte == 34) {
-          RETURN;
+          position := cursor + 1;
+          RETURN .pending > start;
         }
-        escape(@input input, @position position, @output output);
-        start := position;
-      } ELSE IF (byte >= 128) {
-        io::read_utf8(@input input, @position position);
+        IF (byte < 32) {
+          THROW error::syntax;
+        }
+        IF (byte == 92) {
+          .copy_until(cursor);
+          cursor++;
+          escape(@input .input, @position cursor, @output .bytes);
+          .pending := cursor;
+        } ELSE IF (byte >= 128) {
+          io::read_utf8(@input .input, @position cursor);
+        } ELSE {
+          cursor++;
+        }
       }
-      ELSE {
-        position++;
+      THROW error::syntax;
+    }
+  }
+
+  DOC <$ Writes the remainder of a string starting at the first escape or non-ASCII byte. $>
+  ::string_suffix FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    VAR digits STRING_CONSTANT := "0123456789abcdef";
+    VAR start SZ;
+    VAR index SZ;
+    LOOP WHILE (index < value.size) DO {
+      VAR byte U8 := value.data[index] AS U8;
+      IF (byte == 34 || byte == 92 || byte < 32) {
+        output.write(value.subrange(@offset start, @size index - start));
+        IF (byte < 32) {
+          output.write("\\u00");
+          output.write_byte(digits.BEGIN()[(byte #-- 4) AS SZ]);
+          output.write_byte(digits.BEGIN()[(byte #&& 15) AS SZ]);
+        } ELSE {
+          output.write_byte('\\');
+          output.write_byte(byte AS BYTE);
+        }
+        index++;
+        start := index;
+      } ELSE IF (byte >= 128) {
+        io::read_utf8(@input value, @position index);
+      } ELSE {
+        index++;
       }
     }
-    THROW error::syntax;
+    output.write(value.subrange(@offset start));
+    output.write_byte('"');
   }
 }
 
 DOC <$ Appends a quoted UTF-8 string with RFC 8259 escaping. The output contains both quotation marks. $>
 ::write_string FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
 {
-  VAR digits STRING_CONSTANT := "0123456789abcdef";
-  output.write_byte('"');
-  VAR start SZ;
-  VAR index SZ;
-  LOOP WHILE (index < value.size) DO {
-    VAR byte U8 := value.data[index] AS U8;
-    IF (byte == 34 || byte == 92 || byte < 32) {
-      output.write(value.subrange(@offset start, @size index - start));
-      IF (byte < 32) {
-        output.write("\\u00");
-        output.write_byte(digits.BEGIN()[(byte #-- 4) AS SZ]);
-        output.write_byte(digits.BEGIN()[(byte #&& 15) AS SZ]);
-      } ELSE {
-        output.write_byte('\\');
-        output.write_byte(byte AS BYTE);
-      }
-      index++;
-      start := index;
-    } ELSE IF (byte >= 128) {
-      io::read_utf8(@input value, @position index);
+  VAR start := output.size();
+  VAR text := output.extend(value.size +? 2);
+  text.data[0] := '"';
+  LOOP VALUE(index SZ) FROM(0) UNTIL(value.size) DO {
+    VAR byte := value.data[index] AS U8;
+    IF (byte < 32 || byte == 34 || byte == 92 || byte >= 128) {
+      output.truncate(start + 1 + index);
+      string_suffix(@value value.subrange(@offset index), @output output);
+      RETURN;
     }
-    ELSE {
-      index++;
-    }
+    text.data[index + 1] := byte AS BYTE;
   }
-  output.write(value.subrange(@offset start));
-  output.write_byte('"');
+  text.data[value.size + 1] := '"';
 }

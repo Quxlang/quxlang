@@ -75,10 +75,11 @@ The Linux runtime selects epoll if ring setup fails or the kernel lacks `IORING_
 
 On Linux with io_uring, `@entries` requests the capacity of the submission queue and the completion queue on each worker’s ring. The default is 256 entries per queue. The kernel can reuse a submission slot as soon as it consumes the entry, while the I/O itself can remain pending. The number of outstanding operations can therefore exceed the number of slots.
 
-Each worker initially submits requests immediately. The worker samples the time
-between successive groups of 16 local submissions during continuous dispatch.
-An interval of at most 160 microseconds enables batching until a slower sample,
-an expired sample at a dispatch check, or the next idle boundary.
+Each worker initially submits requests immediately. During continuous dispatch,
+the worker records the time after every 32 local submissions. Two consecutive
+timestamps at most 320 microseconds apart indicate a rate of at least 100,000
+submissions per second and enable batching. A slower sample, an expired sample
+at a dispatch check, or the next idle boundary disables batching.
 External submissions flush earlier entries and submit
 immediately. `batching_uring_submissions()` reports the current worker's batching
 decision for this runtime. A TCP write can join a busy worker's batch directly.
