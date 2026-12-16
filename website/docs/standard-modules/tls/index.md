@@ -46,9 +46,11 @@ The 131,146 bytes include the four-byte handshake header. A caller can
 select a smaller `maximum_client_hello` for individual connections.
 
 The client must offer TLS 1.3, an X25519 key share and
-`rsa_pss_rsae_sha256`. The server selects `TLS_CHACHA20_POLY1305_SHA256`
-when offered and otherwise accepts `TLS_AES_128_GCM_SHA256`. It uses a
-fresh ephemeral scalar for each handshake. A fragmented ClientHello
+`rsa_pss_rsae_sha256`. The server accepts `TLS_AES_128_GCM_SHA256` and
+`TLS_CHACHA20_POLY1305_SHA256`. When a client offers both, the server
+prefers AES-GCM if `crypto::aes128_gcm_accelerated()` returns `TRUE` and
+ChaCha20-Poly1305 otherwise. The server uses a fresh ephemeral scalar
+for each handshake. A fragmented ClientHello
 must fit `maximum_client_hello` bytes including its handshake header.
 
 `protocol` names a single application protocol. A client that sends ALPN
@@ -60,7 +62,9 @@ accepts `http/1.1` and clients that omit ALPN.
 the destination. An empty destination or a peer `close_notify` returns
 zero. Premature transport EOF raises an error. The stream processes peer
 KeyUpdate messages and replies when requested. `write` consumes at most
-16,384 bytes per call. A caller advances its source range by the returned
+65,536 bytes per call. It protects each 16,384-byte record separately
+and submits up to four records in one transport write. A short write
+submits its final partial record immediately. A caller advances its source range by the returned
 count until all bytes have been written. `close` sends `close_notify`
 and retires the stream.
 
@@ -89,6 +93,12 @@ The exchange exposes the negotiated `suite` and separate client and
 server handshake and application traffic secrets. The transport calls
 `verify_finished` on the complete client Finished before accepting
 application input.
+
+A nonempty `parameters` argument selects the QUIC handshake. The
+ClientHello must include the QUIC transport parameters extension and
+offer the selected application protocol. Missing transport parameters
+raise `tls::error::missing_extension`. An absent or incompatible
+application protocol raises `tls::error::unsupported_protocol`.
 
 The server supports a single configured identity and full handshakes.
 Client certificates, identity selection by server name, session tickets,

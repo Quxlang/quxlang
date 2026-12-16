@@ -19,7 +19,7 @@ PRIVATE(MODULE)
 {
   // A STREAM frame carries a type, a stream ID, an offset and a two-byte length.
   ::maximum_frame_overhead STATIC SZ := 1 + 8 + 8 + 2;
-  ::fragment_size STATIC SZ := maximum_payload_size - maximum_frame_overhead;
+  ::fragment_size STATIC SZ := stream_payload_size - maximum_frame_overhead;
 
   ::stream_state STRUCT
   {
@@ -69,7 +69,11 @@ PRIVATE(MODULE)
   ::stream_table STRUCT
   {
     .entries VAR std::map#[U64:stream_state];
-    .ready VAR std::list#U64;
+    // New arrivals follow all unread events, including when more packets
+    // arrive between calls to read. Each list retains its storage for reuse.
+    .arrivals VAR std::dynarr#U64;
+    .ready VAR std::dynarr#U64;
+    .next_event VAR SZ;
     // Requests with stream credit wait together for connection credit and retransmission space.
     // A stopped stream must wake its writer even when the entire connection is blocked.
     .writable VAR std::set#U64;
@@ -122,11 +126,16 @@ PRIVATE(MODULE)
     DOC <$ Returns byte credit as the application receives data, including a reset's final size. $>
     .read FUNCTION(@result MUT& stream_event_view, @limits:bounds CONST& limits, @delivery MUT& recovery) MUT: BOOL
     {
-      IF (.ready.empty()) {
-        RETURN FALSE;
+      IF (.next_event == .ready.size()) {
+        IF (.arrivals.empty()) {
+          RETURN FALSE;
+        }
+        .ready.clear();
+        .ready <-> .arrivals;
+        .next_event := 0;
       }
-      VAR id U64 := .ready.front();
-      .ready.pop_front();
+      VAR id := .ready[.next_event];
+      .next_event++;
       VAR stream MUT& stream_state := .entries.at(@key id);
       VAR previous U64 := stream.credit.consumed;
       stream.read(result);
@@ -186,14 +195,14 @@ PRIVATE(MODULE)
       VAR server BOOL := (id #&& 1) != 0;
       VAR single BOOL := (id #&& 2) != 0;
       IF (single && server != local) {
-        THROW error::protocol;
+        THROW error::stream_state;
       }
       VAR existing := .entries.find(@key id);
       IF (existing != .entries.END()) {
         RETURN existing->.VALUE();
       }
       IF (server != local) {
-        THROW error::protocol;
+        THROW error::stream_state;
       }
       VAR ordinal U64 := id #-- 2;
       VAR entry stream_state;
@@ -230,14 +239,14 @@ PRIVATE(MODULE)
     .peer_send_control FUNCTION(@id U64, @limits:bounds CONST& limits) MUT: MUT& stream_state
     {
       IF ((id #&& 3) == 2) {
-        THROW error::protocol;
+        THROW error::stream_state;
       }
       IF ((id #&& 1) == 0) {
         RETURN .access(@id id, @local FALSE, @limits bounds);
       }
       VAR position := .entries.find(@key id);
       IF (position == .entries.END()) {
-        THROW error::protocol;
+        THROW error::stream_state;
       }
       RETURN position->.VALUE();
     }
@@ -263,7 +272,7 @@ PRIVATE(MODULE)
         stream.reset_code := code;
       }
       IF (stream.readable()) {
-        .ready.push_back(id);
+        .arrivals.push_back(id);
         stream.queued := TRUE;
       }
     }
@@ -322,7 +331,7 @@ PRIVATE(MODULE)
         id := .stopped.BEGIN()->;
         .stopped.erase(@key id);
       } ELSE {
-        IF (.writable.empty() || .sent == .peer.maximum_data || bounds.queued_bytes - delivery.queued <= maximum_frame_overhead) {
+        IF (.writable.empty() || .sent == .peer.maximum_data || bounds.queued_bytes - delivery.queued <= delivery.path.frame_budget()) {
           RETURN NULL;
         }
         id := .writable.BEGIN()->;
@@ -339,11 +348,13 @@ PRIVATE(MODULE)
         RETURN 0;
       }
       VAR available SZ := bounds.queued_bytes - delivery.queued;
-      VAR full SZ := available / (fragment_size + maximum_frame_overhead);
-      VAR count SZ := full * fragment_size;
-      VAR remainder SZ := available % (fragment_size + maximum_frame_overhead);
-      IF (remainder > maximum_frame_overhead) {
-        count += remainder - maximum_frame_overhead;
+      VAR fragment := delivery.path.stream_limit() - maximum_frame_overhead;
+      VAR overhead := delivery.path.frame_budget();
+      VAR full SZ := available / (fragment + overhead);
+      VAR count SZ := full * fragment;
+      VAR remainder SZ := available % (fragment + overhead);
+      IF (remainder > overhead) {
+        count += remainder - overhead;
       }
       VAR credit := stream.send_limit - stream.sent;
       IF (.peer.maximum_data - .sent < credit) {
@@ -367,29 +378,22 @@ PRIVATE(MODULE)
         IF (fin == FALSE) {
           RETURN TRUE;
         }
-        IF (bounds.queued_bytes - delivery.queued < maximum_frame_overhead) {
+        IF (bounds.queued_bytes - delivery.queued < delivery.path.frame_budget()) {
           RETURN FALSE;
         }
       } ELSE IF (data.size > .capacity(@stream stream, @limits bounds, @delivery delivery)) {
         RETURN FALSE;
       }
       VAR offset SZ;
+      VAR fragment := delivery.path.stream_limit() - maximum_frame_overhead;
       LOOP DO {
         VAR count SZ := data.size - offset;
-        IF (count > fragment_size) {
-          count := fragment_size;
+        IF (count > fragment) {
+          count := fragment;
         }
-        VAR frames io::byte_writer;
-        IF (fin && offset + count == data.size) {
-          frames.write_byte(15);
-        }
-        ELSE {
-          frames.write_byte(14);
-        }
-        write_integer(@value id, @output frames);
-        write_integer(@value stream.sent + (offset AS U64), @output frames);
-        write_field(@value data.subrange(@offset offset, @size count), @output frames);
-        delivery.queue(@epoch level::application, @frames MOVE(frames), @limit bounds.queued_bytes, @stream id);
+        delivery.queue_stream(@stream id, @offset stream.sent + (offset AS U64),
+          @data data.subrange(@offset offset, @size count), @fin fin && offset + count == data.size,
+          @limit bounds.queued_bytes);
         offset += count;
         IF (offset == data.size) {
           BREAK;

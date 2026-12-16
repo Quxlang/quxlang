@@ -1,0 +1,209 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT syscall;
+
+PRIVATE(MODULE) ::linux_vdso INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) NAMESPACE
+{
+  DOC <$ Linux supplies an optional clock entry point through the virtual dynamic shared
+    object (vDSO). The runtime resolves the versioned address during process startup. $>
+  ::clock_query ALIAS CONST->PROCEDURE CCALL NOEXCEPT(@clock I32, @output MUT->syscall::timespec64: I32);
+  ::clock_gettime VAR clock_query;
+
+  DOC <$ The program table locates the load bias and the dynamic table in the vDSO. $>
+  ::elf_header IBC_STRUCT
+  {
+    .identification VAR [16]BYTE;
+    .type VAR U16;
+    .machine VAR U16;
+    .version VAR U32;
+    .entry VAR UINTPTR;
+    .program_offset VAR UINTPTR;
+    .section_offset VAR UINTPTR;
+    .flags VAR U32;
+    .size VAR U16;
+    .program_size VAR U16;
+    .program_count VAR U16;
+  }
+
+  ::elf_symbol INCLUDE_IF(SIZEOF(UINTPTR) == 8) IBC_STRUCT
+  {
+    .name VAR U32;
+    .information VAR U8;
+    .other VAR U8;
+    .section VAR U16;
+    .value VAR U64;
+    .size VAR U64;
+  }
+
+  ::elf_symbol INCLUDE_IF(SIZEOF(UINTPTR) == 4) IBC_STRUCT
+  {
+    .name VAR U32;
+    .value VAR U32;
+    .size VAR U32;
+    .information VAR U8;
+    .other VAR U8;
+    .section VAR U16;
+  }
+
+  ::elf_program_header INCLUDE_IF(SIZEOF(UINTPTR) == 4) ALIAS static_linux_elf32_program_header;
+  ::elf_program_header INCLUDE_IF(SIZEOF(UINTPTR) == 8) ALIAS static_linux_elf64_program_header;
+
+  DOC <$ Dynamic entries locate the symbol, version and string tables in the image. $>
+  ::elf_dynamic_tag IBC_ENUM BITS(SIZEOF(UINTPTR) * 8) [
+    end = 0,
+    hash = 4,
+    strings = 5,
+    symbols = 6,
+    symbol_versions = 1879048176,
+    version_definitions = 1879048188
+  ] ALLOW_UNKNOWN;
+
+  ::elf_dynamic_entry IBC_STRUCT
+  {
+    .tag VAR elf_dynamic_tag;
+    .value VAR UINTPTR;
+  }
+
+  DOC <$ ELF version definitions use the same layout on both address widths. $>
+  ::elf_version_definition IBC_STRUCT
+  {
+    .format VAR U16;
+    .flags VAR U16;
+    .index VAR U16;
+    .count VAR U16;
+    .hash VAR U32;
+    .names VAR U32;
+    .next VAR U32;
+  }
+
+  DOC <$ Compares a zero-terminated ELF string with a symbol or version name. $>
+  ::elf_name_matches FUNCTION(@address ADDRESS, @name STRING_CONSTANT): BOOL
+  {
+    VAR bytes := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR address);
+    VAR length := (name.END() - name.BEGIN()) AS CHECKED SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+      IF (bytes[index] != name.BEGIN()[index]) {
+        RETURN FALSE;
+      }
+    }
+    RETURN bytes[length] == 0 AS BYTE;
+  }
+
+  DOC <$ Linux publishes the clock ABI as a versioned ELF symbol. The 32-bit
+    calling convention needs the entry point whose time fields are 64 bits. $>
+  ::matches_kernel_clock FUNCTION(@name ADDRESS, @version ADDRESS): BOOL
+  {
+    IF (elf_name_matches(@address name, @name "__vdso_clock_gettime")) {
+      IF (elf_name_matches(@address version, @name "LINUX_4.15")) {
+        RETURN TRUE;
+      }
+      RETURN SIZEOF(UINTPTR) == 8 && elf_name_matches(@address version, @name "LINUX_2.6");
+    }
+    STATIC_IF (SIZEOF(UINTPTR) == 4) {
+      RETURN elf_name_matches(@address name, @name "__vdso_clock_gettime64") &&
+        elf_name_matches(@address version, @name "LINUX_2.6");
+    } STATIC_ELSE {
+      RETURN elf_name_matches(@address name, @name "__kernel_clock_gettime") &&
+        (elf_name_matches(@address version, @name "LINUX_2.6.39") ||
+          elf_name_matches(@address version, @name "LINUX_2.6.29"));
+    }
+  }
+
+  DOC <$ Looks up the version name for a symbol in the kernel's version definitions. $>
+  ::kernel_version_name FUNCTION(@definition ADDRESS, @index U16, @strings ADDRESS): ADDRESS
+  {
+    LOOP DO {
+      VAR version := IBC_PUN#(IBC CONST->elf_version_definition)(@ADDR definition);
+      IF (version->.format == 1 && (version->.flags #&& 1) == 0 && (version->.index #&& 32767) == index &&
+          version->.count != 0) {
+        RETURN strings + (IBC_LOAD#U32(@ADDR definition + (version->.names AS SZ)) AS SZ);
+      }
+      IF (version->.next == 0) {
+        RETURN NULL;
+      }
+      definition := definition + (version->.next AS SZ);
+    }
+  }
+
+  DOC <$ Reads only the ELF image supplied by AT_SYSINFO_EHDR. The system call
+    supplies the clock when the kernel omits the image or the expected ABI. $>
+  ::resolve_clock FUNCTION(@image ADDRESS): clock_query
+  {
+    IF (image!?) {
+      RETURN NULL;
+    }
+    VAR header := IBC_PUN#(IBC CONST->elf_header)(@ADDR image);
+    IF (header->.program_size AS SZ != SIZEOF(elf_program_header)) {
+      RETURN NULL;
+    }
+    VAR programs := IBC_PUN#(IBC CONST=>>elf_program_header)(@ADDR image + (header->.program_offset AS SZ));
+    VAR base ADDRESS;
+    VAR dynamic ADDRESS;
+    VAR dynamic_size SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(header->.program_count AS SZ) DO {
+      IF (programs[index].type == static_linux_elf_program_header_type::load && base!?) {
+        base := image + (programs[index].offset AS SZ) - (programs[index].virtual_address AS SZ);
+      }
+      IF (programs[index].type == static_linux_elf_program_header_type::dynamic) {
+        dynamic := image + (programs[index].offset AS SZ);
+        dynamic_size := (programs[index].file_size AS SZ) / SIZEOF(elf_dynamic_entry);
+      }
+    }
+    IF (base!? || dynamic!?) {
+      RETURN NULL;
+    }
+    VAR entries := IBC_PUN#(IBC CONST=>>elf_dynamic_entry)(@ADDR dynamic);
+    VAR symbols IBC CONST=>>elf_symbol;
+    VAR strings ADDRESS;
+    VAR count SZ;
+    VAR versions IBC CONST=>>U16;
+    VAR definitions ADDRESS;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(dynamic_size) DO {
+      VAR tag := entries[index].tag;
+      IF (tag == elf_dynamic_tag::end) {
+        BREAK;
+      }
+      VAR address := base + (entries[index].value AS SZ);
+      IF (tag == elf_dynamic_tag::hash) {
+        // The System V hash table starts with the bucket count and symbol count.
+        count := IBC_LOAD#U32(@ADDR address + SIZEOF(U32)) AS SZ;
+      } ELSE IF (tag == elf_dynamic_tag::strings) {
+        strings := address;
+      } ELSE IF (tag == elf_dynamic_tag::symbols) {
+        symbols := IBC_PUN#(IBC CONST=>>elf_symbol)(@ADDR address);
+      } ELSE IF (tag == elf_dynamic_tag::symbol_versions) {
+        versions := IBC_PUN#(IBC CONST=>>U16)(@ADDR address);
+      } ELSE IF (tag == elf_dynamic_tag::version_definitions) {
+        definitions := address;
+      }
+    }
+    IF (symbols!? || strings!? || definitions!? || versions!?) {
+      RETURN NULL;
+    }
+    LOOP VALUE(slot SZ) FROM(0) UNTIL(count) DO {
+      VAR info := symbols[slot].information;
+      IF ((info == 18 || info == 34) && symbols[slot].section != 0) { // STB_GLOBAL or STB_WEAK, STT_FUNC
+        VAR version := kernel_version_name(@definition definitions, @index versions[slot] #&& 32767, @strings strings);
+        IF (version?? && matches_kernel_clock(@name strings + (symbols[slot].name AS SZ), @version version)) {
+          RETURN IBC_PUN#clock_query(@ADDR base + (symbols[slot].value AS SZ));
+        }
+      }
+    }
+    RETURN NULL;
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ Reads a Linux clock using the native time64 interface. An unavailable or
+    unsuccessful vDSO call falls back to the corresponding system call. $>
+  ::linux_time INCLUDE_IF(OS_LINUX) FUNCTION(@clock I32, @output MUT->syscall::timespec64): I32
+  {
+    STATIC_IF (ENVIRONMENT_IS_STATIC) {
+      IF (linux_vdso::clock_gettime?? && linux_vdso::clock_gettime(@clock clock, @output output) == 0) {
+        RETURN 0;
+      }
+    }
+    RETURN syscall::linux::clock_gettime(@clock clock, @output output);
+  }
+}

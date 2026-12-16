@@ -7,6 +7,9 @@ PRIVATE(MODULE)
 {
   ::phase ENUM [fresh DEFAULT, initial, handshake, application, closed];
 
+  DOC <$ One transport write can carry four full records. A shorter source is sent immediately. $>
+  ::write_batch_size STATIC SZ := 4 * plaintext_limit;
+
   DOC <$ Returns the handshake frame length once the four-byte header has arrived. $>
   ::message_size FUNCTION(@input io::buffer_const_ref): SZ
   {
@@ -233,7 +236,7 @@ DOC <$ A TLS 1.3 server stream borrows its TCP connection. A single coroutine se
     RETURN count;
   }
 
-  DOC <$ Encrypts and writes up to one record and returns the consumed plaintext size. $>
+  DOC <$ Seals complete records and the final partial record before submitting the batch to TCP. $>
   .write FUNCTION(@buffer io::buffer_const_ref) ASYNC MUT: SZ
   {
     IF (.state != phase::application) {
@@ -243,12 +246,24 @@ DOC <$ A TLS 1.3 server stream borrows its TCP connection. A single coroutine se
     IF (count == 0) {
       RETURN 0;
     }
-    IF (count > plaintext_limit) {
-      count := plaintext_limit;
+    IF (count > write_batch_size) {
+      count := write_batch_size;
     }
     TRY {
       .output.clear();
-      .outgoing.seal(@kind 23, @payload buffer.subrange(@offset 0, @size count), @output .output);
+      IF (count > plaintext_limit) {
+        VAR records := (count + plaintext_limit - 1) / plaintext_limit;
+        .output.reserve(count + records * (record_header + 1 + tag_size));
+      }
+      VAR offset SZ;
+      LOOP WHILE (offset < count) DO {
+        VAR size := count - offset;
+        IF (size > plaintext_limit) {
+          size := plaintext_limit;
+        }
+        .outgoing.seal(@kind 23, @payload buffer.subrange(@offset offset, @size size), @output .output);
+        offset += size;
+      }
       .socket.write_bytes(@buffer_ref .output.bytes());
     } CATCH DEFAULT {
       .state := phase::closed;

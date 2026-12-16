@@ -4,6 +4,33 @@ IMPORT io;
 
 PRIVATE(MODULE) ::decoder_tests NAMESPACE
 {
+  ::decoded_parameters DUAL_TEST
+  {
+    VAR message request_view;
+    message.query := "count=123&name=hello%26world&items=1";
+    TEST_ASSERT(message.query_unsigned(@name "count") == 123);
+    TEST_ASSERT(message.query_unsigned(@name "missing", @fallback 8 AS U64) == 8);
+    VAR query := message.query_parameters();
+    TEST_ASSERT(query.get("name").value().content_equals("hello&world"));
+    message.body := "n%61me=A+B&flag&name=a%2Bb%3D%00&&";
+    VAR fields := message.form_body();
+    TEST_ASSERT(fields.size() == 3);
+    TEST_ASSERT(fields.get("name").value().content_equals("A B"));
+    TEST_ASSERT(fields.value(1).size == 0 && fields.name(1).content_equals("flag"));
+    TEST_ASSERT(fields.value(2).content_equals("a+b=\0"));
+    VAR reader := message.body_reader();
+    TEST_ASSERT(reader.take(6).content_equals("n%61me"));
+    TEST_ASSERT(reader.remaining() == message.body.size - 6);
+    message.body := "bad=%2g";
+    TRY {
+      message.form_body();
+    } CATCH reason CONST& error {
+      TEST_ASSERT(reason == error::bad_request);
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+
   DOC <$ Field names ignore case and query names preserve it. Both lookups select the first match. $>
   ::request_lookups DUAL_TEST
   {
@@ -14,11 +41,42 @@ PRIVATE(MODULE) ::decoder_tests NAMESPACE
     TEST_ASSERT(message.header("Label").has_value() == FALSE);
     VAR field := message.header("empty");
     TEST_ASSERT(field.has_value() && field.value().size == 0);
+    VAR fields := message.header_fields();
+    TEST_ASSERT(fields.find("X-LABEL").value().content_equals("first"));
+    TEST_ASSERT(fields.find("x-label").value().content_equals("second"));
+    VAR name io::buffer_const_ref;
+    VAR value io::buffer_const_ref;
+    TEST_ASSERT(fields.read(@name name, @value value));
+    TEST_ASSERT(name.content_equals("Empty") && value.size == 0);
+    TEST_ASSERT(fields.read(@name name, @value value) == FALSE);
     TEST_ASSERT(message.query_value("Name").value().content_equals("value"));
     TEST_ASSERT(message.query_value("name").value().content_equals("a%26b"));
     TEST_ASSERT(message.query_value("NAME").has_value() == FALSE);
     VAR parameter := message.query_value("empty");
     TEST_ASSERT(parameter.has_value() && parameter.value().size == 0);
+    message.query := "flag&&value=a=b&value=second&last";
+    TEST_ASSERT(message.query_value("value").value().content_equals("a=b"));
+    TEST_ASSERT(message.query_value("flag").has_value() == FALSE);
+    TEST_ASSERT(message.query_value("last").has_value() == FALSE);
+  }
+
+  DOC <$ Explicit codings override wildcards across field lines. Invalid and zero weights
+    exclude the coding, including identity when it is explicitly excluded. $>
+  ::encoding_preferences DUAL_TEST
+  {
+    VAR message request_view;
+    TEST_ASSERT(message.encoding_preference("br") == 0);
+    TEST_ASSERT(message.encoding_preference("identity") != 0);
+    message.headers := "Accept-Encoding: *;q=0, GZIP; q=0.80\r\naccept-encoding: br;Q=1, identity;q=0.123\r\n";
+    TEST_ASSERT(message.encoding_preference("br") == 1000);
+    TEST_ASSERT(message.encoding_preference("gzip") == 800);
+    TEST_ASSERT(message.encoding_preference("identity") == 123);
+    TEST_ASSERT(message.encoding_preference("deflate") == 0);
+    message.headers := "Accept-Encoding: br;q=1.1, gzip;q=0.0001, *;q=0.5, identity;q=0\r\n";
+    TEST_ASSERT(message.encoding_preference("br") == 0);
+    TEST_ASSERT(message.encoding_preference("gzip") == 0);
+    TEST_ASSERT(message.encoding_preference("identity") == 0);
+    TEST_ASSERT(message.encoding_preference("deflate") == 500);
   }
 
   ::append FUNCTION(@decoder MUT& request_decoder, @bytes io::buffer_const_ref)
@@ -31,6 +89,33 @@ PRIVATE(MODULE) ::decoder_tests NAMESPACE
       storage.data[index] := bytes.data[index];
     }
     decoder.commit(bytes.size);
+  }
+
+  DOC <$ An absolute target supplies the routing authority even when the received Host differs.
+    A subsequent origin-form request uses its own field and path. $>
+  ::request_targets UNIT_TEST
+  {
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes "GET http://example.test:8080?q=1 HTTP/1.1\r\nHost: proxy.test\r\n\r\n");
+    append(@decoder decoder, @bytes "GET HtTpS://[::1]/one/two?a=b HTTP/1.1\r\nHost: proxy.test\r\n\r\n");
+    append(@decoder decoder, @bytes "GET /next HTTP/1.1\r\nHost: origin.test\r\n\r\n");
+    append(@decoder decoder, @bytes "OPTIONS * HTTP/1.1\r\nHost: origin.test\r\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    VAR first := decoder.current();
+    TEST_ASSERT(first.authority().content_equals("example.test:8080"));
+    TEST_ASSERT(first.header("Host").value().content_equals("proxy.test"));
+    TEST_ASSERT(first.path.content_equals("/") && first.query.content_equals("q=1"));
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    VAR second := decoder.current();
+    TEST_ASSERT(second.authority().content_equals("[::1]") && second.path.content_equals("/one/two"));
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    VAR third := decoder.current();
+    TEST_ASSERT(third.authority().content_equals("origin.test") && third.path.content_equals("/next"));
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().path.content_equals("*"));
+    TEST_ASSERT(rejection("GET * HTTP/1.1\r\nHost: example.test\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET http://user@example.test/ HTTP/1.1\r\nHost: example.test\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET http:///a HTTP/1.1\r\nHost: example.test\r\n\r\n") == error::bad_request);
   }
 
   DOC <$ Chunk data can cross every read boundary. Compaction preserves the subsequent request. $>
@@ -101,6 +186,51 @@ PRIVATE(MODULE) ::decoder_tests NAMESPACE
     THROW io::invalid_transfer_size();
   }
 
+  DOC <$ Extension methods and field names use the full token alphabet. A split CRLF
+    terminates a field after opaque field bytes. A bare CR or LF invalidates the request. $>
+  ::extension_tokens_and_line_endings UNIT_TEST
+  {
+    VAR input io::byte_writer;
+    input.write("M!#$%&'*+-.^_`|~ /example HTTP/1.1\r\nHost: localhost\r\nX-Custom: a\tb");
+    input.write_byte(255);
+    input.write("\r");
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes input.bytes());
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+    append(@decoder decoder, @bytes "\n\r\n");
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    VAR message := decoder.current();
+    TEST_ASSERT(message.method.content_equals("M!#$%&'*+-.^_`|~"));
+    VAR value := message.header("x-custom").value();
+    TEST_ASSERT(value.size == 4 && value.data[3] == 255);
+    TEST_ASSERT(rejection("GET /extra space HTTP/1.1\r\nHost: a\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("M@THOD / HTTP/1.1\r\nHost: a\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost: a\rX: value\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost: a\nX: value\r\n\r\n") == error::bad_request);
+  }
+
+  DOC <$ Field values preserve horizontal tab, space, visible ASCII and opaque
+    octets. The decoder rejects DEL and every other control octet. $>
+  ::field_octets UNIT_TEST
+  {
+    VAR input io::byte_writer;
+    LOOP VALUE(octet U16) FROM(0) UNTIL(256) DO {
+      input.clear();
+      input.write("GET / HTTP/1.1\r\nHost: example.test\r\nX-Note: before");
+      input.write_byte(octet AS CHECKED U8 AS BYTE);
+      input.write("after\r\n\r\n");
+      IF ((octet < 32 && octet != 9) || octet == 127) {
+        TEST_ASSERT(rejection(input.bytes()) == error::bad_request);
+      } ELSE {
+        VAR decoder request_decoder;
+        append(@decoder decoder, @bytes input.bytes());
+        TEST_ASSERT(decoder.parse() == parse_result::ready);
+        VAR value := decoder.current().header("X-Note").value();
+        TEST_ASSERT(value.size == 12 && (value.data[6] AS U8 AS U16) == octet);
+      }
+    }
+  }
+
   ::authorities_and_extensions UNIT_TEST
   {
     VAR decoder request_decoder;
@@ -115,15 +245,33 @@ PRIVATE(MODULE) ::decoder_tests NAMESPACE
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1;foo=\"a\r\n") == error::bad_request);
   }
 
+  ::leading_empty_lines UNIT_TEST
+  {
+    VAR decoder request_decoder;
+    append(@decoder decoder, @bytes "\r");
+    TEST_ASSERT(decoder.parse() == parse_result::need_input);
+    append(@decoder decoder, @bytes "\nGET http://example.test/a HTTP/1.1\r\nHost:\r\n\r\n\r\nPOST /b HTTP/1.1\r\nHost: b\r\nContent-Length: 1\r\n\r\nx");
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().authority().content_equals("example.test"));
+    TEST_ASSERT(decoder.current().path.content_equals("/a"));
+    TEST_ASSERT(decoder.parse() == parse_result::ready);
+    TEST_ASSERT(decoder.current().method.content_equals("POST"));
+    TEST_ASSERT(decoder.current().body.content_equals("x"));
+    TEST_ASSERT(rejection("GET / HTTP/1.1\r\nHost:\r\n\r\n") == error::bad_request);
+    TEST_ASSERT(rejection("\nGET / HTTP/1.1\r\nHost: b\r\n\r\n") == error::bad_request);
+  }
+
   ::configured_limits UNIT_TEST
   {
     VAR header io::byte_writer;
     header.write("GET / HTTP/1.1\r\nHost: a\r\nX: ");
+    VAR value_start := header.size();
     LOOP VALUE(index SZ) FROM(0) UNTIL(160) DO {
       header.write_byte('a');
     }
     header.write("\r\n\r\n");
     TEST_ASSERT(rejection(header.bytes()) == error::headers_too_large);
+    TEST_ASSERT(rejection(header.bytes().subrange(@offset value_start)) == error::bad_request);
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 33\r\n\r\n") == error::body_too_large);
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: 12345678901234567890123456789012\r\n\r\n") == error::headers_too_large);
   }
@@ -141,5 +289,6 @@ PRIVATE(MODULE) ::decoder_tests NAMESPACE
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nHost: y\r\n\r\n") == error::bad_request);
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 18446744073709551616\r\n\r\n") == error::body_too_large);
     TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n21\r\n") == error::body_too_large);
+    TEST_ASSERT(rejection("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\n") == error::bad_request);
   }
 }

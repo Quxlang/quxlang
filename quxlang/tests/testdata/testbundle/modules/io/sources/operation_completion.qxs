@@ -48,7 +48,10 @@ DOC <$
 
   DOC <$ Reports whether finish has published completion. $>
   .is_finished FUNCTION() CONST: BOOL
-  { RETURN IBC_GETADDR(@PTR .slot.LOAD#ATOMIC_ACQUIRE()) == IBC_GETADDR(@PTR THIS<-); }
+  {
+    VAR published CONST->VOID := .slot.LOAD#ATOMIC_ACQUIRE();
+    RETURN published == (THIS<- AS REINTERPRET CONST->VOID);
+  }
 
   DOC <$ Registers the continuation that finish notifies. FALSE reports that completion was published first, in which case the continuation receives no notification. $>
   .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL

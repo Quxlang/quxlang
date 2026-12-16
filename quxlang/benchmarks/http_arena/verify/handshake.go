@@ -97,17 +97,17 @@ func (t traffic) nonce(sequence uint64) []byte {
 	return n
 }
 
-// This test peer offers only TLS_AES_128_GCM_SHA256. It controls record boundaries
-// and QUIC packet numbers independently of the server's handshake implementation.
+// The test peer offers a single cipher suite and controls record boundaries and QUIC packet numbers.
 type handshake struct {
 	key                                                            *ecdh.PrivateKey
+	suite                                                          uint16
 	protocol                                                       string
 	parameters                                                     wire
 	transcript                                                     []byte
 	master, clientHandshake, serverHandshake, clientApp, serverApp []byte
 }
 
-func begin(protocol string, parameters []byte) *handshake {
+func begin(protocol string, parameters []byte, suite uint16) *handshake {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	check(err)
 	extensions := join(
@@ -118,8 +118,9 @@ func begin(protocol string, parameters []byte) *handshake {
 	if parameters != nil {
 		extensions = join(extensions, []byte{0, 57}, vector(2, parameters))
 	}
-	body := join([]byte{3, 3}, randomBytes(32), encoded("00000213010100"), vector(2, extensions))
-	return &handshake{key: key, protocol: protocol, transcript: join([]byte{1}, vector(3, body))}
+	ciphers := vector(2, binary.BigEndian.AppendUint16(nil, suite))
+	body := join([]byte{3, 3}, randomBytes(32), []byte{0}, ciphers, []byte{1, 0}, vector(2, extensions))
+	return &handshake{key: key, suite: suite, protocol: protocol, transcript: join([]byte{1}, vector(3, body))}
 }
 
 func extensions(data wire) map[int]wire {
@@ -137,7 +138,7 @@ func (h *handshake) receiveHello(message []byte) {
 	data := wire(message)
 	require(data.number(1) == 2 && data.number(3) == len(data) && data.number(2) == 0x303, "invalid ServerHello")
 	data.take(32)
-	require(len(data.vector(1)) == 0 && data.number(2) == 0x1301 && data.number(1) == 0, "unexpected cipher suite or session")
+	require(len(data.vector(1)) == 0 && data.number(2) == int(h.suite) && data.number(1) == 0, "unexpected cipher suite or session")
 	fields := extensions(data.vector(2))
 	share := fields[51]
 	require(len(data) == 0 && bytes.Equal(fields[43], []byte{3, 4}) && share.number(2) == 29, "invalid TLS version or key share")

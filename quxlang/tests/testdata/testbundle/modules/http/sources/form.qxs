@@ -1,0 +1,111 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::form_field STRUCT
+  {
+    .name VAR SZ;
+    .value VAR SZ;
+    .end VAR SZ;
+  }
+
+  DOC <$ Decodes one hexadecimal digit or rejects an invalid percent escape. $>
+  ::escape_digit FUNCTION(@ARG:byte BYTE): U8
+  {
+    VAR code := byte AS U8;
+    IF (code >= 48 && code <= 57) {
+      RETURN code - 48;
+    }
+    IF (code >= 65 && code <= 70) {
+      RETURN code - 55;
+    }
+    IF (code >= 97 && code <= 102) {
+      RETURN code - 87;
+    }
+    THROW error::bad_request;
+  }
+
+  DOC <$ The form encoding replaces spaces with plus signs. URI path segments preserve plus signs. $>
+  ::decode_component FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer, @plus_as_space BOOL)
+  {
+    VAR position SZ;
+    LOOP WHILE (position < input.size) DO {
+      VAR byte := input.data[position];
+      position++;
+      IF (byte == '%') {
+        IF (input.size - position < 2) {
+          THROW error::bad_request;
+        }
+        byte := (escape_digit(input.data[position]) * 16 + escape_digit(input.data[position + 1])) AS BYTE;
+        position += 2;
+      } ELSE IF (byte == '+' && plus_as_space) {
+        byte := ' ';
+      }
+      output.write_byte(byte);
+    }
+  }
+}
+
+DOC <$ Owns the ordered name and value pairs of an application/x-www-form-urlencoded representation. $>
+::form STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .bytes VAR io::byte_writer;
+    .fields VAR std::dynarr#form_field;
+  }
+
+  .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+  {
+    .bytes.reserve(input.size);
+    VAR start SZ;
+    LOOP WHILE (start < input.size) DO {
+      VAR end := find_byte(@input input, @start start, @value '&');
+      IF (start != end) {
+        VAR pair := input.subrange(@offset start, @size end - start);
+        VAR equal := find_byte(@input pair, @value '=');
+        VAR field form_field;
+        field.name := .bytes.size();
+        decode_component(@input pair.subrange(@offset 0, @size equal), @output .bytes, @plus_as_space TRUE);
+        field.value := .bytes.size();
+        IF (equal < pair.size) {
+          decode_component(@input pair.subrange(@offset equal + 1), @output .bytes, @plus_as_space TRUE);
+        }
+        field.end := .bytes.size();
+        .fields.push_back(field);
+      }
+      start := end + 1;
+    }
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .fields.size();
+  }
+
+  .name FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    VAR field := .fields[index];
+    RETURN .bytes.bytes().subrange(@offset field.name, @size field.value - field.name);
+  }
+
+  .value FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    VAR field := .fields[index];
+    RETURN .bytes.bytes().subrange(@offset field.value, @size field.end - field.value);
+  }
+
+  DOC <$ Returns the first value with the indicated decoded name. $>
+  .get FUNCTION(@ARG:name io::buffer_const_ref) CONST: std::optional#io::buffer_const_ref
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.fields.size()) DO {
+      IF (.name(index).content_equals(name)) {
+        RETURN .value(index);
+      }
+    }
+    RETURN NULL;
+  }
+}

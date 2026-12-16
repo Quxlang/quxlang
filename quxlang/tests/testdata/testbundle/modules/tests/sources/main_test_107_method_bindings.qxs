@@ -12,6 +12,34 @@ LANGUAGE QUXLANG EN 0.0;
     .add FUNCTION(@amount U32): I32 { .value += (amount AS ASSUME I32) + 100; RETURN .value; }
   }
 
+  DOC <$ The same delegate stores the supplied callable for later invocations. $>
+  ::operation TEMPLATE(@T:callable TYPE) STRUCT
+  {
+    .apply VAR callable;
+
+    .CONSTRUCTOR FUNCTION(@action callable)
+      :> .apply:(@OTHER action)
+    {
+    }
+  }
+
+  ::store FUNCTION(@action AUTO(callable)): operation#callable
+  {
+    RETURN operation#callable(@action action);
+  }
+
+  DOC <$ A method binding preserves its receiver. An object supplies its own state. $>
+  ::callable_field DUAL_TEST
+  {
+    VAR source counter;
+    VAR action := store(@action source.add);
+    VAR owner := store(@action -< [=source] (@amount I32): I32 { RETURN source.value + amount; });
+    source.value := 10;
+    TEST_ASSERT(action.apply(@amount 3 AS I32) == 13);
+    TEST_ASSERT(source.value == 13);
+    TEST_ASSERT(owner.apply(@amount 2 AS I32) == 2);
+  }
+
   DOC <$ Copies of a bound method share its original receiver and observe later mutations of that object. $>
   ::copy_retains_receiver DUAL_TEST
   {

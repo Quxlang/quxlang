@@ -1,0 +1,58 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A frame start belongs to its last descriptor. The address immediately before
+  the next distinct start selects the same descriptor, including at node boundaries. $>
+PRIVATE(MODULE) ::unwind_directory_equivalence INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR directory := unwind_directory();
+  TEST_ASSERT(directory != ADDRESS());
+  VAR cursor := directory + 4 + unwind_address_size;
+  VAR count := exception_read_offset(@cursor cursor, @encoding 3);
+  TEST_ASSERT(count > 0);
+  VAR previous_start UINTPTR;
+  VAR previous_frame ADDRESS;
+  LOOP VALUE(index UINTPTR) FROM(0) UNTIL(count) DO {
+    VAR start := unwind_word(@address unwind_read_pointer(@cursor cursor, @encoding unwind_entry_encoding, @base directory));
+    VAR frame := unwind_read_pointer(@cursor cursor, @encoding unwind_entry_encoding, @base directory);
+    TEST_ASSERT(start >= previous_start);
+    IF (start != previous_start) {
+      TEST_ASSERT(unwind_frame_address(@directory directory, @ip start - 1) == previous_frame);
+      TEST_ASSERT(unwind_lookup_frame(@ip start - 1) == previous_frame);
+      IF (index != 0) {
+        TEST_ASSERT(unwind_frame_address(@directory directory, @ip previous_start) == previous_frame);
+        TEST_ASSERT(unwind_lookup_frame(@ip previous_start) == previous_frame);
+      }
+    }
+    previous_start := start;
+    previous_frame := frame;
+  }
+  TEST_ASSERT(unwind_frame_address(@directory directory, @ip previous_start) == previous_frame);
+  TEST_ASSERT(unwind_lookup_frame(@ip previous_start) == previous_frame);
+}
+
+DOC <$ The keys differ only in the high 32 bits. Signed comparisons must distinguish
+  instruction addresses on both sides of the directory. $>
+PRIVATE(MODULE) ::unwind_wide_keys INCLUDE_IF(ARCH_IS_ARM64 || ARCH_IS_X64) UNIT_TEST
+{
+  IF (unwind_tree_enabled == FALSE) {
+    RETURN;
+  }
+  // One metadata line, one leaf and its separate location table.
+  VAR words [24]UINTPTR ALIGN(64);
+  words[2] := 128;
+  words[3] := 8;
+  VAR directory ADDRESS := ADDRESS_LAUNDER_ESCAPE_ALLOC_REGION words<-;
+  VAR base := unwind_word(@address directory);
+  VAR stride UINTPTR := 4294967296;
+  LOOP VALUE(slot UINTPTR) FROM(0) UNTIL(8) DO {
+    words[8 + slot] := (slot - 4) * stride;
+    words[16 + slot] := slot * 8;
+  }
+  TEST_ASSERT(unwind_search8(@directory directory, @ip base - 4 * stride - 1) == ADDRESS());
+  LOOP VALUE(slot UINTPTR) FROM(0) UNTIL(8) DO {
+    VAR start := base + (slot - 4) * stride;
+    VAR expected := directory + slot * 8;
+    TEST_ASSERT(unwind_search8(@directory directory, @ip start) == expected);
+    TEST_ASSERT(unwind_search8(@directory directory, @ip start + stride - 1) == expected);
+  }
+}

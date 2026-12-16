@@ -105,7 +105,7 @@ DOC <$
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
-    .accepted VAR I32;
+    .accepted VAR tcp_connection;
   }
 
   DOC <$ Describes the operation without starting it. $>
@@ -132,14 +132,28 @@ DOC <$
       CATCH DEFAULT { .failure := 11; } // EAGAIN: the kernel did not accept the request again.
     }
     ELSE IF (completion.result < 0) { .failure := (0 - completion.result) AS ASSUME U32; }
-    ELSE { .accepted := completion.result; }
+    ELSE {
+      .accepted := tcp_connection(@reference tcp_connection_ref(@handle completion.result));
+    }
     .completion.finish();
   }
 
-  DOC <$ Submits the request once. TRUE reports that the result is available without waiting. $>
+  DOC <$ Accepts a queued connection while the worker has capacity for immediate
+    operations. An empty queue or an exhausted batch returns control to the ring. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
+    IF (.completion.runtime().try_immediate_operation()) {
+      TRY {
+        IF (accept_socket(@handle .socket, @result .accepted)) {
+          RETURN TRUE;
+        }
+      } CATCH failure CONST& error {
+        IF (failure != error::interrupted) {
+          RETHROW;
+        }
+      }
+    }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error
@@ -159,7 +173,8 @@ DOC <$
   .result FUNCTION() MUT: tcp_connection
   {
     IF (.failure != 0) { THROW translate_socket_error(@code .failure AS I64); }
-    RETURN tcp_connection(@reference tcp_connection_ref(@handle .accepted));
+    VAR accepted MUT& tcp_connection := .accepted;
+    RETURN MOVE(accepted);
   }
 
   DOC <$ Starts the operation. $>
@@ -188,6 +203,7 @@ DOC <$
   PRIVATE(MODULE)
   {
     .completion VAR io::operation_completion;
+    .end_on_reset VAR BOOL;
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
@@ -196,10 +212,12 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref,
+    @end_on_reset BOOL DEFAULT(FALSE))
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
+    .end_on_reset := end_on_reset;
     .data := buffer.data;
     .size := socket_transfer_size(@size buffer.size);
   }
@@ -250,7 +268,9 @@ DOC <$
   DOC <$ Returns the result of the completed operation, or throws its failure. $>
   .result FUNCTION() MUT: SZ
   {
-    IF (.failure != 0) { THROW translate_socket_error(@code .failure AS I64); }
+    IF (.failure != 0) {
+      RETURN read_failure(@reason translate_socket_error(@code .failure AS I64), @end_on_reset .end_on_reset);
+    }
     RETURN .size AS SZ;
   }
 
@@ -319,13 +339,14 @@ DOC <$
     .completion.finish();
   }
 
-  DOC <$ A busy worker queues the write in its submission batch. Otherwise a nonblocking send can
-    complete immediately. A would-block or interrupted send submits the request to io_uring. $>
+  DOC <$ A nonblocking send can complete the write in the activation that produced the data.
+    A busy worker queues subsequent writes when it exhausts its allowance. An interrupted
+    send or one that would block also goes through io_uring. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
     IF (.size == 0) { RETURN TRUE; }
-    IF (.completion.runtime().batching_uring_submissions() == FALSE) {
+    IF (.completion.runtime().batching_uring_submissions() == FALSE || .completion.runtime().try_immediate_operation()) {
       VAR transferred := syscall::linux::send_to(@socket .socket, @buffer .data, @count .size AS SZ,
         @flags 16448, @address NULL, @length 0); // MSG_DONTWAIT | MSG_NOSIGNAL
       IF (transferred >= 0) {
@@ -388,7 +409,8 @@ DOC <$
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
-    .destination VAR internet_address_storage;
+    .destination VAR syscall::socket_address_storage;
+    .bytes VAR io::buffer_const_ref;
     .vector VAR syscall::datagram_vector;
     .message VAR syscall::datagram_message;
   }
@@ -398,17 +420,18 @@ DOC <$
     :> .completion:(@runtime runtime)
   {
     .socket := socket;
-    .vector.address := IBC_GETADDR(@PTR buffer.data);
-    .vector.length := buffer.size;
+    .bytes := buffer;
     .message.name_length := encode_socket_address(@address .destination, @endpoint destination);
-    .message.name := IBC_GETADDR(@PTR .destination<-);
-    .message.vectors := IBC_GETADDR(@PTR .vector<-);
-    .message.vector_count := 1;
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
   .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
   {
+    .vector.address := IBC_GETADDR(@PTR .bytes.data);
+    .vector.length := .bytes.size;
+    .message.name := IBC_GETADDR(@PTR .destination<-);
+    .message.vectors := IBC_GETADDR(@PTR .vector<-);
+    .message.vector_count := 1;
     entry.descriptor := .socket;
     entry.opcode := 9; // IORING_OP_SENDMSG
     entry.operation_flags := 16384; // MSG_NOSIGNAL
@@ -425,15 +448,28 @@ DOC <$
       CATCH DEFAULT { .failure := 11; } // EAGAIN: the kernel did not accept the request again.
     }
     ELSE IF (completion.result < 0) { .failure := (0 - completion.result) AS ASSUME U32; }
-    ELSE { .vector.length := completion.result AS ASSUME SZ; }
+    ELSE { .bytes.size := completion.result AS CHECKED SZ; }
     .completion.finish();
   }
 
-  DOC <$ Submits the request once. TRUE reports that the result is available without waiting. $>
+  DOC <$ A worker can send immediately while it has nonblocking attempts available.
+    The ring handles backpressure, interruption and exhausted worker allowances. $>
   .start FUNCTION() MUT: BOOL
   {
     IF (.socket < 0) { THROW error::closed; }
-    IF (.vector.length > 2147483647) { THROW error::message_too_large; }
+    IF (.bytes.size > 2147483647) { THROW error::message_too_large; }
+    IF (.completion.runtime().try_immediate_operation()) {
+      VAR sent := syscall::linux::send_to(@socket .socket, @buffer .bytes.data, @count .bytes.size,
+        @flags 16448, @address .destination<-, @length .message.name_length); // MSG_DONTWAIT | MSG_NOSIGNAL
+      IF (sent >= 0) {
+        .bytes.size := sent AS CHECKED SZ;
+        RETURN TRUE;
+      }
+      IF (sent != -11 && sent != -4) {
+        .failure := (0 - sent) AS CHECKED U32;
+        RETURN TRUE;
+      }
+    }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error
@@ -453,7 +489,7 @@ DOC <$
   .result FUNCTION() MUT: SZ
   {
     IF (.failure != 0) { THROW translate_socket_error(@code .failure AS I64); }
-    RETURN .vector.length;
+    RETURN .bytes.size;
   }
 
   DOC <$ Starts the operation. $>
@@ -531,10 +567,17 @@ DOC <$
   {
     IF (.socket < 0) { THROW error::closed; }
     .message.name_length := SIZEOF(internet_address_storage) AS CHECKED U32;
-    VAR transferred := syscall::linux::receive_message(@socket .socket, @message .message<-, @flags 64); // MSG_DONTWAIT
-    IF (transferred >= 0) { .vector.length := transferred AS ASSUME SZ; RETURN TRUE; }
-    IF (transferred != -11 && transferred != -4) // EAGAIN and EINTR permit another attempt.
-    { .failure := (0 - transferred) AS ASSUME U32; RETURN TRUE; }
+    IF (.completion.runtime().try_immediate_operation()) {
+      VAR received := syscall::linux::receive_message(@socket .socket, @message .message<-, @flags 64); // MSG_DONTWAIT
+      IF (received >= 0) {
+        .vector.length := received AS CHECKED SZ;
+        RETURN TRUE;
+      }
+      IF (received != -11 && received != -4) {
+        .failure := (0 - received) AS CHECKED U32;
+        RETURN TRUE;
+      }
+    }
     .completion.begin();
     TRY { .completion.runtime().submit_uring(@operation THIS); }
     CATCH failure CONST& io::io_uring_error

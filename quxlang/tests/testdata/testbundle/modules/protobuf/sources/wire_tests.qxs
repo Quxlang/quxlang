@@ -1,0 +1,43 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::wire_tests NAMESPACE
+{
+  DOC <$ The canonical ten-byte encoding of negative one follows a two-byte field key. $>
+  ::signed_values DUAL_TEST
+  {
+    VAR encoded io::byte_writer;
+    write_int32(@field 16, @value -1, @output encoded);
+    VAR expected [12]BYTE :[128, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1];
+    TEST_ASSERT(encoded.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size expected.SIZE())));
+    VAR input io::byte_reader :(@input encoded.bytes());
+    VAR key field_key;
+    TEST_ASSERT(key.read(input) && key.number == 16 && key.encoding == wire_type::varint);
+    TEST_ASSERT(read_int32(input) == -1 && key.read(input) == FALSE);
+  }
+
+  DOC <$ Unknown groups include nested fields of every wire size. The next key starts after the matching end tag. $>
+  ::skip_group DUAL_TEST
+  {
+    VAR message [27]BYTE :[27, 35, 8, 1, 36, 17, 0, 0, 0, 0, 0, 0, 0, 0, 26, 3, 97, 98, 99, 37, 0, 0, 0, 0, 28, 8, 7];
+    VAR reader io::byte_reader :(@input io::buffer_const_ref(@data message[&0], @size message.SIZE()));
+    VAR key field_key;
+    TEST_ASSERT(key.read(reader));
+    key.skip(reader);
+    TEST_ASSERT(key.read(reader) && key.number == 1 && read_int32(reader) == 7);
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  ::overflow DUAL_TEST
+  {
+    VAR bytes [10]BYTE :[128, 128, 128, 128, 128, 128, 128, 128, 128, 2];
+    VAR reader io::byte_reader :(@input io::buffer_const_ref(@data bytes[&0], @size bytes.SIZE()));
+    TRY {
+      read_varint(reader);
+    } CATCH invalid CONST& invalid_encoding {
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+}

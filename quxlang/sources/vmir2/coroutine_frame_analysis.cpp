@@ -232,9 +232,13 @@ auto quxlang::vmir2::analyze_coroutine_frame(coroutine_frame_input const& input)
 
         bool crosses_suspension = !component_nodes.empty() &&
             suspension_prefix[placement.last_component + 1] != suspension_prefix[placement.first_component];
-        bool single_activation = object.lifetime_complete && sole_node.has_value() && !multiple_nodes &&
+        bool block_local = sole_node.has_value() && !multiple_nodes &&
             !input.nodes[*sole_node].may_suspend && begin_count == 1 && end_count == 1 &&
             begin_instruction < end_instruction && begin_instruction == *first_instruction && end_instruction == last_instruction;
+        // A loop and all its suspensions can share one strongly connected component.
+        // Complete boundary snapshots distinguish lifetimes that end within an iteration.
+        bool single_activation = object.lifetime_complete &&
+            (block_local || (!object.may_span_activations && begin_count != 0 && end_count != 0));
         if (!object.force_persistent && (!crosses_suspension || single_activation))
         {
             continue;

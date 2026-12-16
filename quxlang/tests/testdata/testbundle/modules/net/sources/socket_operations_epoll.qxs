@@ -211,6 +211,7 @@ DOC <$
   PRIVATE(MODULE)
   {
     .completion VAR io::operation_completion;
+    .end_on_reset VAR BOOL;
     .socket VAR native_socket_ref;
     .failure VAR EXCEPTION_PTR;
     .buffer VAR io::buffer_ref;
@@ -219,15 +220,17 @@ DOC <$
     DOC <$ Reads the bytes that are available. FALSE reports that the socket is not ready. $>
     .attempt FUNCTION() MUT: BOOL
     {
-      RETURN transfer_socket#(@writing FALSE)(@handle .socket, @buffer .buffer, @result .size);
+      RETURN transfer_socket#(@writing FALSE)(@handle .socket, @buffer .buffer, @result .size, @end_on_reset .end_on_reset);
     }
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref,
+    @end_on_reset BOOL DEFAULT(FALSE))
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
+    .end_on_reset := end_on_reset;
   }
 
   DOC <$ Returns the socket that the processor watches. $>

@@ -22,16 +22,21 @@ PRIVATE(MODULE)
   DOC <$ One HPACK decoder serves every request field section on a connection, in wire order. $>
   ::hpack_decoder STRUCT
   {
+    // Replaying an insertion or a size update must advance the compression context again.
+    .reusable VAR BOOL;
+
     PRIVATE(CLASS)
     {
       .table VAR std::dynarr#hpack_entry;
       .size VAR SZ;
       .capacity VAR SZ;
+      .decoded_name VAR io::byte_writer;
+      .decoded_value VAR io::byte_writer;
 
       .lookup FUNCTION(@ARG:index U64) CONST: field_view
       {
         IF (index == 0) {
-          THROW error::bad_request;
+          THROW compression_error();
         }
         VAR field field_view;
         IF (index <= 61) {
@@ -44,7 +49,7 @@ PRIVATE(MODULE)
         }
         VAR ordinal U64 := index - 61;
         IF (ordinal > (.table.size() AS U64)) {
-          THROW error::bad_request;
+          THROW compression_error();
         }
         VAR entry CONST& hpack_entry := .table[.table.size() - (ordinal AS CHECKED SZ)];
         field.name := entry.bytes.bytes().subrange(@offset 0, @size entry.name_size);
@@ -90,8 +95,7 @@ PRIVATE(MODULE)
       @secure BOOL, @trailer BOOL DEFAULT(FALSE)) MUT: BOOL
     {
       VAR reader io::byte_reader :(@input input);
-      VAR name io::byte_writer;
-      VAR value io::byte_writer;
+      .reusable := TRUE;
       VAR valid BOOL := TRUE;
       VAR started BOOL;
       VAR updates SZ;
@@ -100,9 +104,10 @@ PRIVATE(MODULE)
         IF ((first #&& 224) == 32) {
           VAR capacity := prefix_integer(@first first, @mask 31, @reader reader);
           IF (started || updates == 2 || capacity > 4096 || (updates == 1 && capacity < (.capacity AS U64))) {
-            THROW error::bad_request;
+            THROW compression_error();
           }
           updates++;
+          .reusable := FALSE;
           .capacity := capacity AS CHECKED SZ;
           .evict(0);
           CONTINUE;
@@ -114,23 +119,23 @@ PRIVATE(MODULE)
           field := .lookup(prefix_integer(@first first, @mask 127, @reader reader));
         } ELSE {
           insert := (first #&& 64) != 0;
+          // A literal marked never indexed also stays out of the decoded field cache.
+          IF (insert || (first #&& 16) != 0) {
+            .reusable := FALSE;
+          }
           VAR mask U8 := 15;
           IF (insert) {
             mask := 63;
           }
           VAR index := prefix_integer(@first first, @mask mask, @reader reader);
           IF (index == 0) {
-            name.clear();
             VAR length := reader.number(1) AS CHECKED U8;
-            literal_string(@first length, @mask 127, @reader reader, @output name);
-            field.name := name.bytes();
+            field.name := literal_string(@first length, @mask 127, @reader reader, @storage .decoded_name);
           } ELSE {
             field.name := .lookup(index).name;
           }
-          value.clear();
           VAR length := reader.number(1) AS CHECKED U8;
-          literal_string(@first length, @mask 127, @reader reader, @output value);
-          field.value := value.bytes();
+          field.value := literal_string(@first length, @mask 127, @reader reader, @storage .decoded_value);
         }
         IF (valid) {
           TRY {

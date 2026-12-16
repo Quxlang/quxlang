@@ -42,6 +42,10 @@ The queue uses one waiting thread and a heap of monotonic deadlines.
 current coroutine until its future becomes ready. Expiration makes a
 continuation eligible to run. Scheduling can delay its execution.
 
+The waiting thread removes a bounded batch of deadlines that have already
+expired at the sampled time. It releases the queue mutex before making the
+futures ready. A single expired deadline is published immediately.
+
 Insertion and removal take logarithmic time in the number of pending timers.
 The queue accepts concurrent registrations. Its owner stops submissions
 before destroying it. Destruction wakes and joins the waiting thread.

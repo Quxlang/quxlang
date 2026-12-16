@@ -7,12 +7,11 @@
 #include <quxlang/data/compilation_result.hpp>
 
 #include "elf_linker_internal.hpp"
+#include "unwind_directory.hpp"
 
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/BinaryFormat/ELF.h>
-#include <llvm/DebugInfo/DWARF/DWARFDebugFrame.h>
-#include <llvm/DebugInfo/DWARF/DWARFDataExtractor.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
@@ -268,8 +267,9 @@ namespace quxlang::detail
         std::uint64_t section_name_table_file_offset = 0;
         std::uint32_t section_name_table_name_offset = 0;
         std::uint64_t section_header_offset = 0;
-        /** Index of the searchable runtime unwind directory. */
-        std::optional< std::size_t > unwind_header_section_index;
+        /** Positions of the merged frame section and its search directory in the output. */
+        std::optional< unwind_sections > unwind;
+        bool needs_unwind_tree = false;
         std::uint64_t program_header_count = 0;
         std::uint64_t section_header_count = 0;
         std::uint32_t section_header_string_table_index = 0;
@@ -534,9 +534,16 @@ namespace quxlang::detail
                 for (llvm::object::SymbolRef const& generic_symbol : object_file.symbols())
                 {
                     llvm::object::ELFSymbolRef symbol(generic_symbol);
-                    if (symbol.getBinding() == llvm::ELF::STB_LOCAL ||
-                        symbol_is_undefined(generic_symbol) ||
-                        symbol_definition_is_discarded(object_index, generic_symbol))
+                    if (symbol.getBinding() == llvm::ELF::STB_LOCAL)
+                    {
+                        continue;
+                    }
+                    if (symbol_is_undefined(generic_symbol))
+                    {
+                        needs_unwind_tree |= symbol_name(generic_symbol) == unwind_directory8_symbol;
+                        continue;
+                    }
+                    if (symbol_definition_is_discarded(object_index, generic_symbol))
                     {
                         continue;
                     }
@@ -927,83 +934,42 @@ namespace quxlang::detail
         /** Reserves a binary-search index for every emitted frame description. */
         void add_unwind_header()
         {
-            std::size_t count = 0;
-            for (linked_section const& section : sections)
+            std::vector< linked_section >::iterator frames = std::ranges::find(sections, ".eh_frame", &linked_section::name);
+            if (frames == sections.end())
             {
-                if (section.name != ".eh_frame") continue;
-                for (std::size_t offset = 0; offset < section.contents.size();)
-                {
-                    std::uint32_t length = read_u32(section.contents, offset);
-                    if (length == 0) { offset += 4; continue; }
-                    if (length == 0xffffffff || length < 4 || length > section.contents.size() - offset - 4)
-                    {
-                        throw quxlang::semantic_compilation_error("Invalid emitted ELF unwind frame length");
-                    }
-                    if (read_u32(section.contents, offset + 4) != 0) ++count;
-                    offset += length + 4;
-                }
+                return;
             }
-            if (count == 0) return;
-            linked_section header;
-            header.name = ".eh_frame_hdr";
-            header.synthetic = true;
-            header.alignment = 4;
-            header.contents.resize(12 + count * 8);
-            header.memory_size = header.contents.size();
-            unwind_header_section_index = sections.size();
-            sections.push_back(std::move(header));
+            std::size_t count = unwind_frame_count(machine, frames->contents);
+            std::size_t frame_index = static_cast< std::size_t >(frames - sections.begin());
+            unwind = reserve_unwind_sections(machine, frame_index, count, needs_unwind_tree,
+                {".eh_frame_hdr", ".eh_frame_hdr8", ".eh_frame_hdr8_loc"},
+                [&](std::string_view name, std::size_t size, std::size_t alignment)
+                {
+                    if (std::ranges::find(sections, name, &linked_section::name) != sections.end())
+                    {
+                        throw semantic_compilation_error("Input section conflicts with ELF unwind directory: " + std::string(name));
+                    }
+                    linked_section header;
+                    header.name = name;
+                    header.synthetic = true;
+                    header.alignment = alignment;
+                    header.contents.resize(size);
+                    header.memory_size = size;
+                    sections.push_back(std::move(header));
+                    return sections.size() - 1;
+                });
         }
 
-        /** Populates the standard DWARF unwind search directory after applying input relocations. */
+        /** Populates the search directories after applying input relocations. */
         void populate_unwind_header()
         {
-            if (!unwind_header_section_index.has_value()) return;
-            linked_section& header = sections.at(*unwind_header_section_index);
-            std::vector< std::pair< std::uint64_t, std::uint64_t > > entries;
-            std::uint64_t frame_address = 0;
-            for (linked_section const& section : sections)
+            if (unwind.has_value())
             {
-                if (section.name != ".eh_frame") continue;
-                frame_address = section.virtual_address;
-                llvm::DWARFDebugFrame frames(input_objects.front().object_file->getArch(), true, section.virtual_address);
-                llvm::StringRef bytes(reinterpret_cast< char const* >(section.contents.data()), section.contents.size());
-                llvm::DWARFDataExtractor data(bytes, machine.cpu_type != quxlang::cpu::z_arch, machine.pointer_size_bytes());
-                if (llvm::Error error = frames.parse(data))
+                populate_unwind_sections(machine, *unwind, [&](std::size_t index)
                 {
-                    throw quxlang::semantic_compilation_error("Invalid relocated ELF unwind information: " + llvm::toString(std::move(error)));
-                }
-                for (llvm::dwarf::FrameEntry const& entry : frames.entries())
-                {
-                    if (llvm::dwarf::FDE const* frame = llvm::dyn_cast< llvm::dwarf::FDE >(&entry))
-                    {
-                        entries.emplace_back(frame->getInitialLocation(), section.virtual_address + frame->getOffset());
-                    }
-                }
-            }
-            if (header.contents.size() != 12 + entries.size() * 8)
-            {
-                throw quxlang::compiler_bug("ELF unwind frame count changed after relocation");
-            }
-            std::ranges::sort(entries);
-            header.contents.at(0) = std::byte{1};
-            header.contents.at(1) = std::byte{0x1b};
-            header.contents.at(2) = std::byte{3};
-            header.contents.at(3) = std::byte{0x3b};
-            auto write_relative_address = [&](std::size_t offset, std::uint64_t address, std::uint64_t base)
-            {
-                std::int64_t displacement = static_cast< std::int64_t >(address) - static_cast< std::int64_t >(base);
-                if (displacement < std::numeric_limits< std::int32_t >::min() || displacement > std::numeric_limits< std::int32_t >::max())
-                {
-                    throw quxlang::semantic_compilation_error("ELF unwind directory displacement exceeds its signed 32-bit encoding");
-                }
-                write_u32(header.contents, offset, static_cast< std::uint32_t >(displacement));
-            };
-            write_relative_address(4, frame_address, header.virtual_address + 4);
-            write_u32(header.contents, 8, entries.size());
-            for (std::size_t index = 0; index < entries.size(); ++index)
-            {
-                write_relative_address(12 + index * 8, entries.at(index).first, header.virtual_address);
-                write_relative_address(16 + index * 8, entries.at(index).second, header.virtual_address);
+                    linked_section& section = sections.at(index);
+                    return unwind_section_data{section.contents, section.virtual_address};
+                });
             }
         }
 
@@ -1353,7 +1319,7 @@ namespace quxlang::detail
             std::uint64_t const program_header_size = machine.pointer_size_bytes() == 8 ? 56 : 32;
             std::uint64_t const section_header_entry_size = machine.pointer_size_bytes() == 8 ? 64 : 40;
             std::uint16_t const dynamic_program_header_count = dynamic_imports.empty() ? 0 : 2;
-            program_header_count = 1 + count_loadable_section_runs() + (has_tls_sections() ? 1 : 0) + dynamic_program_header_count + (unwind_header_section_index.has_value() ? 1 : 0);
+            program_header_count = 1 + count_loadable_section_runs() + (has_tls_sections() ? 1 : 0) + dynamic_program_header_count + (unwind.has_value() ? 1 : 0);
             if (program_header_count > std::numeric_limits< std::uint32_t >::max())
             {
                 throw quxlang::semantic_compilation_error("ELF program header count exceeds extended numbering capacity");
@@ -1800,26 +1766,19 @@ namespace quxlang::detail
             return output_section.virtual_address + placement.output_offset + section_relative_address;
         }
 
-        /** Resolves the runtime's native unwind-section boundaries after image layout. */
-        auto unwind_section_boundary(std::string const& name) const -> std::optional< std::uint64_t >
-        {
-            if (name != "quxlang_unwind_begin" && name != "quxlang_unwind_end") return std::nullopt;
-            for (linked_section const& section : sections)
-            {
-                if (section.name == ".eh_frame")
-                {
-                    return section.virtual_address + (name == "quxlang_unwind_end" ? section.memory_size : 0);
-                }
-            }
-            return 0;
-        }
-
         /** Resolves a local or global input symbol to its final executable address. */
         auto symbol_address(input_symbol_reference const& input_symbol) const -> std::uint64_t
         {
             llvm::object::ELFSymbolRef symbol(input_symbol.symbol);
             std::string name = symbol_name(input_symbol.symbol);
-            if (std::optional< std::uint64_t > boundary = unwind_section_boundary(name)) return *boundary;
+            if (name == unwind_directory8_symbol)
+            {
+                return unwind && unwind->tree ? sections.at(unwind->tree->keys).virtual_address : 0;
+            }
+            if (name == unwind_directory_symbol)
+            {
+                return unwind ? sections.at(unwind->directory).virtual_address : 0;
+            }
             if (symbol.getBinding() == llvm::ELF::STB_LOCAL || name.empty())
             {
                 return direct_symbol_address(input_symbol);
@@ -1912,7 +1871,8 @@ namespace quxlang::detail
 
                         std::string undefined_symbol_name = symbol_name(target_symbol.symbol);
                         llvm::object::ELFSymbolRef elf_symbol(target_symbol.symbol);
-                        bool resolved_in_inputs = global_symbols.contains(undefined_symbol_name) || unwind_section_boundary(undefined_symbol_name).has_value();
+                        bool resolved_in_inputs = global_symbols.contains(undefined_symbol_name) ||
+                            undefined_symbol_name == unwind_directory_symbol || undefined_symbol_name == unwind_directory8_symbol;
                         bool dynamic_import = dynamic_import_indices_by_relocation_symbol.contains(undefined_symbol_name);
                         if (!resolved_in_inputs && !dynamic_import && elf_symbol.getBinding() != llvm::ELF::STB_WEAK)
                         {
@@ -3546,9 +3506,9 @@ namespace quxlang::detail
                     write_u64(output_file_bytes, offset + 40, dynamic_section.contents.size());
                     write_u64(output_file_bytes, offset + 48, 8);
                 }
-                if (unwind_header_section_index.has_value())
+                if (unwind.has_value())
                 {
-                    linked_section const& header = sections.at(*unwind_header_section_index);
+                    linked_section const& header = sections.at(unwind->directory);
                     std::size_t offset = 64 + program_index++ * 56;
                     write_u32(output_file_bytes, offset, llvm::ELF::PT_GNU_EH_FRAME);
                     write_u32(output_file_bytes, offset + 4, llvm::ELF::PF_R);
@@ -3591,9 +3551,9 @@ namespace quxlang::detail
                 write_u32(output_file_bytes, offset + 24, llvm::ELF::PF_R);
                 write_u32(output_file_bytes, offset + 28, static_cast< std::uint32_t >(tls_segment_info->alignment));
             }
-            if (unwind_header_section_index.has_value())
+            if (unwind.has_value())
             {
-                linked_section const& header = sections.at(*unwind_header_section_index);
+                linked_section const& header = sections.at(unwind->directory);
                 std::size_t offset = 52 + (load_segments.size() + (tls_segment_info.has_value() ? 1 : 0)) * 32;
                 write_u32(output_file_bytes, offset, llvm::ELF::PT_GNU_EH_FRAME);
                 write_u32(output_file_bytes, offset + 4, header.file_offset);

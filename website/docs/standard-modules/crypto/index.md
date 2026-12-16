@@ -7,7 +7,7 @@ primitives. Public byte ranges use [`io::buffer_ref` and
 `io::buffer_const_ref`](../io/buffer-ref.md).
 
 !!! warning "Experimental transport"
-    Cryptographic implementation are experimental/unvalidated.
+    The cryptographic implementations are experimental and unvalidated.
 
 ## Random bytes and comparison
 
@@ -24,6 +24,28 @@ failure throws `crypto::entropy_failure` and invalidates the entire result.
 `equal_bytes` first compares the lengths. It accumulates all byte differences
 for equal-length inputs before reporting equality. Buffer views also provide
 `content_equals` for ordinary byte comparisons.
+
+## Base64 and WebSocket handshakes
+
+```quxlang
+::decode_base64 FUNCTION(@ARG:input io::buffer_const_ref): io::buffer
+::write_base64 FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+
+::sha1 STRUCT
+.CONSTRUCTOR FUNCTION()
+.update FUNCTION(@ARG:input io::buffer_const_ref) MUT
+.digest FUNCTION() CONST: [20]BYTE
+```
+
+`write_base64` appends the standard Base64 encoding with padding and
+without line breaks. `decode_base64` returns the decoded bytes in an
+owning buffer. Invalid digits, whitespace, missing or misplaced padding,
+and nonzero padding bits throw `crypto::invalid_encoding`.
+
+The [WebSocket handshake](../http/index.md#websocket-sessions) uses SHA-1
+for the protocol's accept value. Successive `update` calls hash the
+concatenation of their inputs. `digest` returns the 20-byte digest in
+big-endian order and preserves the current hash state.
 
 ## SHA-256 and HKDF
 
@@ -86,6 +108,7 @@ The program generates two private scalars and verifies agreement between the two
 ::chacha20_poly1305_open FUNCTION(@key CONST& [32]BYTE, @nonce CONST& [12]BYTE,
   @associated io::buffer_const_ref, @data io::buffer_ref, @tag io::buffer_const_ref): BOOL
 
+::aes128_gcm_accelerated FUNCTION(): BOOL
 ::aes128_gcm STRUCT
 .CONSTRUCTOR FUNCTION(@key CONST& [16]BYTE)
 .seal FUNCTION(@nonce CONST& [12]BYTE, @associated io::buffer_const_ref, @data io::buffer_ref) CONST: [16]BYTE
@@ -108,6 +131,14 @@ inputs throw `io::invalid_transfer_size`.
 counter. `crypto::aes128(@key key).encrypt_block(input)` encrypts one
 16-byte block. QUIC uses the block operations for header protection.
 
+`crypto::aes128_gcm_accelerated()` reports whether the native implementation
+uses processor instructions for both AES rounds and GHASH. The runtime
+checks for AES and polynomial multiplication on ARM64 and for AES-NI,
+PCLMULQDQ and SSSE3 on x64. Both implementations encrypt four independent
+counters per group. Precomputed powers of the GHASH key let one polynomial
+reduction cover eight blocks on ARM64 and four on x64. Constant evaluation
+uses the portable implementation and reports `FALSE`.
+
 ## RSA server credentials
 
 ```quxlang
@@ -119,16 +150,20 @@ counter. `crypto::aes128(@key key).encrypt_block(input)` encrypts one
 
 The constructor reads one unencrypted two-prime PKCS #1 or PKCS #8 PEM key.
 The modulus must have at least 2,048 bits. The public exponent must be
-65,537. The key owns word arrays sized from the modulus. `check_certificate` compares
+65,537. The constructor checks the product of the two factors, the
+reduced private exponents and the modular inverse used to recombine
+the residues. `check_certificate` compares
 the RSA public key in a DER certificate with the private key. Certificate
 chain trust, name matching and validity dates are outside this operation.
 
 `sign_pss_sha256` appends a modulus-sized [RSA-PSS](https://www.rfc-editor.org/rfc/rfc8017)
 signature to the writer. The input is a SHA-256 digest. The signature
 uses MGF1 with SHA-256 and a fresh 32-byte salt. The encoding uses one
-bit less than the modulus. The implementation checks the result with
-the public exponent before appending it. Each signing operation owns
-its temporary arrays and reuses them across exponentiation steps.
+bit less than the modulus. Each private operation computes a residue
+modulo each prime. It blinds each exponent with an independent random
+128-bit multiplier of the corresponding prime minus one. The signer
+recombines the residues using the Chinese remainder theorem and checks
+the signature with the public exponent before appending it.
 
 `pem_reader` borrows its input. `read(@label label)` decodes the next
 matching block into an owned buffer. `der_field` consumes a tagged

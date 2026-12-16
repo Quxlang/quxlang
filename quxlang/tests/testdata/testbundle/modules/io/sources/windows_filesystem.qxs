@@ -7,7 +7,8 @@ PRIVATE(MODULE)
 {
   DOC <$ Opens a synchronous Windows file. Handles share access for readers, writers and file replacement.
     Native paths consist of null-terminated UTF-16 code units. $>
-  ::open_windows INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32, @disposition U32): file
+  ::open_windows INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32,
+    @disposition U32, @allow_missing BOOL DEFAULT(FALSE)): file
   {
     VAR encoded buffer;
     encoded.reserve(path.size());
@@ -36,16 +37,20 @@ PRIVATE(MODULE)
       @security_attributes NULL, @creation_disposition disposition, @flags 128, @template_file NULL);
     VAR descriptor io_descriptor_ref :(@native_handle handle);
     IF (descriptor.is_valid() == FALSE) {
-      THROW syscall::windows::get_last_error() AS PARTIAL I32;
+      VAR code := syscall::windows::get_last_error();
+      IF (allow_missing && (code == 2 || code == 3)) { // ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND
+        RETURN file();
+      }
+      THROW code AS PARTIAL I32;
     }
     RETURN file(@native_ref file_ref(@descriptor descriptor));
   }
 }
 
-DOC <$ Opens an existing UTF-8 path for reading. $>
-::open_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+DOC <$ Opens a UTF-8 path for reading. When allow_missing is true, an absent path produces a closed file. $>
+::open_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
-  RETURN open_windows(@path path, @access 2147483648, @disposition 3);
+  RETURN open_windows(@path path, @access 2147483648, @disposition 3, @allow_missing allow_missing);
 }
 
 DOC <$ Opens a UTF-8 path for reading and writing and creates an absent file. $>

@@ -25,9 +25,160 @@ PRIVATE(MODULE)
   {
     ::prefix STATIC STRING_CONSTANT := member_prefix(name);
   }
+
+  DOC <$ Counts the bytes that a field sequence can occupy. Decimal integers occupy at most
+    twenty bytes, including the sign of the smallest signed value. $>
+  ::record_size STRUCT
+  {
+    .capacity VAR SZ;
+    .requires_escaping VAR BOOL;
+
+    .write FUNCTION(@ARG:value string_view) MUT
+    {
+      IF (value.escaped) {
+        .requires_escaping := TRUE;
+        .write_byte('"');
+        string_suffix(@value value.bytes, @output THIS);
+      } ELSE {
+        .capacity := .capacity +? value.bytes.size +? 2;
+      }
+    }
+
+    .write_byte FUNCTION(@ARG:value BYTE) MUT
+    {
+      .capacity := .capacity +? 1;
+    }
+
+    .write FUNCTION(@ARG:value io::buffer_const_ref) MUT
+    {
+      .capacity := .capacity +? value.size;
+    }
+
+    .write FUNCTION(@ARG:value BOOL) MUT
+    {
+      .capacity := .capacity +? 5;
+    }
+
+    .write FUNCTION(@ARG:value U64) MUT
+    {
+      .capacity := .capacity +? 20;
+    }
+
+    .write FUNCTION(@ARG:value I64) MUT
+    {
+      .capacity := .capacity +? 20;
+    }
+  }
+
+  DOC <$ The sizing pass determines whether any string can require escaping.
+    A record composed entirely of plain strings can copy each range directly. $>
+  ::record_storage TEMPLATE(@escape VALUE BOOL) STRUCT
+  {
+    .bytes VAR io::buffer_ref;
+    .position VAR SZ;
+
+    .write FUNCTION(@ARG:value string_view) MUT
+    {
+      .write_byte('"');
+      STATIC_IF (escape) {
+        IF (value.escaped) {
+          string_suffix(@value value.bytes, @output THIS);
+          RETURN;
+        }
+      }
+      .write(value.bytes);
+      .write_byte('"');
+    }
+
+    .write_byte FUNCTION(@ARG:value BYTE) MUT
+    {
+      .bytes.data[.position] := value;
+      .position++;
+    }
+
+    .write FUNCTION(@ARG:source io::buffer_const_ref) MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
+        .bytes.data[.position + index] := source.data[index];
+      }
+      .position += source.size;
+    }
+
+    .write FUNCTION(@ARG:value BOOL) MUT
+    {
+      IF (value) {
+        .write("true");
+      } ELSE {
+        .write("false");
+      }
+    }
+
+    .write FUNCTION(@ARG:value U64) MUT
+    {
+      .position += .bytes.subrange(@offset .position).write_unsigned(value);
+    }
+
+    .write FUNCTION(@ARG:value I64) MUT
+    {
+      IF (value < 0) {
+        .write_byte('-');
+        .write(((0 - (value + 1)) AS CHECKED U64) + 1);
+      } ELSE {
+        .write(value AS CHECKED U64);
+      }
+    }
+  }
+
+  DOC <$ Emits array elements in their original order. $>
+  ::write_record_array FUNCTION(@values CONST& std::dynarr#(AUTO(element)), @output MUT& AUTO)
+  {
+    output.write_byte('[');
+    LOOP VALUE(index SZ) FROM(0) UNTIL(values.size()) DO {
+      IF (index != 0) {
+        output.write_byte(',');
+      }
+      write_record_value(@value values[index], @output output);
+    }
+    output.write_byte(']');
+  }
+
+  DOC <$ Selects the JSON representation of a field or array element at compile time. $>
+  ::write_record_value FUNCTION(@value CONST& AUTO(field), @output MUT& AUTO(destination))
+  {
+    STATIC_IF (SAME_TYPES(field, string_view) || SAME_TYPES(field, BOOL) ||
+      SAME_TYPES(field, U64) || SAME_TYPES(field, I64)) {
+      output.write(value);
+    } STATIC_ELSE STATIC_IF (IS_FUNCTUM_CALLABLE_WITH(write_record_array,
+      @values CONST& field, @output MUT& destination)) {
+      write_record_array(@values value, @output output);
+    } STATIC_ELSE STATIC_IF (PUBLIC_FIELD_COUNT(field) > 0) {
+      output.write_byte('{');
+      write_record(@value value, @output output, @comma FALSE);
+      output.write_byte('}');
+    } STATIC_ELSE {
+      COMPILATION_ERROR "A JSON field requires string_view, BOOL, U64, I64, std::dynarr or a record with public fields";
+    }
+  }
+
+  DOC <$ The sizing and encoding passes visit the same fields in declaration order. $>
+  ::write_record FUNCTION(@value CONST& AUTO(record), @output MUT& AUTO, @comma BOOL)
+  {
+    STATIC_VAR index SZ := 0;
+    STATIC_WHILE (index < PUBLIC_FIELD_COUNT(record)) {
+      VAR prefix io::buffer_const_ref := encoded_key#(PUBLIC_FIELD_NAME(record, index))::prefix;
+      STATIC_IF (index == 0) {
+        IF (comma == FALSE) {
+          prefix := prefix.subrange(@offset 1);
+        }
+      }
+      output.write(prefix);
+      write_record_value(@value PUBLIC_FIELD_GET(value, index), @output output);
+      STATIC_EVAL index++;
+    }
+  }
 }
 
-DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards partial output if an operation fails. $>
+DOC <$ Writes one JSON value into the caller's byte writer. The caller discards partial output if an operation fails. $>
 ::writer STRUCT ROOTED
 {
   PRIVATE(CLASS)
@@ -40,14 +191,74 @@ DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards pa
     .comma VAR BOOL;
     .value_expected VAR BOOL;
 
-    DOC <$ Checks the object state and reports whether a separator precedes the name. $>
-    .before_key FUNCTION() MUT: BOOL
+    DOC <$ The parser has validated each byte. Only strings with decoded escapes need another scan. $>
+    .write_scalar FUNCTION(@ARG:value string_view, @prefix io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+    {
+      IF (value.escaped) {
+        .output->.write(prefix);
+        .output->.write_byte('"');
+        string_suffix(@value value.bytes, @output .output->);
+        RETURN;
+      }
+      VAR text := .output->.extend_for_overwrite(@ARG value.bytes.size +? 2, @prefix prefix);
+      text.data[0] := '"';
+      LOOP VALUE(index SZ) FROM(0) UNTIL(value.bytes.size) DO {
+        text.data[index + 1] := value.bytes.data[index];
+      }
+      text.data[value.bytes.size + 1] := '"';
+    }
+
+    .write_scalar FUNCTION(@ARG:value io::buffer_const_ref, @prefix io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+    {
+      .output->.write(prefix);
+      write_string(@value value, @output .output->);
+    }
+
+    .write_scalar FUNCTION(@ARG:value BOOL, @prefix io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+    {
+      .output->.write(prefix);
+      IF (value) {
+        .output->.write("true");
+      }
+      ELSE {
+        .output->.write("false");
+      }
+    }
+
+    .write_scalar FUNCTION(@ARG:value U64, @prefix io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+    {
+      .output->.write_unsigned(@ARG value, @prefix prefix);
+    }
+
+    .write_scalar FUNCTION(@ARG:value I64, @prefix io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+    {
+      .output->.write(prefix);
+      .output->.write_signed(value);
+    }
+
+    .require_key FUNCTION() CONST
     {
       IF (.value_expected || .depth == 0 || (.objects #&& 1) == 0) {
         THROW error::invalid_sequence;
       }
+    }
+
+    DOC <$ Checks the object state and reports whether a separator precedes the name. $>
+    .before_key FUNCTION() MUT: BOOL
+    {
+      .require_key();
       .value_expected := TRUE;
       RETURN .comma;
+    }
+
+    DOC <$ The first member omits the leading comma of the encoded name. $>
+    .key_prefix TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION() MUT: io::buffer_const_ref
+    {
+      VAR prefix io::buffer_const_ref := encoded_key#(name)::prefix;
+      IF (.before_key()) {
+        RETURN prefix;
+      }
+      RETURN prefix.subrange(@offset 1);
     }
 
     .before_value FUNCTION() MUT
@@ -105,11 +316,45 @@ DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards pa
   DOC <$ A constant member name is validated and escaped at compile time. $>
   .constant_key TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION() MUT
   {
-    VAR bytes io::buffer_const_ref := encoded_key#(name)::prefix;
-    IF (.before_key()) {
-      .output->.write(bytes);
-    } ELSE {
-      .output->.write(bytes.subrange(@offset 1));
+    .output->.write(THIS.key_prefix#(name)());
+  }
+
+  DOC <$ Writes a constant name and a string, integer or Boolean in one object state transition. $>
+  .member TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION(@ARG:value AUTO) MUT
+  {
+    VAR prefix := THIS.key_prefix#(name)();
+    .value_expected := FALSE;
+    .comma := TRUE;
+    .write_scalar(@ARG value, @prefix prefix);
+  }
+
+  DOC <$ Appends the public fields of a record in declaration order. The current object must be ready
+    for a member name. Nested records and dynamic arrays contain supported values recursively. $>
+  .fields FUNCTION(@ARG:value CONST& AUTO(record)) MUT
+  {
+    STATIC_IF (PUBLIC_FIELD_COUNT(record) == 0) {
+      .require_key();
+    } STATIC_ELSE {
+      VAR comma := .before_key();
+      VAR length record_size;
+      write_record(@value value, @output length, @comma comma);
+      VAR start := .output->.size();
+      VAR bytes := .output->.extend_for_overwrite(length.capacity);
+      VAR written SZ;
+      IF (length.requires_escaping) {
+        VAR escaped record_storage#(@escape TRUE);
+        escaped.bytes := bytes;
+        write_record(@value value, @output escaped, @comma comma);
+        written := escaped.position;
+      } ELSE {
+        VAR plain record_storage#(@escape FALSE);
+        plain.bytes := bytes;
+        write_record(@value value, @output plain, @comma comma);
+        written := plain.position;
+      }
+      .output->.truncate(start + written);
+      .value_expected := FALSE;
+      .comma := TRUE;
     }
   }
 
@@ -126,19 +371,26 @@ DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards pa
   .string FUNCTION(@ARG:value io::buffer_const_ref) MUT
   {
     .before_value();
-    write_string(@value value, @output .output->);
+    .write_scalar(value);
+  }
+
+  DOC <$ Writes a validated string from a live document. $>
+  .string FUNCTION(@ARG:value string_view) MUT
+  {
+    .before_value();
+    .write_scalar(value);
   }
 
   .unsigned_integer FUNCTION(@ARG:value U64) MUT
   {
     .before_value();
-    .output->.write_unsigned(value);
+    .write_scalar(value);
   }
 
   .integer FUNCTION(@ARG:value I64) MUT
   {
     .before_value();
-    .output->.write_signed(value);
+    .write_scalar(value);
   }
 
   DOC <$ Appends a validated number, preserving its exact decimal spelling and exponent. $>
@@ -175,12 +427,7 @@ DOC <$ Writes one JSON value into a borrowed byte writer. The caller discards pa
   .boolean FUNCTION(@ARG:value BOOL) MUT
   {
     .before_value();
-    IF (value) {
-      .output->.write("true");
-    }
-    ELSE {
-      .output->.write("false");
-    }
+    .write_scalar(value);
   }
 
   .null_value FUNCTION() MUT

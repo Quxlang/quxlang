@@ -1,0 +1,72 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The Connection and Upgrade fields can span multiple lines. The client key
+    and version must each appear once. RFC 6455 hashes the original Base64 text. $>
+  ::websocket_handshake FUNCTION(@request CONST& request_view, @response:reply MUT& response,
+    @handler websocket_handler)
+  {
+    IF (handler!?) {
+      THROW error::invalid_response;
+    }
+    IF (request.protocol != version::http1_1 || request.method.content_equals("GET") == FALSE ||
+      request.close || request.body.size != 0) {
+      THROW error::bad_request;
+    }
+    VAR connection BOOL;
+    VAR upgrade BOOL;
+    VAR key io::buffer_const_ref;
+    VAR supported BOOL;
+    VAR has_version BOOL;
+    VAR fields := request.header_fields();
+    VAR name io::buffer_const_ref;
+    VAR value io::buffer_const_ref;
+    LOOP WHILE (fields.read(@name name, @value value)) DO {
+      IF (token_equals(@left name, @right "Connection")) {
+        connection := connection || contains_token(@value value, @token "upgrade");
+      } ELSE IF (token_equals(@left name, @right "Upgrade")) {
+        upgrade := upgrade || contains_token(@value value, @token "websocket");
+      } ELSE IF (token_equals(@left name, @right "Sec-WebSocket-Key")) {
+        IF (key.size != 0 || value.size != 24) {
+          THROW error::bad_request;
+        }
+        key := value;
+      } ELSE IF (token_equals(@left name, @right "Sec-WebSocket-Version")) {
+        IF (has_version) {
+          THROW error::bad_request;
+        }
+        has_version := TRUE;
+        supported := value.content_equals("13");
+      }
+    }
+    IF (connection == FALSE || upgrade == FALSE || key.size == 0 || has_version == FALSE) {
+      THROW error::bad_request;
+    }
+    TRY {
+      IF (crypto::decode_base64(key).size() != 16) {
+        THROW error::bad_request;
+      }
+    } CATCH invalid CONST& crypto::invalid_encoding {
+      THROW error::bad_request;
+    }
+    IF (supported == FALSE) {
+      reply.status := 426;
+      reply.fields.write("Upgrade: websocket\r\nConnection: Upgrade\r\n");
+      reply.add_header(@name "Sec-WebSocket-Version", @value "13");
+      RETURN;
+    }
+    VAR checksum crypto::sha1;
+    checksum.update(key);
+    checksum.update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    VAR digest := checksum.digest();
+    VAR accept io::byte_writer;
+    crypto::write_base64(@input io::buffer_const_ref(@data digest[&0], @size 20), @output accept);
+    reply.add_header(@name "Sec-WebSocket-Accept", @value accept.bytes());
+    reply.status := 101;
+    reply.websocket := handler;
+  }
+}

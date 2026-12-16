@@ -119,82 +119,132 @@ PRIVATE(MODULE) ::unwind_read_pointer FUNCTION(@cursor MUT& ADDRESS, @encoding U
   RETURN result;
 }
 
-DOC <$ Locates a frame description in this executable's retained DWARF section. $>
+DOC <$ Each entry in the version 1 directory contains two signed, pointer-width
+  displacements relative to the directory. The header's frame count follows the
+  PC-relative pointer to the start of the frame section. $>
+PRIVATE(MODULE) ::unwind_address_size STATIC UINTPTR := SIZEOF(UINTPTR) AS CHECKED UINTPTR;
+PRIVATE(MODULE) ::unwind_entry_encoding INCLUDE_IF(SIZEOF(UINTPTR) == 8) STATIC U8 := 60;
+PRIVATE(MODULE) ::unwind_entry_encoding INCLUDE_IF(SIZEOF(UINTPTR) == 4) STATIC U8 := 59;
+
+DOC <$ The predecessor of the first initial address greater than ip is the candidate
+  frame description. The linker orders equal starts by frame description address. $>
+PRIVATE(MODULE) ::unwind_frame_address FUNCTION(@directory ADDRESS, @ip UINTPTR) NOEXCEPT: ADDRESS
+{
+  IF (directory == ADDRESS()) {
+    RETURN ADDRESS();
+  }
+  VAR table ADDRESS := directory + 4 + unwind_address_size;
+  VAR lower UINTPTR;
+  VAR upper := exception_read_offset(@cursor table, @encoding 3);
+  LOOP WHILE (lower < upper) DO {
+    VAR middle := lower + ((upper - lower) / 2);
+    VAR entry := table + (middle * 2 * unwind_address_size);
+    VAR start := unwind_read_pointer(@cursor entry, @encoding unwind_entry_encoding, @base directory);
+    IF (unwind_word(@address start) <= ip) {
+      lower := middle + 1;
+    } ELSE {
+      upper := middle;
+    }
+  }
+  IF (lower == 0) {
+    RETURN ADDRESS();
+  }
+  VAR pointer := table + ((lower * 2 - 1) * unwind_address_size);
+  RETURN unwind_read_pointer(@cursor pointer, @encoding unwind_entry_encoding, @base directory);
+}
+
+DOC <$ CPU capabilities select the frame directory available at the time of the throw. $>
+PRIVATE(MODULE) ::unwind_lookup_frame FUNCTION(@ip UINTPTR) NOEXCEPT: ADDRESS
+{
+  STATIC_IF (ARCH_IS_ARM64 || ARCH_IS_X64) {
+    IF (unwind_tree_enabled) {
+      VAR directory := unwind_directory8();
+      IF (directory == ADDRESS()) {
+        RETURN ADDRESS();
+      }
+      RETURN unwind_search8(@directory directory, @ip ip);
+    }
+  }
+  RETURN unwind_frame_address(@directory unwind_directory(), @ip ip);
+}
+
+DOC <$ A return address selects the preceding instruction. The descriptor's range check
+  excludes gaps between functions and addresses beyond the final function. $>
 PRIVATE(MODULE) ::unwind_find_frame FUNCTION(@context MUT& exception_unwind_context) NOEXCEPT: BOOL
 {
-  VAR cursor ADDRESS := unwind_section_begin();
-  VAR end ADDRESS := unwind_section_end();
   VAR ip UINTPTR := context.ip - 1;
-  LOOP WHILE (cursor != end) DO
-  {
-    VAR length UINTPTR := exception_read_offset(@cursor cursor, @encoding 3);
-    IF (length == 0) { CONTINUE; }
-    VAR next ADDRESS := cursor + length;
-    VAR cie_pointer ADDRESS := cursor;
-    VAR identifier UINTPTR := exception_read_offset(@cursor cursor, @encoding 3);
-    IF (identifier == 0) { cursor := next; CONTINUE; }
-    VAR fde ADDRESS := cursor;
-    VAR cie ADDRESS := cie_pointer - identifier;
-    VAR cie_length UINTPTR := exception_read_offset(@cursor cie, @encoding 3);
-    context.cie_end := cie + cie_length;
-    cie := cie + 4;
-    VAR version U8 := exception_read_byte(@cursor cie);
-    VAR augmentation ADDRESS := cie;
-    LOOP WHILE (exception_read_byte(@cursor cie) != 0) DO {}
-    IF (version == 4)
-    {
-      IF (exception_read_byte(@cursor cie) != SIZEOF(UINTPTR)) { EXCEPTION_TERMINATE(); }
-      IF (exception_read_byte(@cursor cie) != 0) { EXCEPTION_TERMINATE(); }
-    }
-    context.code_alignment := exception_read_uleb(@cursor cie);
-    context.data_alignment := unwind_read_signed(@cursor cie);
-    IF (version == 1) { context.return_register := exception_read_byte(@cursor cie); }
-    ELSE { context.return_register := exception_read_uleb(@cursor cie); }
-    VAR pointer_encoding U8 := 0;
-    VAR lsda_encoding U8 := 255;
-    context.personality := ADDRESS();
-    VAR has_augmentation BOOL := exception_read_byte(@cursor augmentation) == 122;
-    IF (has_augmentation)
-    {
-      VAR size UINTPTR := exception_read_uleb(@cursor cie);
-      VAR augmentation_end ADDRESS := cie + size;
-      LOOP WHILE(TRUE) DO
-      {
-        VAR letter U8 := exception_read_byte(@cursor augmentation);
-        IF (letter == 0) { BREAK; }
-        IF (letter == 82) { pointer_encoding := exception_read_byte(@cursor cie); }
-        ELSE IF (letter == 76) { lsda_encoding := exception_read_byte(@cursor cie); }
-        ELSE IF (letter == 80)
-        {
-          VAR encoding U8 := exception_read_byte(@cursor cie);
-          context.personality := unwind_read_pointer(@cursor cie, @encoding encoding, @base ADDRESS());
-        }
-        ELSE IF (letter != 83) { EXCEPTION_TERMINATE(); }
-      };
-      cie := augmentation_end;
-    }
-    context.cie_begin := cie;
-    VAR start ADDRESS := unwind_read_pointer(@cursor fde, @encoding pointer_encoding, @base ADDRESS());
-    VAR extent ADDRESS := unwind_read_pointer(@cursor fde, @encoding pointer_encoding #&& 15, @base ADDRESS());
-    context.region := unwind_word(@address start);
-    IF (ip < context.region || ip - context.region >= unwind_word(@address extent))
-    {
-      cursor := next;
-      CONTINUE;
-    }
-    context.lsda := ADDRESS();
-    IF (has_augmentation)
-    {
-      VAR size UINTPTR := exception_read_uleb(@cursor fde);
-      VAR augmentation_end ADDRESS := fde + size;
-      IF (lsda_encoding != 255) { context.lsda := unwind_read_pointer(@cursor fde, @encoding lsda_encoding, @base start); }
-      fde := augmentation_end;
-    }
-    context.fde_begin := fde;
-    context.fde_end := next;
-    RETURN TRUE;
+  VAR cursor := unwind_lookup_frame(@ip ip);
+  IF (cursor == ADDRESS()) {
+    RETURN FALSE;
   }
-  RETURN FALSE;
+  VAR length UINTPTR := exception_read_offset(@cursor cursor, @encoding 3);
+  IF (length == 0) {
+    RETURN FALSE;
+  }
+  VAR next ADDRESS := cursor + length;
+  VAR cie_pointer ADDRESS := cursor;
+  VAR identifier UINTPTR := exception_read_offset(@cursor cursor, @encoding 3);
+  VAR fde := cursor;
+  IF (identifier == 0) {
+    RETURN FALSE;
+  }
+  VAR cie ADDRESS := cie_pointer - identifier;
+  VAR cie_length UINTPTR := exception_read_offset(@cursor cie, @encoding 3);
+  context.cie_end := cie + cie_length;
+  cie := cie + 4;
+  VAR version U8 := exception_read_byte(@cursor cie);
+  VAR augmentation ADDRESS := cie;
+  LOOP WHILE (exception_read_byte(@cursor cie) != 0) DO {}
+  IF (version == 4)
+  {
+    IF (exception_read_byte(@cursor cie) != SIZEOF(UINTPTR)) { EXCEPTION_TERMINATE(); }
+    IF (exception_read_byte(@cursor cie) != 0) { EXCEPTION_TERMINATE(); }
+  }
+  context.code_alignment := exception_read_uleb(@cursor cie);
+  context.data_alignment := unwind_read_signed(@cursor cie);
+  IF (version == 1) { context.return_register := exception_read_byte(@cursor cie); }
+  ELSE { context.return_register := exception_read_uleb(@cursor cie); }
+  VAR pointer_encoding U8 := 0;
+  VAR lsda_encoding U8 := 255;
+  context.personality := ADDRESS();
+  VAR has_augmentation BOOL := exception_read_byte(@cursor augmentation) == 122;
+  IF (has_augmentation)
+  {
+    VAR size UINTPTR := exception_read_uleb(@cursor cie);
+    VAR augmentation_end ADDRESS := cie + size;
+    LOOP WHILE(TRUE) DO
+    {
+      VAR letter U8 := exception_read_byte(@cursor augmentation);
+      IF (letter == 0) { BREAK; }
+      IF (letter == 82) { pointer_encoding := exception_read_byte(@cursor cie); }
+      ELSE IF (letter == 76) { lsda_encoding := exception_read_byte(@cursor cie); }
+      ELSE IF (letter == 80)
+      {
+        VAR encoding U8 := exception_read_byte(@cursor cie);
+        context.personality := unwind_read_pointer(@cursor cie, @encoding encoding, @base ADDRESS());
+      }
+      ELSE IF (letter != 83) { EXCEPTION_TERMINATE(); }
+    };
+    cie := augmentation_end;
+  }
+  context.cie_begin := cie;
+  VAR start ADDRESS := unwind_read_pointer(@cursor fde, @encoding pointer_encoding, @base ADDRESS());
+  VAR extent ADDRESS := unwind_read_pointer(@cursor fde, @encoding pointer_encoding #&& 15, @base ADDRESS());
+  context.region := unwind_word(@address start);
+  IF (ip < context.region || ip - context.region >= unwind_word(@address extent)) {
+    RETURN FALSE;
+  }
+  context.lsda := ADDRESS();
+  IF (has_augmentation)
+  {
+    VAR size UINTPTR := exception_read_uleb(@cursor fde);
+    VAR augmentation_end ADDRESS := fde + size;
+    IF (lsda_encoding != 255) { context.lsda := unwind_read_pointer(@cursor fde, @encoding lsda_encoding, @base start); }
+    fde := augmentation_end;
+  }
+  context.fde_begin := fde;
+  context.fde_end := next;
+  RETURN TRUE;
 }
 
 DOC <$ Evaluates a DWARF stack expression against one suspended register context. $>

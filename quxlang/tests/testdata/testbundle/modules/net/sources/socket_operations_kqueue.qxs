@@ -191,6 +191,7 @@ DOC <$
   PRIVATE(MODULE)
   {
     .completion VAR io::operation_completion;
+    .end_on_reset VAR BOOL;
     .target VAR io::kqueue_target;
     .socket VAR native_socket_ref;
     .failure VAR EXCEPTION_PTR;
@@ -200,7 +201,7 @@ DOC <$
     DOC <$ Reads the bytes that are available. FALSE reports that the socket is not ready. $>
     .attempt FUNCTION() MUT: BOOL
     {
-      RETURN transfer_socket#(@writing FALSE)(@handle .socket, @buffer .buffer, @result .size);
+      RETURN transfer_socket#(@writing FALSE)(@handle .socket, @buffer .buffer, @result .size, @end_on_reset .end_on_reset);
     }
 
     DOC <$ Registers one readiness wait whose event resumes the operation. $>
@@ -218,8 +219,10 @@ DOC <$
       TRY
       {
         VAR code U32 := io::kqueue_readiness_error(@event event->);
-        IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
-        IF (operation->.attempt() == FALSE)
+        IF (code != 0) {
+          operation->.size := read_failure(@reason translate_socket_error(@code code AS I64),
+            @end_on_reset operation->.end_on_reset);
+        } ELSE IF (operation->.attempt() == FALSE)
         {
           operation->.arm();
           // Another event may now complete the operation on a different thread.
@@ -232,10 +235,12 @@ DOC <$
   }
 
   DOC <$ Describes the operation without starting it. $>
-  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
+  .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref,
+    @end_on_reset BOOL DEFAULT(FALSE))
     :> .completion:(@runtime runtime), .buffer:(@OTHER buffer)
   {
     .socket := socket;
+    .end_on_reset := end_on_reset;
     .target.context := THIS<- AS REINTERPRET MUT->VOID;
     .target.deliver := on_ready<-;
   }

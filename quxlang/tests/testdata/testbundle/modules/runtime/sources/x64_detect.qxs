@@ -75,6 +75,16 @@ DOC <$
   RETURN ((x64_cpuid_leaf1_ecx() #-- (bit AS CHECKED U32)) #&& (1 AS U32)) != 0;
 }
 
+DOC <$ AES-GCM uses AES-NI rounds, carryless multiplication and SSSE3 byte shuffles. $>
+::x64_has_aes_gcm INCLUDE_IF(ARCH_IS_X64) FUNCTION(): BOOL
+{
+  VAR aes := (1 AS U32) #++ 25;
+  VAR polynomial_multiply := (1 AS U32) #++ 1;
+  VAR byte_shuffle := (1 AS U32) #++ 9;
+  VAR required := aes #|| polynomial_multiply #|| byte_shuffle;
+  RETURN (x64_cpuid_leaf1_ecx() #&& required) == required;
+}
+
 DOC <$
   Returns the CPUID leaf 1 EDX register.
   $>
@@ -374,14 +384,20 @@ DOC <$
   X64_FEATURE_SSE4_1_ENABLED := x64_cpuid_leaf1_ecx_bit(@bit 19);
 }
 
+DOC <$ CPUID reports the SSE4.2 signed quadword comparison and CRC32 instructions together. $>
+PRIVATE(MODULE) ::x64_has_sse4_2 INCLUDE_IF(ARCH_IS_X64) FUNCTION(): BOOL
+{
+  RETURN x64_cpuid_leaf1_ecx_bit(@bit 20);
+}
+
 ::DETECT_X64_FEATURE_SSE4_2 INCLUDE_IF(ARCH_IS_X64) FUNCTION()
 {
-  X64_FEATURE_SSE4_2_ENABLED := x64_cpuid_leaf1_ecx_bit(@bit 20);
+  X64_FEATURE_SSE4_2_ENABLED := x64_has_sse4_2();
 }
 
 ::DETECT_X64_FEATURE_CRC32 INCLUDE_IF(ARCH_IS_X64) FUNCTION()
 {
-  X64_FEATURE_CRC32_ENABLED := x64_cpuid_leaf1_ecx_bit(@bit 20);
+  X64_FEATURE_CRC32_ENABLED := x64_has_sse4_2();
 }
 
 ::DETECT_X64_FEATURE_MOVBE INCLUDE_IF(ARCH_IS_X64) FUNCTION()

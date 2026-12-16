@@ -1,10 +1,11 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT json;
 IMPORT std;
 
 DOC <$ Describes a request failure that terminates HTTP/1.1 framing on a connection. $>
-::error ENUM [bad_request, body_too_large, headers_too_large, expectation_failed, invalid_response];
+::error ENUM [bad_request, body_too_large, headers_too_large, expectation_failed, invalid_response, invalid_protocol];
 
 DOC <$ Compares HTTP tokens with ASCII case folding. $>
 ::token_equals FUNCTION(@left io::buffer_const_ref, @right io::buffer_const_ref): BOOL
@@ -61,46 +62,63 @@ PRIVATE(MODULE)
     RETURN input.subrange(@offset start, @size end - start);
   }
 
+  DOC <$ The token alphabet in RFC 9110 section 5.6.2 also applies to extension methods. $>
+  ::token_characters FUNCTION(): [256]BOOL
+  {
+    VAR accepted [256]BOOL;
+    VAR alphabet io::buffer_const_ref := "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&'*+-.^_`|~";
+    LOOP VALUE(index SZ) FROM(0) UNTIL(alphabet.size) DO {
+      accepted[alphabet.data[index] AS U8 AS SZ] := TRUE;
+    }
+    RETURN accepted;
+  }
+
   ::token_character FUNCTION(@ARG:byte BYTE): BOOL
   {
-    VAR value U8 := byte AS U8;
-    RETURN (value >= 48 && value <= 57) || (value >= 65 && value <= 90) ||
-      (value >= 97 && value <= 122) || value == 33 || (value >= 35 && value <= 39) ||
-      value == 42 || value == 43 || value == 45 || value == 46 || value == 94 || value == 95 ||
-      value == 96 || value == 124 || value == 126;
+    STATIC accepted [256]BOOL := token_characters();
+    RETURN accepted[byte AS U8 AS SZ];
+  }
+
+  DOC <$ Returns the length of the initial sequence of HTTP token characters. $>
+  ::token_length FUNCTION(@ARG:input io::buffer_const_ref): SZ
+  {
+    VAR index SZ;
+    LOOP WHILE (index < input.size && token_character(input.data[index])) DO {
+      index++;
+    }
+    RETURN index;
   }
 
   ::valid_token FUNCTION(@ARG:input io::buffer_const_ref): BOOL
   {
-    IF (input.size == 0) {
-      RETURN FALSE;
-    }
-    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
-      IF (token_character(input.data[index]) == FALSE) {
-        RETURN FALSE;
-      }
-    }
-    RETURN TRUE;
+    RETURN input.size != 0 && token_length(input) == input.size;
+  }
+
+  DOC <$ A field value admits horizontal tab, visible ASCII, space and obs-text. $>
+  ::field_character FUNCTION(@ARG:character BYTE): BOOL
+  {
+    VAR value := character AS U8;
+    RETURN value == 9 || (value >= 32 && value != 127);
   }
 
   ::valid_field_value FUNCTION(@ARG:input io::buffer_const_ref): BOOL
   {
     LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
-      VAR value U8 := input.data[index] AS U8;
-      IF ((value < 32 && value != 9) || value == 127) {
+      IF (field_character(input.data[index]) == FALSE) {
         RETURN FALSE;
       }
     }
     RETURN TRUE;
   }
 
-  DOC <$ Accepts an origin-form request target and rejects fragments and control bytes. $>
-  ::valid_target FUNCTION(@ARG:target io::buffer_const_ref): BOOL
+  DOC <$ Checks the path and query after any absolute URI authority. The caller
+    separately checks that only OPTIONS can use the asterisk form. $>
+  ::valid_target FUNCTION(@ARG:target io::buffer_const_ref, @path_start SZ DEFAULT(0)): BOOL
   {
-    IF (target.size == 0 || target.data[0] != '/') {
-      RETURN FALSE;
+    IF (path_start == 0 && (target.size == 0 || target.data[0] != '/')) {
+      RETURN target.content_equals("*");
     }
-    LOOP VALUE(index SZ) FROM(0) UNTIL(target.size) DO {
+    LOOP VALUE(index SZ) FROM(path_start) UNTIL(target.size) DO {
       VAR byte U8 := target.data[index] AS U8;
       IF (byte <= 32 || byte >= 127 || byte == 35 || byte == 92) {
         RETURN FALSE;
@@ -113,24 +131,58 @@ PRIVATE(MODULE)
     RETURN TRUE;
   }
 
-  ::parse_length FUNCTION(@value io::buffer_const_ref, @maximum SZ): SZ
+  DOC <$ Parses unsigned decimal fields without an intermediate machine-sized conversion. $>
+  ::decimal FUNCTION(@value io::buffer_const_ref, @maximum AUTO(integer_type),
+    @overflow error DEFAULT(error::bad_request)): integer_type
   {
     IF (value.size == 0) {
       THROW error::bad_request;
     }
-    VAR length SZ;
+    VAR number integer_type;
     LOOP VALUE(index SZ) FROM(0) UNTIL(value.size) DO {
       VAR code U8 := value.data[index] AS U8;
       IF (code < 48 || code > 57) {
         THROW error::bad_request;
       }
-      VAR digit SZ := (code - 48) AS SZ;
-      IF (digit > maximum || length > ((maximum - digit) / 10)) {
-        THROW error::body_too_large;
+      VAR digit integer_type := (code - 48) AS integer_type;
+      IF (digit > maximum || number > ((maximum - digit) / 10)) {
+        THROW overflow;
       }
-      length := length * 10 + digit;
+      number := number * 10 + digit;
     }
-    RETURN length;
+    RETURN number;
+  }
+
+  DOC <$ Parses a quality parameter in thousandths. Invalid weights exclude the offered coding. $>
+  ::coding_weight FUNCTION(@ARG:parameter io::buffer_const_ref): U16
+  {
+    IF (parameter.size < 3 || parameter.size > 7 || (parameter.data[0] != 'q' && parameter.data[0] != 'Q') ||
+      parameter.data[1] != '=' || (parameter.data[2] != '0' && parameter.data[2] != '1')) {
+      RETURN 0;
+    }
+    VAR weight U16;
+    IF (parameter.data[2] == '1') {
+      weight := 1000;
+    }
+    IF (parameter.size == 3) {
+      RETURN weight;
+    }
+    IF (parameter.data[3] != '.') {
+      RETURN 0;
+    }
+    VAR scale U16 := 100;
+    LOOP VALUE(index SZ) FROM(4) UNTIL(parameter.size) DO {
+      VAR digit := parameter.data[index] AS U8;
+      IF (digit < 48 || digit > 57) {
+        RETURN 0;
+      }
+      weight += ((digit - 48) AS U16) * scale;
+      scale /= 10;
+    }
+    IF (weight > 1000) {
+      RETURN 0;
+    }
+    RETURN weight;
   }
 }
 
@@ -148,9 +200,58 @@ DOC <$ Searches a comma-separated field value for a case-insensitive token. $>
   RETURN FALSE;
 }
 
-DOC <$ A request view borrows the decoded input through the handler invocation. Path and query values retain their original percent encoding. $>
+DOC <$ Traverses the fields stored in a request, including repeated names. $>
+::header_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .fields VAR io::buffer_const_ref;
+    .position VAR SZ;
+  }
+
+  PRIVATE(MODULE) .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+  {
+    .fields := input;
+  }
+
+  DOC <$ Reads one name and its trimmed value. Both views refer to the request. $>
+  .read FUNCTION(@name MUT& io::buffer_const_ref, @value MUT& io::buffer_const_ref) MUT: BOOL
+  {
+    LOOP WHILE (.position < .fields.size) DO {
+      VAR end := find_byte(@input .fields, @start .position, @value '\r');
+      VAR line := .fields.subrange(@offset .position, @size end - .position);
+      .position := end + 2;
+      VAR colon := find_byte(@input line, @value ':');
+      IF (colon < line.size) {
+        name := line.subrange(@offset 0, @size colon);
+        value := trim(line.subrange(@offset colon + 1));
+        RETURN TRUE;
+      }
+    }
+    RETURN FALSE;
+  }
+
+  DOC <$ Advances through the next case-insensitive match or the end of the fields. $>
+  .find FUNCTION(@ARG:name io::buffer_const_ref) MUT: std::optional#io::buffer_const_ref
+  {
+    VAR field io::buffer_const_ref;
+    VAR value io::buffer_const_ref;
+    LOOP WHILE (.read(@name field, @value value)) DO {
+      IF (token_equals(@left field, @right name)) {
+        RETURN value;
+      }
+    }
+    RETURN NULL;
+  }
+}
+
+DOC <$ Identifies the wire protocol that delivered a request. $>
+::version ENUM [http1_1 DEFAULT, http2, http3];
+
+DOC <$ The decoded input is valid through the handler invocation. Path and query values retain their original percent encoding. $>
 ::request_view STRUCT
 {
+  .protocol VAR version;
   .method VAR io::buffer_const_ref;
   .target VAR io::buffer_const_ref;
   .path VAR io::buffer_const_ref;
@@ -159,15 +260,31 @@ DOC <$ A request view borrows the decoded input through the handler invocation. 
   .body VAR io::buffer_const_ref;
   .close VAR BOOL;
 
-  PRIVATE(MODULE) .set_target FUNCTION(@ARG:value io::buffer_const_ref) MUT
+  PRIVATE(MODULE) .set_target FUNCTION(@ARG:value io::buffer_const_ref, @path_start SZ DEFAULT(0)) MUT
   {
     .target := value;
-    VAR question := find_byte(@input value, @value '?');
-    .path := value.subrange(@offset 0, @size question);
+    VAR question := find_byte(@input value, @start path_start, @value '?');
+    .path := value.subrange(@offset path_start, @size question - path_start);
+    IF (.path.size == 0) {
+      .path := "/";
+    }
     .query := io::buffer_const_ref();
     IF (question < value.size) {
       .query := value.subrange(@offset question + 1);
     }
+  }
+
+  DOC <$ The authority of an absolute request target takes precedence over the received Host field. $>
+  .authority FUNCTION() CONST: io::buffer_const_ref
+  {
+    IF (.target.size != 0 && .target.data[0] != '/' && .target.data[0] != '*') {
+      RETURN absolute_target(@input .target).authority;
+    }
+    VAR host := .header("Host");
+    IF (host.has_value() == FALSE) {
+      THROW error::bad_request;
+    }
+    RETURN host.value();
   }
 
   DOC <$ Returns the first matching query parameter. An empty value is distinct from an absent parameter. $>
@@ -175,30 +292,118 @@ DOC <$ A request view borrows the decoded input through the handler invocation. 
   {
     VAR start SZ;
     LOOP WHILE (start < .query.size) DO {
-      VAR end := find_byte(@input .query, @start start, @value '&');
-      VAR pair := .query.subrange(@offset start, @size end - start);
-      VAR separator := find_byte(@input pair, @value '=');
-      IF (separator < pair.size && pair.subrange(@offset 0, @size separator).content_equals(name)) {
-        RETURN pair.subrange(@offset separator + 1);
+      VAR separator := start;
+      LOOP WHILE (separator < .query.size && .query.data[separator] != '=' && .query.data[separator] != '&') DO {
+        separator++;
       }
-      start := end + 1;
+      IF (separator == .query.size) {
+        BREAK;
+      }
+      IF (.query.data[separator] == '=') {
+        VAR value := separator + 1;
+        VAR end := find_byte(@input .query, @start value, @value '&');
+        IF (separator - start == name.size && .query.subrange(@offset start, @size name.size).content_equals(name)) {
+          RETURN .query.subrange(@offset value, @size end - value);
+        }
+        start := end + 1;
+      } ELSE {
+        start := separator + 1;
+      }
     }
     RETURN NULL;
+  }
+
+  DOC <$ Reads a decimal query parameter. The fallback applies only to an absent name. $>
+  .query_unsigned FUNCTION(@name io::buffer_const_ref, @fallback std::optional#U64 DEFAULT(NULL)) CONST: U64
+  {
+    VAR value := .query_value(name);
+    IF (value.has_value()) {
+      RETURN decimal(@value value.value(), @maximum (0 AS U64) #!!);
+    }
+    IF (fallback.has_value()) {
+      RETURN fallback.value();
+    }
+    THROW error::bad_request;
+  }
+
+  DOC <$ Decodes the query as form fields, retaining repeated names in order. $>
+  .query_parameters FUNCTION() CONST: form
+  {
+    RETURN form(@input .query);
+  }
+
+  DOC <$ Parses a URL-encoded body into owned names and values. $>
+  .form_body FUNCTION() CONST: form
+  {
+    RETURN form(@input .body);
+  }
+
+  DOC <$ Parses the complete request body into an owned JSON document. $>
+  .json_body FUNCTION() CONST: json::document
+  {
+    RETURN json::document(@input .body);
+  }
+
+  DOC <$ Returns an independent cursor over the decoded body. $>
+  .body_reader FUNCTION() CONST: io::byte_reader
+  {
+    RETURN io::byte_reader(@input .body);
+  }
+
+  DOC <$ Parses the request body as an unsigned decimal integer. $>
+  .body_unsigned FUNCTION() CONST: U64
+  {
+    RETURN decimal(@value .body, @maximum (0 AS U64) #!!);
+  }
+
+  DOC <$ Returns an independent cursor at the first request field. $>
+  .header_fields FUNCTION() CONST: header_reader
+  {
+    RETURN header_reader(@input .headers);
   }
 
   DOC <$ Returns the first matching field value with optional whitespace removed. $>
   .header FUNCTION(@ARG:name io::buffer_const_ref) CONST: std::optional#io::buffer_const_ref
   {
-    VAR start SZ;
-    LOOP WHILE (start < .headers.size) DO {
-      VAR end := find_byte(@input .headers, @start start, @value '\r');
-      VAR line := .headers.subrange(@offset start, @size end - start);
-      VAR colon := find_byte(@input line, @value ':');
-      IF (colon < line.size && token_equals(@left line.subrange(@offset 0, @size colon), @right name)) {
-        RETURN trim(line.subrange(@offset colon + 1));
-      }
-      start := end + 2;
+    VAR fields := .header_fields();
+    RETURN fields.find(name);
+  }
+
+  DOC <$ Returns an Accept-Encoding preference from zero to one thousand. Explicit weights
+    take precedence over the wildcard. An implicit identity coding has the lowest positive
+    preference unless a wildcard of zero excludes it. $>
+  .encoding_preference FUNCTION(@ARG:coding io::buffer_const_ref) CONST: U16
+  {
+    VAR identity := token_equals(@left coding, @right "identity");
+    VAR fallback U16;
+    IF (identity) {
+      fallback := 1;
     }
-    RETURN NULL;
+    VAR fields := .header_fields();
+    LOOP DO {
+      VAR field := fields.find("Accept-Encoding");
+      IF (field.has_value() == FALSE) {
+        RETURN fallback;
+      }
+      VAR value := field.value();
+      VAR start SZ;
+      LOOP WHILE (start < value.size) DO {
+        VAR end := find_byte(@input value, @start start, @value ',');
+        VAR option := value.subrange(@offset start, @size end - start);
+        VAR separator := find_byte(@input option, @value ';');
+        VAR token := trim(option.subrange(@offset 0, @size separator));
+        VAR weight U16 := 1000;
+        IF (separator < option.size) {
+          weight := coding_weight(trim(option.subrange(@offset separator + 1)));
+        }
+        IF (token_equals(@left token, @right coding)) {
+          RETURN weight;
+        }
+        IF (token.content_equals("*") && (identity == FALSE || weight == 0)) {
+          fallback := weight;
+        }
+        start := end + 1;
+      }
+    }
   }
 }

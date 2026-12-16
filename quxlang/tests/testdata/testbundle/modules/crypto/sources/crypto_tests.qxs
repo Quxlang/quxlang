@@ -42,6 +42,30 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     TEST_ASSERT(sample.subrange(@offset 0, @size 512).content_equals(sample.subrange(@offset 512)) == FALSE);
   }
 
+  DOC <$ FIPS 180-4 short and two-block inputs exercise both padding boundaries. $>
+  ::sha1_fragments UNIT_TEST
+  {
+    VAR hash sha1;
+    hash.update("abc");
+    TEST_ASSERT(hash.digest() == hex#(@count 20)("a9993e364706816aba3e25717850c26c9cd0d89d"));
+    hash.update("dbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    TEST_ASSERT(hash.digest() == hex#(@count 20)("84983e441c3bd26ebaae4aa1f95129e5e54670f1"));
+  }
+
+  ::base64_padding UNIT_TEST
+  {
+    VAR output io::byte_writer;
+    write_base64(@input "f", @output output);
+    TEST_ASSERT(output.bytes().content_equals("Zg=="));
+    VAR decoded := decode_base64("Zm8=");
+    TEST_ASSERT(io::buffer_const_ref(@buffer decoded).content_equals("fo"));
+    TRY {
+      decode_base64("Zh==");
+      TEST_ASSERT(FALSE);
+    } CATCH invalid CONST& invalid_encoding {
+    }
+  }
+
   ::sha256_fragments UNIT_TEST
   {
     VAR hash sha256;
@@ -206,5 +230,39 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     header[0] #^^= 1;
     TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication));
     TEST_ASSERT(bytes == message);
+  }
+
+  DOC <$ An unaligned message spans a carry in the low counter byte. Both input ranges
+    have a partial final block. Go's crypto/cipher supplies the reference digest and tag. $>
+  ::gcm_counter_carry UNIT_TEST
+  {
+    VAR cipher aes128_gcm :(@key hex#(@count 16)("00112233445566778899aabbccddeeff"));
+    VAR nonce := hex#(@count 12)("fffefdfcfbfaf9f8f7f6f5f4");
+    VAR header [83]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(83) DO {
+      header[index] := index AS CHECKED U8 AS BYTE;
+    }
+    VAR associated io::buffer_const_ref :(@data header[&0], @size 83);
+    VAR bytes [4181]BYTE;
+    bytes[0] := 127;
+    bytes[4180] := 255;
+    VAR data io::buffer_ref :(@data bytes[&1], @size 4179);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      data.data[index] := (index * 3) AS PARTIAL U8 AS BYTE;
+    }
+    VAR tag := cipher.seal(@nonce nonce, @associated associated, @data data);
+    TEST_ASSERT(tag == hex#(@count 16)("0ae8e5b1fbaecbf2780024ac0e9b2e6c"));
+    VAR digest sha256;
+    digest.update(data);
+    TEST_ASSERT(digest.digest() == hex#(@count 32)("18ee6b0a5d698686d9c9ba4ad6b9d8f371f397a9f3abfa5c29c57f4b73ecd65d"));
+    VAR authentication io::buffer_const_ref :(@data tag[&0], @size 16);
+    tag[15] #^^= 128;
+    TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication) == FALSE);
+    tag[15] #^^= 128;
+    TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+      TEST_ASSERT(data.data[index] == ((index * 3) AS PARTIAL U8 AS BYTE));
+    }
+    TEST_ASSERT(bytes[0] == 127 && bytes[4180] == 255);
   }
 }

@@ -50,6 +50,8 @@ namespace quxlang::vmir2
         bool rematerializable = false;
         /// Requires frame storage independently of body suspension, including captured arguments.
         bool force_persistent = false;
+        /// False when complete boundary snapshots exclude the object from every suspension and continuation.
+        bool may_span_activations = true;
     };
 
     /** Supplies one invocation's compact semantic CFG and target-specific storage requirements. */

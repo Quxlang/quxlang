@@ -80,5 +80,11 @@ Reopened non-overload declarations must use equivalent privacy scopes. Mixing
 public and private reopenings, or reopening with a different scope list, is an
 error.
 
-Privacy does not prevent a public declaration from exposing a private type in
-its signature.
+## Member access through a value
+
+A public declaration can expose a private type in its signature. Member
+lookup on a value uses its resolved type. For example, an array whose
+element type is available through a public alias supports `values.SIZE()`
+and `values.BEGIN()` even when the original element declaration is private.
+The caller must have access to the selected member and overload. Naming the
+element type directly requires access to its declaration.

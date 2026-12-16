@@ -1,0 +1,147 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::socket_group_tests NAMESPACE
+{
+  ::loopback_endpoint FUNCTION(): endpoint
+  {
+    VAR loopback ipv4_address;
+    loopback.data[0] := 127;
+    loopback.data[3] := 1;
+    VAR local endpoint;
+    local.address := ip_address(@OTHER loopback);
+    RETURN local;
+  }
+
+  ::udp_ephemeral_port UNIT_TEST
+  {
+    VAR group udp_session_group :(@endpoint loopback_endpoint(), @partitions 3);
+    TEST_ASSERT(group.size() == 1 || group.size() == 3);
+    VAR bound := group.local_endpoint();
+    TEST_ASSERT(bound.port != 0);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(group.size()) DO {
+      TEST_ASSERT((group.session(index).local_endpoint() <=> bound) == ORDER::EQUAL);
+    }
+  }
+
+  DOC <$ A batch preserves individual payload lengths and destinations, including
+    a short tail, an empty datagram and a change of peer. $>
+  ::datagram_boundaries UNIT_TEST
+  {
+    VAR local := loopback_endpoint();
+    VAR sender udp_session :(@address local.address);
+    VAR first udp_session :(@address local.address);
+    VAR second udp_session :(@address local.address);
+    first.bind(@endpoint local);
+    second.bind(@endpoint local);
+    VAR packets [6]outgoing_datagram;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      packets[index].destination := first.local_endpoint();
+    }
+    packets[4].destination := second.local_endpoint();
+    packets[5].destination := first.local_endpoint();
+    packets[0].data.write("abc");
+    packets[1].data.write("123");
+    packets[2].data.write("xy");
+    packets[4].data.write("456");
+    packets[5].data.write("end");
+    VAR runtime io::async_runtime;
+    LOOP VALUE(attempt SZ) FROM(0) UNTIL(2) DO {
+      VAR written SZ;
+      TEST_ASSERT(send_batch(@socket sender.reference(), @packets packets[&0], @count 0) == 0);
+      LOOP WHILE (written < packets.SIZE()) DO {
+        VAR count SZ;
+        IF (attempt == 0) {
+          count := send_batch(@socket sender.reference(), @packets packets[&written], @count packets.SIZE() - written);
+        } ELSE {
+          VAR sending := ON(runtime) RUN send_batch(@socket sender.reference(),
+            @packets packets[&written], @count packets.SIZE() - written);
+          count := sending.get();
+        }
+        TEST_ASSERT(count > 0 && count <= packets.SIZE() - written);
+        written += count;
+      }
+      VAR storage [4]BYTE;
+      VAR input io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+      LOOP VALUE(index SZ) FROM(0) UNTIL(packets.SIZE()) DO {
+        VAR socket := first.reference();
+        IF (index == 4) {
+          socket := second.reference();
+        }
+        VAR result := socket.receive(@buffer input);
+        TEST_ASSERT(result.truncated == FALSE);
+        VAR payload io::buffer_const_ref :(@data storage[&0], @size result.size);
+        TEST_ASSERT(payload.content_equals(packets[index].data.bytes()));
+      }
+    }
+  }
+
+  DOC <$ A successful prefix commits exactly those messages. A message that cannot fit
+    in an IPv4 datagram reports an error when it reaches the front of the batch. $>
+  ::datagram_prefix_failure UNIT_TEST
+  {
+    VAR local := loopback_endpoint();
+    VAR receiver udp_session :(@address local.address);
+    receiver.bind(@endpoint local);
+    VAR sender udp_session :(@address local.address);
+    VAR packets [3]outgoing_datagram;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(packets.SIZE()) DO {
+      packets[index].destination := receiver.local_endpoint();
+    }
+    packets[0].data.write("first");
+    packets[1].data.extend(65536);
+    packets[2].data.write("last");
+    TEST_ASSERT(send_batch(@socket sender.reference(), @packets packets[&0], @count 3) == 1);
+    VAR rejected BOOL;
+    TRY {
+      send_batch(@socket sender.reference(), @packets packets[&1], @count 2);
+    } CATCH reason CONST& error {
+      rejected := reason == error::message_too_large;
+    }
+    TEST_ASSERT(rejected);
+    TEST_ASSERT(send_batch(@socket sender.reference(), @packets packets[&2], @count 1) == 1);
+    VAR storage [5]BYTE;
+    VAR input io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+      VAR result := receiver.reference().receive(@buffer input);
+      TEST_ASSERT(result.truncated == FALSE);
+      VAR message io::buffer_const_ref :(@data storage[&0], @size result.size);
+      TEST_ASSERT(message.content_equals(packets[2 * index].data.bytes()));
+    }
+  }
+
+  ::tcp_ephemeral_port UNIT_TEST
+  {
+    VAR group tcp_listener_group :(@endpoint loopback_endpoint(), @partitions 3);
+    group.listen();
+    TEST_ASSERT(group.size() == 1 || group.size() == 3);
+    VAR bound := group.local_endpoint();
+    TEST_ASSERT(bound.port != 0);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(group.size()) DO {
+      TEST_ASSERT((group.listener(index).local_endpoint() <=> bound) == ORDER::EQUAL);
+    }
+  }
+
+  ::accept_on_single_queue UNIT_TEST
+  {
+    VAR group tcp_listener_group :(@endpoint loopback_endpoint(), @partitions 1);
+    group.listen();
+    VAR bound := group.local_endpoint();
+    VAR client tcp_connection :(@address bound.address);
+    client.reference().connect(@endpoint bound);
+    VAR accepted := group.listener(0).accept();
+    TEST_ASSERT((accepted.local_endpoint() <=> bound) == ORDER::EQUAL);
+  }
+
+  ::empty_group UNIT_TEST
+  {
+    VAR rejected BOOL;
+    TRY {
+      VAR group udp_session_group :(@endpoint endpoint(), @partitions 0);
+    } CATCH reason CONST& error {
+      rejected := reason == error::invalid_argument;
+    }
+    TEST_ASSERT(rejected);
+  }
+}

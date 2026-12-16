@@ -1,9 +1,139 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT std;
 
 PRIVATE(MODULE) ::document_tests NAMESPACE
 {
+  ::record STRUCT
+  {
+    .label VAR string_view;
+    .enabled VAR BOOL;
+    .minimum VAR I64;
+    .maximum VAR U64;
+  }
+
+  DOC <$ The same field sequence accepts ordinary and escaped strings at either object position. $>
+  ::record_fields DUAL_TEST
+  {
+    VAR source document :(@input "[\"plain\",\"a\\\"b\"]");
+    VAR item record;
+    item.label := source.string_view(1);
+    item.minimum := -9223372036854775808;
+    item.maximum := 18446744073709551615;
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_array();
+    output.begin_object();
+    output.fields(item);
+    output.end();
+    output.begin_object();
+    output.member#("first")(TRUE);
+    item.label := source.string_view(2);
+    item.enabled := TRUE;
+    item.minimum := -12;
+    item.maximum := 0;
+    output.fields(item);
+    output.end();
+    output.end();
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals(
+      "[{\"label\":\"plain\",\"enabled\":false,\"minimum\":-9223372036854775808,\"maximum\":18446744073709551615},{\"first\":true,\"label\":\"a\\\"b\",\"enabled\":true,\"minimum\":-12,\"maximum\":0}]"));
+  }
+
+  ::entry STRUCT
+  {
+    .name VAR string_view;
+    .tags VAR std::dynarr#string_view;
+  }
+
+  ::envelope STRUCT
+  {
+    .entry VAR entry;
+    .valid VAR BOOL;
+  }
+
+  DOC <$ Nested fields share the escaping rules and separator state of the surrounding object. $>
+  ::nested_record_fields DUAL_TEST
+  {
+    VAR source document :(@input "[\"a\\\"b\",\"\\\\\",\"\\n\\u0000\",\"plain\"]");
+    VAR value envelope;
+    value.entry.name := source.string_view(1);
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_object();
+    output.fields(value);
+    output.constant_key#("next")();
+    output.begin_object();
+    output.member#("first")(TRUE);
+    value.entry.name := source.string_view(4);
+    value.entry.tags.push_back(source.string_view(2));
+    value.entry.tags.push_back(source.string_view(3));
+    value.valid := TRUE;
+    output.fields(value);
+    output.end();
+    output.end();
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals(
+      "{\"entry\":{\"name\":\"a\\\"b\",\"tags\":[]},\"valid\":false,\"next\":{\"first\":true,\"entry\":{\"name\":\"plain\",\"tags\":[\"\\\\\",\"\\u000a\\u0000\"]},\"valid\":true}}"));
+  }
+
+  ::batch STRUCT
+  {
+    .entries VAR std::dynarr#entry;
+    .counts VAR std::dynarr#U64;
+  }
+
+  DOC <$ Array elements use the same record and integer encodings as individual fields. $>
+  ::record_arrays DUAL_TEST
+  {
+    VAR source document :(@input "[\"one\",\"two\"]");
+    VAR value batch;
+    VAR item entry;
+    item.name := source.string_view(1);
+    value.entries.push_back(item);
+    item.name := source.string_view(2);
+    item.tags.push_back(source.string_view(1));
+    value.entries.push_back(item);
+    value.counts.push_back(0);
+    value.counts.push_back(18446744073709551615);
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_object();
+    output.fields(value);
+    output.end();
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals(
+      "{\"entries\":[{\"name\":\"one\",\"tags\":[]},{\"name\":\"two\",\"tags\":[\"one\"]}],\"counts\":[0,18446744073709551615]}"));
+  }
+
+  ::array_permutations DUAL_TEST
+  {
+    VAR source document :(@input "{\"root\":[[1,2],null,{\"x\":[true,false]},[],\"last\"]}");
+    source.reorder_arrays(@order -< (@positions MUT& std::dynarr#SZ) {
+      std::reverse(@range positions);
+    });
+    VAR root := source.member(@object 0, @name "root");
+    TEST_ASSERT(source.string(root + 1).content_equals("last"));
+    VAR output io::byte_writer;
+    VAR encoded writer :(@output output);
+    source.serialize(@output encoded);
+    encoded.finish();
+    TEST_ASSERT(output.bytes().content_equals("{\"root\":[\"last\",[],{\"x\":[false,true]},null,[2,1]]}"));
+    TRY {
+      source.reorder_arrays(@order -< (@positions MUT& std::dynarr#SZ) {
+        IF (positions.size() == 2) {
+          positions[1] := 0;
+        }
+      });
+    } CATCH reason CONST& error {
+      TEST_ASSERT(reason == error::invalid_sequence);
+      TEST_ASSERT(source.string(root + 1).content_equals("last"));
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+
   ::round_trip UNIT_TEST
   {
     VAR source document :(@input " {\"a\":[true, null, {}, \"\\uD834\\uDD1E\\t\\u0000\"],\"\\u0062\":-2.50e+33,\"a\":false} \r\n");
@@ -183,6 +313,37 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     TEST_ASSERT(decoded.string(3).size == 0);
   }
 
+  DOC <$ Strings keep their decoded contents when reused in different objects and arrays. $>
+  ::validated_strings DUAL_TEST
+  {
+    VAR source document :(@input "[\"plain\",\"\\u0000\\\"\\\\\\n\",\"\",42]");
+    VAR plain := source.string_view(1);
+    VAR escaped := source.string_view(2);
+    TEST_ASSERT(escaped.text().content_equals("\0\"\\\n"));
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_object();
+    output.member#("name\"")(plain);
+    output.member#("value")(escaped);
+    output.member#("count")(source.unsigned_integer(4));
+    output.member#("active")(TRUE);
+    output.constant_key#("list")();
+    output.begin_array();
+    output.string(escaped);
+    output.string(source.string_view(3));
+    output.end();
+    output.end();
+    output.finish();
+    VAR result document :(@input bytes.bytes());
+    TEST_ASSERT(result.string(result.member(@object 0, @name "name\"")).content_equals(plain.text()));
+    TEST_ASSERT(result.string(result.member(@object 0, @name "value")).content_equals(escaped.text()));
+    TEST_ASSERT(result.unsigned_integer(result.member(@object 0, @name "count")) == 42);
+    TEST_ASSERT(result.boolean(result.member(@object 0, @name "active")));
+    VAR list := result.member(@object 0, @name "list");
+    TEST_ASSERT(result.string(list + 1).content_equals(escaped.text()));
+    TEST_ASSERT(result.string(list + 2).size == 0);
+  }
+
   DOC <$ An incomplete UTF-8 sequence after an ASCII prefix must fail during encoding. $>
   ::invalid_string_suffix UNIT_TEST
   {
@@ -216,6 +377,11 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     }
     output.key("one");
     TRY {
+      output.member#("two")(TRUE);
+    } CATCH DEFAULT {
+      failures++;
+    }
+    TRY {
       output.end();
     } CATCH DEFAULT {
       failures++;
@@ -231,7 +397,7 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     } CATCH DEFAULT {
       failures++;
     }
-    TEST_ASSERT(failures == 4);
+    TEST_ASSERT(failures == 5);
     TEST_ASSERT(buffer.bytes().content_equals("{\"one\":[-1,123]}"));
   }
 }

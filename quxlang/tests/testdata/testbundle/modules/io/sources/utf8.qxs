@@ -78,3 +78,61 @@ DOC <$ Encodes one Unicode scalar in the shortest UTF-8 form. $>
     output.write_byte((128 #|| ((scalar #-- (remaining * 6)) #&& 63)) AS PARTIAL U8 AS BYTE);
   }
 }
+
+DOC <$ Checks successive UTF-8 fragments, including scalar values split across fragments.
+  Invalid prefixes raise invalid_unicode at the first impossible byte. $>
+::utf8_validator STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .remaining VAR U8;
+    .lower VAR U8;
+    .upper VAR U8;
+  }
+
+  .update FUNCTION(@ARG:input buffer_const_ref) MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      VAR next U8 := input.data[index] AS U8;
+      IF (.remaining != 0) {
+        IF (next < .lower || next > .upper) {
+          THROW invalid_unicode();
+        }
+        .remaining--;
+        .lower := 128;
+        .upper := 191;
+      } ELSE IF (next >= 128) {
+        IF (next < 194 || next > 244) {
+          THROW invalid_unicode();
+        }
+        .lower := 128;
+        .upper := 191;
+        IF (next < 224) {
+          .remaining := 1;
+        } ELSE IF (next < 240) {
+          .remaining := 2;
+          IF (next == 224) {
+            .lower := 160;
+          } ELSE IF (next == 237) {
+            .upper := 159;
+          }
+        } ELSE {
+          .remaining := 3;
+          IF (next == 240) {
+            .lower := 144;
+          } ELSE IF (next == 244) {
+            .upper := 143;
+          }
+        }
+      }
+    }
+  }
+
+  DOC <$ Checks the final scalar boundary. A complete sequence permits another independent sequence. $>
+  .finish FUNCTION() CONST
+  {
+    IF (.remaining != 0) {
+      THROW invalid_unicode();
+    }
+  }
+}

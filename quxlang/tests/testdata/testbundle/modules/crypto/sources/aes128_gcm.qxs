@@ -19,25 +19,6 @@ PRIVATE(MODULE)
     RETURN product;
   }
 
-  ::ghash_padded FUNCTION(@state U128, @key U128, @input io::buffer_const_ref): U128
-  {
-    VAR hash U128 := state;
-    VAR offset SZ;
-    LOOP WHILE (offset < input.size) DO {
-      VAR count SZ := input.size - offset;
-      IF (count > 16) {
-        count := 16;
-      }
-      VAR block U128;
-      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        block #||= (input.data[offset + index] AS U8 AS U128) #++ (120 - index * 8);
-      }
-      hash := ghash_multiply(@value hash #^^ block, @key key);
-      offset += count;
-    }
-    RETURN hash;
-  }
-
   DOC <$ Enforces the length bounds in SP 800-38D section 5.2.1 and forms the initial counter block. $>
   ::initial_counter FUNCTION(@nonce CONST& [12]BYTE, @associated SZ, @data SZ): U128
   {
@@ -58,47 +39,78 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
   PRIVATE(CLASS)
   {
     .cipher VAR aes128;
-    .hash_key VAR U128;
+    // Element i holds H^(i + 1) in network byte order.
+    .powers VAR [ghash_group_size][16]BYTE;
+
+    DOC <$ Accumulates complete blocks in the field defined by SP 800-38D. $>
+    .hash_blocks FUNCTION(@state MUT& [16]BYTE, @input CONST=>>BYTE, @blocks SZ) CONST
+    {
+      STATIC_IF(has_aes_backend) {
+        RUNTIME NATIVE {
+          IF (aes128_gcm_accelerated()) {
+            aes_backend::ghash_blocks(@powers .powers<-, @state state<-, @input input, @blocks blocks);
+            RETURN;
+          }
+        }
+      }
+      VAR hash := block_value(state);
+      VAR key := block_value(.powers[0]);
+      LOOP VALUE(block SZ) FROM(0) UNTIL(blocks) DO {
+        LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+          hash #^^= (input[block * 16 + index] AS U8 AS U128) #++ (120 - index * 8);
+        }
+        hash := ghash_multiply(@value hash, @key key);
+      }
+      state := block_bytes(hash);
+    }
+
+    DOC <$ Each of the associated data and ciphertext has its own zero padding. $>
+    .hash_padded FUNCTION(@state MUT& [16]BYTE, @input io::buffer_const_ref) CONST
+    {
+      VAR blocks := input.size / 16;
+      IF (blocks != 0) {
+        .hash_blocks(@state state, @input input.data, @blocks blocks);
+      }
+      VAR offset := blocks * 16;
+      IF (offset < input.size) {
+        VAR last [16]BYTE;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(input.size - offset) DO {
+          last[index] := input.data[offset + index];
+        }
+        .hash_blocks(@state state, @input last[&0], @blocks 1);
+      }
+    }
 
     .tag FUNCTION(@initial U128, @associated io::buffer_const_ref, @ciphertext io::buffer_const_ref) CONST: [16]BYTE
     {
-      VAR hash := ghash_padded(@state 0, @key .hash_key, @input associated);
-      hash := ghash_padded(@state hash, @key .hash_key, @input ciphertext);
-      VAR lengths U128 := ((associated.size AS U128) #++ 67) #|| ((ciphertext.size AS U128) #++ 3);
-      hash := ghash_multiply(@value hash #^^ lengths, @key .hash_key);
-      RETURN block_bytes(hash #^^ .cipher.encrypt(initial));
-    }
-
-    .apply_counter FUNCTION(@initial U128, @data io::buffer_ref) CONST
-    {
-      VAR offset SZ;
-      VAR counter U128 := initial;
-      LOOP WHILE (offset < data.size) DO {
-        counter++;
-        VAR mask := .cipher.encrypt(counter);
-        VAR count SZ := data.size - offset;
-        IF (count > 16) {
-          count := 16;
-        }
-        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-          data.data[offset + index] #^^= (mask #-- (120 - index * 8)) AS PARTIAL U8 AS BYTE;
-        }
-        offset += count;
-      }
+      VAR hash [16]BYTE;
+      .hash_padded(@state hash, @input associated);
+      .hash_padded(@state hash, @input ciphertext);
+      VAR lengths := block_bytes(((associated.size AS U128) #++ 67) #|| ((ciphertext.size AS U128) #++ 3));
+      .hash_blocks(@state hash, @input lengths[&0], @blocks 1);
+      .cipher.apply_counter(@first initial, @data io::buffer_ref(@data hash[&0], @size 16));
+      RETURN hash;
     }
   }
 
   .CONSTRUCTOR FUNCTION(@key CONST& [16]BYTE)
     :> .cipher:(@key key)
   {
-    .hash_key := .cipher.encrypt(0);
+    VAR zero [16]BYTE;
+    .powers[0] := .cipher.encrypt_block(zero);
+    // A key constructed during constant evaluation can subsequently run on the native backend.
+    STATIC_IF(has_aes_backend) {
+      LOOP VALUE(index SZ) FROM(1) UNTIL(ghash_group_size) DO {
+        .hash_blocks(@state .powers[index], @input .powers[index - 1][&0], @blocks 1);
+      }
+    }
   }
 
   DOC <$ Encrypts in place and returns a detached authentication tag. $>
   .seal FUNCTION(@nonce CONST& [12]BYTE, @associated io::buffer_const_ref, @data io::buffer_ref) CONST: [16]BYTE
   {
     VAR initial := initial_counter(@nonce nonce, @associated associated.size, @data data.size);
-    .apply_counter(@initial initial, @data data);
+    .cipher.apply_counter(@first initial + 1, @data data);
     RETURN .tag(@initial initial, @associated associated, @ciphertext data);
   }
 
@@ -111,7 +123,7 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
     IF (equal_bytes(@left io::buffer_const_ref(@data expected[&0], @size 16), @right tag) == FALSE) {
       RETURN FALSE;
     }
-    .apply_counter(@initial initial, @data data);
+    .cipher.apply_counter(@first initial + 1, @data data);
     RETURN TRUE;
   }
 }

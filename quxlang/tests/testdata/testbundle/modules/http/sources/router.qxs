@@ -1,0 +1,318 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Registration accepts literal segments and nonempty, uniquely named parameters. $>
+  ::valid_pattern FUNCTION(@method io::buffer_const_ref, @pattern io::buffer_const_ref): BOOL
+  {
+    IF (pattern.content_equals("*")) {
+      RETURN method.content_equals("OPTIONS");
+    }
+    IF (pattern.size == 0 || pattern.data[0] != '/') {
+      RETURN FALSE;
+    }
+    VAR start SZ := 1;
+    LOOP WHILE (start < pattern.size) DO {
+      VAR end := find_byte(@input pattern, @start start, @value '/');
+      IF (pattern.data[start] == '{') {
+        IF (end - start < 3 || pattern.data[end - 1] != '}' ||
+          valid_token(pattern.subrange(@offset start + 1, @size end - start - 2)) == FALSE) {
+          RETURN FALSE;
+        }
+        VAR earlier SZ := 1;
+        LOOP WHILE (earlier < start) DO {
+          VAR stop := find_byte(@input pattern, @start earlier, @value '/');
+          IF (pattern.subrange(@offset earlier, @size stop - earlier).content_equals(
+            pattern.subrange(@offset start, @size end - start))) {
+            RETURN FALSE;
+          }
+          earlier := stop + 1;
+        }
+      } ELSE {
+        LOOP VALUE(index SZ) FROM(start) UNTIL(end) DO {
+          VAR byte := pattern.data[index];
+          IF (byte == '{' || byte == '}' || byte == '?' || byte == '#') {
+            RETURN FALSE;
+          }
+        }
+      }
+      start := end + 1;
+    }
+    RETURN TRUE;
+  }
+
+  DOC <$ A parameter consumes exactly one nonempty segment of the encoded path. $>
+  ::matches_segments FUNCTION(@pattern io::buffer_const_ref, @path io::buffer_const_ref, @prefix SZ): BOOL
+  {
+    IF (path.size < prefix ||
+      path.subrange(@offset 0, @size prefix).content_equals(pattern.subrange(@offset 0, @size prefix)) == FALSE) {
+      RETURN FALSE;
+    }
+    VAR part := prefix;
+    VAR start := prefix;
+    LOOP DO {
+      VAR stop := find_byte(@input pattern, @start part, @value '/');
+      VAR end := find_byte(@input path, @start start, @value '/');
+      IF (part < stop && pattern.data[part] == '{') {
+        IF (start == end) {
+          RETURN FALSE;
+        }
+      } ELSE IF (pattern.subrange(@offset part, @size stop - part).content_equals(
+        path.subrange(@offset start, @size end - start)) == FALSE) {
+        RETURN FALSE;
+      }
+      IF (stop == pattern.size || end == path.size) {
+        RETURN stop == pattern.size && end == path.size;
+      }
+      part := stop + 1;
+      start := end + 1;
+    }
+  }
+
+  DOC <$ A handler and its compile-time method and path registration. $>
+  ::registered_route TEMPLATE(@method VALUE STRING_CONSTANT, @path VALUE STRING_CONSTANT, @action TYPE) STRUCT
+  {
+    .handler VAR action;
+
+    .CONSTRUCTOR FUNCTION(@handler action)
+      :> .handler:(@OTHER handler)
+    {
+    }
+
+    .pattern FUNCTION() CONST: io::buffer_const_ref
+    {
+      RETURN path;
+    }
+
+    .matches FUNCTION(@ARG:target io::buffer_const_ref) CONST: BOOL
+    {
+      STATIC prefix SZ := find_byte(@input path, @value '{');
+      STATIC_IF (prefix == ((path.END() - path.BEGIN()) AS CHECKED SZ)) {
+        RETURN target.content_equals(path);
+      }
+      STATIC_ELSE {
+        RETURN matches_segments(@pattern path, @path target, @prefix prefix);
+      }
+    }
+
+    .accepts FUNCTION(@ARG:verb io::buffer_const_ref) CONST: BOOL
+    {
+      STATIC_IF (io::buffer_const_ref(@OTHER method).content_equals("GET")) {
+        RETURN verb.content_equals("GET") || verb.content_equals("HEAD");
+      }
+      STATIC_ELSE {
+        RETURN verb.content_equals(method);
+      }
+    }
+
+    .allow FUNCTION(@ARG:methods MUT& io::byte_writer) CONST
+    {
+      IF (methods.size() != 0) {
+        methods.write(", ");
+      }
+      methods.write(method);
+      STATIC_IF (io::buffer_const_ref(@OTHER method).content_equals("GET")) {
+        methods.write(", HEAD");
+      }
+    }
+  }
+
+  ::filtered_handler TEMPLATE(@filter TYPE, @action TYPE) STRUCT
+  {
+    .middleware VAR filter;
+    .next VAR action;
+
+    .CONSTRUCTOR FUNCTION(@middleware filter, @handler action)
+      :> .middleware:(@OTHER middleware), .next:(@OTHER handler)
+    {
+    }
+
+    .OPERATOR() FUNCTION(@request CONST& AUTO, @response:reply MUT& response) CONST
+    {
+      .middleware(@request request, @response reply, @next .next);
+    }
+
+    DOC <$ The same middleware can surround a complete application. $>
+    .handle FUNCTION(@request CONST& request_view, @response:reply MUT& response) CONST
+    {
+      THIS(@request request, @response reply);
+    }
+  }
+}
+
+DOC <$ A matched request exposes the request view and the parameters of its route. $>
+::routed_request STRUCT
+{
+  .message BASE request_view;
+  PRIVATE(CLASS) .pattern VAR io::buffer_const_ref;
+
+  PRIVATE(MODULE) .CONSTRUCTOR FUNCTION(@request CONST& request_view, @pattern io::buffer_const_ref)
+    :> .message:(@OTHER request)
+  {
+    .pattern := pattern;
+  }
+
+  DOC <$ Returns the original segment. Escaped slashes do not change the path boundaries. $>
+  .path_value FUNCTION(@ARG:name io::buffer_const_ref) CONST: io::buffer_const_ref
+  {
+    VAR part SZ := 1;
+    VAR start SZ := 1;
+    LOOP WHILE (part < .pattern.size) DO {
+      VAR stop := find_byte(@input .pattern, @start part, @value '/');
+      VAR end := find_byte(@input .path, @start start, @value '/');
+      IF (.pattern.data[part] == '{' && .pattern.subrange(@offset part + 1,
+        @size stop - part - 2).content_equals(name)) {
+        RETURN .path.subrange(@offset start, @size end - start);
+      }
+      part := stop + 1;
+      start := end + 1;
+    }
+    THROW error::bad_request;
+  }
+
+  DOC <$ Appends the percent-decoded bytes of one path parameter. $>
+  .decode_path_value FUNCTION(@name io::buffer_const_ref, @output MUT& io::byte_writer) CONST
+  {
+    decode_component(@input .path_value(name), @output output, @plus_as_space FALSE);
+  }
+
+  .path_unsigned FUNCTION(@ARG:name io::buffer_const_ref) CONST: U64
+  {
+    RETURN decimal(@value .path_value(name), @maximum (0 AS U64) #!!);
+  }
+}
+
+DOC <$ Registers a handler for a method and a path pattern. GET also matches HEAD. $>
+::route TEMPLATE(@method VALUE STRING_CONSTANT, @path VALUE STRING_CONSTANT)
+  FUNCTION(@handler AUTO(action)) SYNC: registered_route#(@method method, @path path, @action action)
+{
+  STATIC_IF (valid_token(method) == FALSE || valid_pattern(@method method, @pattern path) == FALSE) {
+    COMPILATION_ERROR "A route requires a method token and a path with distinct named parameters.";
+  }
+  RETURN registered_route#(@method method, @path path, @action action)(@handler handler);
+}
+
+DOC <$ Wraps one handler. The middleware receives the request, response and next callable.
+  It can return early or call next once and then inspect or amend the response. $>
+::with_middleware FUNCTION(@middleware AUTO(filter), @handler AUTO(action)) SYNC:
+  filtered_handler#(@filter filter, @action action)
+{
+  RETURN filtered_handler#(@filter filter, @action action)(@middleware middleware, @handler handler);
+}
+
+PRIVATE(MODULE)
+{
+  ::unmatched STRUCT
+  {
+    .handle FUNCTION(@request CONST& request_view, @response:reply MUT& response) CONST
+    {
+      reply.status := 404;
+    }
+  }
+
+  DOC <$ The first matching registration receives the request. A method mismatch
+    produces a 405 response with the matching methods. $>
+  ::dispatch FUNCTION(@request CONST& request_view, @response:reply MUT& response, @fallback CONST& AUTO, %...routes CONST& AUTO) AUTOASYNC
+  {
+    STATIC_VAR index SZ := 0;
+    STATIC_WHILE (index < PACK_SIZE(routes)) {
+      IF (PACK_ARG(routes, index).accepts(request.method) && PACK_ARG(routes, index).matches(request.path)) {
+        VAR selected routed_request :(@request request, @pattern PACK_ARG(routes, index).pattern());
+        PACK_ARG(routes, index).handler(@request selected, @response reply);
+        RETURN;
+      }
+      STATIC_EVAL index++;
+    }
+    VAR methods io::byte_writer;
+    STATIC_EVAL index := 0;
+    STATIC_WHILE (index < PACK_SIZE(routes)) {
+      IF (PACK_ARG(routes, index).matches(request.path)) {
+        PACK_ARG(routes, index).allow(methods);
+      }
+      STATIC_EVAL index++;
+    }
+    IF (methods.size() == 0) {
+      fallback.handle(@request request, @response reply);
+    } ELSE {
+      reply.status := 405;
+      reply.add_header(@name "Allow", @value methods.bytes());
+    }
+  }
+
+  DOC <$ An ordinary table dispatches in the caller. An asynchronous table can
+    suspend while its handler waits for an event. $>
+  ::route_table TEMPLATE(@table TYPE, @fallback TYPE, @asynchronous VALUE BOOL) STRUCT
+  {
+    PRIVATE(MODULE)
+    {
+      .registrations VAR table;
+      .fallback VAR fallback;
+    }
+
+    .CONSTRUCTOR FUNCTION(@routes table, @fallback fallback)
+      :> .registrations:(@OTHER routes), .fallback:(@OTHER fallback)
+    {
+    }
+
+    .handle FUNCTION(@request CONST& request_view, @response:reply MUT& response) CONST ENABLE_IF(asynchronous == FALSE)
+    {
+      PACK routes COMPOSITE_TO_PACK(.registrations);
+      dispatch(@request request, @response reply, @fallback .fallback, ...routes);
+    }
+
+    .handle FUNCTION(@request CONST& request_view, @response:reply MUT& response) ASYNC CONST ENABLE_IF(asynchronous)
+    {
+      PACK routes COMPOSITE_TO_PACK(.registrations);
+      dispatch(@request request, @response reply, @fallback .fallback, ...routes);
+    }
+  }
+
+  DOC <$ The synchronous fallback can complete a request in the caller when no
+    registration matches the path. Dispatch handles method checks and 405 responses. $>
+  ::try_fallback FUNCTION(@router CONST& route_table#(@table AUTO, @fallback AUTO(next), @asynchronous TRUE),
+    @request CONST& request_view, @response:reply MUT& response)
+    ENABLE_IF(HAS_COROUTINE_OVERLOAD(next::.handle) == FALSE &&
+      IS_FUNCTUM_CALLABLE_WITH(next::.handle, @THIS CONST& next, @request CONST& request_view, @response MUT& response)): BOOL
+  {
+    PACK routes COMPOSITE_TO_PACK(router.registrations);
+    STATIC_VAR index SZ := 0;
+    STATIC_WHILE (index < PACK_SIZE(routes)) {
+      IF (PACK_ARG(routes, index).matches(request.path)) {
+        RETURN FALSE;
+      }
+      STATIC_EVAL index++;
+    }
+    router.fallback.handle(@request request, @response reply);
+    RETURN TRUE;
+  }
+}
+
+DOC <$ Registers synchronous routes in order. An unmatched path passes to the fallback
+  handler, which defaults to a 404 response. $>
+::router FUNCTION(@routes AUTO(table)) SYNC:
+  route_table#(@table table, @fallback unmatched, @asynchronous FALSE)
+{
+  RETURN route_table#(@table table, @fallback unmatched, @asynchronous FALSE)(@routes routes, @fallback unmatched());
+}
+
+::router FUNCTION(@routes AUTO(table), @fallback AUTO(next)) SYNC:
+  route_table#(@table table, @fallback next, @asynchronous FALSE)
+{
+  RETURN route_table#(@table table, @fallback next, @asynchronous FALSE)(@routes routes, @fallback fallback);
+}
+
+DOC <$ Registers independently suspendable handlers for a TCP listener. $>
+::async_router FUNCTION(@routes AUTO(table)) SYNC:
+  route_table#(@table table, @fallback unmatched, @asynchronous TRUE)
+{
+  RETURN route_table#(@table table, @fallback unmatched, @asynchronous TRUE)(@routes routes, @fallback unmatched());
+}
+
+::async_router FUNCTION(@routes AUTO(table), @fallback AUTO(next)) SYNC:
+  route_table#(@table table, @fallback next, @asynchronous TRUE)
+{
+  RETURN route_table#(@table table, @fallback next, @asynchronous TRUE)(@routes routes, @fallback fallback);
+}

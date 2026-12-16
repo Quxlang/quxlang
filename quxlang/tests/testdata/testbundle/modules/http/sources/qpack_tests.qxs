@@ -15,7 +15,8 @@ PRIVATE(MODULE) ::qpack_tests NAMESPACE
     section.write_byte(target.size AS CHECKED U8 AS BYTE);
     section.write(target);
     VAR fields request_fields;
-    decode_qpack(@input section.bytes(), @fields fields, @limits limits());
+    VAR decoder qpack_decoder;
+    decoder.decode(@input section.bytes(), @fields fields, @limits limits());
     VAR message := fields.complete(@body "");
     TEST_ASSERT(message.header("Host").value().content_equals("www.example.com"));
     TEST_ASSERT(message.method.content_equals("GET"));
@@ -24,7 +25,8 @@ PRIVATE(MODULE) ::qpack_tests NAMESPACE
     VAR reply response;
     reply.body.write("2");
     VAR encoded io::byte_writer;
-    TEST_ASSERT(encode_fields#(@qpack TRUE)(@response reply, @output encoded) == 143);
+    VAR encoder qpack_encoder;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output encoded) == 143);
     VAR expected [7]BYTE :[0, 0, 217, 245, 84, 1, 49];
     TEST_ASSERT(encoded.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size 7)));
   }
@@ -33,11 +35,32 @@ PRIVATE(MODULE) ::qpack_tests NAMESPACE
   {
     TRY {
       VAR fields request_fields;
-      decode_qpack(@input input, @fields fields, @limits limits());
+      VAR decoder qpack_decoder;
+      decoder.decode(@input input, @fields fields, @limits limits());
     } CATCH DEFAULT {
       RETURN TRUE;
     }
     RETURN FALSE;
+  }
+
+  DOC <$ The RFC 7541 appendix B codes for these octets span five to thirty bits.
+    The last symbol ends two bits before the end of the input. $>
+  ::mixed_code_widths UNIT_TEST
+  {
+    VAR encoded [13]BYTE :[31, 254, 63, 255, 236, 127, 255, 253, 223, 255, 255, 254, 15];
+    VAR expected [6]BYTE :[97, 0, 1, 255, 10, 97];
+    VAR input io::buffer_const_ref :(@data encoded[&0], @size encoded.SIZE());
+    VAR decoded io::byte_writer;
+    read_huffman(@input input, @output decoded);
+    TEST_ASSERT(decoded.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size expected.SIZE())));
+    encoded[12] := 14;
+    TRY {
+      decoded.clear();
+      read_huffman(@input input, @output decoded);
+    } CATCH reason CONST& compression_error {
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
   }
 
   ::bad_encodings UNIT_TEST

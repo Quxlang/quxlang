@@ -1,0 +1,120 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::path_tests NAMESPACE
+{
+  DOC <$ The sender raises its limit only for the live probe. A delayed ACK
+    cannot validate a superseded probe or undo a return to the base size. $>
+  ::probe_lifetime DUAL_TEST
+  {
+    VAR path path_size;
+    TEST_ASSERT(path.can_probe(@now 1, @in_flight 0, @window 12000) == FALSE);
+    path.target := 1360;
+    TEST_ASSERT(path.can_probe(@now 1, @in_flight 11000, @window 12000) == FALSE);
+    TEST_ASSERT(path.can_probe(@now 1, @in_flight 0, @window 12000));
+    path.sent(@number 1, @now 1);
+    TEST_ASSERT(path.current == 1200 && path.reserved() == 1360);
+    TEST_ASSERT(path.can_probe(@now 10, @in_flight 0, @window 12000) == FALSE);
+    TEST_ASSERT(path.can_probe(@now 11, @in_flight 0, @window 2400) == FALSE);
+    TEST_ASSERT(path.reserved() == 0);
+    TEST_ASSERT(path.can_probe(@now 12, @in_flight 0, @window 12000) == FALSE);
+    TEST_ASSERT(path.can_probe(@now 20000, @in_flight 0, @window 12000));
+    path.sent(@number 5, @now 20000);
+    path.acknowledge(@low 0, @high 4);
+    TEST_ASSERT(path.current == 1200);
+    path.acknowledge(@low 3, @high 6);
+    TEST_ASSERT(path.current == 1360 && path.reserved() == 0);
+    path.lost(@number 9, @now 20003);
+    path.delivered(12);
+    path.lost(@number 10, @now 20004);
+    path.lost(@number 11, @now 20004);
+    path.lost(@number 13, @now 20004);
+    path.lost(@number 14, @now 20004);
+    TEST_ASSERT(path.current == 1360);
+    path.lost(@number 15, @now 20004);
+    path.acknowledge(@low 0, @high 15);
+    TEST_ASSERT(path.current == 1200);
+    TEST_ASSERT(path.can_probe(@now 20005, @in_flight 0, @window 12000) == FALSE);
+    TEST_ASSERT(path.can_probe(@now 700000, @in_flight 0, @window 12000));
+  }
+
+  DOC <$ The original packet has one control frame and two streams. Reducing the
+    path size preserves the offset, contents and FIN of the oversized write. $>
+  ::smaller_path UNIT_TEST
+  {
+    VAR delivery recovery;
+    delivery.path.target := 1452;
+    delivery.path.sent(@number 0, @now 1);
+    delivery.path.acknowledge(@low 0, @high 0);
+    VAR bytes [1280]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.SIZE()) DO {
+      bytes[index] := (index % 251) AS CHECKED U8 AS BYTE;
+    }
+    VAR input io::buffer_const_ref :(@data bytes[&0], @size bytes.SIZE());
+    VAR control io::byte_writer;
+    control.write_byte(18);
+    control.write_byte(32);
+    delivery.queue(@epoch level::application, @frames MOVE(control), @limit 1452);
+    delivery.queue_stream(@stream 4, @offset 0, @data "ok", @fin TRUE, @limit 1452);
+    delivery.queue_stream(@stream 8, @offset 65535, @data input, @fin TRUE, @limit 1452);
+    VAR packet := delivery.select(@now 1, @ack_delay 25).value();
+    VAR budget := delivery.queued;
+    delivery.sent(@id packet, @number 1, @size 1340, @now 1);
+    TEST_ASSERT(delivery.select(@now 10, @ack_delay 25).has_value() == FALSE);
+    VAR retry := delivery.select(@now 2000, @ack_delay 25).value();
+    delivery.path.lost(@number 2, @now 2001);
+    delivery.path.lost(@number 3, @now 2001);
+    TEST_ASSERT(delivery.path.current == 1200);
+    delivery.repacketize(@id retry, @limit budget);
+    TEST_ASSERT(delivery.queued <= budget && delivery.completed.empty());
+    VAR count SZ;
+    VAR flow BOOL;
+    VAR short BOOL;
+    VAR number U64 := 4;
+    LOOP DO {
+      VAR selected := delivery.select(@now 2001, @ack_delay 25);
+      IF (selected.has_value() == FALSE) {
+        BREAK;
+      }
+      VAR data := delivery.pending.slots[selected.value()].frames.bytes();
+      TEST_ASSERT(data.size <= stream_payload_size);
+      VAR reader io::byte_reader :(@input data);
+      LOOP WHILE (reader.remaining() != 0) DO {
+        VAR kind := read_integer(reader);
+        IF (kind == 18) {
+          TEST_ASSERT(read_integer(reader) == 32 && flow == FALSE);
+          flow := TRUE;
+        } ELSE IF (kind == 11) {
+          TEST_ASSERT(read_integer(reader) == 4 && short == FALSE);
+          TEST_ASSERT(read_field(reader).content_equals("ok"));
+          short := TRUE;
+        } ELSE {
+          TEST_ASSERT(read_integer(reader) == 8);
+          TEST_ASSERT(read_integer(reader) == 65535 + (count AS U64));
+          VAR part := read_field(reader);
+          TEST_ASSERT(part.content_equals(input.subrange(@offset count, @size part.size)));
+          count += part.size;
+          TEST_ASSERT((kind == 15) == (count == input.size));
+        }
+      }
+      delivery.sent(@id selected.value(), @number number, @size data.size + 29, @now 2001);
+      number++;
+    }
+    TEST_ASSERT(count == input.size && short && flow);
+    VAR space packet_space;
+    space.next_number := number;
+    VAR peer client_parameters;
+    VAR late [4]BYTE :[1, 0, 0, 0];
+    VAR old io::byte_reader :(@input io::buffer_const_ref(@data late[&0], @size 4));
+    delivery.acknowledge(@reader old, @epoch level::application, @space space, @peer peer, @now 2002);
+    TEST_ASSERT(delivery.completed.empty());
+    VAR ack io::byte_writer;
+    write_integer(@value number - 1, @output ack);
+    ack.write("\0\0");
+    write_integer(@value number - 4, @output ack);
+    VAR current io::byte_reader :(@input ack.bytes());
+    delivery.acknowledge(@reader current, @epoch level::application, @space space, @peer peer, @now 2003);
+    TEST_ASSERT(delivery.completed.size() == 2 && delivery.queued == 0 && delivery.in_flight == 0);
+  }
+}

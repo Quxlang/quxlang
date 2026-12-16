@@ -106,35 +106,88 @@ PRIVATE(MODULE)
     output.data[0] #&&= (255 AS BYTE) #-- (output.size * 8 - bits);
     output.data[output.size - 1] := 188;
   }
-}
 
-DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least 2048 bits. $>
-::rsa_private_key STRUCT ROOTED
-{
-  PRIVATE(CLASS)
+  DOC <$ Adds the modulus back to a negative difference. The mask selects either every word
+    or none, so the sign of the intermediate value does not control a branch. $>
+  ::restore_modulus FUNCTION(@value MUT& std::dynarr#U64, @modulus CONST& std::dynarr#U64,
+    @words SZ, @mask U64)
   {
-    // EMSA-PSS uses one bit less than the modulus. The Montgomery residues carry one extra word.
-    .encoding_bits VAR SZ;
+    VAR carry U128;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(words) DO {
+      VAR sum U128 := (value[index] AS U128) + ((modulus[index] #&& mask) AS U128) + carry;
+      value[index] := sum AS PARTIAL U64;
+      carry := sum #-- 64;
+    }
+    value[words] := 0;
+  }
+
+  DOC <$ Reduces a value below twice the modulus. The extra word carries a possible overflow. $>
+  ::reduce FUNCTION(@value MUT& std::dynarr#U64, @modulus CONST& std::dynarr#U64, @words SZ)
+  {
+    VAR carry := value[words];
+    VAR negative := subtract(@value value, @subtrahend modulus, @words words);
+    restore_modulus(@value value, @modulus modulus, @words words, @mask 0 - (negative #&& (carry #^^ 1)));
+  }
+
+  DOC <$ Appends one bit to a residue in base two. The divisor can be even. $>
+  ::append_bit FUNCTION(@value MUT& std::dynarr#U64, @bit U64, @modulus CONST& std::dynarr#U64, @words SZ)
+  {
+    VAR carry := bit;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(words) DO {
+      VAR next := value[index] #-- 63;
+      value[index] := (value[index] #++ 1) #|| carry;
+      carry := next;
+    }
+    value[words] := carry;
+    reduce(@value value, @modulus modulus, @words words);
+  }
+
+  DOC <$ Computes a residue using the full width of the source integer. $>
+  ::residue FUNCTION(@input CONST& std::dynarr#U64, @modulus CONST& std::dynarr#U64, @words SZ): std::dynarr#U64
+  {
+    VAR result std::dynarr#U64;
+    result.resize(words + 1);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size()) DO {
+      VAR word := input[input.size() - 1 - index];
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(64) DO {
+        append_bit(@value result, @bit (word #-- (63 - bit)) #&& 1, @modulus modulus, @words words);
+      }
+    }
+    RETURN MOVE(result);
+  }
+
+  DOC <$ Montgomery arithmetic for an odd modulus. R is the first power of 2^64 above the modulus.
+    The extra word in each residue carries a possible overflow through reduction. $>
+  ::montgomery_modulus STRUCT
+  {
     .words VAR SZ;
     .modulus VAR std::dynarr#U64;
-    .exponent VAR std::dynarr#U64;
-    .totient VAR std::dynarr#U64;
     .factor VAR U64;
     .one VAR std::dynarr#U64;
     .square VAR std::dynarr#U64;
 
-    DOC <$ Reduces a value below twice the modulus. The extra word carries a possible overflow. $>
-    .reduce FUNCTION(@ARG:value MUT& std::dynarr#U64) CONST
+    DOC <$ Imports the modulus and computes R and R squared in the residue ring. $>
+    .initialize FUNCTION(@ARG:bytes io::buffer_const_ref) MUT
     {
-      VAR borrow := subtract(@value value, @subtrahend .modulus, @words .words);
-      VAR mask U64 := 0 - (borrow #&& (value[.words] #^^ 1));
-      VAR carry U128;
-      LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
-        VAR sum U128 := (value[index] AS U128) + ((.modulus[index] #&& mask) AS U128) + carry;
-        value[index] := sum AS PARTIAL U64;
-        carry := sum #-- 64;
+      .words := (bytes.size +? 7) / 8;
+      .modulus := magnitude(@bytes bytes, @words .words + 1);
+      IF ((.modulus[0] #&& 1) == 0) {
+        THROW invalid_key();
       }
-      value[.words] := 0;
+      // Newton iteration doubles the number of correct inverse bits each round.
+      .factor := 1;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+        .factor *= 2 - .modulus[0] * .factor;
+      }
+      .factor := 0 - .factor;
+      .square.resize(.words + 1);
+      .square[0] := 1;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.words *? 128) DO {
+        append_bit(@value .square, @bit 0, @modulus .modulus, @words .words);
+        IF (index + 1 == .words * 64) {
+          .one := .square;
+        }
+      }
     }
 
     DOC <$ Montgomery multiplication interleaves each partial product with cancellation of its low word.
@@ -163,81 +216,40 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
         result[.words - 1] := top AS PARTIAL U64;
         result[.words] := (top #-- 64) AS CHECKED U64;
       }
-      .reduce(result);
+      reduce(@value result, @modulus .modulus, @words .words);
     }
 
-    DOC <$ Adds a fresh 128-bit multiple of the totient to the private exponent for each signature. $>
-    .blinded_exponent FUNCTION() CONST: std::dynarr#U64
+    DOC <$ Evaluates an integer in base R. A digit may fill all the words of R.
+      Its product with R squared mod n is below R times n, as required by Montgomery reduction. $>
+    .to_montgomery FUNCTION(@ARG:input CONST& std::dynarr#U64) CONST: std::dynarr#U64
     {
-      VAR random [16]BYTE;
-      secure_random(@output io::buffer_ref(@data random[&0], @size 16));
-      VAR factors io::byte_reader :(@input io::buffer_const_ref(@data random[&0], @size 16));
-      VAR exponent := .exponent;
-      LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
-        VAR factor U64 := factors.number(8);
-        exponent[.words + index] := add_product(@value exponent, @factor factor, @multiplicand .totient,
-          @words .words, @offset index);
-      }
-      RETURN MOVE(exponent);
-    }
-
-    DOC <$ Each four-bit window of the blinded exponent uses four squarings and one multiplication.
-      The selection reads every power in the same order, including for a zero digit. $>
-    .sign FUNCTION(@encoded CONST& std::dynarr#U64) CONST: std::dynarr#U64
-    {
-      STATIC window_bits SZ := 4;
-      STATIC windows_per_word SZ := 64 / window_bits;
-      STATIC power_count SZ := (1 AS SZ) #++ window_bits;
-      VAR base std::dynarr#U64;
-      .multiply(@left encoded, @right .square, @result base);
-      // Store the same word of all powers contiguously so selection can scan one complete row.
-      VAR powers std::dynarr#U64;
-      powers.resize(.words *? power_count);
-      VAR product std::dynarr#U64;
-      VAR selected := .one;
-      LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
-        IF (candidate != 0) {
-          .multiply(@left selected, @right base, @result product);
-          selected <-> product;
+      VAR result std::dynarr#U64;
+      VAR chunk std::dynarr#U64;
+      VAR shifted std::dynarr#U64;
+      VAR term std::dynarr#U64;
+      chunk.resize(.words);
+      VAR remaining := input.size();
+      LOOP WHILE (remaining != 0) DO {
+        VAR count := ((remaining - 1) % .words) + 1;
+        remaining -= count;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+          chunk[index] := input[remaining + index];
         }
-        LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
-          powers[index * power_count + candidate] := selected[index];
-        }
-      }
-      VAR result := .one;
-      VAR exponent := .blinded_exponent();
-      VAR count SZ := exponent.size() *? windows_per_word;
-      LOOP VALUE(step SZ) FROM(0) UNTIL(count) DO {
-        VAR window SZ := count - step - 1;
-        VAR shift := (window % windows_per_word) * window_bits;
-        VAR digit := (exponent[window / windows_per_word] #-- shift) #&& ((power_count - 1) AS U64);
-        // Materialize the masks before scanning the table. Combining comparison and load
-        // lets optimizers skip loads based on the private digit.
-        VAR masks [power_count]U64;
-        LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
-          // Only zero underflows into the high bit when subtracting one from a four-bit value.
-          VAR difference := (candidate AS U64) #^^ digit;
-          masks[candidate] := 0 - ((difference - 1) #-- 63);
-        }
-        LOOP VALUE(bit SZ) FROM(0) UNTIL(window_bits) DO {
-          .multiply(@left result, @right result, @result product);
-          result <-> product;
-        }
-        LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
-          VAR word U64;
-          LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
-            word #||= powers[index * power_count + candidate] #&& masks[candidate];
+        .multiply(@left chunk, @right .square, @result term);
+        IF (result.empty() == FALSE) {
+          .multiply(@left result, @right .square, @result shifted);
+          VAR carry U128;
+          LOOP VALUE(index SZ) FROM(0) UNTIL(.words) DO {
+            VAR sum := (term[index] AS U128) + (shifted[index] AS U128) + carry;
+            term[index] := sum AS PARTIAL U64;
+            carry := sum #-- 64;
           }
-          selected[index] := word;
+          term[.words] := carry AS CHECKED U64;
+          reduce(@value term, @modulus .modulus, @words .words);
         }
-        .multiply(@left result, @right selected, @result product);
-        result <-> product;
+        term <-> result;
       }
-      selected.clear();
-      selected.resize(.words);
-      selected[0] := 1;
-      .multiply(@left result, @right selected, @result product);
-      RETURN MOVE(product);
+      RETURN MOVE(result);
     }
 
     DOC <$ Verifies the private operation by raising the signature to the public exponent 65537. $>
@@ -254,6 +266,147 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
       IF (next.content_equals(encoded) == FALSE) {
         THROW invalid_key();
       }
+    }
+  }
+
+  DOC <$ One private exponent and its prime modulus for the two-prime form of RSASP1. $>
+  ::rsa_prime STRUCT
+  {
+    .ring VAR montgomery_modulus;
+    .exponent VAR std::dynarr#U64;
+    .totient VAR std::dynarr#U64;
+
+    DOC <$ Checks dP or dQ against the private exponent and its inverse relation to 65537. $>
+    .initialize FUNCTION(@factor io::buffer_const_ref, @exponent io::buffer_const_ref,
+      @private_exponent CONST& std::dynarr#U64) MUT
+    {
+      .ring.initialize(factor);
+      .totient := .ring.modulus;
+      .totient[0]--;
+      .exponent := residue(@input private_exponent, @modulus .totient, @words .ring.words);
+      IF (.exponent.content_equals(magnitude(@bytes exponent, @words .ring.words + 1)) == FALSE) {
+        THROW invalid_key();
+      }
+      VAR product std::dynarr#U64;
+      product.resize(.ring.words + 1);
+      product[.ring.words] := add_product(@value product, @factor 65537, @multiplicand .exponent,
+        @words .ring.words, @offset 0);
+      VAR inverse := residue(@input product, @modulus .totient, @words .ring.words);
+      VAR one std::dynarr#U64;
+      one.resize(.ring.words + 1);
+      one[0] := 1;
+      IF (inverse.content_equals(one) == FALSE) {
+        THROW invalid_key();
+      }
+      .exponent.resize(.ring.words + 2);
+    }
+
+    DOC <$ Adds a fresh 128-bit multiple of the totient to the private exponent for each signature. $>
+    .blinded_exponent FUNCTION() CONST: std::dynarr#U64
+    {
+      VAR random [16]BYTE;
+      secure_random(@output io::buffer_ref(@data random[&0], @size 16));
+      VAR factors io::byte_reader :(@input io::buffer_const_ref(@data random[&0], @size 16));
+      VAR exponent := .exponent;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+        VAR factor U64 := factors.number(8);
+        exponent[.ring.words + index] := add_product(@value exponent, @factor factor, @multiplicand .totient,
+          @words .ring.words, @offset index);
+      }
+      RETURN MOVE(exponent);
+    }
+
+    DOC <$ The result is the signature residue times R. Each four-bit window of the blinded
+      exponent uses four squarings and one multiplication.
+      The selection reads every power in the same order, including for a zero digit. $>
+    .sign FUNCTION(@encoded CONST& std::dynarr#U64) CONST: std::dynarr#U64
+    {
+      STATIC window_bits SZ := 4;
+      STATIC windows_per_word SZ := 64 / window_bits;
+      STATIC power_count SZ := (1 AS SZ) #++ window_bits;
+      VAR base := .ring.to_montgomery(encoded);
+      // Store the same word of all powers contiguously so selection can scan one complete row.
+      VAR powers std::dynarr#U64;
+      powers.resize(.ring.words *? power_count);
+      VAR product std::dynarr#U64;
+      VAR selected := .ring.one;
+      LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+        IF (candidate != 0) {
+          .ring.multiply(@left selected, @right base, @result product);
+          selected <-> product;
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.ring.words) DO {
+          powers[index * power_count + candidate] := selected[index];
+        }
+      }
+      VAR result := .ring.one;
+      VAR exponent := .blinded_exponent();
+      VAR count SZ := exponent.size() *? windows_per_word;
+      LOOP VALUE(step SZ) FROM(0) UNTIL(count) DO {
+        VAR window SZ := count - step - 1;
+        VAR shift := (window % windows_per_word) * window_bits;
+        VAR digit := (exponent[window / windows_per_word] #-- shift) #&& ((power_count - 1) AS U64);
+        // Materialize the masks before scanning the table. Combining comparison and load
+        // lets optimizers skip loads based on the private digit.
+        VAR masks [power_count]U64;
+        LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+          // Only zero underflows into the high bit when subtracting one from a four-bit value.
+          VAR difference := (candidate AS U64) #^^ digit;
+          masks[candidate] := 0 - ((difference - 1) #-- 63);
+        }
+        LOOP VALUE(bit SZ) FROM(0) UNTIL(window_bits) DO {
+          .ring.multiply(@left result, @right result, @result product);
+          result <-> product;
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.ring.words) DO {
+          VAR word U64;
+          LOOP VALUE(candidate SZ) FROM(0) UNTIL(power_count) DO {
+            word #||= powers[index * power_count + candidate] #&& masks[candidate];
+          }
+          selected[index] := word;
+        }
+        .ring.multiply(@left result, @right selected, @result product);
+        result <-> product;
+      }
+      RETURN MOVE(result);
+    }
+  }
+}
+
+DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least 2048 bits. $>
+::rsa_private_key STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .encoding_bits VAR SZ;
+    .public_key VAR montgomery_modulus;
+    .first VAR rsa_prime;
+    .second VAR rsa_prime;
+    .coefficient VAR std::dynarr#U64;
+
+    DOC <$ Recombines two independently blinded private operations according to RFC 8017 section 5.2.1.
+      The two powers use their respective Montgomery domains. Multiplication by the ordinary
+      inverse of q removes the first domain factor when it computes the correction. $>
+    .sign FUNCTION(@encoded CONST& std::dynarr#U64) CONST: std::dynarr#U64
+    {
+      VAR first := .first.sign(@encoded encoded);
+      VAR second_power := .second.sign(@encoded encoded);
+      VAR one std::dynarr#U64;
+      one.resize(.second.ring.words);
+      one[0] := 1;
+      VAR second std::dynarr#U64;
+      .second.ring.multiply(@left second_power, @right one, @result second);
+      VAR reduced := .first.ring.to_montgomery(second);
+      VAR negative := subtract(@value first, @subtrahend reduced, @words .first.ring.words);
+      restore_modulus(@value first, @modulus .first.ring.modulus, @words .first.ring.words, @mask 0 - negative);
+      VAR correction std::dynarr#U64;
+      .first.ring.multiply(@left first, @right .coefficient, @result correction);
+      second.resize(.public_key.words + 1);
+      LOOP VALUE(row SZ) FROM(0) UNTIL(.first.ring.words) DO {
+        second[row + .second.ring.words] := add_product(@value second, @factor correction[row],
+          @multiplicand .second.ring.modulus, @words .second.ring.words, @offset row);
+      }
+      RETURN MOVE(second);
     }
   }
 
@@ -279,14 +432,13 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
       leading++;
     }
     .encoding_bits := modulus.size *? 8 - leading - 1;
-    .words := (.encoding_bits / 64) + 1;
-    .modulus := magnitude(@bytes modulus, @words .words + 1);
+    .public_key.initialize(modulus);
     VAR encoded_exponent := der_integer(fields);
     VAR first_factor := der_integer(fields);
     VAR second_factor := der_integer(fields);
-    LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
-      der_integer(fields);
-    }
+    VAR first_exponent := der_integer(fields);
+    VAR second_exponent := der_integer(fields);
+    VAR inverse := der_integer(fields);
     IF (fields.remaining() != 0) {
       THROW invalid_encoding();
     }
@@ -295,52 +447,40 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
       first_factor.size > modulus.size - second_factor.size + 1) {
       THROW invalid_key();
     }
-    .exponent := magnitude(@bytes encoded_exponent, @words .words + 2);
-    VAR difference := .exponent;
-    IF ((.exponent[0] #&& 1) == 0 || subtract(@value difference, @subtrahend .modulus, @words .words) == 0) {
+    VAR exponent := magnitude(@bytes encoded_exponent, @words .public_key.words + 1);
+    VAR difference := exponent;
+    IF ((exponent[0] #&& 1) == 0 ||
+      subtract(@value difference, @subtrahend .public_key.modulus, @words .public_key.words) == 0) {
       THROW invalid_key();
     }
-    VAR first := magnitude(@bytes first_factor, @words .words + 1);
-    VAR second := magnitude(@bytes second_factor, @words .words + 1);
-    IF ((first[0] #&& second[0] #&& 1) == 0 || first.content_equals(second)) {
+    .first.initialize(@factor first_factor, @exponent first_exponent, @private_exponent exponent);
+    .second.initialize(@factor second_factor, @exponent second_exponent, @private_exponent exponent);
+    IF (.first.ring.modulus.content_equals(.second.ring.modulus) ||
+      .first.ring.words + .second.ring.words > .public_key.words + 1) {
       THROW invalid_key();
     }
     VAR product std::dynarr#U64;
-    product.resize(.words + 1);
-    VAR first_words := (first_factor.size + 7) / 8;
-    VAR second_words := (second_factor.size + 7) / 8;
-    LOOP VALUE(row SZ) FROM(0) UNTIL(first_words) DO {
-      product[row + second_words] := add_product(@value product, @factor first[row], @multiplicand second,
-        @words second_words, @offset row);
+    product.resize(.public_key.words + 1);
+    LOOP VALUE(row SZ) FROM(0) UNTIL(.first.ring.words) DO {
+      product[row + .second.ring.words] := add_product(@value product, @factor .first.ring.modulus[row],
+        @multiplicand .second.ring.modulus, @words .second.ring.words, @offset row);
     }
-    IF (product.content_equals(.modulus) == FALSE) {
+    IF (product.content_equals(.public_key.modulus) == FALSE) {
       THROW invalid_key();
     }
-    // The low word of an odd factor can be decremented without propagating a borrow.
-    first[0]--;
-    .totient := .modulus;
-    subtract(@value .totient, @subtrahend first, @words .words);
-    subtract(@value .totient, @subtrahend second, @words .words);
-    // Newton iteration doubles the number of correct inverse bits each round.
-    .factor := 1;
-    LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
-      .factor *= 2 - .modulus[0] * .factor;
+    VAR coefficient := magnitude(@bytes inverse, @words .first.ring.words);
+    difference := coefficient;
+    IF (subtract(@value difference, @subtrahend .first.ring.modulus, @words .first.ring.words) == 0) {
+      THROW invalid_key();
     }
-    .factor := 0 - .factor;
-    .square.resize(.words + 1);
-    .square[0] := 1;
-    LOOP VALUE(index SZ) FROM(0) UNTIL(.words *? 128) DO {
-      VAR carry U64;
-      LOOP VALUE(word SZ) FROM(0) UNTIL(.words) DO {
-        VAR next U64 := .square[word] #-- 63;
-        .square[word] := (.square[word] #++ 1) #|| carry;
-        carry := next;
-      }
-      .square[.words] := carry;
-      .reduce(.square);
-      IF (index + 1 == .words * 64) {
-        .one := .square;
-      }
+    .coefficient := MOVE(coefficient);
+    VAR reduced := .first.ring.to_montgomery(.second.ring.modulus);
+    .first.ring.multiply(@left reduced, @right .coefficient, @result product);
+    VAR one std::dynarr#U64;
+    one.resize(.first.ring.words + 1);
+    one[0] := 1;
+    IF (product.content_equals(one) == FALSE) {
+      THROW invalid_key();
     }
   }
 
@@ -356,7 +496,7 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
     VAR key io::byte_reader :(@input der_field(@reader bits, @tag 48));
     VAR modulus := public_modulus(key);
     IF (modulus.size != (.encoding_bits / 8) + 1 ||
-      magnitude(@bytes modulus, @words .words + 1).content_equals(.modulus) == FALSE ||
+      magnitude(@bytes modulus, @words .public_key.words + 1).content_equals(.public_key.modulus) == FALSE ||
       key.remaining() != 0 || bits.remaining() != 0 || info.remaining() != 0) {
       THROW invalid_key();
     }
@@ -368,9 +508,9 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
     VAR encoding io::buffer;
     encoding.resize(((.encoding_bits - 1) / 8) + 1);
     pss_encoding(@digest digest, @output io::buffer_ref(@buffer encoding), @bits .encoding_bits);
-    VAR encoded := magnitude(@bytes io::buffer_const_ref(@buffer encoding), @words .words + 1);
+    VAR encoded := magnitude(@bytes io::buffer_const_ref(@buffer encoding), @words .public_key.words + 1);
     VAR signature := .sign(@encoded encoded);
-    .verify(@signature signature, @encoded encoded);
+    .public_key.verify(@signature signature, @encoded encoded);
     VAR length SZ := (.encoding_bits / 8) + 1;
     VAR destination := output.extend(length);
     LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {

@@ -33,15 +33,6 @@ PRIVATE(MODULE)
     ::excessive_load STATIC U32 := 11;
   }
 
-  ::connection_error STRUCT
-  {
-    .code VAR U32;
-    .CONSTRUCTOR FUNCTION(@ARG:code U32)
-    {
-      .code := code;
-    }
-  }
-
   DOC <$ Parses the frame header independently of the arrival of its payload. The local maximum
     frame size is the protocol default of 16384 bytes. $>
   ::http2_frame_view STRUCT
@@ -69,6 +60,17 @@ PRIVATE(MODULE)
       .id := (reader.number(4) #&& 2147483647) AS CHECKED U32;
       .payload := reader.take(size);
       RETURN TRUE;
+    }
+
+    DOC <$ The high bit specifies an exclusive dependency. The remaining bits identify the parent. $>
+    .depends_on_self FUNCTION() CONST: BOOL
+    {
+      VAR offset SZ;
+      IF (.kind == frame_type::headers && (.flags #&& 8) != 0) {
+        offset := 1;
+      }
+      VAR priority io::byte_reader :(@input .payload.subrange(@offset offset));
+      RETURN (priority.number(4) #&& 2147483647) == (.id AS U64);
     }
 
     DOC <$ Extracts a field block fragment or DATA bytes after padding and optional priority fields. $>
@@ -100,22 +102,21 @@ PRIVATE(MODULE)
   DOC <$ Encodes the nine-byte HTTP/2 frame prefix. $>
   ::frame_header FUNCTION(@output MUT& io::byte_writer, @kind U8, @id U32, @flags U8 DEFAULT(0), @size SZ DEFAULT(0))
   {
-    output.number(@value size AS U64, @width 3);
-    output.write_byte(kind AS BYTE);
-    output.write_byte(flags AS BYTE);
-    output.number(@value id AS U64, @width 4);
+    VAR prefix := output.extend_for_overwrite(9);
+    prefix.data[0] := (size #-- 16) AS CHECKED U8 AS BYTE;
+    prefix.data[1] := (size #-- 8) AS PARTIAL U8 AS BYTE;
+    prefix.data[2] := size AS PARTIAL U8 AS BYTE;
+    prefix.data[3] := kind AS BYTE;
+    prefix.data[4] := flags AS BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      prefix.data[8 - index] := (id #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
   }
 
   ::window_update FUNCTION(@id U32, @credit U32, @output MUT& io::byte_writer)
   {
     frame_header(@output output, @kind frame_type::window_update, @id id, @size 4);
     output.number(@value credit AS U64, @width 4);
-  }
-
-  ::reset_stream FUNCTION(@id U32, @code U32, @output MUT& io::byte_writer)
-  {
-    frame_header(@output output, @kind frame_type::reset, @id id, @size 4);
-    output.number(@value code AS U64, @width 4);
   }
 
   DOC <$ One field section occupies consecutive HEADERS and CONTINUATION frames. END_STREAM

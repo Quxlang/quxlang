@@ -1,0 +1,66 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The coroutine constructs the operation selected by its runtime at a stable address
+    in its own frame. Only that operation occupies storage during suspension. $>
+  ::linux_socket_operation INCLUDE_IF(OS_LINUX) TEMPLATE(@ring TYPE AUTO, @poll TYPE AUTO)
+    STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    PRIVATE(CLASS)
+    {
+      .storage VAR TYPED_STORAGE(ring, poll);
+      .use_ring VAR BOOL;
+    }
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @KWARGS ...)
+    {
+      .use_ring := runtime.uses_io_uring();
+      IF (.use_ring) {
+        PLACE AT(.storage) ring :(@runtime runtime, ...FORWARD PACK(KWARGS));
+      } ELSE {
+        PLACE AT(.storage) poll :(@runtime runtime, ...FORWARD PACK(KWARGS));
+      }
+    }
+
+    .DESTRUCTOR FUNCTION()
+    {
+      IF (.use_ring) {
+        DESTROY AT(.storage) ring;
+      } ELSE {
+        DESTROY AT(.storage) poll;
+      }
+    }
+
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+    {
+      IF (.use_ring) {
+        RETURN (PUN .storage AS ring).start();
+      }
+      RETURN (PUN .storage AS poll).start();
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    {
+      IF (.use_ring) {
+        RETURN (PUN .storage AS ring).suspend(@continuation CO_CONTROLLER.continuation());
+      }
+      RETURN (PUN .storage AS poll).suspend(@continuation CO_CONTROLLER.continuation());
+    }
+
+    .AWAIT_RESUME FUNCTION() SYNC MUT: ring::value_type
+    {
+      IF (.use_ring) {
+        RETURN (PUN .storage AS ring).result();
+      }
+      RETURN (PUN .storage AS poll).result();
+    }
+
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+    {
+      RETURN FALSE;
+    }
+  }
+}

@@ -1,0 +1,244 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The System V entry points move their four arguments to the register layout of
+  the Microsoft x64 ABI. Both conventions preserve the registers used by the caller. $>
+PRIVATE(MODULE) ::aes_system_v INCLUDE_IF(ARCH_IS_X64 && OS_WINDOWS == FALSE) NAMESPACE
+{
+  ::counter_blocks ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
+      @data MUT=>>BYTE, @blocks SZ)
+  {
+    MOV R9, RCX
+    MOV R8, RDX
+    MOV RDX, RSI
+    MOV RCX, RDI
+    JMP PROCEDURE_REF("", aes_x64::counter_blocks!$[0])
+  }
+
+  ::ghash_blocks ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [4][16]BYTE, @state MUT -> [16]BYTE,
+      @input CONST=>>BYTE, @blocks SZ)
+  {
+    MOV R9, RCX
+    MOV R8, RDX
+    MOV RDX, RSI
+    MOV RCX, RDI
+    JMP PROCEDURE_REF("", aes_x64::ghash_blocks!$[0])
+  }
+}
+
+PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
+{
+  DOC <$ RCX points to the eleven round keys, RDX to the initial counter and R8 to the
+    payload. R9 counts complete blocks. XMM5 holds the fixed 96-bit prefix. $>
+  ::counter_blocks ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
+      @data MUT=>>BYTE, @blocks SZ)
+  {
+    MOVDQU XMM5, [RDX]
+    PSLLDQ XMM5, 4
+    PSRLDQ XMM5, 4
+    MOV R10D, [RDX+12]
+    BSWAP R10D
+    CMP R9, 4
+    JB counter_tail
+
+  LABEL counter_group;
+    MOV EAX, R10D
+    BSWAP EAX
+    MOVD XMM0, EAX
+    LEA EAX, [R10+1]
+    BSWAP EAX
+    MOVD XMM1, EAX
+    LEA EAX, [R10+2]
+    BSWAP EAX
+    MOVD XMM2, EAX
+    LEA EAX, [R10+3]
+    BSWAP EAX
+    MOVD XMM3, EAX
+    ADD R10D, 4
+    PSLLDQ XMM0, 12
+    PSLLDQ XMM1, 12
+    PSLLDQ XMM2, 12
+    PSLLDQ XMM3, 12
+    MOVDQU XMM4, [RCX]
+    PXOR XMM4, XMM5
+    PXOR XMM0, XMM4
+    PXOR XMM1, XMM4
+    PXOR XMM2, XMM4
+    PXOR XMM3, XMM4
+    MOV EAX, 16
+  LABEL counter_group_round;
+    MOVDQU XMM4, [RCX+RAX]
+    AESENC XMM0, XMM4
+    AESENC XMM1, XMM4
+    AESENC XMM2, XMM4
+    AESENC XMM3, XMM4
+    ADD EAX, 16
+    CMP EAX, 160
+    JB counter_group_round
+    MOVDQU XMM4, [RCX+160]
+    AESENCLAST XMM0, XMM4
+    AESENCLAST XMM1, XMM4
+    AESENCLAST XMM2, XMM4
+    AESENCLAST XMM3, XMM4
+    MOVDQU XMM4, [R8]
+    PXOR XMM0, XMM4
+    MOVDQU XMM4, [R8+16]
+    PXOR XMM1, XMM4
+    MOVDQU XMM4, [R8+32]
+    PXOR XMM2, XMM4
+    MOVDQU XMM4, [R8+48]
+    PXOR XMM3, XMM4
+    MOVDQU [R8], XMM0
+    MOVDQU [R8+16], XMM1
+    MOVDQU [R8+32], XMM2
+    MOVDQU [R8+48], XMM3
+    ADD R8, 64
+    SUB R9, 4
+    CMP R9, 4
+    JAE counter_group
+    TEST R9, R9
+    JZ counter_done
+
+  LABEL counter_tail;
+    MOV EAX, R10D
+    INC R10D
+    BSWAP EAX
+    MOVD XMM0, EAX
+    PSLLDQ XMM0, 12
+    PXOR XMM0, XMM5
+    MOVDQU XMM4, [RCX]
+    PXOR XMM0, XMM4
+    MOV EAX, 16
+  LABEL counter_round;
+    MOVDQU XMM4, [RCX+RAX]
+    AESENC XMM0, XMM4
+    ADD EAX, 16
+    CMP EAX, 160
+    JB counter_round
+    MOVDQU XMM4, [RCX+160]
+    AESENCLAST XMM0, XMM4
+    MOVDQU XMM4, [R8]
+    PXOR XMM0, XMM4
+    MOVDQU [R8], XMM0
+    ADD R8, 16
+    DEC R9
+    JNZ counter_tail
+  LABEL counter_done;
+    RET
+  }
+
+  DOC <$ RCX addresses H through H^4, RDX the accumulator and R8 the input. Groups of up to
+    four blocks share the reduction. The bit-reversal table stays in a vector register. $>
+  ::ghash_blocks ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [4][16]BYTE, @state MUT -> [16]BYTE,
+      @input CONST=>>BYTE, @blocks SZ)
+  {
+    SUB RSP, 72
+    MOVDQU [RSP], XMM6
+    MOVDQU [RSP+16], XMM7
+    MOVDQU [RSP+32], XMM8
+    MOVDQU [RSP+48], XMM9
+    // XMM6 maps each four-bit value to its reverse. XMM7 selects each low nibble.
+    MOV RAX, 0x0E060A020C040800
+    MOVQ XMM6, RAX
+    MOV RAX, 0x0F070B030D050901
+    MOVQ XMM4, RAX
+    PUNPCKLQDQ XMM6, XMM4
+    PCMPEQB XMM7, XMM7
+    PSRLW XMM7, 12
+    PACKUSWB XMM7, XMM7
+    MOVDQU XMM0, [RDX]
+
+  LABEL hash_group;
+    MOV R10D, 4
+    CMP R9, R10
+    CMOVB R10, R9
+    SUB R9, R10
+    SHL R10, 4
+    PXOR XMM1, XMM1
+    PXOR XMM2, XMM2
+    PXOR XMM3, XMM3
+  LABEL hash_product;
+    SUB R10, 16
+    MOVDQU XMM4, [R8]
+    ADD R8, 16
+    PXOR XMM4, XMM0
+    MOVDQU XMM8, [RCX+R10]
+    // Reverse the bits within each input and key byte into polynomial coefficient order.
+    MOVDQA XMM5, XMM4
+    MOVDQA XMM9, XMM8
+    PSRLW XMM5, 4
+    PSRLW XMM9, 4
+    PAND XMM4, XMM7
+    PAND XMM8, XMM7
+    PAND XMM5, XMM7
+    PAND XMM9, XMM7
+    MOVDQA XMM0, XMM6
+    PSHUFB XMM0, XMM4
+    PSLLW XMM0, 4
+    MOVDQA XMM4, XMM6
+    PSHUFB XMM4, XMM5
+    POR XMM4, XMM0
+    MOVDQA XMM0, XMM6
+    PSHUFB XMM0, XMM8
+    PSLLW XMM0, 4
+    MOVDQA XMM8, XMM6
+    PSHUFB XMM8, XMM9
+    POR XMM8, XMM0
+    PXOR XMM0, XMM0
+    // XMM1 and XMM2 accumulate the low and high products, XMM3 the cross terms.
+    MOVDQA XMM5, XMM4
+    PCLMULQDQ XMM5, XMM8, 0
+    PXOR XMM1, XMM5
+    MOVDQA XMM9, XMM4
+    PCLMULQDQ XMM9, XMM8, 17
+    PXOR XMM2, XMM9
+    MOVDQA XMM5, XMM4
+    PCLMULQDQ XMM5, XMM8, 1
+    PCLMULQDQ XMM4, XMM8, 16
+    PXOR XMM3, XMM5
+    PXOR XMM3, XMM4
+    TEST R10, R10
+    JNZ hash_product
+
+    MOVDQA XMM4, XMM3
+    PSLLDQ XMM3, 8
+    PSRLDQ XMM4, 8
+    PXOR XMM1, XMM3
+    PXOR XMM2, XMM4
+    // Fold the highest limb first using x^128 = x^7 + x^2 + x + 1.
+    MOV EAX, 135
+    MOVD XMM5, EAX
+    MOVDQA XMM3, XMM2
+    PCLMULQDQ XMM3, XMM5, 1
+    MOVDQA XMM4, XMM3
+    PSLLDQ XMM3, 8
+    PSRLDQ XMM4, 8
+    PXOR XMM1, XMM3
+    PXOR XMM2, XMM4
+    PCLMULQDQ XMM2, XMM5, 0
+    PXOR XMM1, XMM2
+    // Convert the accumulator back to network order for the following group.
+    MOVDQA XMM2, XMM1
+    PSRLW XMM2, 4
+    PAND XMM1, XMM7
+    PAND XMM2, XMM7
+    MOVDQA XMM0, XMM6
+    PSHUFB XMM0, XMM1
+    PSLLW XMM0, 4
+    MOVDQA XMM1, XMM6
+    PSHUFB XMM1, XMM2
+    POR XMM0, XMM1
+    TEST R9, R9
+    JNZ hash_group
+    MOVDQU [RDX], XMM0
+    MOVDQU XMM6, [RSP]
+    MOVDQU XMM7, [RSP+16]
+    MOVDQU XMM8, [RSP+32]
+    MOVDQU XMM9, [RSP+48]
+    ADD RSP, 72
+    RET
+  }
+}

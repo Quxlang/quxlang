@@ -8,14 +8,38 @@ IMPORT tls;
 
 PRIVATE(MODULE)
 {
+  DOC <$ HTTP/3 and QPACK application error codes from RFC 9114 section 8.1 and RFC 9204 section 6. $>
+  ::http3_code NAMESPACE
+  {
+    ::internal STATIC U32 := 258;
+    ::stream_creation STATIC U32 := 259;
+    ::closed_critical_stream STATIC U32 := 260;
+    ::frame_unexpected STATIC U32 := 261;
+    ::frame_error STATIC U32 := 262;
+    ::excessive_load STATIC U32 := 263;
+    ::id_error STATIC U32 := 264;
+    ::settings_error STATIC U32 := 265;
+    ::missing_settings STATIC U32 := 266;
+    ::request_cancelled STATIC U32 := 268;
+    ::request_incomplete STATIC U32 := 269;
+    ::message_error STATIC U32 := 270;
+    ::decompression_failed STATIC U32 := 512;
+    ::encoder_stream_error STATIC U32 := 513;
+    ::decoder_stream_error STATIC U32 := 514;
+  }
+
   DOC <$ Reads an HTTP/3 request from a completed bidirectional QUIC stream. $>
   ::http3_message STRUCT
   {
+    .decoder VAR qpack_decoder;
     .fields VAR request_fields;
     .body VAR io::byte_writer;
 
     .decode FUNCTION(@input io::buffer_const_ref, @limits:bounds CONST& limits) MUT: request_view
     {
+      .fields.clear();
+      .body.clear();
+      VAR body io::buffer_const_ref;
       VAR reader io::byte_reader :(@input input);
       VAR headers BOOL;
       VAR trailers BOOL;
@@ -24,36 +48,52 @@ PRIVATE(MODULE)
         VAR data := quic::read_field(reader);
         IF (kind == 1) {
           IF (trailers) {
-            THROW error::bad_request;
+            THROW connection_error(http3_code::frame_unexpected);
           }
-          decode_qpack(@input data, @fields .fields, @limits bounds, @trailer headers);
+          TRY {
+            .decoder.decode(@input data, @fields .fields, @limits bounds, @trailer headers);
+          } CATCH truncated CONST& io::unexpected_eof {
+            THROW connection_error(http3_code::decompression_failed);
+          } CATCH invalid CONST& compression_error {
+            THROW connection_error(http3_code::decompression_failed);
+          }
           trailers := headers;
           headers := TRUE;
         } ELSE IF (kind == 0) {
           IF (headers == FALSE || trailers) {
-            THROW error::bad_request;
+            THROW connection_error(http3_code::frame_unexpected);
           }
-          IF (data.size > bounds.body - .body.size()) {
+          IF (data.size > bounds.body - body.size) {
             THROW error::body_too_large;
           }
-          .body.write(data);
+          // A single DATA frame already contains the contiguous request body.
+          IF (body.size == 0) {
+            body := data;
+          } ELSE IF (data.size != 0) {
+            IF (.body.size() == 0) {
+              .body.write(body);
+            }
+            .body.write(data);
+            body := .body.bytes();
+          }
         } ELSE IF (kind <= 9 || kind == 13) {
-          THROW error::bad_request;
+          THROW connection_error(http3_code::frame_unexpected);
         }
       }
       IF (headers == FALSE) {
         THROW error::bad_request;
       }
-      RETURN .fields.complete(@body .body.bytes());
+      RETURN .fields.complete(@body body);
     }
   }
 
   DOC <$ Serializes one HTTP/3 response as a HEADERS frame followed by optional DATA. $>
   ::encode_http3 FUNCTION(@response:reply CONST& response, @head BOOL, @maximum_fields U64,
-    @output MUT& io::byte_writer): BOOL
+    @output MUT& io::byte_writer, @fields MUT& io::byte_writer): BOOL
   {
-    VAR fields io::byte_writer;
-    IF (encode_fields#(@qpack TRUE)(@response reply, @output fields) > maximum_fields) {
+    fields.clear();
+    VAR encoder qpack_encoder;
+    IF (encode_fields(@response reply, @encoder encoder, @output fields) > maximum_fields) {
       RETURN FALSE;
     }
     output.write_byte(1);
@@ -61,6 +101,15 @@ PRIVATE(MODULE)
     IF (head == FALSE && reply.status != 204 && reply.status != 304 && reply.body.size() != 0) {
       output.write_byte(0);
       quic::write_field(@value reply.body.bytes(), @output output);
+    }
+    IF (head == FALSE && reply.trailers.size() != 0) {
+      fields.clear();
+      fields.number(@value 0, @width 2);
+      IF (encode_additional_fields(@fields reply.trailers.bytes(), @encoder encoder, @output fields) > maximum_fields) {
+        RETURN FALSE;
+      }
+      output.write_byte(1);
+      quic::write_field(@value fields.bytes(), @output output);
     }
     RETURN TRUE;
   }
@@ -70,29 +119,19 @@ PRIVATE(MODULE)
     .bytes VAR io::byte_writer;
     .offset VAR SZ;
 
-    DOC <$ Splits responses at flow-control boundaries. A blocked stream resumes on a later credit update. $>
+    DOC <$ The caller supplies an open stream. A complete write includes FIN.
+      Insufficient credit leaves the stream ready for a shorter prefix. $>
     .send FUNCTION(@stream U64, @connection MUT& quic::server_connection) MUT: BOOL
     {
-      IF (connection.write_closed(stream) == FALSE) {
-        VAR count SZ := .bytes.size() - .offset;
-        VAR capacity := connection.write_capacity(stream);
-        IF (capacity == 0) {
-          RETURN FALSE;
-        }
-        IF (count > capacity) {
-          count := capacity;
-        }
-        VAR part := .bytes.bytes().subrange(@offset .offset, @size count);
-        IF (connection.write_stream(@id stream, @data part, @fin .offset + count == .bytes.size()) == FALSE) {
-          RETURN FALSE;
-        }
-        .offset += count;
-        IF (.offset < .bytes.size()) {
-          RETURN FALSE;
-        }
+      VAR data := .bytes.bytes().subrange(@offset .offset);
+      IF (connection.write_stream(@id stream, @data data, @fin TRUE)) {
+        RETURN TRUE;
       }
-      connection.retire_stream(stream);
-      RETURN TRUE;
+      VAR count := connection.write_capacity(stream);
+      IF (count != 0 && connection.write_stream(@id stream, @data data.subrange(@offset 0, @size count))) {
+        .offset += count;
+      }
+      RETURN FALSE;
     }
   }
 
@@ -107,7 +146,7 @@ PRIVATE(MODULE)
       IF (.id.has_value() == FALSE) {
         .id.emplace(@OTHER id);
       } ELSE IF (.id.value() != id) {
-        THROW error::bad_request;
+        THROW connection_error(http3_code::stream_creation);
       }
     }
   }
@@ -120,6 +159,8 @@ PRIVATE(MODULE)
     .decoder VAR critical_stream;
     .settings_seen VAR BOOL;
     .maximum_fields VAR U64;
+    .maximum_push VAR std::optional#U64;
+    .goaway VAR std::optional#U64;
     .waiting VAR std::map#[U64:waiting_response];
     .buffered VAR SZ;
 
@@ -131,7 +172,7 @@ PRIVATE(MODULE)
     .settings FUNCTION(@input io::buffer_const_ref) MUT
     {
       IF (.settings_seen) {
-        THROW error::bad_request;
+        THROW connection_error(http3_code::frame_unexpected);
       }
       VAR reader io::byte_reader :(@input input);
       VAR identifiers std::set#U64;
@@ -142,33 +183,73 @@ PRIVATE(MODULE)
           .maximum_fields := value;
         }
         IF ((id >= 2 && id <= 5) || identifiers.insert(id) == FALSE) {
-          THROW error::bad_request;
+          THROW connection_error(http3_code::settings_error);
         }
         IF ((id == 8 || id == 51) && value > 1) {
-          THROW error::bad_request;
+          THROW connection_error(http3_code::settings_error);
         }
       }
       .settings_seen := TRUE;
     }
 
+    DOC <$ CANCEL_PUSH, GOAWAY and MAX_PUSH_ID each carry exactly one push ID from the client. $>
+    .push_control FUNCTION(@kind U64, @input io::buffer_const_ref) MUT
+    {
+      VAR reader io::byte_reader :(@input input);
+      VAR id := quic::read_integer(reader);
+      IF (reader.remaining() != 0) {
+        THROW connection_error(http3_code::frame_error);
+      }
+      IF (kind == 3) {
+        // This server issues no push promises, so every cancellation names an unpromised push.
+        THROW connection_error(http3_code::id_error);
+      } ELSE IF (kind == 7) {
+        IF (.goaway.has_value() && id > .goaway.value()) {
+          THROW connection_error(http3_code::id_error);
+        }
+        .goaway.emplace(@OTHER id);
+      } ELSE {
+        IF (.maximum_push.has_value() && id < .maximum_push.value()) {
+          THROW connection_error(http3_code::id_error);
+        }
+        .maximum_push.emplace(@OTHER id);
+      }
+    }
+
+    DOC <$ Partial frames resume at their type byte. A frame containing one QUIC integer can
+      never require more than eight payload bytes, even with a nonminimal encoding. $>
     .control_frames FUNCTION(@input io::buffer_const_ref) MUT
     {
       VAR bytes := input.subrange(@offset .control.position);
       VAR reader io::byte_reader :(@input bytes);
       LOOP WHILE (reader.remaining() != 0) DO {
         VAR kind U64;
-        VAR data io::buffer_const_ref;
+        VAR length U64;
         TRY {
           kind := quic::read_integer(reader);
-          data := quic::read_field(reader);
+          length := quic::read_integer(reader);
         } CATCH partial CONST& io::unexpected_eof {
           RETURN;
         }
+        VAR push_control BOOL := kind == 3 || kind == 7 || kind == 13;
+        IF (length > (reader.remaining() AS U64)) {
+          IF (push_control && length > 8) {
+            THROW connection_error(http3_code::excessive_load);
+          }
+          RETURN;
+        }
+        VAR data := reader.take(length AS CHECKED SZ);
         IF (kind == 4) {
           .settings(@input data);
         }
-        ELSE IF (.settings_seen == FALSE || kind <= 2 || kind == 5 || kind == 6 || kind == 8 || kind == 9) {
-          THROW error::bad_request;
+        ELSE IF (.settings_seen == FALSE) {
+          THROW connection_error(http3_code::missing_settings);
+        }
+        ELSE IF (kind <= 2 || kind == 5 || kind == 6 || kind == 8 || kind == 9) {
+          THROW connection_error(http3_code::frame_unexpected);
+        }
+        ELSE IF (push_control) {
+          .push_control(@kind kind, @input data);
         }
         .control.position := input.size - reader.remaining();
       }
@@ -187,8 +268,11 @@ PRIVATE(MODULE)
       IF (kind > 3) {
         RETURN;
       }
-      IF (stream.fin || stream.reset || kind == 1) {
-        THROW error::bad_request;
+      IF (kind == 1) {
+        THROW connection_error(http3_code::stream_creation);
+      }
+      IF (stream.fin || stream.reset) {
+        THROW connection_error(http3_code::closed_critical_stream);
       }
       VAR data := reader.take(reader.remaining());
       IF (kind == 0) {
@@ -198,23 +282,48 @@ PRIVATE(MODULE)
         .encoder.bind(stream.id);
         LOOP VALUE(index SZ) FROM(.encoder.position) UNTIL(data.size) DO {
           IF (data.data[index] != 32) {
-            THROW error::bad_request;
+            THROW connection_error(http3_code::encoder_stream_error);
           }
         }
         .encoder.position := data.size;
       } ELSE {
         .decoder.bind(stream.id);
-        IF (data.size != 0) {
-          THROW error::bad_request;
+        // A decoder can cancel a stream even when the dynamic table has no entries.
+        // No insertion or acknowledgment is possible with zero capacity.
+        VAR instructions io::byte_reader :(@input data.subrange(@offset .decoder.position));
+        LOOP WHILE (instructions.remaining() != 0) DO {
+          VAR first := instructions.number(1) AS CHECKED U8;
+          IF ((first #&& 192) != 64) {
+            THROW connection_error(http3_code::decoder_stream_error);
+          }
+          TRY {
+            prefix_integer(@first first, @mask 63, @reader instructions);
+          } CATCH partial CONST& io::unexpected_eof {
+            RETURN;
+          } CATCH invalid CONST& compression_error {
+            THROW connection_error(http3_code::decoder_stream_error);
+          }
+          .decoder.position := data.size - instructions.remaining();
         }
       }
     }
+  }
+
+  DOC <$ The receive queue processes requests synchronously. Their decoded fields,
+    reply and encoding buffers can serve the next stream after dispatch. $>
+  ::http3_exchange STRUCT ROOTED
+  {
+    .incoming VAR http3_message;
+    .reply VAR response;
+    .fields VAR io::byte_writer;
+    .output VAR io::byte_writer;
   }
 
   ::http3_dispatch TEMPLATE(@T:handler_type TYPE) STRUCT
   {
     ::connection_state ALIAS http3_state;
     .handler VAR CONST->handler_type;
+    .exchange VAR MUT->http3_exchange;
     .bounds VAR limits;
     .buffer_limit VAR SZ;
 
@@ -231,26 +340,59 @@ PRIVATE(MODULE)
       control.write_byte(4);
       quic::write_field(@value settings.bytes(), @output control);
       IF (connection.write_stream(@id 3, @data control.bytes()) == FALSE) {
-        THROW error::bad_request;
+        THROW connection_error(http3_code::stream_creation);
       }
     }
 
-    .respond FUNCTION(@connection MUT& quic::server_connection, @id U64, @state MUT& http3_state) CONST
+    .respond FUNCTION(@connection MUT& quic::server_connection, @stream CONST& quic::stream_event_view,
+      @state MUT& http3_state, @first MUT& BOOL) CONST
     {
-      VAR incoming http3_message;
-      VAR message := incoming.decode(@input connection.stream_bytes(id), @limits .bounds);
-      VAR reply response;
+      VAR id := stream.id;
+      VAR input := stream.data;
+      IF (stream.offset != 0) {
+        input := connection.stream_bytes(id);
+      }
+      VAR message request_view;
       TRY {
-        .handler->.handle(@request message, @response reply);
+        message := .exchange->.incoming.decode(@input input, @limits .bounds);
+        message.protocol := version::http3;
+      } CATCH invalid CONST& error {
+        VAR code := http3_code::message_error;
+        IF (invalid == error::body_too_large || invalid == error::headers_too_large) {
+          code := http3_code::excessive_load;
+        } ELSE IF (input.size == 0) {
+          code := http3_code::request_incomplete;
+        }
+        connection.reset_stream(@id id, @code code AS U64);
+        connection.retire_stream(id);
+        RETURN;
+      }
+      VAR reply MUT& response := .exchange->.reply;
+      reply.reset();
+      TRY {
+        STATIC_IF (IS_FUNCTUM_CALLABLE_WITH(handler_type::.handle, @THIS CONST& handler_type,
+          @request CONST& request_view, @reader MUT& io::byte_reader, @response MUT& response)) {
+          VAR reader := message.body_reader();
+          .handler->.handle(@request message, @reader reader, @response reply);
+        }
+        STATIC_ELSE {
+          .handler->.handle(@request message, @response reply);
+        }
       }
       CATCH DEFAULT {
         reply.reset();
         reply.status := 500;
       }
+      reply.stamp(@first first);
+      first := FALSE;
       VAR result waiting_response;
+      result.bytes <-> .exchange->.output;
+      result.bytes.clear();
       IF (encode_http3(@response reply, @head message.method.content_equals("HEAD"),
-        @maximum_fields state.maximum_fields, @output result.bytes)) {
+        @maximum_fields state.maximum_fields, @output result.bytes, @fields .exchange->.fields)) {
         IF (result.send(@stream id, @connection connection)) {
+          connection.retire_stream(id);
+          result.bytes <-> .exchange->.output;
           RETURN;
         }
         IF (result.bytes.size() <= .buffer_limit - state.buffered) {
@@ -260,7 +402,7 @@ PRIVATE(MODULE)
           RETURN;
         }
       }
-      connection.reset_stream(@id id, @code 263);
+      connection.reset_stream(@id id, @code http3_code::excessive_load AS U64);
       connection.retire_stream(id);
     }
 
@@ -277,13 +419,15 @@ PRIVATE(MODULE)
           }
           VAR id := ready.value();
           VAR pending MUT& waiting_response := state.waiting.at(@key id);
-          IF (pending.send(@stream id, @connection connection)) {
+          IF (connection.write_closed(id) || pending.send(@stream id, @connection connection)) {
+            connection.retire_stream(id);
             state.buffered -= pending.bytes.size();
             state.waiting.erase(@key id);
           } ELSE {
             connection.request_write(id);
           }
         }
+        VAR first BOOL := TRUE;
         VAR stream quic::stream_event_view;
         LOOP WHILE (connection.read_stream(stream)) DO {
           IF ((stream.id #&& 3) == 2) {
@@ -293,20 +437,24 @@ PRIVATE(MODULE)
             }
           } ELSE IF ((stream.id #&& 3) == 0) {
             IF (stream.reset) {
-              connection.reset_stream(@id stream.id, @code 268);
+              connection.reset_stream(@id stream.id, @code http3_code::request_cancelled AS U64);
               connection.retire_stream(stream.id);
             } ELSE IF (stream.fin) {
               IF (connection.write_closed(stream.id)) {
                 connection.retire_stream(stream.id);
               }
               ELSE {
-                .respond(@connection connection, @id stream.id, @state state);
+                .respond(@connection connection, @stream stream, @state state, @first first);
               }
             }
           }
         }
+      } CATCH failure CONST& connection_error {
+        connection.close(@code failure.code AS U64);
+      } CATCH truncated CONST& io::unexpected_eof {
+        connection.close(@code http3_code::frame_error AS U64);
       } CATCH DEFAULT {
-        connection.close(@code 257, @reason "Invalid HTTP/3 message");
+        connection.close(@code http3_code::internal AS U64);
       }
     }
   }
@@ -318,10 +466,29 @@ DOC <$ Serves HTTP/3 with static QPACK over QUIC v1. The handler receives the sa
   @timers MUT& io::timer_queue, @limits:bounds limits DEFAULT(limits()), @transport quic::limits DEFAULT(quic::limits()),
   @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
 {
+  VAR exchange http3_exchange;
   VAR dispatch http3_dispatch#handler_type;
+  dispatch.exchange := exchange<-;
   dispatch.handler := handler<-;
   dispatch.bounds := bounds;
   dispatch.buffer_limit := transport.queued_bytes;
   quic::serve(@socket socket, @identity identity, @protocol "h3", @handler dispatch,
     @timers timers, @limits transport, @maximum_connections maximum_connections);
+}
+
+DOC <$ Distributes independent HTTP/3 receive queues over the runtime pool.
+  Each queue owns a QUIC dispatcher and its own connection limit. $>
+::serve_http3 FUNCTION(@sockets CONST& net::udp_session_group, @pool CONST& io::runtime_pool,
+  @identity CONST& tls::server_identity, @handler CONST& AUTO, @timers MUT& io::timer_queue,
+  @limits:bounds limits DEFAULT(limits()), @transport quic::limits DEFAULT(quic::limits()),
+  @connections_per_queue SZ DEFAULT((0 AS SZ) #!!)) ASYNC
+{
+  VAR sessions std::task_group;
+  VAR dispatch session_dispatch;
+  dispatch.pool := pool<-;
+  dispatch.sessions := sessions<-;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(sockets.size()) DO {
+    ON(dispatch) RUN serve_http3(@socket sockets.session(index), @handler handler, @identity identity,
+      @timers timers, @limits bounds, @transport transport, @maximum_connections connections_per_queue);
+  }
 }

@@ -40,32 +40,83 @@ PRIVATE(MODULE)
     256
   ]);
 
-  DOC <$ Decodes an entire Huffman string. Only a prefix of EOS of up to seven bits is valid padding. $>
-  ::read_huffman FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  DOC <$ A nonzero length identifies the first symbol in an eight-bit prefix. $>
+  ::huffman_prefix STRUCT
   {
-    VAR length SZ;
-    VAR code U32;
-    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
-      VAR byte U8 := input.data[index] AS U8;
-      LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
-        code := (code #++ 1) #|| (((byte #-- (7 - bit)) #&& 1) AS U32);
-        length++;
-        VAR ordinal U32 := code - first_code[length];
-        IF (ordinal < code_count[length]) {
-          VAR symbol := huffman_symbols[(symbol_offset[length] + ordinal) AS SZ];
-          IF (symbol == 256) {
-            THROW error::bad_request;
-          }
-          output.write_byte(symbol AS CHECKED U8 AS BYTE);
-          length := 0;
-          code := 0;
-        } ELSE IF (length == 30) {
-          THROW error::bad_request;
+    .symbol VAR BYTE;
+    .length VAR U8;
+  }
+
+  DOC <$ Each short code occupies every byte that begins with that code. $>
+  ::short_huffman_codes FUNCTION(): [256]huffman_prefix
+  {
+    VAR entries [256]huffman_prefix;
+    LOOP VALUE(length SZ) FROM(1) UNTIL(9) DO {
+      LOOP VALUE(ordinal U32) FROM(0) UNTIL(code_count[length]) DO {
+        VAR code := (first_code[length] + ordinal) AS SZ;
+        VAR symbol := huffman_symbols[(symbol_offset[length] + ordinal) AS SZ];
+        VAR start := code #++ (8 - length);
+        VAR end := (code + 1) #++ (8 - length);
+        LOOP VALUE(index SZ) FROM(start) UNTIL(end) DO {
+          entries[index].symbol := symbol AS CHECKED U8 AS BYTE;
+          entries[index].length := length AS CHECKED U8;
         }
       }
     }
-    IF (length > 7 || code != ((1 AS U32) #++ length) - 1) {
-      THROW error::bad_request;
+    RETURN entries;
+  }
+
+  DOC <$ A long code starts at the high bit of the input word. An incomplete code
+    or the reserved end-of-string symbol invalidates the field section. $>
+  ::read_long_huffman_code FUNCTION(@bits U64, @available SZ): huffman_prefix
+  {
+    LOOP VALUE(length SZ) FROM(9) UNTIL(code_count.SIZE()) DO {
+      IF (length > available) {
+        BREAK;
+      }
+      VAR code := (bits #-- (64 - length)) AS CHECKED U32;
+      VAR ordinal := code - first_code[length];
+      IF (ordinal < code_count[length]) {
+        VAR symbol := huffman_symbols[(symbol_offset[length] + ordinal) AS SZ];
+        IF (symbol == 256) {
+          THROW compression_error();
+        }
+        VAR result huffman_prefix;
+        result.symbol := symbol AS CHECKED U8 AS BYTE;
+        result.length := length AS CHECKED U8;
+        RETURN result;
+      }
+    }
+    THROW compression_error();
+  }
+
+  DOC <$ Decodes HPACK and QPACK strings with the next code in the high bits.
+    Up to seven trailing one bits form the only permitted padding. $>
+  ::read_huffman FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    STATIC prefixes [256]huffman_prefix := short_huffman_codes();
+    VAR position SZ;
+    VAR available SZ;
+    VAR bits U64;
+    LOOP WHILE (position < input.size || available != 0) DO {
+      LOOP WHILE (available < 30 && position < input.size) DO {
+        available += 8;
+        bits #||= (input.data[position] AS U8 AS U64) #++ (64 - available);
+        position++;
+      }
+      VAR decoded := prefixes[(bits #-- 56) AS CHECKED SZ];
+      IF (decoded.length == 0 || (decoded.length AS SZ) > available) {
+        IF (available < 8) {
+          IF (((bits #!!) #-- (64 - available)) != 0) {
+            THROW compression_error();
+          }
+          RETURN;
+        }
+        decoded := read_long_huffman_code(@bits bits, @available available);
+      }
+      output.write_byte(decoded.symbol);
+      bits #++= decoded.length AS SZ;
+      available -= decoded.length AS SZ;
     }
   }
 
@@ -80,11 +131,11 @@ PRIVATE(MODULE)
     LOOP DO {
       VAR next := reader.number(1);
       IF (shift > 56 || (shift == 56 && (next #&& 127) > 63)) {
-        THROW error::bad_request;
+        THROW compression_error();
       }
       value += (next #&& 127) #++ shift;
       IF (value > 4611686018427387903) {
-        THROW error::bad_request;
+        THROW compression_error();
       }
       IF (next < 128) {
         RETURN value;
@@ -108,18 +159,21 @@ PRIVATE(MODULE)
     output.write_byte(rest AS CHECKED U8 AS BYTE);
   }
 
-  ::literal_string FUNCTION(@first U8, @mask U8, @reader MUT& io::byte_reader, @output MUT& io::byte_writer)
+  DOC <$ Plain literals refer to the field section. Huffman literals use the supplied storage
+    until the next decoded string in that storage. $>
+  ::literal_string FUNCTION(@first U8, @mask U8, @reader MUT& io::byte_reader,
+    @storage MUT& io::byte_writer): io::buffer_const_ref
   {
     VAR length := prefix_integer(@first first, @mask mask, @reader reader);
     IF (length > (reader.remaining() AS U64)) {
-      THROW error::bad_request;
+      THROW compression_error();
     }
     VAR field := reader.take(length AS CHECKED SZ);
-    IF ((first #&& (mask + 1)) != 0) {
-      read_huffman(@input field, @output output);
+    IF ((first #&& (mask + 1)) == 0) {
+      RETURN field;
     }
-    ELSE {
-      output.write(field);
-    }
+    storage.clear();
+    read_huffman(@input field, @output storage);
+    RETURN storage.bytes();
   }
 }

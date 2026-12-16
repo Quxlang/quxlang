@@ -705,6 +705,82 @@ LANGUAGE QUXLANG EN 0.0;
     BR %r14
   }
 
+  DOC <$ The send_messages procedure invokes the Linux sendmmsg operation through the X64 system-call ABI. $>
+  ::send_messages ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 307
+    SYSCALL
+    RET
+  }
+
+  DOC <$ The send_messages procedure invokes the Linux sendmmsg operation through the X86 system-call ABI. $>
+  ::send_messages ASM_PROCEDURE X86
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    PUSH EBX
+    PUSH ESI
+    MOV EBX, [ESP+12]
+    MOV ECX, [ESP+16]
+    MOV EDX, [ESP+20]
+    MOV ESI, [ESP+24]
+    MOV EAX, 345
+    INT 0x80
+    POP ESI
+    POP EBX
+    RET
+  }
+
+  DOC <$ The send_messages procedure invokes the Linux sendmmsg operation through the ARM32 system-call ABI. $>
+  ::send_messages ASM_PROCEDURE ARM32
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    SUB SP, SP, 8
+    STR R7, [SP, 0]
+    MOVW R7, 374
+    SVC 0
+    LDR R7, [SP, 0]
+    ADD SP, SP, 8
+    BX LR
+  }
+
+  DOC <$ The send_messages procedure invokes the Linux sendmmsg operation through the ARM64 system-call ABI. $>
+  ::send_messages ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    MOV X8, 269
+    SVC 0
+    RET
+  }
+
+  DOC <$ Implements the Linux RISC-V sendmmsg operation. $>
+  ::send_messages ASM_PROCEDURE RISCV32
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    LI a7, 269
+    ECALL
+    RET
+  }
+
+  DOC <$ Implements the Linux RISC-V sendmmsg operation. $>
+  ::send_messages ASM_PROCEDURE RISCV64
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    LI a7, 269
+    ECALL
+    RET
+  }
+
+  DOC <$ The send_messages procedure invokes the Linux sendmmsg operation through the Z_ARCH system-call ABI. $>
+  ::send_messages ASM_PROCEDURE Z_ARCH
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    LGHI %r1, 358
+    SVC 0
+    BR %r14
+  }
+
   DOC <$ The receive_message procedure invokes Linux recvmsg through the X64 system-call ABI. $>
   ::receive_message ASM_PROCEDURE X64
     CALLABLE CALLCONV CCALL(@socket I32, @message MUT->datagram_message, @flags I32; RETURN signed_byte_count)

@@ -1,79 +1,225 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT grpc;
 IMPORT http;
 IMPORT io;
+IMPORT json;
+IMPORT protobuf;
+IMPORT std;
 
-PRIVATE(MODULE)
+::endpoints NAMESPACE
 {
-  DOC <$ Parses an unsigned decimal parameter with checked arithmetic. $>
-  ::decimal FUNCTION(@ARG:input io::buffer_const_ref): U64
+  DOC <$ Maps malformed request data and out-of-range arithmetic to a client error. $>
+  ::validate FUNCTION(@request CONST& http::request_view, @response MUT& http::response, @next AUTO)
   {
-    IF (input.size == 0) {
-      THROW http::error::bad_request;
-    }
-    VAR value U64;
-    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
-      VAR digit U8 := input.data[index] AS U8;
-      IF (digit < 48 || digit > 57) {
-        THROW http::error::bad_request;
+    TRY {
+      next(@request request, @response response);
+      RETURN;
+    } CATCH reason CONST& http::error {
+      IF (reason != http::error::bad_request) {
+        RETHROW;
       }
-      value := value *? 10 +? ((digit - 48) AS U64);
+    } CATCH reason CONST& json::error {
+      IF (reason != json::error::syntax && reason != json::error::missing_key) {
+        RETHROW;
+      }
+    } CATCH invalid CONST& io::invalid_unicode {
+    } CATCH overflow CONST& ARITHMETIC_OVERFLOW {
     }
-    RETURN value;
+    response.reset();
+    response.status := 400;
+  }
+
+  DOC <$ The two baseline protocols share the same checked arithmetic. $>
+  ::sum FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    VAR total := request.query_unsigned(@name "a") +? request.query_unsigned(@name "b");
+    IF (request.method.content_equals("POST")) {
+      total := total +? request.body_unsigned();
+    }
+    response.send(@number total);
+  }
+
+  DOC <$ Decodes the two int32 fields of benchmark.SumRequest. Absent fields have value zero.
+    Repeated singular fields use their last value, and unknown fields retain wire compatibility. $>
+  ::get_sum FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    VAR reader io::byte_reader :(@input input);
+    VAR key protobuf::field_key;
+    VAR left I32;
+    VAR right I32;
+    LOOP WHILE (key.read(reader)) DO {
+      IF (key.encoding == protobuf::wire_type::varint && key.number == 1) {
+        left := protobuf::read_int32(reader);
+      } ELSE IF (key.encoding == protobuf::wire_type::varint && key.number == 2) {
+        right := protobuf::read_int32(reader);
+      } ELSE {
+        key.skip(reader);
+      }
+    }
+    VAR total := (left AS I64) + (right AS I64);
+    IF (total < -2147483648 || total > 2147483647) {
+      THROW grpc::status::out_of_range;
+    }
+    IF (total != 0) {
+      protobuf::write_int32(@field 1, @value total AS CHECKED I32, @output output);
+    }
+  }
+
+  ::unary_sum FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    grpc::unary(@request request.message, @response response, @handler get_sum);
+  }
+
+  ::echo_message FUNCTION(@message CONST& http::websocket_message, @sender MUT& http::websocket_sender)
+  {
+    sender.send(@kind message.kind, @payload message.payload);
+  }
+
+  ::websocket FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    response.upgrade_websocket(@request request.message, @handler echo_message<-);
+  }
+
+  ::echo FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    response.send(@body request.body, @media_type "application/octet-stream");
+  }
+
+  DOC <$ The compliance resource supplies representation data for HEAD and flow-control tests. $>
+  ::specification FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    response.send(@body "spec ok");
+  }
+
+  ::specification_options FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    response.send(@body "", % [http::response_header(@name "Allow", @value "GET, HEAD, POST, OPTIONS")]);
+  }
+
+  DOC <$ Reports the received fields in order, including repeated and empty values. $>
+  ::echo_headers FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    VAR fields := request.header_fields();
+    VAR name io::buffer_const_ref;
+    VAR value io::buffer_const_ref;
+    LOOP WHILE (fields.read(@name name, @value value)) DO {
+      response.body.write(name);
+      response.body.write(": ");
+      response.body.write(value);
+      response.body.write("\r\n");
+    }
+  }
+
+  DOC <$ Reverses each array independently and rotates the result right by the request parameter. $>
+  ::transform FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
+  {
+    VAR distance := request.query_unsigned(@name "k", @fallback 0 AS U64);
+    VAR value := request.json_body();
+    value.reorder_arrays(@order -< (@positions MUT& std::dynarr#SZ) {
+      IF (positions.size() > 1) {
+        VAR shift := (distance % (positions.size() AS U64)) AS CHECKED SZ;
+        std::reverse(@range positions);
+        std::rotate(@range positions, @middle positions.END() - shift);
+      }
+    });
+    response.send(@json value);
+  }
+
+  DOC <$ The plaintext catalog route negotiates compression after serialization. $>
+  ::compress FUNCTION(@request CONST& http::routed_request, @response MUT& http::response, @next AUTO)
+  {
+    next(@request request, @response response);
+    response.negotiate_gzip(@request request);
   }
 }
 
-DOC <$ Implements the HttpArena request handlers. $>
+DOC <$ Shares one decoded dataset and a static directory between listeners. $>
 ::application STRUCT ROOTED
 {
   PRIVATE(CLASS)
   {
     .items VAR catalog;
+    .files VAR MUT->http::static_directory;
   }
 
-  .CONSTRUCTOR FUNCTION(@dataset io::buffer_const_ref)
+  .asset FUNCTION(@request CONST& http::routed_request, @response MUT& http::response) CONST
+  {
+    .files->.serve(@name request.path_value("filename"), @request request, @response response);
+  }
+
+  .CONSTRUCTOR FUNCTION(@dataset io::buffer_const_ref, @files MUT->http::static_directory)
     :> .items:(@dataset dataset)
   {
+    .files := files;
   }
 
-  .handle FUNCTION(@request CONST& http::request_view, @response MUT& http::response) CONST
+  .list FUNCTION(@request CONST& http::routed_request, @response MUT& http::response) CONST
   {
-    VAR post BOOL := request.method.content_equals("POST");
-    IF (post == FALSE && request.method.content_equals("GET") == FALSE && request.method.content_equals("HEAD") == FALSE) {
-      response.status := 405;
-      response.add_header(@name "Allow", @value "GET, HEAD, POST");
+    VAR count := request.path_unsigned("count");
+    VAR factor := request.query_unsigned(@name "m", @fallback 1 AS U64);
+    response.send(@json .items.select(@count count, @multiplier factor));
+  }
+
+  DOC <$ Each listener holds a reference to the same application. The synchronous route
+    table binds the actions to this application for the duration of the call. $>
+  .dispatch FUNCTION(@request CONST& http::request_view, @response MUT& http::response) CONST
+  {
+    VAR table := http::router(@routes .routes(@catalog_handler .list));
+    table.handle(@request request, @response response);
+  }
+
+  DOC <$ The plaintext listener also accepts gzip on the catalog resource. $>
+  .dispatch_compressed FUNCTION(@request CONST& http::request_view, @response MUT& http::response) CONST
+  {
+    VAR compressed := http::with_middleware(@middleware endpoints::compress, @handler .list);
+    VAR table := http::router(@routes .routes(@catalog_handler compressed));
+    table.handle(@request request, @response response);
+  }
+
+  DOC <$ Registers the shared routes with the listener's catalog handler. $>
+  .routes FUNCTION(@catalog_handler AUTO) SYNC CONST: AUTO
+  {
+    RETURN :[
+      http::route#(@method "GET", @path "/baseline11")(@handler endpoints::sum),
+      http::route#(@method "POST", @path "/baseline11")(@handler endpoints::sum),
+      http::route#(@method "GET", @path "/baseline2")(@handler endpoints::sum),
+      http::route#(@method "POST", @path "/baseline2")(@handler endpoints::sum),
+      http::route#(@method "GET", @path "/json/{count}")(@handler catalog_handler),
+      http::route#(@method "POST", @path "/json")(@handler endpoints::transform),
+      http::route#(@method "POST", @path "/benchmark.BenchmarkService/GetSum")(@handler endpoints::unary_sum),
+      http::route#(@method "GET", @path "/ws")(@handler endpoints::websocket),
+      http::route#(@method "POST", @path "/echo")(@handler endpoints::echo),
+      http::route#(@method "GET", @path "/static/{filename}")(@handler .asset),
+      http::route#(@method "GET", @path "/spec")(@handler endpoints::specification),
+      http::route#(@method "POST", @path "/spec")(@handler endpoints::echo),
+      http::route#(@method "OPTIONS", @path "/spec")(@handler endpoints::specification_options),
+      http::route#(@method "OPTIONS", @path "*")(@handler endpoints::specification_options),
+      http::route#(@method "GET", @path "/spec/headers")(@handler endpoints::echo_headers),
+      http::route#(@method "POST", @path "/spec/headers")(@handler endpoints::echo_headers)
+    ];
+  }
+}
+
+DOC <$ The plaintext listener schedules timer completions on the connection runtime. $>
+::delays STRUCT
+{
+  .timers VAR MUT->io::timer_queue;
+
+  .delay FUNCTION(@request CONST& http::routed_request, @response MUT& http::response) ASYNC CONST
+  {
+    VAR milliseconds U32;
+    TRY {
+      milliseconds := request.path_unsigned("milliseconds") AS CHECKED U32;
+    } CATCH reason CONST& http::error {
+      response.status := 400;
+      RETURN;
+    } CATCH overflow CONST& ARITHMETIC_OVERFLOW {
+      response.status := 400;
       RETURN;
     }
-    TRY {
-      IF (request.path.content_equals("/baseline11") || request.path.content_equals("/baseline2")) {
-        VAR left := request.query_value("a");
-        VAR right := request.query_value("b");
-        IF (left.has_value() == FALSE || right.has_value() == FALSE) {
-          THROW http::error::bad_request;
-        }
-        VAR sum U64 := decimal(left.value()) +? decimal(right.value());
-        IF (post) {
-          sum := sum +? decimal(request.body);
-        }
-        response.body.write_unsigned(sum);
-      } ELSE IF (request.path.size >= 6 && request.path.subrange(@offset 0, @size 6).content_equals("/json/") && post == FALSE) {
-        VAR count U64 := decimal(request.path.subrange(@offset 6));
-        VAR factor := request.query_value("m");
-        VAR multiplier U64 := 1;
-        IF (factor.has_value()) {
-          multiplier := decimal(factor.value());
-        }
-        response.set_content_type("application/json");
-        .items.serialize(@count count, @multiplier multiplier, @body response.body);
-      } ELSE IF (request.path.content_equals("/echo") && post) {
-        response.set_content_type("application/octet-stream");
-        response.body.write(request.body);
-      } ELSE {
-        response.status := 404;
-      }
-    } CATCH DEFAULT {
-      response.reset();
-      response.status := 400;
-    }
+    VAR elapsed := .timers->.after(@milliseconds milliseconds);
+    AWAIT(elapsed);
+    response.send(@number milliseconds AS U64);
   }
 }

@@ -131,9 +131,13 @@ PRIVATE(MODULE)
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
     .buffer VAR io::buffer_ref;
+    .end_on_reset VAR BOOL;
 
-    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref)
-      :> .handle:(@OTHER socket), .buffer:(@OTHER buffer) {}
+    .CONSTRUCTOR FUNCTION(@socket CONST& socket_operation_handle, @buffer CONST& io::buffer_ref,
+      @end_on_reset BOOL DEFAULT(FALSE))
+      :> .handle:(@OTHER socket), .buffer:(@OTHER buffer), .end_on_reset:(@OTHER end_on_reset)
+    {
+    }
 
     .issue FUNCTION(@handle native_socket_ref, @overlapped MUT->syscall::windows::overlapped) MUT: BOOL
     {
@@ -142,13 +146,24 @@ PRIVATE(MODULE)
       VAR flags U32;
       VAR status I32 := syscall::windows::socket_receive(@socket handle, @buffers native_buffer<-, @count 1,
         @transferred NULL, @flags flags<-, @overlapped overlapped, @completion NULL);
-      require_windows_socket_submission(@issued status == 0);
+      IF (status != 0) {
+        VAR failure := syscall::windows::socket_last_error();
+        IF (failure != 997) {
+          .buffer.size := read_failure(@reason translate_socket_error(@code failure AS I64),
+            @end_on_reset .end_on_reset);
+          RETURN TRUE;
+        }
+      }
       RETURN FALSE;
     }
 
-    .complete FUNCTION(@overlapped MUT->syscall::windows::overlapped, @size SZ, @error U32) MUT
+    .complete FUNCTION(@overlapped MUT->syscall::windows::overlapped, @size SZ, @error:code U32) MUT
     {
-      require_windows_socket_completion(@error error);
+      IF (code != 0) {
+        .buffer.size := read_failure(@reason translate_socket_error(@code code AS I64),
+          @end_on_reset .end_on_reset);
+        RETURN;
+      }
       .buffer.size := size;
     }
 

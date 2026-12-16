@@ -6,6 +6,13 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
+  // IP_MTU_DISCOVER and IPV6_MTU_DISCOVER use IP_PMTUDISC_PROBE for path probes.
+  ::ipv4_fragmentation_option INCLUDE_IF(OS_LINUX) STATIC I32 := 10;
+  ::ipv6_fragmentation_option INCLUDE_IF(OS_LINUX) STATIC I32 := 23;
+  ::prevent_fragmentation_value INCLUDE_IF(OS_LINUX) STATIC I32 := 3;
+  ::socket_option_level INCLUDE_IF(OS_LINUX) STATIC I32 := 1;
+  ::receive_buffer_option INCLUDE_IF(OS_LINUX) STATIC I32 := 8;
+
   DOC <$ The translate_socket_error function translates the target's socket error numbers into portable categories. $>
   ::translate_socket_error INCLUDE_IF(OS_LINUX) FUNCTION(@code I64): error
   {
@@ -66,7 +73,7 @@ PRIVATE(MODULE)
     {
       RETURN error::invalid_argument;
     }
-    IF (code == 95)
+    IF (code == 92 || code == 95)
     {
       RETURN error::unsupported;
     }
@@ -169,38 +176,78 @@ PRIVATE(MODULE)
     RETURN TRUE;
   }
 
-  DOC <$ Transfers one TCP prefix and returns FALSE when the socket would block. Empty requests complete with zero bytes. A zero-byte read of a nonempty request denotes orderly EOF. $>
-  ::transfer_socket INCLUDE_IF(OS_LINUX) TEMPLATE(@writing VALUE BOOL)
-    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO, @result MUT& SZ): BOOL
+  DOC <$ Performs one native stream transfer and preserves the native error indication. $>
+  ::transfer_tcp_prefix INCLUDE_IF(OS_LINUX) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO): syscall::signed_byte_count
   {
-    IF (buffer.size == 0)
-    {
-      IF (handle == invalid_socket_handle()) { THROW error::closed; }
-      result := 0;
-      RETURN TRUE;
+    VAR count := socket_transfer_size(@size buffer.size) AS SZ;
+    STATIC_IF (writing) {
+      RETURN syscall::linux::send_to(@socket handle, @buffer buffer.data, @count count,
+        @flags 16384, @address NULL, @length 0);
+    } STATIC_ELSE {
+      RETURN syscall::linux::receive_from(@socket handle, @buffer buffer.data, @count count,
+        @flags 0, @address NULL, @length NULL);
     }
-    LOOP WHILE(TRUE) DO
-    {
-      VAR transferred syscall::signed_byte_count;
-      STATIC_IF(writing)
-      {
-        transferred := syscall::linux::send_to(@socket handle, @buffer buffer.data, @count socket_transfer_size(@size buffer.size) AS SZ,
-          @flags 16384, @address NULL, @length 0);
+  }
+
+  DOC <$ Submits a prefix of the pending datagrams in one nonblocking system call.
+    A partial return commits exactly that prefix. The ordinary socket operation
+    handles retries, unavailable system calls and individual failures. $>
+  ::send_datagram_prefix INCLUDE_IF(OS_LINUX) FUNCTION(@handle native_socket_ref,
+    @packets CONST=>>outgoing_datagram, @count SZ): SZ
+  {
+    STATIC capacity SZ := 32;
+    VAR addresses [capacity]internet_address_storage;
+    VAR vectors [capacity]syscall::datagram_vector;
+    VAR messages [capacity]syscall::datagram_delivery;
+    VAR control [capacity]syscall::datagram_segmentation;
+    VAR boundaries [capacity]SZ;
+    VAR used SZ;
+    VAR pending SZ;
+    LOOP WHILE (used < count && used < capacity) DO {
+      VAR first := used;
+      VAR segment := packets[first].data.size();
+      IF (segment > 65507) {
+        BREAK;
       }
-      STATIC_ELSE
-      {
-        transferred := syscall::linux::receive_from(@socket handle, @buffer buffer.data, @count socket_transfer_size(@size buffer.size) AS SZ,
-          @flags 0, @address NULL, @length NULL);
+      VAR total SZ;
+      LOOP DO {
+        VAR bytes := packets[used].data.bytes();
+        vectors[used].address := IBC_GETADDR(@PTR bytes.data);
+        vectors[used].length := bytes.size;
+        used++;
+        total += bytes.size;
+        IF (used == count || used == capacity || segment == 0 || bytes.size != segment ||
+          packets[used].data.size() == 0 || packets[used].data.size() > segment ||
+          packets[used].data.size() > 65507 - total ||
+          (packets[first].destination <=> packets[used].destination) != ORDER::EQUAL) {
+          BREAK;
+        }
       }
-      IF (transferred >= 0)
-      {
-        result := transferred AS CHECKED SZ;
-        RETURN TRUE;
+      VAR current IBC MUT& syscall::datagram_message := messages[pending].message;
+      current.name := IBC_GETADDR(@PTR addresses[pending]<-);
+      current.name_length := encode_socket_address(@address addresses[pending], @endpoint packets[first].destination);
+      current.vectors := IBC_GETADDR(@PTR vectors[first]<-);
+      current.vector_count := used - first;
+      IF (current.vector_count > 1) {
+        control[pending].length := SIZEOF(SZ) + 2 * SIZEOF(I32) + SIZEOF(U16);
+        control[pending].level := 17; // SOL_UDP
+        control[pending].type := 103; // UDP_SEGMENT
+        control[pending].size := segment AS CHECKED U16;
+        current.control := IBC_GETADDR(@PTR control[pending]<-);
+        current.control_length := SIZEOF(syscall::datagram_segmentation);
       }
-      VAR failure error := translate_socket_error(@code socket_failure_code(@status transferred AS I64));
-      IF (failure == error::would_block) { RETURN FALSE; }
-      IF (failure != error::interrupted) { THROW failure; }
-    };
+      boundaries[pending] := used;
+      pending++;
+    }
+    IF (used > 1) {
+      VAR sent := syscall::linux::send_messages(@socket handle, @messages messages[&0],
+        @count pending AS CHECKED U32, @flags 16448); // MSG_DONTWAIT | MSG_NOSIGNAL
+      IF (sent > 0) {
+        RETURN boundaries[(sent AS CHECKED SZ) - 1];
+      }
+    }
+    RETURN 0;
   }
 
   DOC <$ Sends one complete UDP message and returns FALSE when the socket would block. Oversized messages fail before transmission. $>

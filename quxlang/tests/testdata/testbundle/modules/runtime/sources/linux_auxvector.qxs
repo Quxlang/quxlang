@@ -254,4 +254,7 @@ LANGUAGE QUXLANG EN 0.0;
   VAR auxiliary_vector_address ADDRESS := environment_address +
     ((linux_environment_count + 1) * SIZEOF(ADDRESS));
   linux_parse_auxiliary_vector(@entries_address auxiliary_vector_address);
+  STATIC_IF (OS_LINUX && ENVIRONMENT_IS_STATIC) {
+    linux_vdso::clock_gettime := linux_vdso::resolve_clock(@image linux_auxiliary_vdso_header);
+  }
 }

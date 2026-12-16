@@ -1,0 +1,44 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::websocket_tests NAMESPACE
+{
+  ::echo FUNCTION(@message CONST& websocket_message, @sender MUT& websocket_sender)
+  {
+    sender.send(@kind message.kind, @payload message.payload);
+  }
+
+  DOC <$ RFC 6455 section 1.3 uses the original encoded client nonce in the acceptance hash. $>
+  ::accept_key UNIT_TEST
+  {
+    VAR request request_view;
+    request.method := "GET";
+    request.headers := "Upgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+    VAR reply response;
+    reply.upgrade_websocket(@request request, @handler echo<-);
+    VAR output io::byte_writer;
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"));
+  }
+
+  DOC <$ The message limit includes previous fragments, and a control frame consumes no message capacity. $>
+  ::fragment_limit DUAL_TEST
+  {
+    VAR data [7]BYTE :[2, 129, 0, 0, 0, 0, 42];
+    VAR frame io::buffer_ref :(@data data[&0], @size data.SIZE());
+    VAR output io::byte_writer;
+    VAR sender websocket_sender :(@output output);
+    VAR session websocket_session;
+    session.handler := echo<-;
+    session.limit := 1;
+    TEST_ASSERT(session.consume(@input frame, @sender sender) == 7);
+    data[0] := 137;
+    TEST_ASSERT(session.consume(@input frame, @sender sender) == 7);
+    data[0] := 128;
+    TEST_ASSERT(session.consume(@input frame, @sender sender) == 0);
+    VAR expected [7]BYTE :[138, 1, 42, 136, 2, 3, 241];
+    TEST_ASSERT(output.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size expected.SIZE())));
+  }
+}

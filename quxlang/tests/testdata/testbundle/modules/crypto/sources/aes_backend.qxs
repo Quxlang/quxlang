@@ -1,0 +1,29 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  ::has_aes_backend STATIC BOOL := ARCH_IS_ARM64 || ARCH_IS_X64;
+  DOC <$ The GHASH routine reduces this many products together. The portable routine
+    multiplies by H after every block. $>
+  ::ghash_group_size INCLUDE_IF(ARCH_IS_ARM64) STATIC SZ := 8;
+  ::ghash_group_size INCLUDE_IF(ARCH_IS_X64) STATIC SZ := 4;
+  ::ghash_group_size INCLUDE_IF(has_aes_backend == FALSE) STATIC SZ := 1;
+
+  ::aes_instructions INCLUDE_IF(ARCH_IS_ARM64) VAR BOOL := RUNTIME_MODULE::arm64_has_aes();
+  ::aes_instructions INCLUDE_IF(ARCH_IS_X64) VAR BOOL := RUNTIME_MODULE::x64_has_aes_gcm();
+
+  ::aes_backend INCLUDE_IF(ARCH_IS_ARM64) ALIAS aes_arm64;
+  ::aes_backend INCLUDE_IF(ARCH_IS_X64 && OS_WINDOWS) ALIAS aes_x64;
+  ::aes_backend INCLUDE_IF(ARCH_IS_X64 && OS_WINDOWS == FALSE) ALIAS aes_system_v;
+}
+
+DOC <$ Reports whether both AES-128 encryption and GHASH use processor instructions. $>
+::aes128_gcm_accelerated FUNCTION(): BOOL
+{
+  STATIC_IF(has_aes_backend) {
+    RUNTIME NATIVE {
+      RETURN aes_instructions;
+    }
+  }
+  RETURN FALSE;
+}

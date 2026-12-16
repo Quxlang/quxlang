@@ -4,6 +4,19 @@ IMPORT io;
 
 PRIVATE(MODULE)
 {
+  DOC <$ A connection failure carries the error code for GOAWAY or QUIC CONNECTION_CLOSE. $>
+  ::connection_error STRUCT
+  {
+    .code VAR U32;
+    .CONSTRUCTOR FUNCTION(@ARG:code U32)
+    {
+      .code := code;
+    }
+  }
+
+  DOC <$ A malformed field representation invalidates the connection's compression context. $>
+  ::compression_error STRUCT {}
+
   ::connection_field FUNCTION(@ARG:name io::buffer_const_ref): BOOL
   {
     RETURN name.content_equals("connection") || name.content_equals("proxy-connection") ||
@@ -47,9 +60,10 @@ PRIVATE(MODULE)
       IF (.size > bounds.headers) {
         THROW error::headers_too_large;
       }
-      IF (name.size == 0 || valid_field_value(value) == FALSE || trim(value).size != value.size) {
+      IF (name.size == 0) {
         THROW error::bad_request;
       }
+      // Each pseudo-field has a stricter grammar that also excludes whitespace and control bytes.
       IF (name.data[0] == ':') {
         IF (.headers.size() != 0 || trailer) {
           THROW error::bad_request;
@@ -80,7 +94,8 @@ PRIVATE(MODULE)
         }
         RETURN;
       }
-      IF (valid_token(name) == FALSE || connection_field(name)) {
+      IF (valid_token(name) == FALSE || connection_field(name) ||
+        valid_field_value(value) == FALSE || trim(value).size != value.size) {
         THROW error::bad_request;
       }
       LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
@@ -106,7 +121,7 @@ PRIVATE(MODULE)
         IF (trailer || .known_length) {
           THROW error::bad_request;
         }
-        .length := parse_length(@value value, @maximum bounds.body);
+        .length := decimal(@value value, @maximum bounds.body, @overflow error::body_too_large);
         .known_length := TRUE;
       }
       IF (trailer == FALSE) {
@@ -121,6 +136,7 @@ PRIVATE(MODULE)
     .complete FUNCTION(@body io::buffer_const_ref) MUT: request_view
     {
       IF (.method.size() == 0 || .target.size() == 0 || .scheme == FALSE ||
+        (.target.bytes().content_equals("*") && .method.bytes().content_equals("OPTIONS") == FALSE) ||
         (.host == FALSE && .authority.size() == 0) || (.known_length && .length != body.size)) {
         THROW error::bad_request;
       }

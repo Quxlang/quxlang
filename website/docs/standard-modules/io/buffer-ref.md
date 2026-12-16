@@ -108,6 +108,17 @@ The example requires `bytes` to contain at least 16 bytes. `payload` references
 bytes 4 through 15, and `remainder` references bytes 7 through 15 of the same
 storage.
 
+### `write_unsigned`
+
+```quxlang
+.write_unsigned FUNCTION(@ARG:value U64) CONST: SZ
+```
+
+The method writes the decimal digits of `value` at the beginning of the
+range and returns the number of bytes written. It writes one digit for zero
+and leaves the remaining bytes untouched. If the digits exceed the range,
+the method throws `io::invalid_transfer_size` before writing any bytes.
+
 ### `content_equals`
 
 ```quxlang

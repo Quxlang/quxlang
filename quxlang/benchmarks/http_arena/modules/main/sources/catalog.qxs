@@ -6,24 +6,29 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
+  ::rating STRUCT
+  {
+    .score VAR U64;
+    .count VAR U64;
+  }
+
   DOC <$ Stores the dataset fields in their native types. String ranges refer to the catalog's document. $>
   ::item_view STRUCT
   {
     .id VAR U64;
-    .name VAR io::buffer_const_ref;
-    .category VAR io::buffer_const_ref;
+    .name VAR json::string_view;
+    .category VAR json::string_view;
     .price VAR U64;
     .quantity VAR U64;
     .active VAR BOOL;
-    .tags VAR std::dynarr#io::buffer_const_ref;
-    .score VAR U64;
-    .count VAR U64;
+    .tags VAR std::dynarr#json::string_view;
+    .rating VAR rating;
 
     .CONSTRUCTOR FUNCTION(@source CONST& json::document, @index SZ)
     {
       .id := source.unsigned_integer(source.member(@object index, @name "id"));
-      .name := source.string(source.member(@object index, @name "name"));
-      .category := source.string(source.member(@object index, @name "category"));
+      .name := source.string_view(source.member(@object index, @name "name"));
+      .category := source.string_view(source.member(@object index, @name "category"));
       .price := source.unsigned_integer(source.member(@object index, @name "price"));
       .quantity := source.unsigned_integer(source.member(@object index, @name "quantity"));
       .active := source.boolean(source.member(@object index, @name "active"));
@@ -33,44 +38,40 @@ PRIVATE(MODULE)
       }
       .tags.reserve(source.size(tags));
       LOOP VALUE(tag SZ) FROM(tags + 1) UNTIL(source.after(tags)) DO {
-        .tags.push_back(source.string(tag));
+        .tags.push_back(source.string_view(tag));
       }
       VAR rating SZ := source.member(@object index, @name "rating");
-      .score := source.unsigned_integer(source.member(@object rating, @name "score"));
-      .count := source.unsigned_integer(source.member(@object rating, @name "count"));
+      .rating.score := source.unsigned_integer(source.member(@object rating, @name "score"));
+      .rating.count := source.unsigned_integer(source.member(@object rating, @name "count"));
     }
 
     DOC <$ Serializes the item and computes its total using the request multiplier. $>
     .serialize FUNCTION(@output MUT& json::writer, @multiplier U64) CONST
     {
       output.begin_object();
-      output.constant_key#("id")();
-      output.unsigned_integer(.id);
-      output.constant_key#("name")();
-      output.string(.name);
-      output.constant_key#("category")();
-      output.string(.category);
-      output.constant_key#("price")();
-      output.unsigned_integer(.price);
-      output.constant_key#("quantity")();
-      output.unsigned_integer(.quantity);
-      output.constant_key#("active")();
-      output.boolean(.active);
-      output.constant_key#("tags")();
+      output.fields(THIS);
+      output.member#("total")(.price *? .quantity *? multiplier);
+      output.end();
+    }
+  }
+
+  DOC <$ A selection describes the response while the catalog owns the item data. $>
+  ::selection STRUCT
+  {
+    .items VAR CONST->std::dynarr#item_view;
+    .count VAR SZ;
+    .multiplier VAR U64;
+
+    .serialize FUNCTION(@output MUT& json::writer) CONST
+    {
+      output.begin_object();
+      output.constant_key#("items")();
       output.begin_array();
-      LOOP VALUE(index SZ) FROM(0) UNTIL(.tags.size()) DO {
-        output.string(.tags[index]);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.count) DO {
+        (.items->)[index].serialize(@output output, @multiplier .multiplier);
       }
       output.end();
-      output.constant_key#("rating")();
-      output.begin_object();
-      output.constant_key#("score")();
-      output.unsigned_integer(.score);
-      output.constant_key#("count")();
-      output.unsigned_integer(.count);
-      output.end();
-      output.constant_key#("total")();
-      output.unsigned_integer(.price *? .quantity *? multiplier);
+      output.member#("count")(.count AS U64);
       output.end();
     }
   }
@@ -99,25 +100,16 @@ DOC <$ Owns the decoded dataset and the read-only records shared by all connecti
     }
   }
 
-  DOC <$ Writes the first count items in dataset order. $>
-  .serialize FUNCTION(@count U64, @multiplier U64, @body MUT& io::byte_writer) CONST
+  DOC <$ Selects a prefix of the dataset for the requested multiplier. $>
+  .select FUNCTION(@count U64, @multiplier U64) CONST: selection
   {
     IF (count == 0 || count > (.items.size() AS U64)) {
       THROW json::error::missing_key;
     }
-    VAR size := count AS CHECKED SZ;
-    body.reserve(size *? 224 +? 32);
-    VAR output json::writer :(@output body);
-    output.begin_object();
-    output.constant_key#("items")();
-    output.begin_array();
-    LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
-      .items[index].serialize(@output output, @multiplier multiplier);
-    }
-    output.end();
-    output.constant_key#("count")();
-    output.unsigned_integer(count);
-    output.end();
-    output.finish();
+    VAR result selection;
+    result.items := .items<-;
+    result.count := count AS CHECKED SZ;
+    result.multiplier := multiplier;
+    RETURN result;
   }
 }

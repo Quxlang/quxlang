@@ -116,6 +116,12 @@ preserved.
 
 ### `read`
 
+The `tcp_connection_ref.end_on_reset` field has type `BOOL` and defaults
+to `FALSE`. A copy of a reference has its own copy of this setting. A
+read captures the setting when it starts. When the setting is `TRUE`, a
+peer reset produces the same read result as the end of the stream.
+Writes report socket errors independently of the read policy.
+
 ```quxlang
 .read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_ref) CONST: SZ                         // (1)
 .async_read INCLUDE_IF(kind == socket_kind::connection)
@@ -136,9 +142,9 @@ designates the destination bytes.
 **Return value**: the number of bytes received, which can be less than
 `buffer.size`.
 
-- A result of zero for a nonempty buffer denotes the orderly end of the stream:
-  the peer has shut down its sending direction or closed the connection, and
-  all preceding bytes have been received.
+- A result of zero for a nonempty buffer denotes the end of the stream.
+  With the default read policy, the peer has shut down its sending direction
+  or closed the connection, and all preceding bytes have been received.
 - An empty buffer returns zero immediately without a native call.
 
 One native transfer moves at most 2,147,483,647 bytes. A native call that a

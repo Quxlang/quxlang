@@ -15,6 +15,7 @@ DOC <$ The server advertises initial receive windows and an optional idle timeou
   .idle_timeout VAR U64;
   .client_hello_bytes VAR SZ;
   .queued_bytes VAR SZ;
+  PRIVATE(MODULE) .probe_path VAR BOOL;
 
   .CONSTRUCTOR FUNCTION(@connection_bytes SZ DEFAULT(1048576), @stream_bytes SZ DEFAULT(65536),
     @bidirectional_streams SZ DEFAULT(128), @unidirectional_streams SZ DEFAULT(8),
@@ -76,6 +77,7 @@ PRIVATE(MODULE)
   {
     .idle_timeout VAR U64;
     .maximum_data VAR U64;
+    .probe_size VAR SZ;
     .bidirectional_local VAR U64;
     .bidirectional_remote VAR U64;
     .unidirectional VAR U64;
@@ -94,6 +96,7 @@ PRIVATE(MODULE)
       Unknown extensions are length-delimited and can be skipped. $>
     .parse FUNCTION(@input io::buffer_const_ref, @source io::buffer_const_ref) MUT
     {
+      .probe_size := ethernet_payload;
       VAR reader io::byte_reader :(@input input);
       VAR seen std::set#U64;
       VAR source_present BOOL;
@@ -124,8 +127,13 @@ PRIVATE(MODULE)
           IF (id == 1) {
             .idle_timeout := value;
           }
-          ELSE IF (id == 3 && value < (datagram_size AS U64)) {
-            THROW error::transport_parameter;
+          ELSE IF (id == 3) {
+            IF (value < (datagram_size AS U64)) {
+              THROW error::transport_parameter;
+            }
+            IF (value < (.probe_size AS U64)) {
+              .probe_size := value AS CHECKED SZ;
+            }
           }
           ELSE IF (id == 4) {
             .maximum_data := value;

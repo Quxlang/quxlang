@@ -163,6 +163,10 @@ IMPORT io;
   TRY { VAR file io::file := io::open_read(@path path); }
   CATCH DEFAULT { caught := TRUE; }
   TEST_ASSERT(caught);
+  caught := FALSE;
+  TRY { VAR file io::file := io::open_read(@path path, @allow_missing TRUE); }
+  CATCH DEFAULT { caught := TRUE; }
+  TEST_ASSERT(caught);
 }
 
 ::filesystem_empty_owner_test UNIT_TEST

@@ -48,6 +48,12 @@ PRIVATE(MODULE)
   ::maximum_header_size STATIC SZ := 1 + 4 + 2 * (1 + 20) + 1 + 2 + packet_number_width;
   ::maximum_payload_size STATIC SZ := datagram_size - maximum_header_size - 16 - maximum_ack_size;
 
+  // A short header has no source ID or length. An ACK with one range covers
+  // the entire replay window in a type, a number, two counts and a two-byte length.
+  ::application_header_size STATIC SZ := 1 + 20 + packet_number_width;
+  ::application_payload_size STATIC SZ := datagram_size - application_header_size - 16;
+  ::stream_payload_size STATIC SZ := application_payload_size - (1 + 8 + 1 + 1 + 2);
+
   DOC <$ Packet numbers and acknowledgements belong to one encryption level. $>
   ::packet_space STRUCT
   {
@@ -80,34 +86,20 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ A retransmission retains the frame bytes and offsets and obtains a fresh packet number.
-    The previous number accounts for a delayed acknowledgement after a probe. $>
-  ::transmission STRUCT
-  {
-    .epoch VAR level;
-    .frames VAR io::byte_writer;
-    .stream VAR std::optional#U64;
-    .number VAR U64;
-    .previous VAR std::optional#U64;
-    .sent_at VAR U64;
-    .in_flight VAR SZ;
-  }
-
   DOC <$ RTT measurements, packet and time loss thresholds, and a byte-counted congestion window.
     The caller supplies monotonically increasing milliseconds for all three packet number spaces. $>
   ::recovery STRUCT
   {
     // A payload owns its bytes once. The send queue, packet numbers and stream indexes refer to its ID.
-    .pending VAR std::map#[U64:transmission];
-    .outstanding VAR std::map#[U64:std::set#U64];
+    .pending VAR transmission_store;
+    .path VAR path_size;
+    .outstanding VAR std::map#[U64:SZ];
     .completed VAR std::dynarr#U64;
     .queued VAR SZ;
     .in_flight VAR SZ;
     .window VAR SZ;
     PRIVATE(CLASS)
     {
-      .next_payload VAR U64;
-      .ready VAR std::set#U64;
       .initial VAR packet_history;
       .handshake VAR packet_history;
       .application VAR packet_history;
@@ -163,22 +155,49 @@ PRIVATE(MODULE)
         RETURN .application;
       }
 
-      DOC <$ Removes every reference to one payload and reports completion of its last stream write. $>
-      .remove FUNCTION(@ARG:id U64) MUT
+      DOC <$ The stream index identifies the newest write. Adjacent writes link
+        packets by slot so acknowledgements can arrive in any order. $>
+      .track_write FUNCTION(@stream U64, @packet SZ, @size SZ) MUT
       {
-        VAR item CONST& transmission := .pending.at(@key id);
-        IF (item.stream.has_value()) {
-          VAR stream U64 := item.stream.value();
-          VAR writes MUT& std::set#U64 := .outstanding.at(@key stream);
-          writes.erase(@key id);
-          IF (writes.empty()) {
-            .outstanding.erase(@key stream);
-            .completed.push_back(stream);
-          }
+        VAR part stream_range :(@stream stream, @size size);
+        VAR position := .outstanding.find(@key stream);
+        IF (position == .outstanding.END()) {
+          .outstanding.insert(@key stream, @value packet);
+        } ELSE {
+          VAR previous := position->.VALUE();
+          part.earlier.emplace(@OTHER previous);
+          .pending.slots[previous].range(stream).later.emplace(@OTHER packet);
+          position->.VALUE() := packet;
+        }
+        .pending.slots[packet].streams.push_back(MOVE(part));
+      }
+
+      DOC <$ Detaches an acknowledged or cancelled write from its stream. $>
+      .finish_write FUNCTION(@ARG:part CONST& stream_range) MUT
+      {
+        IF (part.earlier.has_value()) {
+          .pending.slots[part.earlier.value()].range(part.id).later := part.later;
+        }
+        IF (part.later.has_value()) {
+          .pending.slots[part.later.value()].range(part.id).earlier := part.earlier;
+        } ELSE IF (part.earlier.has_value()) {
+          .outstanding.at(@key part.id) := part.earlier.value();
+        } ELSE {
+          .outstanding.erase(@key part.id);
+          .completed.push_back(part.id);
+        }
+      }
+
+      DOC <$ Acknowledgement of a packet completes writes for all contributing streams. $>
+      .remove FUNCTION(@ARG:id SZ) MUT
+      {
+        VAR item CONST& transmission := .pending.slots[id];
+        LOOP VALUE(part) IN(item.streams) DO {
+          .finish_write(part);
         }
         VAR history MUT& packet_history := .history(item.epoch);
         IF (item.in_flight == 0) {
-          .ready.erase(@key id);
+          .pending.dequeue(id);
         } ELSE {
           history.active.erase(item.number);
           .in_flight -= item.in_flight;
@@ -186,15 +205,15 @@ PRIVATE(MODULE)
         IF (item.previous.has_value()) {
           history.previous.erase(item.previous.value());
         }
-        .queued -= item.frames.size();
-        .pending.erase(@key id);
+        .queued -= item.charge();
+        .pending.erase(id);
       }
 
       DOC <$ Slow start adds the acknowledged bytes. Congestion avoidance adds one datagram
         for each window of acknowledged bytes, retaining partial progress across ACK frames. $>
       .grow_window FUNCTION(@ARG:bytes SZ) MUT
       {
-        IF (.window > ((0 AS SZ) #!!) - datagram_size) {
+        IF (.window > ((0 AS SZ) #!!) - ethernet_payload) {
           RETURN;
         }
         IF (.window < .threshold) {
@@ -213,12 +232,18 @@ PRIVATE(MODULE)
       .ack_range FUNCTION(@epoch level, @low U64, @high U64, @largest U64, @now U64, @delay U64) MUT
       {
         VAR history MUT& packet_history := .history(epoch);
+        IF (epoch == level::application) {
+          .path.acknowledge(@low low, @high high);
+        }
         LOOP DO {
           VAR id := history.active.find(@low low, @high high);
           IF (id.has_value() == FALSE) {
             BREAK;
           }
-          VAR item CONST& transmission := .pending.at(@key id.value());
+          VAR item CONST& transmission := .pending.slots[id.value()];
+          IF (item.in_flight > datagram_size) {
+            .path.delivered(item.number);
+          }
           IF (item.number == largest) {
             .sample(@elapsed now - item.sent_at, @delay delay);
           }
@@ -239,19 +264,22 @@ PRIVATE(MODULE)
       }
 
       DOC <$ Requeues one packet for retransmission and retains its number for a delayed ACK. $>
-      .retry FUNCTION(@ARG:id U64) MUT
+      .retry FUNCTION(@id SZ, @now U64) MUT
       {
-        VAR item MUT& transmission := .pending.at(@key id);
+        VAR item MUT& transmission := .pending.slots[id];
         VAR history MUT& packet_history := .history(item.epoch);
         IF (item.previous.has_value()) {
           history.previous.erase(item.previous.value());
         }
         history.active.erase(item.number);
+        IF (item.in_flight > datagram_size) {
+          .path.lost(@number item.number, @now now);
+        }
         history.previous.insert(@number item.number, @payload id);
         item.previous.emplace(@OTHER item.number);
         .in_flight -= item.in_flight;
         item.in_flight := 0;
-        .ready.insert(id);
+        .pending.retries.append(@slots .pending.slots, @id id);
       }
     }
 
@@ -263,24 +291,119 @@ PRIVATE(MODULE)
       .variation := 166;
     }
 
-    DOC <$ Queues one retransmittable payload. Each payload fits with a maximum-size ACK in a 1200-byte packet. $>
+    DOC <$ Queues one retransmittable payload. Long-header payloads reserve space for every acknowledgement range. $>
     .queue FUNCTION(@epoch level, @frames io::byte_writer, @limit SZ, @stream std::optional#U64 DEFAULT(NULL)) MUT
     {
-      IF (frames.size() == 0 || frames.size() > maximum_payload_size || frames.size() > limit - .queued) {
+      VAR capacity := maximum_payload_size;
+      IF (epoch == level::application) {
+        capacity := stream_payload_size;
+      }
+      IF (frames.size() == 0 || frames.size() > capacity || frames.size() > limit - .queued) {
         THROW error::flow_control;
       }
-      VAR id U64 := .next_payload;
-      .next_payload++;
-      VAR item transmission;
-      item.epoch := epoch;
+      VAR packet := .pending.insert(epoch);
       IF (stream.has_value()) {
-        .outstanding[stream.value()].insert(id);
-        item.stream.emplace(@OTHER stream.value());
+        .track_write(@stream stream.value(), @packet packet, @size frames.size());
+      } ELSE {
+        .pending.slots[packet].control_size := frames.size();
       }
       .queued += frames.size();
-      item.frames := MOVE(frames);
-      .pending.insert(@key id, @value MOVE(item));
-      .ready.insert(id);
+      .pending.slots[packet].frames := MOVE(frames);
+    }
+
+    DOC <$ Only the newest unsent packet can acquire new bytes. A retransmission can
+      receive a delayed acknowledgement for any bytes in the original packet. $>
+    PRIVATE(CLASS) .stream_destination FUNCTION(@stream U64, @size SZ) MUT: SZ
+    {
+      IF (.pending.fresh.last.has_value()) {
+        VAR last := .pending.fresh.last.value();
+        VAR item CONST& transmission := .pending.slots[last];
+        IF (item.epoch == level::application && item.frames.size() + size <= .path.stream_limit()) {
+          VAR position := .outstanding.find(@key stream);
+          IF (position == .outstanding.END() || position->.VALUE() != last) {
+            RETURN last;
+          }
+        }
+      }
+      RETURN .pending.insert(level::application);
+    }
+
+    DOC <$ Encodes a complete length-prefixed STREAM frame at its final byte offset.
+      Each stream has one removable range in a packet. $>
+    .queue_stream FUNCTION(@stream U64, @offset U64, @data io::buffer_const_ref, @fin BOOL, @limit SZ) MUT
+    {
+      VAR required := maximum_frame_overhead +? data.size;
+      IF (required > .path.stream_limit() || data.size + .path.frame_budget() > limit - .queued) {
+        THROW error::flow_control;
+      }
+      VAR packet := .stream_destination(@stream stream, @size required);
+      VAR item MUT& transmission := .pending.slots[packet];
+      VAR start := item.frames.size();
+      VAR previous := item.charge();
+      IF (start == 0) {
+        item.frames.reserve(required);
+      }
+      VAR flags BYTE := 10;
+      IF (fin) {
+        flags #||= 1;
+      }
+      IF (offset != 0) {
+        flags #||= 4;
+      }
+      item.frames.write_byte(flags);
+      write_integer(@value stream, @output item.frames);
+      IF (offset != 0) {
+        write_integer(@value offset, @output item.frames);
+      }
+      write_field(@value data, @output item.frames);
+      VAR size := item.frames.size() - start;
+      .track_write(@stream stream, @packet packet, @size size);
+      .queued += item.charge() - previous;
+    }
+
+    DOC <$ A path can shrink while stream data is queued or in flight. A packet
+      larger than the base size can contain at most one oversized frame. Its
+      queue charge reserves one additional frame header for this split. $>
+    .repacketize FUNCTION(@id SZ, @limit SZ) MUT
+    {
+      VAR item MUT& transmission := .pending.slots[id];
+      VAR control := item.control_size;
+      VAR ranges := item.streams;
+      VAR frames io::byte_writer;
+      .queued -= item.charge();
+      frames <-> item.frames;
+      VAR completed := .completed.size();
+      .remove(id);
+      // Replacing a packet leaves all of its stream writes outstanding.
+      .completed.resize(completed);
+      VAR input io::byte_reader :(@input frames.bytes());
+      IF (control != 0) {
+        VAR prefix io::byte_writer;
+        prefix.write(input.take(control));
+        .queue(@epoch level::application, @frames MOVE(prefix), @limit limit);
+      }
+      LOOP VALUE(part) IN(ranges) DO {
+        VAR bytes := input.take(part.size);
+        IF (part.size <= stream_payload_size) {
+          VAR copy io::byte_writer;
+          copy.write(bytes);
+          .queue(@epoch level::application, @frames MOVE(copy), @limit limit, @stream part.id);
+        } ELSE {
+          // Only a length-prefixed STREAM frame can exceed the base capacity.
+          VAR reader io::byte_reader :(@input bytes);
+          VAR flags := read_integer(reader);
+          VAR stream := read_integer(reader);
+          VAR offset U64;
+          IF ((flags #&& 4) != 0) {
+            offset := read_integer(reader);
+          }
+          VAR data := read_field(reader);
+          .queue_stream(@stream stream, @offset offset, @data data.subrange(@offset 0, @size fragment_size),
+            @fin FALSE, @limit limit);
+          .queue_stream(@stream stream, @offset offset + (fragment_size AS U64),
+            @data data.subrange(@offset fragment_size), @fin (flags #&& 1) != 0, @limit limit);
+        }
+      }
     }
 
     .cancel_stream FUNCTION(@ARG:id U64) MUT
@@ -290,18 +413,24 @@ PRIVATE(MODULE)
         IF (position == .outstanding.END()) {
           RETURN;
         }
-        .remove(position->.VALUE().BEGIN()->);
+        VAR packet SZ := position->.VALUE();
+        VAR item MUT& transmission := .pending.slots[packet];
+        IF (item.streams.size() == 1 && item.control_size == 0) {
+          .remove(packet);
+        } ELSE {
+          .finish_write(item.range(id));
+          VAR previous := item.charge();
+          item.discard_stream(id);
+          .queued -= previous - item.charge();
+        }
       }
     }
 
     .discard FUNCTION(@ARG:epoch level) MUT
     {
-      VAR position := .pending.BEGIN();
-      LOOP WHILE (position != .pending.END()) DO {
-        VAR id U64 := position->.INDEX();
-        VAR discard BOOL := position->.VALUE().epoch == epoch;
-        position++;
-        IF (discard) {
+      LOOP VALUE(id SZ) FROM(0) UNTIL(.pending.slots.size()) DO {
+        VAR item CONST& transmission := .pending.slots[id];
+        IF (item.frames.size() != 0 && item.epoch == epoch) {
           .remove(id);
         }
       }
@@ -324,14 +453,14 @@ PRIVATE(MODULE)
         }
       }
       VAR ranges := read_integer(reader);
-      IF (largest >= space.next_number || ranges > (reader.remaining() AS U64) / 2) {
+      IF (largest >= space.next_number) {
         THROW error::protocol;
       }
       VAR high := largest;
       LOOP DO {
         VAR length := read_integer(reader);
         IF (length > high) {
-          THROW error::protocol;
+          THROW error::frame_encoding;
         }
         VAR low := high - length;
         .ack_range(@epoch epoch, @low low, @high high, @largest largest, @now now, @delay delay);
@@ -340,7 +469,7 @@ PRIVATE(MODULE)
         }
         VAR gap := read_integer(reader);
         IF (low < gap + 2) {
-          THROW error::protocol;
+          THROW error::frame_encoding;
         }
         high := low - gap - 2;
         ranges--;
@@ -359,10 +488,10 @@ PRIVATE(MODULE)
         delay := .latest;
       }
       delay := (delay * 9 + 7) / 8;
-      VAR active CONST& std::avl_tree#sent_packet := .history(epoch).active.packets;
+      VAR active CONST& packet_index := .history(epoch).active;
       LOOP WHILE (active.empty() == FALSE) DO {
-        VAR id U64 := active[0].payload;
-        VAR item CONST& transmission := .pending.at(@key id);
+        VAR id SZ := active.first();
+        VAR item CONST& transmission := .pending.slots[id];
         IF (item.number >= largest || (item.number + 3 > largest && now - item.sent_at < delay)) {
           BREAK;
         }
@@ -375,7 +504,7 @@ PRIVATE(MODULE)
           .acknowledged := 0;
           .recovery_start := now + 1;
         }
-        .retry(id);
+        .retry(@id id, @now now);
       }
     }
 
@@ -390,10 +519,16 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Selects the oldest queued payload with congestion credit or one probe after the timeout. $>
-    .select FUNCTION(@now U64, @ack_delay U64) MUT: std::optional#U64
+    .select FUNCTION(@now U64, @ack_delay U64) MUT: std::optional#SZ
     {
-      IF (.ready.empty() == FALSE && .in_flight <= .window - datagram_size) {
-        RETURN .ready.BEGIN()->;
+      VAR required := .path.current + .path.reserved();
+      IF (.window >= required && .in_flight <= .window - required) {
+        IF (.pending.retries.first.has_value()) {
+          RETURN .pending.retries.first;
+        }
+        IF (.pending.fresh.first.has_value()) {
+          RETURN .pending.fresh.first;
+        }
       }
       IF (.in_flight == 0) {
         RETURN NULL;
@@ -403,7 +538,7 @@ PRIVATE(MODULE)
       probe.consider(@history .handshake, @pending .pending);
       probe.consider(@history .application, @pending .pending);
       VAR delay U64;
-      IF (.pending.at(@key probe.payload.value()).epoch == level::application) {
+      IF (.pending.slots[probe.payload.value()].epoch == level::application) {
         delay := ack_delay;
       }
       VAR timeout := .probe_timeout(delay);
@@ -413,14 +548,14 @@ PRIVATE(MODULE)
       IF (.backoff < 10) {
         .backoff++;
       }
-      .retry(probe.payload.value());
+      .retry(@id probe.payload.value(), @now now);
       RETURN probe.payload;
     }
 
-    .sent FUNCTION(@id U64, @number U64, @size SZ, @now U64) MUT
+    .sent FUNCTION(@id SZ, @number U64, @size SZ, @now U64) MUT
     {
-      VAR item MUT& transmission := .pending.at(@key id);
-      .ready.erase(@key id);
+      VAR item MUT& transmission := .pending.slots[id];
+      .pending.dequeue(id);
       .history(item.epoch).active.insert(@number number, @payload id);
       item.number := number;
       item.sent_at := now;

@@ -185,7 +185,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Writes the remainder of a string starting at the first escape or non-ASCII byte. $>
-  ::string_suffix FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
+  ::string_suffix FUNCTION(@value io::buffer_const_ref, @output MUT& AUTO)
   {
     VAR digits STRING_CONSTANT := "0123456789abcdef";
     VAR start SZ;
@@ -219,7 +219,7 @@ DOC <$ Appends a quoted UTF-8 string with RFC 8259 escaping. The output contains
 ::write_string FUNCTION(@value io::buffer_const_ref, @output MUT& io::byte_writer)
 {
   VAR start := output.size();
-  VAR text := output.extend(value.size +? 2);
+  VAR text := output.extend_for_overwrite(value.size +? 2);
   text.data[0] := '"';
   LOOP VALUE(index SZ) FROM(0) UNTIL(value.size) DO {
     VAR byte := value.data[index] AS U8;

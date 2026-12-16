@@ -92,6 +92,10 @@ in `ENABLE_IF`, `STATIC_IF`, `STATIC_WHILE`, array sizes, and other constant
 contexts. The name identifies a visible pack binding or a positional parameter
 pack in the current function instantiation.
 
+An inner pack declaration hides an outer declaration with the same name.
+Constant evaluation reads the field count from the visible pack's schema.
+The field values can depend on runtime input.
+
 ## `PACK_ARG`
 
 `PACK_ARG(pack, index)` selects an element value:
@@ -119,9 +123,11 @@ behavior. The pack name cannot be used directly as an ordinary expression.
 }
 ```
 
-It requires an instantiated function context, a known pack, a compile-time
-index, and an in-range element. `PACK_TYPES(pack)` exposes the complete schema
-for type argument expansion.
+The index must be a compile-time unsigned integer that identifies a
+positional element of the visible pack. For a parameter pack, the function
+instantiation supplies the element types. For a local pack, the binding
+supplies the field types, including reference qualifications.
+`PACK_TYPES(pack)` exposes the complete schema for type argument expansion.
 
 ## Static expansion
 

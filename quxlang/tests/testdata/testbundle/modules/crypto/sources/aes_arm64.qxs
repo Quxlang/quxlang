@@ -1,0 +1,243 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::aes_arm64 INCLUDE_IF(ARCH_IS_ARM64) NAMESPACE
+{
+  DOC <$ Applies AES-128 to a nonempty sequence of counter blocks. X0 points to the expanded
+    keys, X1 to the network-order counter, X2 to the payload and X3 holds the block count.
+    The four independent counters share each round key. Only the last 32-bit lane advances. $>
+  ::counter_blocks ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
+      @data MUT=>>BYTE, @blocks SZ)
+  {
+    .ARCH_EXTENSION aes
+    LDR Q0, [X1]
+    REV32 V0.16B, V0.16B
+    MOVI V1.4S, 0
+    MOV W4, 1
+    MOV V1.S[3], W4
+    CMP X3, 4
+    B.LO counter_tail
+
+  LABEL counter_group;
+    REV32 V2.16B, V0.16B
+    ADD V0.4S, V0.4S, V1.4S
+    REV32 V3.16B, V0.16B
+    ADD V0.4S, V0.4S, V1.4S
+    REV32 V4.16B, V0.16B
+    ADD V0.4S, V0.4S, V1.4S
+    REV32 V5.16B, V0.16B
+    ADD V0.4S, V0.4S, V1.4S
+    MOV X5, X0
+    MOV X6, 9
+
+  LABEL counter_group_round;
+    LDR Q16, [X5], 16
+    AESE V2.16B, V16.16B
+    AESMC V2.16B, V2.16B
+    AESE V3.16B, V16.16B
+    AESMC V3.16B, V3.16B
+    AESE V4.16B, V16.16B
+    AESMC V4.16B, V4.16B
+    AESE V5.16B, V16.16B
+    AESMC V5.16B, V5.16B
+    SUBS X6, X6, 1
+    B.NE counter_group_round
+
+    LDP Q16, Q17, [X5]
+    LDP Q18, Q19, [X2]
+    LDP Q20, Q21, [X2, 32]
+    AESE V2.16B, V16.16B
+    AESE V3.16B, V16.16B
+    AESE V4.16B, V16.16B
+    AESE V5.16B, V16.16B
+    EOR V18.16B, V18.16B, V17.16B
+    EOR V19.16B, V19.16B, V17.16B
+    EOR V20.16B, V20.16B, V17.16B
+    EOR V21.16B, V21.16B, V17.16B
+    EOR V2.16B, V2.16B, V18.16B
+    EOR V3.16B, V3.16B, V19.16B
+    EOR V4.16B, V4.16B, V20.16B
+    EOR V5.16B, V5.16B, V21.16B
+    STP Q2, Q3, [X2]
+    STP Q4, Q5, [X2, 32]
+    ADD X2, X2, 64
+    SUB X3, X3, 4
+    CMP X3, 4
+    B.HS counter_group
+    CBZ X3, counter_done
+
+  LABEL counter_tail;
+    REV32 V2.16B, V0.16B
+    ADD V0.4S, V0.4S, V1.4S
+    MOV X5, X0
+    MOV X6, 9
+  LABEL counter_round;
+    LDR Q16, [X5], 16
+    AESE V2.16B, V16.16B
+    AESMC V2.16B, V2.16B
+    SUBS X6, X6, 1
+    B.NE counter_round
+    LDP Q16, Q17, [X5]
+    LDR Q18, [X2]
+    AESE V2.16B, V16.16B
+    EOR V18.16B, V18.16B, V17.16B
+    EOR V2.16B, V2.16B, V18.16B
+    STR Q2, [X2], 16
+    SUBS X3, X3, 1
+    B.NE counter_tail
+  LABEL counter_done;
+    .ARCH_EXTENSION noaes
+    RET
+  }
+
+  DOC <$ Accumulates complete GHASH blocks. X0 addresses H through H^8, X1 the accumulator,
+    X2 the input and X3 the positive block count. Bit reversal within each byte maps the
+    coefficient of x^i to bit i. Eight products share one polynomial reduction. $>
+  ::ghash_blocks ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [8][16]BYTE, @state MUT -> [16]BYTE,
+      @input CONST=>>BYTE, @blocks SZ)
+  {
+    .ARCH_EXTENSION aes
+    LDR Q16, [X0]
+    LDR Q24, [X1]
+    RBIT V16.16B, V16.16B
+    EXT V29.16B, V16.16B, V16.16B, 8
+    RBIT V24.16B, V24.16B
+    MOVI V31.16B, 0
+    MOV W5, 135
+    DUP V30.2D, X5
+    CMP X3, 8
+    B.LO hash_tail
+    LDR Q17, [X0, 16]
+    LDP Q18, Q19, [X0, 32]
+    LDP Q20, Q21, [X0, 64]
+    LDP Q22, Q23, [X0, 96]
+    RBIT V17.16B, V17.16B
+    RBIT V18.16B, V18.16B
+    RBIT V19.16B, V19.16B
+    RBIT V20.16B, V20.16B
+    RBIT V21.16B, V21.16B
+    RBIT V22.16B, V22.16B
+    RBIT V23.16B, V23.16B
+
+  LABEL hash_group;
+    // Accumulate from the last block back to the first. Only the first block
+    // depends on the preceding reduction, through (input[0] XOR state) times H^8.
+    LDP Q0, Q1, [X2, 96]
+    RBIT V1.16B, V1.16B
+    RBIT V0.16B, V0.16B
+    PMULL V4.1Q, V1.1D, V16.1D
+    PMULL2 V5.1Q, V1.2D, V16.2D
+    PMULL V6.1Q, V1.1D, V29.1D
+    PMULL2 V7.1Q, V1.2D, V29.2D
+    EXT V3.16B, V17.16B, V17.16B, 8
+    PMULL V25.1Q, V0.1D, V17.1D
+    PMULL2 V26.1Q, V0.2D, V17.2D
+    PMULL V27.1Q, V0.1D, V3.1D
+    PMULL2 V28.1Q, V0.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    LDP Q0, Q1, [X2, 64]
+    RBIT V1.16B, V1.16B
+    RBIT V0.16B, V0.16B
+    EXT V3.16B, V18.16B, V18.16B, 8
+    PMULL V25.1Q, V1.1D, V18.1D
+    PMULL2 V26.1Q, V1.2D, V18.2D
+    PMULL V27.1Q, V1.1D, V3.1D
+    PMULL2 V28.1Q, V1.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    EXT V3.16B, V19.16B, V19.16B, 8
+    PMULL V25.1Q, V0.1D, V19.1D
+    PMULL2 V26.1Q, V0.2D, V19.2D
+    PMULL V27.1Q, V0.1D, V3.1D
+    PMULL2 V28.1Q, V0.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    LDP Q0, Q1, [X2, 32]
+    RBIT V1.16B, V1.16B
+    RBIT V0.16B, V0.16B
+    EXT V3.16B, V20.16B, V20.16B, 8
+    PMULL V25.1Q, V1.1D, V20.1D
+    PMULL2 V26.1Q, V1.2D, V20.2D
+    PMULL V27.1Q, V1.1D, V3.1D
+    PMULL2 V28.1Q, V1.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    EXT V3.16B, V21.16B, V21.16B, 8
+    PMULL V25.1Q, V0.1D, V21.1D
+    PMULL2 V26.1Q, V0.2D, V21.2D
+    PMULL V27.1Q, V0.1D, V3.1D
+    PMULL2 V28.1Q, V0.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    LDP Q0, Q1, [X2, 0]
+    RBIT V1.16B, V1.16B
+    RBIT V0.16B, V0.16B
+    EXT V3.16B, V22.16B, V22.16B, 8
+    PMULL V25.1Q, V1.1D, V22.1D
+    PMULL2 V26.1Q, V1.2D, V22.2D
+    PMULL V27.1Q, V1.1D, V3.1D
+    PMULL2 V28.1Q, V1.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    EOR V0.16B, V0.16B, V24.16B
+    EXT V3.16B, V23.16B, V23.16B, 8
+    PMULL V25.1Q, V0.1D, V23.1D
+    PMULL2 V26.1Q, V0.2D, V23.2D
+    PMULL V27.1Q, V0.1D, V3.1D
+    PMULL2 V28.1Q, V0.2D, V3.2D
+    EOR V4.16B, V4.16B, V25.16B
+    EOR V5.16B, V5.16B, V26.16B
+    EOR V6.16B, V6.16B, V27.16B
+    EOR V7.16B, V7.16B, V28.16B
+    ADD X2, X2, 128
+    SUB X3, X3, 8
+    B hash_reduce
+
+  LABEL hash_tail;
+    LDR Q0, [X2], 16
+    SUB X3, X3, 1
+    RBIT V0.16B, V0.16B
+    EOR V0.16B, V0.16B, V24.16B
+    PMULL V4.1Q, V0.1D, V16.1D
+    PMULL2 V5.1Q, V0.2D, V16.2D
+    PMULL V6.1Q, V0.1D, V29.1D
+    PMULL2 V7.1Q, V0.2D, V29.2D
+
+  LABEL hash_reduce;
+    // Align the cross terms at bit 64 of the 256-bit product in V5:V4.
+    EOR V6.16B, V6.16B, V7.16B
+    EXT V7.16B, V31.16B, V6.16B, 8
+    EOR V4.16B, V4.16B, V7.16B
+    EXT V7.16B, V6.16B, V31.16B, 8
+    EOR V5.16B, V5.16B, V7.16B
+    // Replace x^128 with x^7 + x^2 + x + 1, folding both limbs in parallel.
+    PMULL2 V7.1Q, V5.2D, V30.2D
+    PMULL V5.1Q, V5.1D, V30.1D
+    EXT V0.16B, V31.16B, V7.16B, 8
+    PMULL2 V7.1Q, V7.2D, V30.2D
+    EOR V4.16B, V4.16B, V5.16B
+    EOR V0.16B, V0.16B, V7.16B
+    EOR V24.16B, V4.16B, V0.16B
+    CMP X3, 8
+    B.HS hash_group
+    CBNZ X3, hash_tail
+    RBIT V24.16B, V24.16B
+    STR Q24, [X1]
+    .ARCH_EXTENSION noaes
+    RET
+  }
+}

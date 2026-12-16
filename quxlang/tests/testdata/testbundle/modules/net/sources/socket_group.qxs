@@ -1,0 +1,102 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A Linux SO_REUSEPORT group distributes incoming flows among the sockets
+    bound to its endpoint. Each socket enables the option before binding. $>
+  ::enable_flow_distribution INCLUDE_IF(OS_LINUX) FUNCTION(@handle native_socket_ref): BOOL
+  {
+    VAR code := set_socket_integer_option(@handle handle, @level 1, @option 15, @value 1);
+    IF (code == 0) {
+      RETURN TRUE;
+    }
+    VAR reason := translate_socket_error(@code code);
+    IF (reason == error::unsupported) {
+      RETURN FALSE;
+    }
+    THROW reason;
+  }
+
+  DOC <$ The transport uses a shared queue when it cannot distribute flows. $>
+  ::enable_flow_distribution INCLUDE_IF(OS_MACOS || OS_WINDOWS) FUNCTION(@handle native_socket_ref): BOOL
+  {
+    RETURN FALSE;
+  }
+
+  DOC <$ The first bind resolves an ephemeral port before the other sockets bind.
+    Each member of the group owns an independent queue at the common endpoint. $>
+  ::socket_group TEMPLATE(@kind VALUE socket_kind) STRUCT ROOTED
+  {
+    PRIVATE(CLASS)
+    {
+      .sockets VAR std::dynarr#(socket_owner#(@kind kind));
+    }
+
+    .CONSTRUCTOR FUNCTION(@endpoint:address CONST& endpoint, @partitions SZ)
+    {
+      IF (partitions == 0) {
+        THROW error::invalid_argument;
+      }
+      VAR first socket_owner#(@kind kind) :(@address address.address);
+      VAR distribute := partitions > 1 && enable_flow_distribution(@handle first.reference().native_socket());
+      first.bind(@endpoint address);
+      .sockets.push_back(MOVE(first));
+      IF (distribute) {
+        VAR bound := .sockets[0].local_endpoint();
+        .sockets.reserve(partitions);
+        LOOP VALUE(index SZ) FROM(1) UNTIL(partitions) DO {
+          VAR next socket_owner#(@kind kind) :(@address bound.address);
+          IF (enable_flow_distribution(@handle next.reference().native_socket()) == FALSE) {
+            THROW error::unsupported;
+          }
+          next.bind(@endpoint bound);
+          .sockets.push_back(MOVE(next));
+        }
+      }
+    }
+
+    DOC <$ Returns the number of independently serviced queues. $>
+    .size FUNCTION() CONST: SZ
+    {
+      RETURN .sockets.size();
+    }
+
+    DOC <$ Reports the common bound address and port. $>
+    .local_endpoint FUNCTION() CONST: endpoint
+    {
+      RETURN .sockets[0].local_endpoint();
+    }
+
+    DOC <$ Starts accepting connections on every bound TCP socket. $>
+    .listen INCLUDE_IF(kind == socket_kind::listener) FUNCTION(@backlog I32 DEFAULT(128)) CONST
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.sockets.size()) DO {
+        .sockets[index].listen(@backlog backlog);
+      }
+    }
+
+    DOC <$ Returns a reference to an independently serviced TCP accept queue. $>
+    .listener INCLUDE_IF(kind == socket_kind::listener) FUNCTION(@ARG:index SZ) CONST: tcp_listener_ref
+    {
+      RETURN .sockets[index].reference();
+    }
+
+    DOC <$ Returns a reference to an independently serviced UDP receive queue. $>
+    .session INCLUDE_IF(kind == socket_kind::datagram) FUNCTION(@ARG:index SZ) CONST: udp_session_ref
+    {
+      RETURN .sockets[index].reference();
+    }
+  }
+}
+
+DOC <$ A TCP listener group owns one accept queue per partition on transports that
+  support flow distribution. Other transports use a single queue. All operations
+  on a group must finish before its destruction. $>
+::tcp_listener_group ALIAS socket_group#(@kind socket_kind::listener);
+
+DOC <$ A UDP session group owns one receive queue per partition on transports that
+  support flow distribution. Other transports use a single queue. All operations
+  on a group must finish before its destruction. $>
+::udp_session_group ALIAS socket_group#(@kind socket_kind::datagram);

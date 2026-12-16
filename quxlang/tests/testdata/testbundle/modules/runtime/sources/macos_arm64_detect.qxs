@@ -51,15 +51,16 @@ DOC <$
   RETURN (((macos_arm64_capabilities[byte_index] AS U8) #&& masks[bit_index]) != 0);
 }
 
-::DETECT_ARM64_FEATURE_ADVANCED_SIMD INCLUDE_IF(OS_MACOS && ARCH_IS_ARM64) FUNCTION()
+DOC <$ Reports the Advanced SIMD capability of the current ARM64 processor. $>
+::arm64_has_advanced_simd INCLUDE_IF(OS_MACOS && ARCH_IS_ARM64) FUNCTION(): BOOL
 {
-  ARM64_FEATURE_ADVANCED_SIMD_ENABLED := macos_arm64_has_capability(@bit 49);
+  RETURN macos_arm64_has_capability(@bit 49);
 }
 
-::DETECT_ARM64_FEATURE_AES INCLUDE_IF(OS_MACOS && ARCH_IS_ARM64) FUNCTION()
+DOC <$ Reports the combined AES and polynomial multiplication extension. $>
+::arm64_has_aes INCLUDE_IF(OS_MACOS && ARCH_IS_ARM64) FUNCTION(): BOOL
 {
-  ARM64_FEATURE_AES_ENABLED :=
-    macos_arm64_has_capability(@bit 10) && macos_arm64_has_capability(@bit 11);
+  RETURN macos_arm64_has_capability(@bit 10) && macos_arm64_has_capability(@bit 11);
 }
 
 ::DETECT_ARM64_FEATURE_BF16 INCLUDE_IF(OS_MACOS && ARCH_IS_ARM64) FUNCTION()

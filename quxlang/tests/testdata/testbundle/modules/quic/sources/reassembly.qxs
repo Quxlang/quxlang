@@ -51,16 +51,28 @@ DOC <$ Offset-based reassembly for a CRYPTO or STREAM byte sequence.
     IF ((.finished && end > .storage.size()) || (fin && end < .storage.size())) {
       THROW error::final_size;
     }
+    // The contiguous prefix already records the presence of every preceding byte.
+    // Only a gap requires one bit per byte beyond the prefix.
+    VAR append := start == .contiguous && start == .storage.size();
     IF (end > .storage.size()) {
       .storage.resize(end);
-      .present.resize(1 + ((end - 1) / 64));
+      IF (append == FALSE) {
+        .present.resize(1 + ((end - 1) / 64));
+      }
     }
     IF (fin) {
       .finished := TRUE;
     }
+    IF (append) {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
+        .storage[start + index] := data.data[index];
+      }
+      .contiguous := end;
+      RETURN;
+    }
     LOOP VALUE(index SZ) FROM(0) UNTIL(data.size) DO {
       VAR position SZ := start + index;
-      IF (.contains(position)) {
+      IF (position < .contiguous || .contains(position)) {
         IF (.storage[position] != data.data[index]) {
           THROW error::protocol;
         }

@@ -212,6 +212,8 @@ set(QUXLANG_SOURCES include/quxlang/fwd.hpp include/quxlang/data/fwd.hpp include
         sources/linker/elf_linker.cpp
         sources/linker/linked_dwarf_sections.hpp
         sources/linker/linked_dwarf_sections.cpp
+        sources/linker/unwind_directory.hpp
+        sources/linker/unwind_directory.cpp
         sources/linker/macho_linker.cpp
         sources/linker/pe_linker.cpp
         include/quxlang/profiling.hpp

@@ -162,11 +162,13 @@ DOC <$ One direction of QUIC packet and header protection. The caller allocates 
       length := 20;
     }
     IF (epoch == level::application) {
+      VAR prefix SZ := 1 + destination.size;
+      IF (minimum_size > prefix + length) {
+        length := minimum_size - prefix;
+      }
+      output.reserve(start +? prefix +? length);
       output.write_byte(first #|| 64);
       output.write(destination);
-      IF (minimum_size > output.size() - start + length) {
-        length := minimum_size - (output.size() - start);
-      }
     } ELSE {
       IF (epoch == level::initial) {
         output.write_byte(first #|| 192);
@@ -199,14 +201,25 @@ DOC <$ One direction of QUIC packet and header protection. The caller allocates 
     IF (offset + length > 65527) {
       THROW error::invalid_header;
     }
-    output.number(@value number #&& (((1 AS U64) #++ (width * 8)) - 1), @width width);
-    output.write(payload);
-    output.extend(length - width - payload.size - 16);
-    VAR bytes := output.writable().subrange(@offset start);
-    VAR tag := .traffic.seal(@sequence number, @associated bytes.subrange(@offset 0, @size offset + width),
-      @data bytes.subrange(@offset offset + width));
-    output.write(io::buffer_const_ref(@data tag[&0], @size 16));
+    // The protected length covers the truncated number, plaintext, padding and tag.
+    VAR body := output.extend_for_overwrite(length);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      body.data[width - index - 1] := (number #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(payload.size) DO {
+      body.data[width + index] := payload.data[index];
+    }
+    VAR trailer := body.subrange(@offset width + payload.size);
+    VAR padding := trailer.size - 16;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(padding) DO {
+      trailer.data[index] := 0;
+    }
     VAR packet := output.writable().subrange(@offset start);
+    VAR tag := .traffic.seal(@sequence number, @associated packet.subrange(@offset 0, @size offset + width),
+      @data packet.subrange(@offset offset + width, @size payload.size + padding));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      trailer.data[padding + index] := tag[index];
+    }
     VAR mask := .mask(@packet packet, @offset offset);
     mask_first(@first packet.data[0], @mask mask[0]);
     LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {

@@ -2,33 +2,9 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 
-DOC <$ Identifies malformed or unsupported PEM and DER encodings. $>
+DOC <$ Identifies malformed or unsupported Base64, PEM and DER encodings. $>
 ::invalid_encoding STRUCT
 {
-}
-
-PRIVATE(MODULE)
-{
-  ::base64_digit FUNCTION(@ARG:character BYTE): U8
-  {
-    VAR value U8 := character AS U8;
-    IF (value >= 65 && value <= 90) {
-      RETURN value - 65;
-    }
-    IF (value >= 97 && value <= 122) {
-      RETURN value - 97 + 26;
-    }
-    IF (value >= 48 && value <= 57) {
-      RETURN value - 48 + 52;
-    }
-    IF (value == 43) {
-      RETURN 62;
-    }
-    IF (value == 47) {
-      RETURN 63;
-    }
-    THROW invalid_encoding();
-  }
 }
 
 DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. The reader borrows its input. $>
@@ -83,10 +59,7 @@ DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. Th
     .consume("-----BEGIN ");
     .consume(label);
     .consume("-----");
-    VAR decoded io::buffer;
-    VAR bits U32;
-    VAR available SZ;
-    VAR padding SZ;
+    VAR decoder base64_decoder;
     LOOP DO {
       .skip_space();
       IF (.offset == .input.size) {
@@ -97,25 +70,10 @@ DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. Th
         BREAK;
       }
       .offset++;
-      IF (character == 61) {
-        padding++;
-        IF (padding > 2) {
-          THROW invalid_encoding();
-        }
-        CONTINUE;
-      }
-      IF (padding != 0) {
-        THROW invalid_encoding();
-      }
-      bits := (bits #++ 6) #|| (base64_digit(character) AS U32);
-      available += 6;
-      IF (available >= 8) {
-        available -= 8;
-        decoded.push_back((bits #-- available) AS PARTIAL U8 AS BYTE);
-        bits #&&= ((1 AS U32) #++ available) - 1;
-      }
+      decoder.append(character);
     }
-    IF (decoded.empty() || available != padding * 2 || bits != 0) {
+    VAR decoded := decoder.finish();
+    IF (decoded.empty()) {
       THROW invalid_encoding();
     }
     .consume("-----END ");

@@ -49,9 +49,219 @@ PRIVATE(MODULE) ::hpack_tests NAMESPACE
     TRY {
       decoder.decode(@input io::buffer_const_ref(@data missing[&0], @size 2),
         @fields fields, @limits limits(), @secure TRUE);
-    } CATCH reason CONST& error {
-      rejected := reason == error::bad_request;
+    } CATCH reason CONST& compression_error {
+      rejected := TRUE;
     }
     TEST_ASSERT(rejected);
+  }
+
+  DOC <$ A field block in flight on a reset stream updates the dynamic table before
+    an otherwise identical indexed request on another stream. $>
+  ::repeated_requests UNIT_TEST
+  {
+    VAR connection http2_connection :(@limits limits(), @secure FALSE);
+    VAR output io::byte_writer;
+    VAR frame http2_frame_view;
+    frame.kind := frame_type::headers;
+    frame.flags := 5;
+    frame.id := 1;
+    VAR initial [6]BYTE :[130, 134, 132, 65, 1, 97];
+    frame.payload := io::buffer_const_ref(@data initial[&0], @size 6);
+    VAR first := connection.headers(@frame frame, @output output);
+    TEST_ASSERT(first??);
+    connection.streams.release(first->);
+    VAR indexed [4]BYTE :[130, 134, 132, 190];
+    frame.payload := io::buffer_const_ref(@data indexed[&0], @size 4);
+    LOOP VALUE(index U32) FROM(0) UNTIL(2) DO {
+      frame.id += 2;
+      VAR next := connection.headers(@frame frame, @output output);
+      TEST_ASSERT(next?? && next->.id == frame.id);
+      TEST_ASSERT(connection.streams.message.header("host").value().content_equals("a"));
+      connection.streams.release(next->);
+    }
+    frame.id += 2;
+    frame.flags := 4;
+    TEST_ASSERT(connection.headers(@frame frame, @output output)!?);
+    VAR pending := connection.streams.lookup(frame.id);
+    TEST_ASSERT(pending??);
+    connection.streams.reject(@stream pending->, @code http2_code::refused_stream, @output output);
+    output.clear();
+    initial[5] := 'b';
+    frame.flags := 5;
+    frame.payload := io::buffer_const_ref(@data initial[&0], @size 6);
+    TEST_ASSERT(connection.headers(@frame frame, @output output)!?);
+    TEST_ASSERT(output.size() == 0);
+    frame.id += 2;
+    frame.payload := io::buffer_const_ref(@data indexed[&0], @size 4);
+    VAR last := connection.headers(@frame frame, @output output);
+    TEST_ASSERT(last??);
+    TEST_ASSERT(connection.streams.message.header("host").value().content_equals("b"));
+    connection.streams.release(last->);
+  }
+
+  DOC <$ Replaying a previous field block cannot reopen a completed or skipped stream. $>
+  ::stream_identifiers UNIT_TEST
+  {
+    VAR connection http2_connection :(@limits limits(), @secure FALSE);
+    VAR output io::byte_writer;
+    VAR frame http2_frame_view;
+    frame.kind := frame_type::headers;
+    frame.id := 5;
+    frame.flags := 5;
+    VAR fields [6]BYTE :[130, 134, 132, 1, 1, 97];
+    frame.payload := io::buffer_const_ref(@data fields[&0], @size 6);
+    VAR first := connection.headers(@frame frame, @output output);
+    TEST_ASSERT(first??);
+    connection.streams.release(first->);
+    VAR failure U32;
+    TRY {
+      connection.headers(@frame frame, @output output);
+    } CATCH reason CONST& connection_error {
+      failure := reason.code;
+    }
+    TEST_ASSERT(failure == http2_code::stream_closed);
+    frame.id := 3;
+    TRY {
+      connection.headers(@frame frame, @output output);
+    } CATCH reason CONST& connection_error {
+      failure := reason.code;
+    }
+    TEST_ASSERT(failure == http2_code::protocol);
+  }
+
+  DOC <$ A self-dependency in a padded HEADERS frame rejects the stream after its
+    CONTINUATION has updated the HPACK context. $>
+  ::invalid_priority UNIT_TEST
+  {
+    VAR connection http2_connection :(@limits limits(), @secure FALSE);
+    VAR output io::byte_writer;
+    VAR frame http2_frame_view;
+    frame.kind := frame_type::headers;
+    frame.id := 1;
+    frame.flags := 41;
+    VAR start [9]BYTE :[1, 128, 0, 0, 1, 10, 130, 134, 0];
+    frame.payload := io::buffer_const_ref(@data start[&0], @size 9);
+    TEST_ASSERT(connection.headers(@frame frame, @output output)!?);
+    TEST_ASSERT(output.size() == 0);
+    VAR tail [4]BYTE :[132, 65, 1, 97];
+    frame.kind := frame_type::continuation;
+    frame.flags := 4;
+    frame.payload := io::buffer_const_ref(@data tail[&0], @size 4);
+    TEST_ASSERT(connection.headers(@frame frame, @output output)!?);
+    VAR reset http2_frame_view;
+    TEST_ASSERT(reset.parse(output.bytes()));
+    TEST_ASSERT(reset.kind == frame_type::reset && reset.id == 1);
+    VAR fields [4]BYTE :[130, 134, 132, 190];
+    frame.kind := frame_type::headers;
+    frame.id := 3;
+    frame.flags := 5;
+    frame.payload := io::buffer_const_ref(@data fields[&0], @size 4);
+    VAR next := connection.headers(@frame frame, @output output);
+    TEST_ASSERT(next?? && connection.streams.message.header("host").value().content_equals("a"));
+    connection.streams.release(next->);
+  }
+
+  DOC <$ An interleaved DATA frame completes its own request. Subsequent GET requests have
+    an empty body, even when their fields match the GET preceding that DATA frame. $>
+  ::interleaved_messages UNIT_TEST
+  {
+    VAR connection http2_connection :(@limits limits(), @secure FALSE);
+    VAR output io::byte_writer;
+    VAR frame http2_frame_view;
+    frame.kind := frame_type::headers;
+    frame.id := 1;
+    frame.flags := 4;
+    VAR post [6]BYTE :[131, 134, 132, 1, 1, 97];
+    frame.payload := io::buffer_const_ref(@data post[&0], @size 6);
+    TEST_ASSERT(connection.headers(@frame frame, @output output)!?);
+    VAR get [6]BYTE :[130, 134, 132, 1, 1, 98];
+    LOOP VALUE(index U32) FROM(0) UNTIL(2) DO {
+      frame.id := 3 + index * 2;
+      frame.flags := 5;
+      frame.payload := io::buffer_const_ref(@data get[&0], @size 6);
+      VAR ready := connection.headers(@frame frame, @output output);
+      TEST_ASSERT(ready?? && ready->.id == frame.id);
+      TEST_ASSERT(connection.streams.message.method.content_equals("GET"));
+      TEST_ASSERT(connection.streams.message.header("host").value().content_equals("b"));
+      TEST_ASSERT(connection.streams.message.body.size == 0);
+      connection.streams.release(ready->);
+      IF (index == 0) {
+        VAR data http2_frame_view;
+        data.kind := frame_type::data;
+        data.id := 1;
+        data.flags := 1;
+        data.payload := "value";
+        VAR completed := connection.streams.data(@frame data, @limits limits(), @output output);
+        TEST_ASSERT(completed?? && completed->.id == 1);
+        TEST_ASSERT(connection.streams.message.method.content_equals("POST"));
+        TEST_ASSERT(connection.streams.message.body.content_equals("value"));
+        connection.streams.release(completed->);
+      }
+    }
+    TEST_ASSERT(output.size() == 0);
+  }
+
+  DOC <$ Only fields sent to the peer enter its dynamic table. A reduction to zero followed
+    by an increase must evict the earlier fields and signal both limits to the decoder. $>
+  ::response_timestamp UNIT_TEST
+  {
+    VAR reply response;
+    reply.body.write("x");
+    reply.timestamp.set(@seconds 784111777);
+    reply.stamp(@first FALSE);
+    VAR encoder hpack_encoder;
+    VAR headers io::byte_writer;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output headers) == 208);
+    TEST_ASSERT(headers.bytes().subrange(@offset 3, @size 29).content_equals("Sun, 06 Nov 1994 08:49:37 GMT"));
+    encoder.commit(@type reply.content_type(), @length reply.body.size());
+
+    headers.clear();
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output headers) == 208);
+    VAR indices [4]BYTE :[136, 192, 191, 190];
+    TEST_ASSERT(headers.bytes().content_equals(io::buffer_const_ref(@data indices[&0], @size indices.SIZE())));
+
+    reply.timestamp.set(@seconds 784111778);
+    headers.clear();
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output headers) == 208);
+    TEST_ASSERT(headers.bytes().subrange(@offset 3, @size 29).content_equals("Sun, 06 Nov 1994 08:49:38 GMT"));
+    // The stream rejects this section. Its insertions must not affect the next stream.
+    reply.timestamp.set(@seconds 784111777);
+    headers.clear();
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output headers) == 208);
+    TEST_ASSERT(headers.bytes().content_equals(io::buffer_const_ref(@data indices[&0], @size indices.SIZE())));
+  }
+
+  ::response_table UNIT_TEST
+  {
+    VAR encoder hpack_encoder;
+    VAR reply response;
+    reply.body.write("x");
+    VAR discarded io::byte_writer;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output discarded) == 143);
+    VAR first io::byte_writer;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output first) == 143);
+    TEST_ASSERT(first.bytes().content_equals(discarded.bytes()));
+    encoder.commit(@type reply.content_type(), @length reply.body.size());
+
+    VAR indexed io::byte_writer;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output indexed) == 143);
+    // Static status 200, followed by the preceding Content-Type and Content-Length.
+    VAR indices [3]BYTE :[136, 191, 190];
+    TEST_ASSERT(indexed.bytes().content_equals(io::buffer_const_ref(@data indices[&0], @size 3)));
+    encoder.commit(@type reply.content_type(), @length reply.body.size());
+    encoder.resize(0);
+    encoder.resize(128);
+    VAR fresh io::byte_writer;
+    TEST_ASSERT(encode_fields(@response reply, @encoder encoder, @output fresh) == 143);
+    VAR updates [3]BYTE :[32, 63, 97];
+    TEST_ASSERT(fresh.bytes().subrange(@offset 0, @size 3).content_equals(io::buffer_const_ref(@data updates[&0], @size 3)));
+    TEST_ASSERT(fresh.bytes().subrange(@offset 3).content_equals(first.bytes()));
+    encoder.commit(@type reply.content_type(), @length reply.body.size());
+
+    encoder.resize(0);
+    VAR interim io::byte_writer;
+    encoder.status(@code 100, @output interim);
+    VAR expected [6]BYTE :[32, 8, 3, 49, 48, 48];
+    TEST_ASSERT(interim.bytes().content_equals(io::buffer_const_ref(@data expected[&0], @size 6)));
   }
 }

@@ -150,6 +150,50 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(pack_types(% [2, 3, 4]) == 9);
   }
 
+  ::sum_fields FUNCTION(@input CONST& AUTO): I32
+  {
+    PACK fields COMPOSITE_TO_PACK(input);
+    STATIC_VAR index SZ := 0;
+    VAR result I32;
+    STATIC_WHILE (index < PACK_SIZE(fields)) {
+      TEST_ASSERT(SAME_TYPES(PACK_ARG_TYPE(fields, index), CONST& I32));
+      result += PACK_ARG(fields, index);
+      STATIC_EVAL index++;
+    }
+    RETURN result;
+  }
+
+  DOC <$ A static loop can inspect a local pack without evaluating its runtime fields. $>
+  ::local_pack_iteration DUAL_TEST
+  {
+    VAR first I32 := 5;
+    AUTO values := :[I32(@OTHER first), 7 AS I32, 9 AS I32];
+    TEST_ASSERT(sum_fields(@input values) == 21);
+    TEST_ASSERT(sum_fields(@input :[]) == 0);
+  }
+
+  DOC <$ The inner pack supplies both its own count and its own field types. $>
+  ::pack_shadowing DUAL_TEST
+  {
+    PACK fields ...[I32(@OTHER 3)];
+    {
+      PACK fields ...[U8(@OTHER 4), U8(@OTHER 5)];
+      STATIC_VAR count SZ := PACK_SIZE(fields);
+      TEST_ASSERT(SNAPSHOT(count) == 2);
+      TEST_ASSERT(SAME_TYPES(PACK_ARG_TYPE(fields, 1), U8));
+    }
+    STATIC_VAR count SZ := PACK_SIZE(fields);
+    TEST_ASSERT(SNAPSHOT(count) == 1);
+    TEST_ASSERT(SAME_TYPES(PACK_ARG_TYPE(fields, 0), I32));
+  }
+
+  DOC <$ A type selector cannot name a positional element outside a local pack. $>
+  ::local_pack_index STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    PACK fields ...[7];
+    VAR value PACK_ARG_TYPE(fields, 1);
+  }
+
   DOC <$ Capture analysis and lambda generation both resolve statics declared inside a lambda. $>
   ::lambda_static_loop DUAL_TEST
   {

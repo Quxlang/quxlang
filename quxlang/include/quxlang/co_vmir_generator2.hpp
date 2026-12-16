@@ -7901,8 +7901,8 @@ namespace quxlang
             return "__PACK_" + pack + "_" + std::to_string(index);
         }
 
-        /** Finds a positional pack in the active procedure or its lexical owners. */
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_pack_size(std::string const& name) -> co_type< std::optional< std::uint64_t > >
+        /** Counts the generated parameter names that a lambda must capture for a positional pack. */
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_parameter_pack_size(std::string const& name) -> co_type< std::optional< std::uint64_t > >
         {
             auto pack = state.packs.find(name);
             if (pack != state.packs.end()) co_return pack->second.values.size();
@@ -7911,7 +7911,7 @@ namespace quxlang
             {
                 if (typeis< instanciation_reference >(*context))
                 {
-                    function_pack_info info = co_await rpnx::querygraph::request< function_pack_info_query >(as< instanciation_reference >(*context));
+                    function_pack_info const& info = co_await rpnx::querygraph::request< function_pack_info_query >(as< instanciation_reference >(*context));
                     auto found = info.packs.find(name);
                     if (found != info.packs.end()) co_return found->second.size;
                 }
@@ -7920,15 +7920,13 @@ namespace quxlang
             co_return std::nullopt;
         }
 
-        /// Generates a numeric literal for a positional pack's compile-time size.
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_pack_size expr) -> co_type< value_index >
+        /** Resolves PACK_SIZE through the visible pack schema, including in a nested constant evaluation. */
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& block, expression_pack_size const& expr) -> co_type< value_index >
         {
-            std::optional< value_index > binding = local_value_direct_lookup(bidx, expr.pack_name);
-            if (binding.has_value() && state.genvalues.at(*binding).template type_is< codegen_field_pack >())
-                co_return create_numeric_literal(std::to_string(field_pack(bidx, *binding).schema.fields.size()));
-            std::optional< std::uint64_t > size = co_await co_find_pack_size(expr.pack_name);
-            if (!size.has_value()) throw semantic_compilation_error("Unknown positional pack '" + expr.pack_name + "'");
-            co_return create_numeric_literal(std::to_string(*size));
+            expression_composite_operation count;
+            count.operation = composite_operation::count;
+            count.subject_type = decltype_type_ref{.symbol = freebound_identifier{.name = expr.pack_name}, .requires_pack = true};
+            co_return co_await co_generate(block, count);
         }
 
         /// Generates a reference to one concrete parameter captured by a positional pack.
@@ -9412,7 +9410,7 @@ namespace quxlang
                                 if (symbol.template type_is< freebound_identifier >())
                                 {
                                     std::string const& name = symbol.template get_as< freebound_identifier >().name;
-                                    std::optional< std::uint64_t > size = co_await co_find_pack_size(name);
+                                    std::optional< std::uint64_t > size = co_await co_parameter_pack_size(name);
                                     if (size.has_value())
                                     {
                                         for (std::uint64_t index = 0; index < *size; ++index) add_lambda_capture(analysis, pack_element_name(name, index));
@@ -20786,11 +20784,16 @@ namespace quxlang
                 value_index destination = fields_args.named.at(fld.name);
                 if (declaration != nullptr && typeis< attached_type_reference >(fld.type))
                 {
-                    if (declaration->args.size() != 1 || declaration->args.front().name.has_value())
+                    if (declaration->args.size() != 1)
                     {
-                        throw semantic_compilation_error("Attached binding field delegates require exactly one positional initializer");
+                        throw semantic_compilation_error("Attached binding field delegates require exactly one initializer");
                     }
-                    value_index value = co_await co_generate_expr(current_block, declaration->args.front().value);
+                    expression_arg const& initializer = declaration->args.front();
+                    if (initializer.name && *initializer.name != "OTHER")
+                    {
+                        throw semantic_compilation_error("An attached binding field initializer must be positional or named OTHER");
+                    }
+                    value_index value = co_await co_generate_expr(current_block, initializer.value);
                     codegen_invocation_args arguments{.named = {
                         {"THIS", destination}, {"OTHER", attached_binding_carrier_value(current_block, value, fld.type)}}};
                     type_symbol constructor = co_await co_select_constructor_entry(*field_storage_type, false);

@@ -3,6 +3,8 @@
 #include <quxlang/data/compilation_result.hpp>
 #include <quxlang/linker/pe_linker.hpp>
 
+#include "unwind_directory.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -697,6 +699,7 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
         }
     }
 
+    bool needs_unwind_tree = false;
     std::map< std::string, input_symbol_reference > definitions;
     std::map< std::string, std::uint32_t > common_sizes;
     std::map< std::string, input_symbol_reference > weak_aliases;
@@ -707,6 +710,10 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
         for (std::uint32_t symbol_index = 0; symbol_index < input.symbols.size(); ++symbol_index)
         {
             coff_symbol const& symbol = input.symbols[symbol_index];
+            if (symbol.valid && symbol.section == 0 && symbol.name == detail::unwind_directory8_symbol)
+            {
+                needs_unwind_tree = true;
+            }
             if (!symbol.valid || symbol.storage_class != symbol_class_weak_external)
             {
                 continue;
@@ -947,6 +954,32 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
         tls_directory_location = std::make_pair(directory_section, directory_offset);
     }
 
+    constexpr std::uint32_t section_alignment = 0x1000;
+    std::optional< detail::unwind_sections > unwind;
+    std::map< std::string, std::size_t >::const_iterator frames = group_indices.find(".ehframe");
+    if (frames != group_indices.end())
+    {
+        std::size_t count = detail::unwind_frame_count(machine, output_sections.at(frames->second).contents);
+        unwind = detail::reserve_unwind_sections(machine, frames->second, count, needs_unwind_tree,
+            {".ehhdr", ".ehhdr8", ".ehloc8"},
+            [&](std::string_view name, std::size_t size, std::size_t alignment)
+            {
+                if (size > std::numeric_limits< std::uint32_t >::max() || section_alignment % alignment != 0)
+                {
+                    throw semantic_compilation_error("DWARF directory exceeds the PE section layout");
+                }
+                std::size_t index = find_or_add_group(std::string(name), section_initialized | section_memory_read, false);
+                output_section& directory = output_sections.at(index);
+                if (directory.logical_size != 0)
+                {
+                    throw semantic_compilation_error("Input section conflicts with PE unwind directory");
+                }
+                directory.contents.resize(size);
+                directory.logical_size = static_cast< std::uint32_t >(size);
+                return index;
+            });
+    }
+
     std::optional< std::size_t > import_section_index;
     std::map< std::string, std::pair< std::size_t, std::uint32_t > > import_thunks;
     std::vector< std::pair< std::uint32_t, std::uint16_t > > import_thunk_relocations;
@@ -977,7 +1010,6 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
             .characteristics = section_initialized | section_memory_read | section_memory_write});
     }
 
-    std::uint32_t constexpr section_alignment = 0x1000;
     std::uint32_t constexpr file_alignment = 0x200;
     std::uint64_t image_base = pe32_plus ? UINT64_C(0x140000000) : UINT64_C(0x400000);
     std::uint32_t next_rva = section_alignment;
@@ -1070,14 +1102,15 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
 
         parsed_coff const& input = inputs[reference.object_index];
         coff_symbol const& symbol = input.symbols[reference.symbol_index];
-        if (symbol.name == "quxlang_unwind_begin" || symbol.name == "quxlang_unwind_end")
+        if (symbol.section == 0 && (symbol.name == detail::unwind_directory_symbol || symbol.name == detail::unwind_directory8_symbol))
         {
-            std::map< std::string, std::size_t >::const_iterator section = group_indices.find(".ehframe");
-            if (section == group_indices.end()) throw semantic_compilation_error("Windows executable has no DWARF unwind section");
-            output_section const& frame_section = output_sections.at(section->second);
-            std::uint32_t offset = symbol.name == "quxlang_unwind_end" ? frame_section.logical_size : 0;
-            return resolved_symbol_location{.value = image_base + frame_section.rva + offset,
-                .output_section_index = section->second, .section_offset = offset};
+            if (!unwind.has_value())
+            {
+                return resolved_symbol_location{.value = 0, .absolute = true};
+            }
+            std::size_t index = symbol.name == detail::unwind_directory_symbol ? unwind->directory : unwind->tree.value().keys;
+            return resolved_symbol_location{.value = image_base + output_sections.at(index).rva,
+                .output_section_index = index, .section_offset = 0};
         }
         if (symbol.section > 0)
         {
@@ -1411,6 +1444,15 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
         base_relocations.emplace_back(directory_rva, pointer_relocation_type);
         base_relocations.emplace_back(directory_rva + pointer_size, pointer_relocation_type);
         base_relocations.emplace_back(directory_rva + pointer_size * 2, pointer_relocation_type);
+    }
+
+    if (unwind.has_value())
+    {
+        detail::populate_unwind_sections(machine, *unwind, [&](std::size_t index)
+        {
+            output_section& section = output_sections.at(index);
+            return detail::unwind_section_data{section.contents, image_base + section.rva};
+        });
     }
 
     std::optional< std::size_t > relocation_section_index;

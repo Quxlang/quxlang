@@ -617,10 +617,17 @@ namespace quxlang::detail
             co_return std::nullopt;
         }
 
-        std::optional< type_symbol > parent_canonical = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = input.context, .type = parent});
-        if (!parent_canonical.has_value())
+        // A value supplies its canonical receiver as the lookup context. Resolving its
+        // components again would require the receiver to have access to their names.
+        type_symbol const* parent_canonical = &parent;
+        if (parent != input.context)
         {
-            co_return std::nullopt;
+            std::optional< type_symbol > const& resolved_parent = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = input.context, .type = parent});
+            if (!resolved_parent.has_value())
+            {
+                co_return std::nullopt;
+            }
+            parent_canonical = &*resolved_parent;
         }
 
         assert(!type_is_contextual(*parent_canonical));
@@ -904,26 +911,21 @@ namespace quxlang::detail
 
     auto lookup_impl_overloads(contextual_type_reference const& input, pack_arg_type_ref const& ref) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
     {
-        std::uint64_t pack_index = co_await evaluate_u64_type_expression(input.context, ref.index);
-        std::optional< type_symbol > context = input.context;
-        while (context.has_value())
+        std::uint64_t index = co_await evaluate_u64_type_expression(input.context, ref.index);
+        std::optional< type_symbol > const& pack = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{
+            .context = input.context, .type = decltype_type_ref{.symbol = freebound_identifier{.name = ref.pack_name}, .requires_pack = true},
+        });
+        if (!pack.has_value())
         {
-            if (typeis< instanciation_reference >(*context))
-            {
-                function_pack_info pack_info = co_await rpnx::querygraph::request< function_pack_info_query >(as< instanciation_reference >(*context));
-                auto pack = pack_info.packs.find(ref.pack_name);
-                if (pack != pack_info.packs.end())
-                {
-                    if (pack_index >= pack->second.size)
-                    {
-                        throw semantic_compilation_error("PACK_ARG_TYPE index is out of range for positional pack '" + ref.pack_name + "'");
-                    }
-                    co_return pack->second.types.at(pack_index);
-                }
-            }
-            context = co_await co_body_parent< rpnx::querygraph::coroutine< lookup_spec > >(*context);
+            throw semantic_compilation_error("Unknown positional pack '" + ref.pack_name + "'");
         }
-        throw semantic_compilation_error("Unknown positional pack '" + ref.pack_name + "'");
+        composite_type const& schema = as< composite_type >(*pack);
+        auto field = schema.fields.find(std::to_string(index));
+        if (field == schema.fields.end())
+        {
+            throw semantic_compilation_error("PACK_ARG_TYPE index is out of range for positional pack '" + ref.pack_name + "'");
+        }
+        co_return field->second;
     }
 
     auto lookup_impl_overloads(contextual_type_reference const& input, decltype_type_ref const& ref) -> rpnx::querygraph::coroutine< lookup_spec >::cosubroutine< std::optional< type_symbol > >
@@ -936,7 +938,7 @@ namespace quxlang::detail
             {
                 if (std::optional< std::uint64_t > number = body_number(*current_context))
                 {
-                    published_name_info::output_type names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(as< submember >(*current_context).of), *number);
+                    published_name_info::output_type const& names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(as< submember >(*current_context).of), *number);
                     auto found = names.find(name);
                     if (found != names.end())
                     {
@@ -949,7 +951,7 @@ namespace quxlang::detail
                 if (typeis< instanciation_reference >(*current_context))
                 {
                     instanciation_reference const& inst = as< instanciation_reference >(*current_context);
-                    auto declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
+                    function_declaration_query::output_type const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
                     if (declaration.has_value())
                     {
                         std::size_t positional_index = 0;
@@ -998,10 +1000,14 @@ namespace quxlang::detail
                             {
                                 if (param.name.has_value() && param.name.value() == name)
                                 {
+                                    function_pack_info const& packs = co_await rpnx::querygraph::request< function_pack_info_query >(inst);
+                                    function_pack_entry const& pack = packs.packs.at(name);
                                     composite_type schema;
                                     schema.is_pack_schema = true;
-                                    for (std::size_t index = positional_index; index < inst.params.positional.size(); ++index)
-                                        schema.fields.emplace(std::to_string(index - positional_index), parameter_instantiation_type(inst.params.positional.at(index)));
+                                    for (std::size_t index = 0; index < pack.types.size(); ++index)
+                                    {
+                                        schema.fields.emplace(std::to_string(index), pack.types.at(index));
+                                    }
                                     co_return schema;
                                 }
                                 positional_index = inst.params.positional.size();

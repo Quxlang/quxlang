@@ -1,6 +1,7 @@
 # `net::udp_session` and `net::udp_session_ref`
 
-Module `net` · source files `socket_owners.qxs`, `socket_refs.qxs`, `address.qxs`
+Module `net` · source files `socket_owners.qxs`, `socket_refs.qxs`, `address.qxs`,
+`datagram_transmission.qxs`
 
 `net::udp_session` owns one UDP socket, and `net::udp_session_ref` refers to
 one without owning it. Both types provide the same datagram operations: `send`
@@ -48,6 +49,7 @@ these two types.
 | --- | --- |
 | [`CONSTRUCTOR`](socket-references.md#constructor), [`is_valid`](socket-references.md#is_valid) | Invalid reference and validity test. |
 | [`local_endpoint`](socket-references.md#local_endpoint), [`bind`](socket-references.md#bind), [`close`](socket-references.md#close) | Local endpoint operations and explicit close. |
+| [`set_receive_buffer_size`](socket-references.md#set_receive_buffer_size) | Requests receive queue space in bytes. |
 
 **Datagram operations of both types**
 
@@ -67,6 +69,23 @@ An ordinary call to `send` or `receive` blocks the calling thread.
 operation on macOS and Windows or its future on Linux. [Socket operations](socket-operations.md)
 
 ## Member functions
+
+### `prevent_fragmentation`
+
+```quxlang
+.prevent_fragmentation FUNCTION() CONST: BOOL
+```
+
+The UDP reference requests transmission without IP fragmentation on the
+bound socket. The setting applies to every destination and reference to
+the socket. The call returns `TRUE` on success and `FALSE` when the
+transport reports that the option is unsupported. Other native errors
+raise the translated [`net::error`](error.md).
+
+Linux uses the probe mode of `IP_MTU_DISCOVER` or `IPV6_MTU_DISCOVER`.
+The application can probe a path above the kernel's cached estimate.
+The application chooses each message size and handles packet loss or
+`error::message_too_large`.
 
 ### `send`
 
@@ -155,6 +174,74 @@ operation completes. No other receiving operation is in progress on the socket.
 The structure is declared on every target, carries no struct modifier, and is
 copyable. A default-initialized value has `size` equal to zero, `truncated`
 equal to `FALSE`, and a default-initialized `source`.
+
+## Sending a sequence of datagrams
+
+```quxlang
+::outgoing_datagram STRUCT
+{
+  .destination VAR endpoint;
+  .data VAR io::byte_writer;
+}
+
+::send_batch FUNCTION(@socket udp_session_ref, @packets CONST=>>outgoing_datagram,
+  @count SZ) AUTOASYNC: SZ
+```
+
+Each element owns one message and its destination. `send_batch` submits
+a prefix of the range in array order. Each message retains its datagram
+boundary, including a message with an empty payload. UDP delivery can
+reorder or lose messages.
+
+An empty range returns zero. A nonempty range returns the number of
+messages accepted by the socket, or throws the socket error if the first
+message fails. A short result commits only the returned prefix. A subsequent
+call starts at the first unsent element. The caller keeps the socket and
+the array of `count` elements alive and their contents stable until the
+operation completes.
+
+```quxlang
+VAR offset SZ;
+LOOP WHILE (offset < packets.size()) DO {
+  offset += net::send_batch(@socket socket, @packets packets[&offset],
+    @count packets.size() - offset);
+}
+```
+
+The synchronous form can wait for a writable socket. The coroutine form
+can suspend through the I/O runtime. Linux can submit several queued
+datagrams with `sendmmsg`. Equal-sized messages for one destination
+can share a `UDP_SEGMENT` operation with an optional shorter final message.
+The single-message send operation handles backpressure and platforms
+without a native batch operation.
+
+## UDP session groups
+
+```quxlang
+::udp_session_group ALIAS socket_group#(@kind socket_kind::datagram);
+.CONSTRUCTOR FUNCTION(@endpoint:address CONST& endpoint, @partitions SZ)
+.size FUNCTION() CONST: SZ
+.local_endpoint FUNCTION() CONST: endpoint
+.session FUNCTION(@ARG:index SZ) CONST: udp_session_ref
+```
+
+A group owns the receive queues for one local endpoint. A partition count
+of zero raises `net::error::invalid_argument`. A port of zero selects a
+single ephemeral port for every queue. The constructor binds every socket
+before exposing the group. A bind failure releases the sockets already
+opened and propagates the socket error. `local_endpoint()` returns the
+bound endpoint.
+
+Linux uses `SO_REUSEPORT` to distribute datagram flows across the requested
+number of queues. A single partition uses an ordinary socket. Systems
+without this distribution capability, including the current macOS and
+Windows backends, use one queue. `size()` reports the actual queue count.
+
+`session(index)` returns a reference for an index less than `size()`.
+The group owns the socket. Each queue supports one outstanding receive
+and one outstanding send. The group must outlive all pending operations.
+The set of sockets bound to the port must stay fixed while a protocol
+depends on the association between a flow and a queue.
 
 ## Scope of the session interface
 

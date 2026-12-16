@@ -1,0 +1,172 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The baseline directory also covers exceptions raised before capability detection. $>
+  ::unwind_tree_enabled INCLUDE_IF(ARCH_IS_X64) VAR BOOL := x64_has_sse4_2();
+  ::unwind_tree_enabled INCLUDE_IF(ARCH_IS_ARM64) VAR BOOL := arm64_has_advanced_simd();
+
+  DOC <$ X0 points to the directory and X1 is the instruction address. The last child
+    is 8 * (node + 1) for a full branch. CSEL selects the final allocated node for the
+    last branch. Each key above the instruction subtracts one from that index. $>
+  ::unwind_search8 ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@directory ADDRESS, @ip UINTPTR; RETURN ADDRESS)
+  {
+    SUB X1, X1, X0
+    LDR X8, [X0, 64]
+    CMP X1, X8
+    B.LT missing_frame
+    LDP X2, X3, [X0]
+    DUP V0.2D, X1
+    // Each leaf yields a one-based slot across all nodes. Rebase the locations
+    // once to exclude internal nodes and account for the one-based index.
+    LDR X9, [X0, 16]
+    ADD X9, X0, X9
+    SUB X9, X9, X2, LSL 6
+    SUB X9, X9, 8
+    MOV X4, 0
+    ADD X5, X0, 64
+
+  LABEL search_node;
+    ADD X6, X5, X4, LSL 6
+    LDP Q1, Q2, [X6]
+    LDP Q3, Q4, [X6, 32]
+    ADD X6, X4, 1
+    LSL X7, X6, 3
+    CMP X6, X2
+    CSEL X7, X3, X7, EQ
+    CMP X4, X2
+    CMGT V1.2D, V1.2D, V0.2D
+    CMGT V2.2D, V2.2D, V0.2D
+    CMGT V3.2D, V3.2D, V0.2D
+    CMGT V4.2D, V4.2D, V0.2D
+    ADD V1.2D, V1.2D, V2.2D
+    ADD V3.2D, V3.2D, V4.2D
+    ADD V1.2D, V1.2D, V3.2D
+    ADDP D1, V1.2D
+    FMOV X8, D1
+    ADD X4, X7, X8
+    B.LO search_node
+
+    LDR X8, [X9, X4, LSL 3]
+    ADD X0, X0, X8
+    RET
+
+  LABEL missing_frame;
+    MOV X0, 0
+    RET
+  }
+
+  DOC <$ The System V convention passes the directory and instruction in RDI and RSI. $>
+  ::unwind_search8 INCLUDE_IF(OS_WINDOWS == FALSE) ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@directory ADDRESS, @ip UINTPTR; RETURN ADDRESS)
+  {
+    MOV RCX, RDI
+    MOV RDX, RSI
+    JMP PROCEDURE_REF("", unwind_search8_x64!$[0])
+  }
+
+  ::unwind_search8 INCLUDE_IF(OS_WINDOWS && ARCH_IS_X64) ALIAS unwind_search8_x64;
+
+  DOC <$ RCX points to the directory and RDX is the instruction address. CMOVE selects
+    the last child while SSE4.2 compares the eight signed 64-bit displacements. PSHUFD
+    swaps the two 64-bit lanes to finish summing the negative comparison masks. $>
+  ::unwind_search8_x64 ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@directory ADDRESS, @ip UINTPTR; RETURN ADDRESS)
+  {
+    SUB RDX, RCX
+    CMP RDX, [RCX+64]
+    JL missing_frame
+    MOVQ XMM0, RDX
+    PUNPCKLQDQ XMM0, XMM0
+    XOR R8D, R8D
+    MOV R9, [RCX]
+    MOV R10, [RCX+8]
+
+  LABEL search_node;
+    MOV R11, R8
+    SHL R11, 6
+    ADD R11, RCX
+    MOVDQA XMM1, [R11+64]
+    MOVDQA XMM2, [R11+80]
+    MOVDQA XMM3, [R11+96]
+    MOVDQA XMM4, [R11+112]
+    LEA RDX, [R8+1]
+    LEA RAX, [R8*8+8]
+    CMP RDX, R9
+    CMOVE RAX, R10
+    CMP R8, R9
+    PCMPGTQ XMM1, XMM0
+    PCMPGTQ XMM2, XMM0
+    PCMPGTQ XMM3, XMM0
+    PCMPGTQ XMM4, XMM0
+    PADDQ XMM1, XMM2
+    PADDQ XMM3, XMM4
+    PADDQ XMM1, XMM3
+    PSHUFD XMM2, XMM1, 0x4E
+    PADDQ XMM1, XMM2
+    MOVQ R8, XMM1
+    LEA R8, [RAX+R8]
+    JB search_node
+
+    // Convert the one-based slot across all nodes to a leaf location.
+    MOV RDX, [RCX+16]
+    ADD RDX, RCX
+    SHL R9, 6
+    SUB RDX, R9
+    MOV RAX, [RDX+R8*8-8]
+    ADD RAX, RCX
+    RET
+
+  LABEL missing_frame;
+    XOR EAX, EAX
+    RET
+  }
+}
+
+DOC <$ Returns the address of the executable's eight-way DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory8 INCLUDE_IF(OS_LINUX)
+ASM_PROCEDURE X64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  MOVABS RAX, OFFSET quxlang_unwind_directory8
+  RET
+}
+
+DOC <$ Returns the address of the executable's eight-way DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory8 INCLUDE_IF(OS_MACOS)
+ASM_PROCEDURE X64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  LEA RAX, [RIP+_quxlang_unwind_directory8]
+  RET
+}
+
+DOC <$ Returns the address of the executable's eight-way DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory8 INCLUDE_IF(OS_LINUX)
+ASM_PROCEDURE ARM64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  ADRP X0, quxlang_unwind_directory8
+  ADD X0, X0, :lo12:quxlang_unwind_directory8
+  RET
+}
+
+DOC <$ Returns the address of the executable's eight-way DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory8 INCLUDE_IF(OS_MACOS)
+ASM_PROCEDURE ARM64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  ADRP X0, _quxlang_unwind_directory8@PAGE
+  ADD X0, X0, _quxlang_unwind_directory8@PAGEOFF
+  RET
+}
+
+DOC <$ Returns the address of the executable's eight-way DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory8 INCLUDE_IF(OS_WINDOWS)
+ASM_PROCEDURE X64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  LEA RAX, [RIP+quxlang_unwind_directory8]
+  RET
+}

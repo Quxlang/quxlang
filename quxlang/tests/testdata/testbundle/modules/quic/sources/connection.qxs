@@ -10,6 +10,63 @@ PRIVATE(MODULE)
   // A CRYPTO frame carries a type, an offset and a two-byte length.
   ::crypto_fragment_size STATIC SZ := maximum_payload_size - (1 + 8 + 2);
 
+  DOC <$ Maps local transport failures to the wire values in RFC 9000 section 20.1. $>
+  ::transport_code FUNCTION(@ARG:reason error): U64
+  {
+    IF (reason == error::flow_control) {
+      RETURN 3;
+    }
+    IF (reason == error::stream_limit) {
+      RETURN 4;
+    }
+    IF (reason == error::stream_state) {
+      RETURN 5;
+    }
+    IF (reason == error::final_size) {
+      RETURN 6;
+    }
+    IF (reason == error::frame_encoding) {
+      RETURN 7;
+    }
+    IF (reason == error::transport_parameter) {
+      RETURN 8;
+    }
+    IF (reason == error::protocol) {
+      RETURN 10;
+    }
+    IF (reason == error::crypto_buffer) {
+      RETURN 13;
+    }
+    IF (reason == error::key_limit) {
+      RETURN 15;
+    }
+    RETURN 1;
+  }
+
+  DOC <$ QUIC carries TLS alert descriptions in the range 256 through 511 (RFC 9001 section 4.8). $>
+  ::handshake_code FUNCTION(@ARG:reason tls::error): U64
+  {
+    IF (reason == tls::error::unexpected_message) {
+      RETURN 256 + 10;
+    }
+    IF (reason == tls::error::incompatible) {
+      RETURN 256 + 40;
+    }
+    IF (reason == tls::error::malformed) {
+      RETURN 256 + 50;
+    }
+    IF (reason == tls::error::invalid_finished) {
+      RETURN 256 + 51;
+    }
+    IF (reason == tls::error::missing_extension) {
+      RETURN 256 + 109;
+    }
+    IF (reason == tls::error::unsupported_protocol) {
+      RETURN 256 + 120;
+    }
+    RETURN 256 + 80;
+  }
+
   DOC <$ Splits the TLS flight into independently retransmittable CRYPTO frames. $>
   ::queue_crypto FUNCTION(@epoch level, @data io::buffer_const_ref, @delivery MUT& recovery, @limit SZ)
   {
@@ -78,6 +135,8 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
     .exchange VAR std::optional#tls::server_handshake;
     .streams VAR stream_table;
     .delivery VAR recovery;
+    .acknowledgement VAR io::byte_writer;
+    .last_loss_check VAR std::optional#U64;
     .credit VAR U64;
     .validated VAR BOOL;
     .ready VAR BOOL;
@@ -104,6 +163,29 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       .delivery.discard(epoch);
     }
 
+    DOC <$ A transport close uses the keys for the offending packet and names its frame type.
+      Only an authenticated packet can trigger a response. $>
+    .transport_close FUNCTION(@epoch level, @code U64, @frame U64) MUT
+    {
+      VAR space MUT& packet_space := .space(epoch);
+      IF (space.outgoing.has_value() == FALSE || space.next_number >= space.number_limit) {
+        .terminated := TRUE;
+        RETURN;
+      }
+      VAR frames io::byte_writer;
+      frames.write_byte(28);
+      write_integer(@value code, @output frames);
+      write_integer(@value frame, @output frames);
+      frames.write_byte(0);
+      VAR source io::buffer_const_ref;
+      IF (epoch != level::application) {
+        source := .local_id();
+      }
+      space.protect(@epoch epoch, @destination .remote.bytes(), @source source,
+        @payload frames.bytes(), @output .close_packet);
+      .delivery := recovery();
+    }
+
     DOC <$ Processes the complete ClientHello once and retains its storage through the Finished check. $>
     .negotiate FUNCTION(@identity CONST& tls::server_identity, @protocol io::buffer_const_ref) MUT
     {
@@ -113,14 +195,14 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       }
       VAR header io::byte_reader :(@input hello);
       IF (header.number(1) != 1) {
-        THROW error::protocol;
+        THROW tls::error::unexpected_message;
       }
       VAR required := header.number(3) + 4;
       IF (required > (.bounds.client_hello_bytes AS U64)) {
         THROW error::crypto_buffer;
       }
       IF ((.client_hello.extent() AS U64) > required) {
-        THROW error::protocol;
+        THROW tls::error::unexpected_message;
       }
       IF ((hello.size AS U64) != required || .exchange.has_value()) {
         RETURN;
@@ -129,10 +211,18 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       server_parameters(@original .original.bytes(), @source .local_id(), @limits .bounds, @output parameters);
       VAR response io::byte_writer;
       VAR flight io::byte_writer;
-      .exchange.emplace(@identity identity, @message hello, @protocol protocol,
-        @parameters parameters.bytes(), @hello response, @flight flight);
+      TRY {
+        .exchange.emplace(@identity identity, @message hello, @protocol protocol,
+          @parameters parameters.bytes(), @hello response, @flight flight);
+      } CATCH truncated CONST& io::unexpected_eof {
+        THROW tls::error::malformed;
+      }
       VAR exchange CONST& tls::server_handshake := .exchange.value();
-      .streams.peer.parse(@input exchange.peer_parameters, @source .remote.bytes());
+      TRY {
+        .streams.peer.parse(@input exchange.peer_parameters, @source .remote.bytes());
+      } CATCH truncated CONST& io::unexpected_eof {
+        THROW error::transport_parameter;
+      }
       .idle.negotiate(.streams.peer.idle_timeout);
       install_keys(@space .handshake, @client exchange.client_handshake,
         @server exchange.server_handshake_secret, @suite exchange.suite);
@@ -151,6 +241,9 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       .client_hello := reassembly();
       .finished := reassembly();
       .ready := TRUE;
+      IF (.bounds.probe_path && .bounds.queued_bytes > stream_payload_size) {
+        .delivery.path.target := .streams.peer.probe_size;
+      }
       VAR done io::byte_writer;
       done.write_byte(30);
       .delivery.queue(@epoch level::application, @frames MOVE(done), @limit .bounds.queued_bytes);
@@ -161,11 +254,25 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       VAR offset := read_integer(reader);
       VAR fragment := read_field(reader);
       IF (epoch == level::initial) {
+        IF (offset + (fragment.size AS U64) > (.bounds.client_hello_bytes AS U64)) {
+          THROW error::crypto_buffer;
+        }
         .client_hello.insert(@offset offset, @data fragment, @limit .bounds.client_hello_bytes);
       } ELSE IF (epoch == level::handshake) {
+        IF (offset > 36) {
+          THROW error::crypto_buffer;
+        }
+        // At this encryption level the only client message is Finished with a SHA-256 proof.
+        IF ((fragment.size AS U64) > 36 - offset) {
+          THROW tls::error::unexpected_message;
+        }
         .finished.insert(@offset offset, @data fragment, @limit 36);
+        VAR bytes := .finished.bytes();
+        IF (bytes.size != 0 && bytes.data[0] != 20) {
+          THROW tls::error::unexpected_message;
+        }
       } ELSE {
-        THROW error::protocol;
+        THROW tls::error::unexpected_message;
       }
     }
 
@@ -181,7 +288,7 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
         .streams.grant(@id value, @limit read_integer(reader), @limits .bounds);
       } ELSE IF (kind == 18 || kind == 19) {
         IF (value > stream_count_limit) {
-          THROW error::stream_limit;
+          THROW error::frame_encoding;
         }
         IF (kind == 18 && value > .streams.peer.bidirectional_streams) {
           .streams.peer.bidirectional_streams := value;
@@ -192,10 +299,10 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       } ELSE IF (kind == 21) {
         read_integer(reader);
         IF ((value #&& 3) == 3) {
-          THROW error::protocol;
+          THROW error::stream_state;
         }
       } ELSE IF ((kind == 22 || kind == 23) && value > stream_count_limit) {
-        THROW error::stream_limit;
+        THROW error::frame_encoding;
       }
     }
 
@@ -206,7 +313,10 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       VAR retire := read_integer(reader);
       VAR id := reader.vector(1);
       reader.take(16);
-      IF (retire > sequence || id.size == 0 || id.size > 20 || .remote.size() == 0) {
+      IF (retire > sequence || id.size == 0 || id.size > 20) {
+        THROW error::frame_encoding;
+      }
+      IF (.remote.size() == 0) {
         THROW error::protocol;
       }
       IF (sequence <= .last_issued) {
@@ -256,18 +366,27 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
     }
 
     DOC <$ Parses authenticated frames in order. Only ACK, PADDING and CONNECTION_CLOSE omit an ACK request. $>
-    .frames FUNCTION(@input io::buffer_const_ref, @epoch level, @now U64) MUT
+    .frames FUNCTION(@input io::buffer_const_ref, @epoch level, @now U64, @frame MUT& U64) MUT
     {
       IF (input.size == 0) {
         THROW error::protocol;
       }
       VAR reader io::byte_reader :(@input input);
       LOOP WHILE (reader.remaining() != 0) DO {
-        VAR kind := reader.number(1);
+        VAR start := reader.remaining();
+        frame := read_integer(reader);
+        VAR kind := frame;
+        IF (kind > 30) {
+          THROW error::frame_encoding;
+        }
+        IF (start - reader.remaining() != 1) {
+          THROW error::protocol;
+        }
         IF (kind == 0) {
           CONTINUE;
         }
         IF (kind == 2 || kind == 3) {
+          .last_loss_check.reset();
           .delivery.acknowledge(@reader reader, @epoch epoch, @space .space(epoch), @peer .streams.peer, @now now);
           IF (kind == 3) {
             read_integer(reader);
@@ -351,7 +470,7 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
   }
 
   DOC <$ Processes all supported packets in one UDP datagram. Unauthenticated packets are ignored.
-    A protocol or TLS exception terminates the connection. $>
+    The next transmit operation reports authenticated transport and TLS failures to the peer. $>
   .receive FUNCTION(@datagram io::buffer_ref, @identity CONST& tls::server_identity,
     @protocol io::buffer_const_ref, @now U64) MUT: BOOL
   {
@@ -364,6 +483,7 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       VAR bytes := datagram.subrange(@offset offset);
       VAR epoch level;
       VAR packet packet_view;
+      VAR invalid_flags BOOL;
       TRY {
         VAR header packet_header_view :(@datagram bytes);
         offset += header.size;
@@ -383,14 +503,14 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
         }
         packet := space.incoming.value().open(@packet bytes, @header header, @expected space.received.expected());
       } CATCH reason CONST& error {
-        IF (reason == error::protocol) {
-          .terminated := TRUE;
-          RETHROW;
-        }
         IF (reason == error::authentication) {
           CONTINUE;
         }
-        BREAK;
+        IF (reason != error::protocol) {
+          BREAK;
+        }
+        // The packet key checks reserved flags after authentication.
+        invalid_flags := TRUE;
       } CATCH truncated CONST& io::unexpected_eof {
         BREAK;
       }
@@ -398,21 +518,27 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
         .credit += 3 * (datagram.size AS U64);
       }
       accepted := TRUE;
+      IF (invalid_flags) {
+        .transport_close(@epoch epoch, @code transport_code(error::protocol), @frame 0);
+        BREAK;
+      }
       .idle.received(now);
       IF (.space(epoch).received.accept(packet.number) == FALSE) {
         .space(epoch).received.pending_ack := TRUE;
         CONTINUE;
       }
+      VAR frame U64;
       TRY {
         IF (epoch == level::handshake && .validated == FALSE) {
           .validated := TRUE;
           .discard(level::initial);
         }
-        .frames(@input packet.payload, @epoch epoch, @now now);
+        .frames(@input packet.payload, @epoch epoch, @now now, @frame frame);
         IF (.terminated) {
           BREAK;
         }
         IF (epoch == level::initial) {
+          frame := 6;
           .negotiate(@identity identity, @protocol protocol);
         }
         ELSE IF (epoch == level::handshake && .finished.bytes().size == 36) {
@@ -421,6 +547,15 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
         ELSE IF (epoch == level::application) {
           .streams.reclaim(@limits .bounds, @delivery .delivery);
         }
+      } CATCH reason CONST& error {
+        .transport_close(@epoch epoch, @code transport_code(reason), @frame frame);
+        BREAK;
+      } CATCH reason CONST& tls::error {
+        .transport_close(@epoch epoch, @code handshake_code(reason), @frame 6);
+        BREAK;
+      } CATCH reason CONST& io::unexpected_eof {
+        .transport_close(@epoch epoch, @code transport_code(error::frame_encoding), @frame frame);
+        BREAK;
       } CATCH DEFAULT {
         .terminated := TRUE;
         RETHROW;
@@ -517,8 +652,11 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       RETURN FALSE;
     }
     IF (.close_packet.size() != 0) {
-      output <-> .close_packet;
       .terminated := TRUE;
+      IF (.validated == FALSE && .credit < (.close_packet.size() AS U64)) {
+        RETURN FALSE;
+      }
+      output <-> .close_packet;
       RETURN TRUE;
     }
     IF (.idle.expired(@now now, @probe_timeout .delivery.probe_timeout(.streams.peer.ack_delay))) {
@@ -528,13 +666,36 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
     IF (.validated == FALSE && .credit < (datagram_size AS U64)) {
       RETURN FALSE;
     }
-    .delivery.detect_loss(@epoch level::initial, @largest .initial.largest_acknowledged, @now now);
-    .delivery.detect_loss(@epoch level::handshake, @largest .handshake.largest_acknowledged, @now now);
-    .delivery.detect_loss(@epoch level::application, @largest .application.largest_acknowledged, @now now);
+    // The loss thresholds advance with the clock and with received acknowledgements.
+    IF (.last_loss_check.has_value() == FALSE || .last_loss_check.value() != now) {
+      .last_loss_check.emplace(@OTHER now);
+      .delivery.detect_loss(@epoch level::initial, @largest .initial.largest_acknowledged, @now now);
+      .delivery.detect_loss(@epoch level::handshake, @largest .handshake.largest_acknowledged, @now now);
+      .delivery.detect_loss(@epoch level::application, @largest .application.largest_acknowledged, @now now);
+    }
+    IF (.ready && .delivery.path.can_probe(@now now, @in_flight .delivery.in_flight, @window .delivery.window)) {
+      // The probe contains no application data. Its loss never delays a stream
+      // or reduces the congestion window.
+      VAR ping [1]BYTE :[1];
+      VAR probe := .application.protect(@epoch level::application, @destination .remote.bytes(),
+        @source io::buffer_const_ref(), @payload io::buffer_const_ref(@data ping[&0], @size 1),
+        @output output, @minimum_size .delivery.path.target);
+      .delivery.path.sent(@number probe, @now now);
+      .idle.sent(now);
+      RETURN TRUE;
+    }
     VAR selected := .delivery.select(@now now, @ack_delay .streams.peer.ack_delay);
+    LOOP WHILE (selected.has_value() &&
+      .delivery.pending.slots[selected.value()].frames.size() > .delivery.path.stream_limit()) DO {
+      .delivery.repacketize(@id selected.value(), @limit .bounds.queued_bytes);
+      selected := .delivery.select(@now now, @ack_delay .streams.peer.ack_delay);
+    }
     VAR epoch level;
+    VAR payload io::buffer_const_ref;
     IF (selected.has_value()) {
-      epoch := .delivery.pending.at(@key selected.value()).epoch;
+      VAR item CONST& transmission := .delivery.pending.slots[selected.value()];
+      epoch := item.epoch;
+      payload := item.frames.bytes();
     }
     ELSE IF (.initial.received.pending_ack) {
       epoch := level::initial;
@@ -549,24 +710,38 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       RETURN FALSE;
     }
     VAR space MUT& packet_space := .space(epoch);
-    VAR frames io::byte_writer;
-    IF (space.received.pending_ack) {
-      space.received.write_ack(frames);
-    }
+    VAR capacity := application_payload_size + (.delivery.path.current - datagram_size);
     VAR minimum SZ;
     IF (selected.has_value()) {
-      VAR pending := .delivery.pending.at(@key selected.value()).frames.bytes();
-      IF (epoch == level::initial || pending.data[0] == 27) {
+      IF (epoch == level::initial || payload.data[0] == 27) {
         minimum := datagram_size;
+      } ELSE IF (epoch == level::application && payload.size >= .delivery.path.stream_limit() - maximum_frame_overhead) {
+        // Consecutive full-size writes share a UDP segment length even as
+        // the encoded stream offset or the acknowledgement width changes.
+        VAR full_blocks := (capacity / 16) * 16;
+        minimum := 1 + .remote.size() + packet_number_width + full_blocks + 16;
       }
-      frames.write(pending);
+    }
+    IF (space.received.pending_ack) {
+      VAR frames MUT& io::byte_writer := .acknowledgement;
+      frames.clear();
+      space.received.write_ack(frames);
+      IF (epoch == level::application && frames.size() > capacity - payload.size) {
+        // A sparse receive history needs more room. The next call transmits the
+        // selected STREAM frames with their original packet accounting intact.
+        selected.reset();
+        minimum := 0;
+      } ELSE {
+        frames.write(payload);
+      }
+      payload := frames.bytes();
     }
     VAR source io::buffer_const_ref;
     IF (epoch != level::application) {
       source := .local_id();
     }
     VAR number := space.protect(@epoch epoch, @destination .remote.bytes(),
-      @source source, @payload frames.bytes(), @output output, @minimum_size minimum);
+      @source source, @payload payload, @output output, @minimum_size minimum);
     IF (selected.has_value()) {
       .delivery.sent(@id selected.value(), @number number, @size output.size(), @now now);
       .idle.sent(now);

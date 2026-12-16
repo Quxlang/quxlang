@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT crypto;
 IMPORT io;
 
 DOC <$ The largest TLS 1.3 ClientHello includes a four-byte handshake header, version, random,
@@ -8,7 +9,7 @@ DOC <$ The largest TLS 1.3 ClientHello includes a four-byte handshake header, ve
 
 DOC <$ Indicates why the server terminated a TLS connection. $>
 ::error ENUM [malformed, incompatible, unsupported_protocol, invalid_record, bad_tag,
-  invalid_finished, peer_alert, truncated, key_exhausted, unexpected_message];
+  invalid_finished, peer_alert, truncated, key_exhausted, unexpected_message, missing_extension];
 
 PRIVATE(MODULE)
 {
@@ -49,10 +50,13 @@ PRIVATE(MODULE)
         THROW error::malformed;
       }
       VAR suites := reader.vector(2);
-      IF (offered(@list suites, @code 4867)) {
+      VAR aes := offered(@list suites, @code 4865);
+      VAR chacha := offered(@list suites, @code 4867);
+      IF (aes && (crypto::aes128_gcm_accelerated() || chacha == FALSE)) {
+        .suite := cipher_suite::aes128_gcm;
+      } ELSE IF (chacha) {
         .suite := cipher_suite::chacha20_poly1305;
-      }
-      ELSE IF (offered(@list suites, @code 4865) == FALSE) {
+      } ELSE {
         THROW error::incompatible;
       }
       IF (reader.vector(1).content_equals("\0") == FALSE) {
@@ -130,7 +134,10 @@ PRIVATE(MODULE)
       IF (version == FALSE || group == FALSE || signature == FALSE || share == FALSE) {
         THROW error::incompatible;
       }
-      IF (datagram && (transport == FALSE || .negotiated == FALSE)) {
+      IF (datagram && transport == FALSE) {
+        THROW error::missing_extension;
+      }
+      IF (datagram && .negotiated == FALSE) {
         THROW error::unsupported_protocol;
       }
     }

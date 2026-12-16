@@ -21,7 +21,12 @@ func verifyMultiplexing(s listeners, secure bool) {
 	origin := "http://" + s.h2c
 	if secure {
 		origin = "https://" + s.h2
+		verifyUnary(client, origin)
+	} else {
+		verifyUnary(client, "http://"+s.plain)
 	}
+	verifyCompliance(client, origin, 2)
+	verifyJSONArrays(client, origin, 2)
 	data := make([]byte, 65539)
 	for i := range data {
 		data[i] = byte(i)
@@ -40,7 +45,9 @@ func verifyMultiplexing(s listeners, secure bool) {
 				var body []byte
 				body, err = io.ReadAll(response.Body)
 				response.Body.Close()
-				if err == nil && (response.ProtoMajor != 2 || response.StatusCode != 200 || string(body) != strconv.Itoa(i+37)) {
+				if err == nil && (response.ProtoMajor != 2 || response.StatusCode != 200 ||
+					response.Header.Get("Content-Type") != "text/plain" || response.ContentLength != int64(len(body)) ||
+					string(body) != strconv.Itoa(i+37)) {
 					err = fmt.Errorf("unexpected HTTP/2 result for request %d: %s, %q", i, response.Status, body)
 				}
 			}
@@ -181,6 +188,13 @@ func verifyWindowReduction(s listeners) {
 	sendFrame(conn, 6, 0, 0, []byte("boundary"))
 	kind, flags, _, _ = readFrame(conn)
 	require(kind == 6 && flags == 1, "stream emitted DATA at zero credit")
+	// GOAWAY stops admission. The existing stream must remain eligible for new credit.
+	sendFrame(conn, 7, 0, 0, make([]byte, 8))
+	kind, _, _, shutdown := readFrame(conn)
+	require(kind == 7 && len(shutdown) >= 8 && binary.BigEndian.Uint32(shutdown) == 3 &&
+		binary.BigEndian.Uint32(shutdown[4:]) == 0, "incorrect last stream in GOAWAY")
+	fields := join([]byte{0x82, 0x86, 1, 9}, []byte("localhost"), []byte{4}, vector(1, []byte("/baseline2?a=7&b=2")))
+	sendFrame(conn, 1, 5, 5, fields)
 	sendFrame(conn, 4, 0, 0, []byte{0, 4, 0, 0, 0, 1})
 	kind, flags, _, _ = readFrame(conn)
 	require(kind == 4 && flags == 1, "missing SETTINGS acknowledgement after restoring credit")
@@ -194,6 +208,7 @@ func verifyWindowReduction(s listeners) {
 func verifyHTTP2(s listeners) {
 	verifyMultiplexing(s, false)
 	verifyMultiplexing(s, true)
+	verifyUnaryWindow(s)
 	verifyWindows(s)
 	verifyWindowReduction(s)
 	verifyPendingStreams(s)

@@ -1,0 +1,146 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+{
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    MOV RAX, 294
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE X86
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    PUSH EBX
+    MOV EBX, [ESP+8]
+    MOV EAX, 332
+    INT 0x80
+    POP EBX
+    RET
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE ARM32
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    SUB SP, SP, 8
+    STR R7, [SP, 0]
+    MOVW R7, 360
+    SVC 0
+    LDR R7, [SP, 0]
+    ADD SP, SP, 8
+    BX LR
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    MOV X8, 26
+    SVC 0
+    RET
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE RISCV32
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI a7, 26
+    ECALL
+    RET
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE RISCV64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI a7, 26
+    ECALL
+    RET
+  }
+
+  DOC <$ Creates a Linux filesystem notification queue. $>
+  ::inotify_init1 ASM_PROCEDURE Z_ARCH
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LGHI %r1, 324
+    SVC 0
+    BR %r14
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    MOV RAX, 254
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE X86
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    PUSH EBX
+    MOV EBX, [ESP+8]
+    MOV ECX, [ESP+12]
+    MOV EDX, [ESP+16]
+    MOV EAX, 292
+    INT 0x80
+    POP EBX
+    RET
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE ARM32
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    SUB SP, SP, 8
+    STR R7, [SP, 0]
+    MOVW R7, 317
+    SVC 0
+    LDR R7, [SP, 0]
+    ADD SP, SP, 8
+    BX LR
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    MOV X8, 27
+    SVC 0
+    RET
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE RISCV32
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    LI a7, 27
+    ECALL
+    RET
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE RISCV64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    LI a7, 27
+    ECALL
+    RET
+  }
+
+  DOC <$ Registers a path and event mask with a Linux filesystem notification queue. $>
+  ::inotify_add_watch ASM_PROCEDURE Z_ARCH
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    LGHI %r1, 285
+    SVC 0
+    BR %r14
+  }
+}

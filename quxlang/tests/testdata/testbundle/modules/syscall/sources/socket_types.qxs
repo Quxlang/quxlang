@@ -32,6 +32,23 @@ DOC <$ The datagram_message type matches the target POSIX msghdr socket ABI. $>
   .flags VAR I32;
 }
 
+DOC <$ Linux CMSG_SPACE for a UDP_SEGMENT control message includes native word padding.
+  The message length excludes the padding after the U16 segment size. $>
+::datagram_segmentation INCLUDE_IF(OS_LINUX) IBC_STRUCT
+{
+  .length VAR SZ;
+  .level VAR I32;
+  .type VAR I32;
+  .size VAR U16;
+}
+
+DOC <$ Linux sendmmsg records the number of bytes sent for each message in an mmsghdr. $>
+::datagram_delivery INCLUDE_IF(OS_LINUX) IBC_STRUCT
+{
+  .message VAR datagram_message;
+  .length VAR U32;
+}
+
 DOC <$ Matches the POSIX pollfd readiness descriptor. $>
 ::poll_descriptor INCLUDE_IF(OS_LINUX || OS_MACOS) IBC_STRUCT
 {

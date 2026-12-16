@@ -15,6 +15,7 @@ PRIVATE(MODULE)
     .settings_acknowledged VAR BOOL;
     .header_id VAR U32;
     .end_stream VAR BOOL;
+    .invalid_priority VAR BOOL;
     .section VAR io::byte_writer;
     .closed VAR BOOL;
 
@@ -69,6 +70,9 @@ PRIVATE(MODULE)
       LOOP WHILE (reader.remaining() != 0) DO {
         VAR id := reader.number(2);
         VAR value := reader.number(4);
+        IF (id == 1) {
+          .streams.encoder.resize(value);
+        }
         IF (id == 2 && value > 1) {
           THROW connection_error(http2_code::protocol);
         }
@@ -99,6 +103,7 @@ PRIVATE(MODULE)
         .end_stream := (frame.flags #&& 1) != 0;
         .section.clear();
         data := frame.content();
+        .invalid_priority := (frame.flags #&& 32) != 0 && frame.depends_on_self();
       } ELSE IF (.header_id == 0 || frame.id != .header_id) {
         THROW connection_error(http2_code::protocol);
       }
@@ -113,18 +118,28 @@ PRIVATE(MODULE)
         data := .section.bytes();
       }
       .header_id := 0;
-      VAR stream := .streams.lookup(frame.id);
-      VAR trailer BOOL := stream??;
+      VAR stream MUT->http2_stream;
+      VAR trailer BOOL;
+      VAR discard BOOL;
       VAR rejection U32;
-      IF (trailer) {
-        IF (stream->.sending) {
+      IF (frame.id <= .streams.highest) {
+        stream := .streams.lookup(frame.id);
+        trailer := stream??;
+        IF (stream!?) {
+          IF (frame.id > .streams.highest_reset) {
+            IF (frame.id < .streams.highest) {
+              THROW connection_error(http2_code::protocol);
+            }
+            THROW connection_error(http2_code::stream_closed);
+          }
+          discard := TRUE;
+        } ELSE IF (stream->.sending) {
           rejection := http2_code::stream_closed;
-        }
-        ELSE IF (.end_stream == FALSE) {
+        } ELSE IF (.end_stream == FALSE) {
           rejection := http2_code::protocol;
         }
-      } ELSE IF (frame.id <= .streams.highest) {
-        rejection := http2_code::stream_closed;
+      } ELSE IF (.streams.draining) {
+        discard := TRUE;
       } ELSE {
         .streams.highest := frame.id;
         IF (.streams.pending.size() >= (.bounds.concurrent_streams AS SZ)) {
@@ -134,10 +149,24 @@ PRIVATE(MODULE)
           stream := .streams.open(frame.id);
         }
       }
+      IF (.invalid_priority) {
+        rejection := http2_code::protocol;
+      }
+      // A single HEADERS frame bounds the saved block. Any intervening field section,
+      // including rejected requests and trailers, can change the dynamic table.
+      VAR complete BOOL := stream?? && rejection == 0 && trailer == FALSE && .end_stream &&
+        frame.kind == frame_type::headers && data.size != 0;
+      IF (complete && .streams.previous_block.bytes().content_equals(data)) {
+        RETURN stream;
+      }
+      .streams.previous_block.clear();
       VAR discarded request_fields;
       VAR destination MUT->request_fields := discarded<-;
-      IF (rejection == 0) {
+      IF (stream?? && rejection == 0) {
         destination := stream->.fields<-;
+        IF (trailer == FALSE) {
+          destination->.clear();
+        }
       }
       TRY {
         VAR valid := .compression.decode(@input data, @fields destination->, @limits .bounds, @secure .secure, @trailer trailer);
@@ -147,19 +176,28 @@ PRIVATE(MODULE)
       } CATCH DEFAULT {
         THROW connection_error(http2_code::compression);
       }
+      IF (discard) {
+        RETURN NULL;
+      }
       IF (rejection != 0) {
-        reset_stream(@id frame.id, @code rejection, @output output);
+        .streams.reset_stream(@id frame.id, @code rejection, @output output);
         IF (stream??) {
           .streams.release(stream->);
         }
         RETURN NULL;
       }
       IF (.end_stream) {
-        RETURN stream;
+        VAR ready := .streams.complete(@stream stream->, @output output);
+        IF (ready?? && complete && .compression.reusable) {
+          .streams.previous_block.write(data);
+        }
+        RETURN ready;
       }
       IF (destination->.expect_continue) {
-        VAR status [5]BYTE :[8, 3, 49, 48, 48];
-        send_fields(@id frame.id, @fields io::buffer_const_ref(@data status[&0], @size 5), @end FALSE, @output output);
+        .streams.encoded.clear();
+        .streams.encoder.status(@code 100, @output .streams.encoded);
+        send_fields(@id frame.id, @fields .streams.encoded.bytes(), @end FALSE, @output output);
+        .streams.encoder.commit(@type "", @length 0);
       }
       .streams.retain(stream->);
       RETURN NULL;
@@ -218,6 +256,13 @@ PRIVATE(MODULE)
         IF (frame.payload.size != 5) {
           THROW connection_error(http2_code::frame_size);
         }
+        IF (frame.depends_on_self()) {
+          VAR stream := .streams.lookup(frame.id);
+          IF (stream!?) {
+            THROW connection_error(http2_code::protocol);
+          }
+          .streams.reject(@stream stream->, @code http2_code::protocol, @output output);
+        }
       } ELSE IF (frame.kind == frame_type::goaway) {
         IF (frame.id != 0) {
           THROW connection_error(http2_code::protocol);
@@ -225,7 +270,9 @@ PRIVATE(MODULE)
         IF (frame.payload.size < 8) {
           THROW connection_error(http2_code::frame_size);
         }
-        .closed := TRUE;
+        IF (.streams.draining == FALSE) {
+          .streams.goaway(@code 0, @output output);
+        }
       } ELSE IF (frame.kind == frame_type::push_promise) {
         THROW connection_error(http2_code::protocol);
       }
@@ -237,19 +284,27 @@ PRIVATE(MODULE)
 DOC <$ Drives HTTP/2 over a byte stream using prior knowledge or an established TLS stream with h2 ALPN.
   Each handler invocation borrows a complete request. The connection serializes invocations and interleaves
   responses according to connection and stream flow control. $>
-::serve_http2_connection FUNCTION(@stream MUT& AUTO, @handler CONST& AUTO, @secure BOOL,
-  @limits:bounds limits DEFAULT(limits())) ASYNC
+::serve_http2_connection FUNCTION(@stream MUT& AUTO, @handler CONST& AUTO(handler_type), @secure BOOL,
+  @limits:bounds limits DEFAULT(limits()), @initial io::buffer_const_ref DEFAULT(io::buffer_const_ref())) ASYNC
 {
   VAR state http2_connection :(@limits bounds, @secure secure);
   VAR input io::buffer;
-  input.resize(32768);
+  VAR capacity SZ := 32768;
+  IF (initial.size > capacity) {
+    capacity := initial.size;
+  }
+  input.resize(capacity);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(initial.size) DO {
+    input[index] := initial.data[index];
+  }
   VAR begin SZ;
-  VAR end SZ;
+  VAR end SZ := initial.size;
   VAR started BOOL;
   VAR output io::byte_writer;
   VAR reply response;
   LOOP DO {
     VAR read BOOL;
+    VAR first_response BOOL := TRUE;
     TRY {
       LOOP WHILE (state.closed == FALSE && output.size() < 65536) DO {
         VAR data io::buffer_const_ref := io::buffer_const_ref(@buffer input).subrange(@offset begin, @size end - begin);
@@ -274,14 +329,27 @@ DOC <$ Drives HTTP/2 over a byte stream using prior knowledge or an established 
         begin += 9 + frame.payload.size;
         VAR ready := state.consume(@frame frame, @output output);
         IF (ready??) {
-          state.streams.respond(@stream ready->, @handler handler, @limits bounds, @response reply, @output output);
+          reply.reset();
+          TRY {
+            STATIC_IF (accepts_body_reader#(@handler handler_type, @reader io::byte_reader)()) {
+              VAR reader := state.streams.message.body_reader();
+              handler.handle(@request state.streams.message, @reader reader, @response reply);
+            }
+            STATIC_ELSE {
+              handler.handle(@request state.streams.message, @response reply);
+            }
+          } CATCH DEFAULT {
+            reply.reset();
+            reply.status := 500;
+          }
+          reply.stamp(@first first_response);
+          first_response := FALSE;
+          state.streams.send_response(@stream ready->, @limits bounds, @response reply, @output output);
         }
       }
       state.streams.resume(output);
     } CATCH failure CONST& connection_error {
-      frame_header(@kind frame_type::goaway, @id 0, @size 8, @output output);
-      output.number(@value state.streams.highest AS U64, @width 4);
-      output.number(@value failure.code AS U64, @width 4);
+      state.streams.goaway(@code failure.code, @output output);
       state.closed := TRUE;
     }
     IF (output.size() >= 65536) {

@@ -1,0 +1,30 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+
+PRIVATE(MODULE) ::unary_tests NAMESPACE
+{
+  ::echo FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    output.write(input);
+  }
+
+  DOC <$ An empty protobuf message has a five-byte envelope. A second frame violates the unary contract. $>
+  ::message_count DUAL_TEST
+  {
+    VAR request http::request_view;
+    request.protocol := http::version::http2;
+    request.method := "POST";
+    request.headers := "content-type: application/grpc+proto\r\nte: trailers\r\n";
+    request.body := "\0\0\0\0\0";
+    VAR response http::response;
+    unary(@request request, @response response, @handler echo);
+    TEST_ASSERT(response.status == 200 && response.content_type().content_equals("application/grpc"));
+    TEST_ASSERT(response.body.bytes().content_equals(request.body));
+    request.body := "\0\0\0\0\0\0\0\0\0\0";
+    response.reset();
+    unary(@request request, @response response, @handler echo);
+    TEST_ASSERT(response.status == 200 && response.body.size() == 0);
+  }
+}

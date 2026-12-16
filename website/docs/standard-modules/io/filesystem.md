@@ -12,10 +12,35 @@ empty temporary file on JVM targets and returns its path.
 
 | Function | Access | Absent file | Existing contents |
 | --- | --- | --- | --- |
-| [`open_read`](#open_read) | Reading | Failure | Preserved |
+| [`open_read`](#open_read) | Reading | Failure by default | Preserved |
 | [`open_read_write`](#open_read_write) | Reading and writing | Created | Preserved |
 | [`open_replace`](#open_replace) | Reading and writing | Created | Discarded |
 | [`create_temporary_path`](#create_temporary_path) | Not applicable | Creates a new temporary file | Not applicable |
+
+## Directory observations
+
+`io::directory_observation` is a rooted object that owns one local
+directory watch. A default-constructed observation is inactive.
+
+```quxlang
+.begin FUNCTION(@directory CONST& std::string) MUT: BOOL
+.unchanged FUNCTION() MUT: BOOL
+```
+
+`begin` replaces the previous watch. On Linux, it registers a nonblocking
+inotify watch for the directory and its immediate children. The final path
+component must identify a directory without following a symbolic link.
+A successful registration returns `TRUE`. An unavailable watch returns
+`FALSE`, including on platforms without an observation backend.
+
+`unchanged` returns `TRUE` when the observation is active and no event is
+pending. Writes, attribute changes, entry creation, removal, renaming,
+watch loss, queue overflow and read errors invalidate the observation.
+After invalidation, a caller starts a new watch before rebuilding cached
+data. The observation covers changes reported by the local filesystem.
+It cannot detect arbitrary changes through memory mappings, other hard
+links or remote filesystems. A change may race the caller after the check.
+Concurrent access to one observation requires external synchronization.
 
 ## Functions
 
@@ -23,11 +48,11 @@ empty temporary file on JVM targets and returns its path.
 
 ```quxlang
 ::open_read INCLUDE_IF(OS_LINUX || OS_MACOS)
-  FUNCTION(@path CONST& std::string): file    // (1)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file    // (1)
 ::open_read INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
 ::open_read INCLUDE_IF(OS_WINDOWS)
-  FUNCTION(@path CONST& std::string): file    // (3)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file    // (3)
 ```
 
 Opens an existing file for reading.
@@ -41,6 +66,12 @@ Opens an existing file for reading.
 
 **Return value**: an open `io::file` that owns the new native file. The initial
 file position is the beginning of the file.
+
+On native targets, `@allow_missing TRUE` returns a closed file if the path
+is absent. The caller can test `file.is_open()` before reading. This case
+corresponds to `ENOENT` on Linux and macOS and to `ERROR_FILE_NOT_FOUND` or
+`ERROR_PATH_NOT_FOUND` on Windows. Other failures, including invalid paths
+with embedded null bytes, propagate to the caller.
 
 The failure conditions depend on the [POSIX](#posix-failure-conditions),
 [JVM](#jvm-targets) or [Windows](#windows-targets) implementation.

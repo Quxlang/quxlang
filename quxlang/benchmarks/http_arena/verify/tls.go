@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -49,7 +50,7 @@ func requireRejected(c net.Conn) {
 func verifyRecords(s listeners, corruptFinished, corruptBody bool) {
 	conn := s.connect(s.secure, "")
 	defer conn.Close()
-	h := begin("http/1.1", nil)
+	h := begin("http/1.1", nil, tls.TLS_AES_128_GCM_SHA256)
 	for _, fragment := range [][]byte{h.transcript[:1], h.transcript[1:3], h.transcript[3:62], h.transcript[62:]} {
 		send(conn, record(22, fragment))
 	}
@@ -87,6 +88,11 @@ func verifyRecords(s listeners, corruptFinished, corruptBody bool) {
 }
 
 func verifyTLS(s listeners) {
+	conn := s.connect(s.secure, "")
+	h := begin("http/1.1", nil, tls.TLS_CHACHA20_POLY1305_SHA256)
+	send(conn, record(22, h.transcript))
+	h.receiveHello(receive(conn, 22, nil, 0))
+	conn.Close()
 	verifyRecords(s, false, false)
 	verifyRecords(s, true, false)
 	verifyRecords(s, false, true)

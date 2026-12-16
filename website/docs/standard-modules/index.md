@@ -19,7 +19,9 @@ complexity and target restrictions.
 | [`crypto`](crypto/index.md) | Random bytes, SHA-256, HMAC, HKDF, authenticated encryption, X25519 and RSA-PSS signing |
 | [`tls`](tls/index.md) | TLS 1.3 server credentials, handshakes, traffic keys and TCP streams |
 | [`quic`](quic/index.md) | QUIC v1 packets, recovery, flow control, streams and UDP server dispatch |
-| [`http`](http/index.md) | HTTP/1.1, HTTP/2 and HTTP/3 requests, responses and coroutine servers |
+| [`http`](http/index.md) | HTTP/1.1, HTTP/2 and HTTP/3 requests, responses, WebSocket sessions and coroutine servers |
+| [`protobuf`](protobuf/index.md) | Protocol Buffers wire keys, varints, signed int32 fields and unknown fields |
+| [`grpc`](grpc/index.md) | Unary Protocol Buffers calls and status trailers over HTTP/2 |
 | [`json`](json/index.md) | JSON document traversal, number tokens and incremental serialization |
 | [`xml`](xml/index.md) | XML events, attributes, character data and incremental serialization |
 
@@ -47,6 +49,8 @@ modules:
   tls: {source: tls}
   quic: {source: quic}
   http: {source: http}
+  protobuf: {source: protobuf}
+  grpc: {source: grpc}
   json: {source: json}
   xml: {source: xml}
 ```

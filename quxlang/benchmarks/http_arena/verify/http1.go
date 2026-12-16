@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,6 +44,20 @@ func readResponse(reader *bufio.Reader, method string, status int, media string)
 		require(int64(len(body)) == reply.ContentLength, "response length mismatch")
 	}
 	return body
+}
+
+// The metadata budget includes the request line, each field and the terminating CRLF.
+func verifyHeaderBudget(id identity) {
+	const budget = 512
+	s := launch(id, "1", "1", strconv.Itoa(budget))
+	prefix := "GET " + sumPath + " HTTP/1.1\r\n" + closeHost + "X-Input: "
+	value := strings.Repeat("a", budget-len(prefix)-4)
+	s.request(prefix+value+"\r\n\r\n", 200, "text/plain")
+	s.request(prefix+value+"a\r\n\r\n", 431, "")
+	s.request("GET /"+strings.Repeat("a", budget)+" HTTP/1.1\r\n"+closeHost+"\r\n", 400, "")
+	require(string(s.request("GET "+sumPath+" HTTP/1.1\r\n"+closeHost+"\r\n", 200, "text/plain")) == "55",
+		"incorrect response after rejecting oversized request metadata")
+	fmt.Println("Configured request line and header budget passed")
 }
 
 func (s listeners) request(request string, status int, media string) []byte {
@@ -153,9 +168,87 @@ func verifySplits(s listeners) {
 	fmt.Printf("HTTP/1.1 passed %d split requests\n", count)
 }
 
+// Verify coding negotiation and independently decompress each representation on one connection.
+func verifyJSONCompression(s listeners) {
+	transport := &http.Transport{DisableCompression: true, MaxConnsPerHost: 1}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: timeout}
+	for _, test := range []struct {
+		accept, encoding string
+		count, factor    int
+	}{
+		{"gzip, br", "gzip", 50, 6},
+		{"", "", 25, 4},
+		{"*;q=0.2, gzip;q=0", "", 40, 8},
+		{"gzip;q=0.2, identity;q=0.5", "", 12, 9},
+		{"gzip", "gzip", 1, 7},
+		{"identity;q=0, *", "gzip", 50, 23},
+	} {
+		url := fmt.Sprintf("http://%s/json/%d?m=%d", s.plain, test.count, test.factor)
+		request, err := http.NewRequest("GET", url, nil)
+		check(err)
+		if test.accept != "" {
+			request.Header.Set("Accept-Encoding", test.accept)
+		}
+		reply, err := client.Do(request)
+		check(err)
+		require(reply.StatusCode == 200 && reply.Header.Get("Content-Type") == "application/json", "compressed JSON metadata")
+		require(reply.Header.Get("Vary") == "Accept-Encoding" && reply.Header.Get("Content-Encoding") == test.encoding, "JSON content negotiation")
+		body, err := io.ReadAll(reply.Body)
+		check(err)
+		check(reply.Body.Close())
+		require(int64(len(body)) == reply.ContentLength, "encoded JSON length")
+		if test.encoding == "gzip" {
+			decoder, err := gzip.NewReader(bytes.NewReader(body))
+			check(err)
+			body, err = io.ReadAll(decoder)
+			check(err)
+			check(decoder.Close())
+		}
+		verifyJSON(body, test.count, test.factor)
+	}
+	s.request("GET /json/5 HTTP/1.1\r\n"+closeHost+"Accept-Encoding: *;q=0\r\n\r\n", 406, "")
+}
+
+// A route must reapply the requested permutation throughout the tree on every request.
+func verifyJSONArrays(client *http.Client, origin string, protocol int) {
+	for _, test := range []struct {
+		k, input, expected string
+		status             int
+	}{
+		{"1", "{\"a\":[0,[1,2,3],4,5]}", "{\"a\":[0,5,4,[1,3,2]]}", 200},
+		{"0", "{\"a\":[0,[1,2,3],4,5]}", "{\"a\":[5,4,[3,2,1],0]}", 200},
+		{"3", "[1,2,]", "", 400},
+		{"1", "[\"\xff\"]", "", 400},
+		{"bad", "[]", "", 400},
+		{"999999999", "[{},[1,2],true]", "[true,[1,2],{}]", 200},
+	} {
+		response, err := client.Post(origin+"/json?k="+test.k, "application/json", strings.NewReader(test.input))
+		check(err)
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		check(err)
+		require(response.ProtoMajor == protocol && response.StatusCode == test.status && string(body) == test.expected,
+			"POST /json?k=%s returned %s %s %q", test.k, response.Proto, response.Status, body)
+		if test.status == 200 {
+			require(response.Header.Get("Content-Type") == "application/json", "POST /json media type")
+		}
+	}
+}
+
 func verifyHTTP1(s listeners) {
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: s.tlsConfig("http/1.1")}, Timeout: timeout}
+	defer client.CloseIdleConnections()
+	verifyCompliance(client, "http://"+s.plain, 1)
+	verifyCompliance(client, "https://"+s.secure, 1)
+	verifyJSONArrays(client, "http://"+s.plain, 1)
+	start := time.Now()
+	response := s.request("GET /delay/17 HTTP/1.1\r\n"+closeHost+"\r\n", 200, "text/plain")
+	require(string(response) == "17" && time.Since(start) >= 17*time.Millisecond, "delay did not honor the requested interval")
+	s.request("GET /delay/invalid HTTP/1.1\r\n"+closeHost+"\r\n", 400, "")
 	verifyStream(s, s.plain, "")
 	verifyStream(s, s.secure, "http/1.1")
+	verifyJSONCompression(s)
 	verifySplits(s)
 	longHeader := "GET " + sumPath + " HTTP/1.1\r\n" + closeHost + "X: " + strings.Repeat("a", 65536) + "\r\n\r\n"
 	require(string(s.request(longHeader, 200, "text/plain")) == "55", "long header changed the response")

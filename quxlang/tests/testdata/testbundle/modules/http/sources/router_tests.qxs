@@ -1,0 +1,73 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::router_tests NAMESPACE
+{
+  ::item FUNCTION(@request CONST& routed_request, @response:reply MUT& response)
+  {
+    TEST_ASSERT(request.path_unsigned("id") == 123);
+    TEST_ASSERT(request.path_value("key").content_equals("a%2Fb+c"));
+    VAR key io::byte_writer;
+    request.decode_path_value(@name "key", @output key);
+    reply.body.write(key.bytes());
+  }
+
+  ::outer FUNCTION(@request CONST& routed_request, @response:reply MUT& response, @next CONST& AUTO)
+  {
+    reply.body.write("(");
+    next(@request request, @response reply);
+    reply.body.write(")");
+  }
+
+  ::inner FUNCTION(@request CONST& routed_request, @response:reply MUT& response, @next CONST& AUTO)
+  {
+    IF (request.header("X-Block").has_value()) {
+      reply.status := 403;
+      RETURN;
+    }
+    reply.body.write("[");
+    next(@request request, @response reply);
+    reply.body.write("]");
+  }
+
+  ::routing_and_middleware DUAL_TEST
+  {
+    VAR message request_view;
+    message.method := "GET";
+    message.set_target("/items/123/keys/a%2Fb+c?m=7");
+    VAR reply response;
+    VAR read := route#(@method "GET", @path "/items/{id}/keys/{key}")(
+      @handler with_middleware(@middleware outer, @handler with_middleware(@middleware inner, @handler item)));
+    VAR write := route#(@method "PUT", @path "/items/{id}/keys/{key}")(@handler item);
+    VAR endpoints := router(@routes :[read, write]);
+    endpoints.handle(@request message, @response reply);
+    TEST_ASSERT(reply.body.bytes().content_equals("([a/b+c])"));
+    reply.reset();
+    message.headers := "X-Block: true\r\n";
+    message.method := "HEAD";
+    endpoints.handle(@request message, @response reply);
+    TEST_ASSERT(reply.status == 403 && reply.body.bytes().content_equals("()"));
+    reply.reset();
+    message.method := "PUT";
+    endpoints.handle(@request message, @response reply);
+    TEST_ASSERT(reply.status == 200 && reply.body.bytes().content_equals("a/b+c"));
+    reply.reset();
+    message.method := "DELETE";
+    endpoints.handle(@request message, @response reply);
+    TEST_ASSERT(reply.status == 405 && reply.fields.bytes().content_equals("Allow: GET, HEAD, PUT\r\n"));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
+      reply.reset();
+      message.method := "GET";
+      IF (index == 0) {
+        message.set_target("/items//keys/a");
+      } ELSE IF (index == 1) {
+        message.set_target("/items/123/keys/a/b");
+      } ELSE {
+        message.set_target("/items/123/keys/");
+      }
+      endpoints.handle(@request message, @response reply);
+      TEST_ASSERT(reply.status == 404);
+    }
+  }
+}

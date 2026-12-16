@@ -12,6 +12,7 @@ PRIVATE(MODULE)
     .id VAR U32;
     .fields VAR request_fields;
     .body VAR io::byte_writer;
+    .trailers VAR io::byte_writer;
     .sending VAR BOOL;
     .offset VAR SZ;
     .window VAR I64;
@@ -21,10 +22,15 @@ PRIVATE(MODULE)
   DOC <$ Tracks open requests, per-stream flow control and the connection's two independent windows. $>
   ::http2_streams STRUCT
   {
-    // The current header block borrows a reusable stream. Only streams spanning frame dispatches enter the map.
+    // Only streams spanning frame dispatches enter the map. A nonempty previous block
+    // identifies a complete message whose fields belong to the incoming slot.
     .incoming VAR http2_stream;
+    .message VAR request_view;
+    .previous_block VAR io::byte_writer;
     .pending VAR std::map#[U32:http2_stream];
     .highest VAR U32;
+    .highest_reset VAR U32;
+    .draining VAR BOOL;
     .initial_window VAR I64;
     .window VAR I64;
     .received VAR U32;
@@ -32,6 +38,7 @@ PRIVATE(MODULE)
     // A retained response is ready precisely when its stream window is positive.
     .writable VAR std::set#U32;
     .maximum_fields VAR U64;
+    .encoder VAR hpack_encoder;
     .encoded VAR io::byte_writer;
 
     .CONSTRUCTOR FUNCTION()
@@ -61,6 +68,7 @@ PRIVATE(MODULE)
     .retain FUNCTION(@ARG:stream MUT& http2_stream) MUT
     {
       IF (stream<- == .incoming<-) {
+        .previous_block.clear();
         VAR id U32 := stream.id;
         VAR retained http2_stream;
         retained <-> .incoming;
@@ -80,8 +88,8 @@ PRIVATE(MODULE)
       }
       stream.sending := FALSE;
       stream.offset := 0;
+      stream.trailers.clear();
       stream.received := 0;
-      stream.fields.clear();
       IF (stream.body.size() > 16384) {
         stream.body := io::byte_writer();
       } ELSE {
@@ -89,10 +97,49 @@ PRIVATE(MODULE)
       }
     }
 
+    DOC <$ RFC 9113 section 5.1 permits frames in flight when a reset closes an open request.
+      The highest reset identifier bounds the closed streams that may need HPACK processing. $>
+    .reset_stream FUNCTION(@id U32, @code U32, @output MUT& io::byte_writer) MUT
+    {
+      IF (id > .highest_reset) {
+        .highest_reset := id;
+      }
+      frame_header(@output output, @kind frame_type::reset, @id id, @size 4);
+      output.number(@value code AS U64, @width 4);
+    }
+
+    DOC <$ Announces the last processed stream. Existing streams can finish after GOAWAY. $>
+    .goaway FUNCTION(@code U32, @output MUT& io::byte_writer) MUT
+    {
+      .draining := TRUE;
+      frame_header(@kind frame_type::goaway, @id 0, @size 8, @output output);
+      output.number(@value .highest AS U64, @width 4);
+      output.number(@value code AS U64, @width 4);
+    }
+
     .reject FUNCTION(@stream MUT& http2_stream, @code U32, @output MUT& io::byte_writer) MUT
     {
-      reset_stream(@id stream.id, @code code, @output output);
+      .reset_stream(@id stream.id, @code code, @output output);
       .release(stream);
+    }
+
+    DOC <$ Validates the complete message before dispatch. Completing a pending request can
+      replace the view between two otherwise identical HEADERS frames. $>
+    .complete FUNCTION(@stream MUT& http2_stream, @output MUT& io::byte_writer) MUT: MUT->http2_stream
+    {
+      .previous_block.clear();
+      VAR body io::buffer_const_ref;
+      IF (stream.body.size() != 0) {
+        body := stream.body.bytes();
+      }
+      TRY {
+        .message := stream.fields.complete(@body body);
+        .message.protocol := version::http2;
+      } CATCH reason CONST& error {
+        .reject(@stream stream, @code http2_code::protocol, @output output);
+        RETURN NULL;
+      }
+      RETURN stream<-;
     }
 
     DOC <$ Only a change across zero affects a queued response's eligibility for DATA frames. $>
@@ -160,7 +207,7 @@ PRIVATE(MODULE)
     DOC <$ Accounts for every flow-controlled byte, including padding or data discarded on a reset stream. $>
     .data FUNCTION(@frame CONST& http2_frame_view, @limits:bounds CONST& limits, @output MUT& io::byte_writer) MUT: MUT->http2_stream
     {
-      IF (frame.id == 0 || frame.id > .highest) {
+      IF (frame.id == 0 || (frame.id > .highest && .draining == FALSE)) {
         THROW connection_error(http2_code::protocol);
       }
       VAR data := frame.content();
@@ -173,9 +220,14 @@ PRIVATE(MODULE)
         window_update(@id 0, @credit .received, @output output);
         .received := 0;
       }
+      IF (frame.id > .highest) {
+        RETURN NULL;
+      }
       VAR found := .lookup(frame.id);
       IF (found!?) {
-        reset_stream(@id frame.id, @code http2_code::stream_closed, @output output);
+        IF (frame.id > .highest_reset) {
+          .reset_stream(@id frame.id, @code http2_code::stream_closed, @output output);
+        }
         RETURN NULL;
       }
       VAR stream MUT& http2_stream := found->;
@@ -195,7 +247,7 @@ PRIVATE(MODULE)
       stream.body.write(data);
       .buffered += data.size;
       IF ((frame.flags #&& 1) != 0) {
-        RETURN found;
+        RETURN .complete(@stream stream, @output output);
       }
       IF (stream.received >= 32768) {
         window_update(@id frame.id, @credit stream.received, @output output);
@@ -204,11 +256,12 @@ PRIVATE(MODULE)
       RETURN NULL;
     }
 
-    DOC <$ Emits at most one output batch. Connection or stream credit can stop a response between DATA frames. $>
-    .send_body FUNCTION(@stream MUT& http2_stream, @output MUT& io::byte_writer) MUT
+    DOC <$ Returns TRUE after the final DATA or trailing HEADERS frame. The caller retains an unfinished body until
+      the output batch drains or both flow-control windows have credit. $>
+    .send_body FUNCTION(@stream MUT& http2_stream, @body io::buffer_const_ref, @output MUT& io::byte_writer) MUT: BOOL
     {
       LOOP WHILE (.window > 0 && stream.window > 0 && output.size() < 65536) DO {
-        VAR count SZ := stream.body.size() - stream.offset;
+        VAR count SZ := body.size - stream.offset;
         IF (count > 16384) {
           count := 16384;
         }
@@ -219,17 +272,19 @@ PRIVATE(MODULE)
           count := stream.window AS CHECKED SZ;
         }
         VAR flags U8;
-        IF (stream.offset + count == stream.body.size()) {
+        IF (stream.offset + count == body.size && stream.trailers.size() == 0) {
           flags := 1;
         }
         frame_header(@kind frame_type::data, @id stream.id, @flags flags, @size count, @output output);
-        output.write(stream.body.bytes().subrange(@offset stream.offset, @size count));
+        output.write(body.subrange(@offset stream.offset, @size count));
         .window -= count AS CHECKED I64;
         stream.window -= count AS CHECKED I64;
         stream.offset += count;
-        IF (flags == 1) {
-          .release(stream);
-          RETURN;
+        IF (stream.offset == body.size) {
+          IF (stream.trailers.size() != 0) {
+            send_fields(@id stream.id, @fields stream.trailers.bytes(), @end TRUE, @output output);
+          }
+          RETURN TRUE;
         }
       }
       IF (stream.window > 0) {
@@ -237,7 +292,7 @@ PRIVATE(MODULE)
       } ELSE {
         .writable.erase(@key stream.id);
       }
-      .retain(stream);
+      RETURN FALSE;
     }
 
     DOC <$ Drains only streams with credit. Connection-level credit gates the entire set. $>
@@ -245,46 +300,45 @@ PRIVATE(MODULE)
     {
       LOOP WHILE (.writable.empty() == FALSE && .window > 0 && output.size() < 65536) DO {
         VAR id U32 := .writable.BEGIN()->;
-        .send_body(@stream .pending.at(@key id), @output output);
+        VAR stream MUT& http2_stream := .pending.at(@key id);
+        IF (.send_body(@stream stream, @body stream.body.bytes(), @output output)) {
+          .release(stream);
+        }
       }
     }
 
-    DOC <$ Dispatches a complete request and queues the response before reusing any borrowed storage. $>
-    .respond FUNCTION(@stream MUT& http2_stream, @handler CONST& AUTO, @limits:bounds CONST& limits,
-      @response:reply MUT& response, @output MUT& io::byte_writer) ASYNC MUT
+    DOC <$ Encodes the response and retains its body while flow control blocks delivery. $>
+    .send_response FUNCTION(@stream MUT& http2_stream, @limits:bounds CONST& limits,
+      @response:reply MUT& response, @output MUT& io::byte_writer) MUT
     {
-      VAR message request_view;
-      TRY {
-        message := stream.fields.complete(@body stream.body.bytes());
-      }
-      CATCH reason CONST& error {
-        .reject(@stream stream, @code http2_code::protocol, @output output);
-        RETURN;
-      }
-      reply.reset();
-      TRY {
-        handler.handle(@request message, @response reply);
-      }
-      CATCH DEFAULT {
-        reply.reset();
-        reply.status := 500;
-      }
       .encoded.clear();
       VAR size U64;
       TRY {
-        size := encode_fields#(@qpack FALSE)(@response reply, @output .encoded);
+        size := encode_fields(@response reply, @encoder .encoder, @output .encoded);
       }
       CATCH reason CONST& error {
         .reject(@stream stream, @code http2_code::internal, @output output);
         RETURN;
       }
-      VAR end := message.method.content_equals("HEAD") || reply.status == 204 || reply.status == 304 || reply.body.size() == 0;
+      VAR head := .message.method.content_equals("HEAD");
+      IF (head == FALSE && reply.trailers.size() != 0) {
+        IF (encode_additional_fields(@fields reply.trailers.bytes(), @encoder .encoder,
+          @output stream.trailers) > .maximum_fields) {
+          .reject(@stream stream, @code http2_code::excessive_load, @output output);
+          RETURN;
+        }
+      }
+      VAR end := head || reply.status == 204 || reply.status == 304 || reply.body.size() == 0;
       IF (size > .maximum_fields || (end == FALSE && reply.body.size() > bounds.buffered_bodies - .buffered + stream.body.size())) {
         .reject(@stream stream, @code http2_code::excessive_load, @output output);
         RETURN;
       }
-      send_fields(@id stream.id, @fields .encoded.bytes(), @end end, @output output);
-      IF (end) {
+      send_fields(@id stream.id, @fields .encoded.bytes(), @end end && stream.trailers.size() == 0, @output output);
+      .encoder.commit(@type reply.content_type(), @length reply.body.size());
+      IF (end && stream.trailers.size() != 0) {
+        send_fields(@id stream.id, @fields stream.trailers.bytes(), @end TRUE, @output output);
+      }
+      IF (end || .send_body(@stream stream, @body reply.body.bytes(), @output output)) {
         .release(stream);
         RETURN;
       }
@@ -292,7 +346,7 @@ PRIVATE(MODULE)
       .buffered += reply.body.size();
       stream.body <-> reply.body;
       stream.sending := TRUE;
-      .send_body(@stream stream, @output output);
+      .retain(stream);
     }
   }
 }

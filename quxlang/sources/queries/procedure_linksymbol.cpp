@@ -13,7 +13,12 @@ rpnx::querygraph::coroutine< quxlang::procedure_linksymbol_spec > quxlang::proce
         asm_declaration_symbol = input.functanoid.get_as< instanciation_reference >().temploid.templexoid;
     }
 
-    auto symboid = co_await rpnx::querygraph::request< symboid_query >(asm_declaration_symbol);
+    ast2_symboid const& symboid = co_await rpnx::querygraph::request< symboid_query >(asm_declaration_symbol);
+    if (typeis< ast2_asm_procedure_declaration >(symboid))
+    {
+        // CALLABLE selects the interface. All interfaces share the declaration's assembly body.
+        co_return to_string(asm_declaration_symbol);
+    }
     if (typeis< ast2_extern_procedure >(symboid))
     {
         co_return as< ast2_extern_procedure >(symboid).external_symbol_name;

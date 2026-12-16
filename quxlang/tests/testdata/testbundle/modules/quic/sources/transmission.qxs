@@ -1,0 +1,177 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Each stream owns one contiguous range of the packet payload. $>
+  ::stream_range STRUCT
+  {
+    .id VAR U64;
+    .size VAR SZ;
+    .earlier VAR std::optional#SZ;
+    .later VAR std::optional#SZ;
+
+    .CONSTRUCTOR FUNCTION(@stream U64, @size SZ)
+    {
+      .id := stream;
+      .size := size;
+    }
+  }
+
+  DOC <$ A retransmission retains the frame bytes and offsets and obtains a fresh packet number.
+    The previous number accounts for a delayed acknowledgement after a probe. $>
+  ::transmission STRUCT
+  {
+    .epoch VAR level;
+    .frames VAR io::byte_writer;
+    // Bytes before the first stream belong to the connection.
+    .control_size VAR SZ;
+    .streams VAR std::dynarr#stream_range;
+    .next VAR std::optional#SZ;
+    .prior VAR std::optional#SZ;
+    .number VAR U64;
+    .previous VAR std::optional#U64;
+    .sent_at VAR U64;
+    .in_flight VAR SZ;
+
+    DOC <$ An oversized packet reserves space for splitting a STREAM frame
+      if the sender has to return to the base path size. $>
+    .charge FUNCTION() CONST: SZ
+    {
+      IF (.frames.size() > stream_payload_size) {
+        RETURN .frames.size() + maximum_frame_overhead;
+      }
+      RETURN .frames.size();
+    }
+
+    DOC <$ Each indexed stream has one range in this packet. $>
+    .range FUNCTION(@ARG:id U64) MUT: MUT& stream_range
+    {
+      VAR index SZ;
+      LOOP WHILE (.streams[index].id != id) DO {
+        index++;
+      }
+      RETURN .streams[index];
+    }
+
+    DOC <$ Drops the indexed stream's bytes from subsequent transmissions.
+      The size already charged to congestion control describes the original packet. $>
+    .discard_stream FUNCTION(@ARG:id U64) MUT
+    {
+      VAR index SZ;
+      VAR offset := .control_size;
+      LOOP WHILE (.streams[index].id != id) DO {
+        offset += .streams[index].size;
+        index++;
+      }
+      VAR size := .streams[index].size;
+      VAR bytes := .frames.writable();
+      LOOP VALUE(source SZ) FROM(offset + size) UNTIL(bytes.size) DO {
+        bytes.data[source - size] := bytes.data[source];
+      }
+      .frames.truncate(bytes.size - size);
+      .streams.erase(@index index);
+    }
+  }
+
+  DOC <$ Queue links are slot indices. Growing the slot array preserves the
+    relative order of the queued packets and the identity of each payload. $>
+  ::payload_queue STRUCT
+  {
+    .first VAR std::optional#SZ;
+    .last VAR std::optional#SZ;
+
+    .append FUNCTION(@slots MUT& std::dynarr#transmission, @id SZ) MUT
+    {
+      IF (.last.has_value()) {
+        slots[.last.value()].next.emplace(@OTHER id);
+      } ELSE {
+        .first.emplace(@OTHER id);
+      }
+      slots[id].prior := .last;
+      .last.emplace(@OTHER id);
+    }
+
+    .remove FUNCTION(@slots MUT& std::dynarr#transmission, @id SZ) MUT
+    {
+      VAR item MUT& transmission := slots[id];
+      IF (item.prior.has_value()) {
+        slots[item.prior.value()].next := item.next;
+      } ELSE {
+        .first := item.next;
+      }
+      IF (item.next.has_value()) {
+        slots[item.next.value()].prior := item.prior;
+      } ELSE {
+        .last := item.prior;
+      }
+      item.next.reset();
+      item.prior.reset();
+    }
+  }
+
+  DOC <$ Each slot belongs to the free list, a send queue or the in-flight
+    packet index. A payload retains its slot until every packet number and
+    stream referring to it has been removed. $>
+  ::transmission_store STRUCT
+  {
+    .slots VAR std::dynarr#transmission;
+    .fresh VAR payload_queue;
+    .retries VAR payload_queue;
+    PRIVATE(CLASS)
+    {
+      .free VAR std::optional#SZ;
+      .count VAR SZ;
+    }
+
+    .size FUNCTION() CONST: SZ
+    {
+      RETURN .count;
+    }
+
+    .empty FUNCTION() CONST: BOOL
+    {
+      RETURN .count == 0;
+    }
+
+    .insert FUNCTION(@ARG:epoch level) MUT: SZ
+    {
+      VAR id := .slots.size();
+      IF (.free.has_value()) {
+        id := .free.value();
+        .free := .slots[id].next;
+        .slots[id].next.reset();
+      } ELSE {
+        .slots.push_back(transmission());
+      }
+      .slots[id].epoch := epoch;
+      .fresh.append(@slots .slots, @id id);
+      .count++;
+      RETURN id;
+    }
+
+    .dequeue FUNCTION(@ARG:id SZ) MUT
+    {
+      IF (.slots[id].previous.has_value()) {
+        .retries.remove(@slots .slots, @id id);
+      } ELSE {
+        .fresh.remove(@slots .slots, @id id);
+      }
+    }
+
+    .erase FUNCTION(@ARG:id SZ) MUT
+    {
+      VAR item MUT& transmission := .slots[id];
+      item.frames.clear();
+      item.streams.clear();
+      item.control_size := 0;
+      item.previous.reset();
+      item.in_flight := 0;
+      item.next := .free;
+      .free.emplace(@OTHER id);
+      .count--;
+    }
+  }
+}

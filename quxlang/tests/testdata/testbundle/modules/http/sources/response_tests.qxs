@@ -4,6 +4,57 @@ IMPORT io;
 
 PRIVATE(MODULE) ::response_tests NAMESPACE
 {
+  DOC <$ The last HTTP/1.1 chunk ends before the trailing fields. Resetting the response restores ordinary framing. $>
+  ::chunked_trailers DUAL_TEST
+  {
+    VAR reply response;
+    reply.send(@body "0123456789");
+    reply.add_trailer(@name "Result", @value "ready");
+    reply.add_trailer(@name "Count", @value "10");
+    VAR output io::byte_writer;
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nTrailer: Result, Count\r\n\r\na\r\n0123456789\r\n0\r\nResult: ready\r\nCount: 10\r\n\r\n"));
+    reply.reset();
+    output.clear();
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n"));
+  }
+
+  ::explicit_date DUAL_TEST
+  {
+    VAR reply response;
+    reply.status := 204;
+    reply.timestamp.set(@seconds 0);
+    reply.add_header(@name "DaTe", @value "Sun, 06 Nov 1994 08:49:37 GMT");
+    reply.stamp(@first FALSE);
+    VAR output io::byte_writer;
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals("HTTP/1.1 204 No Content\r\nDaTe: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n"));
+    reply.reset();
+    reply.status := 204;
+    reply.stamp(@first FALSE);
+    output.clear();
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals("HTTP/1.1 204 No Content\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"));
+  }
+
+  ::declared_response DUAL_TEST
+  {
+    VAR request request_view;
+    request.body := " { \"ok\": [true,1.20] } ";
+    VAR value := request.json_body();
+    VAR reply response;
+    reply.send(@status 201, @json value, % [response_header(@name "Location", @value "/entry")]);
+    VAR output io::byte_writer;
+    reply.encode(@output output, @head FALSE, @close FALSE);
+    TEST_ASSERT(output.bytes().content_equals(
+      "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 18\r\nLocation: /entry\r\n\r\n{\"ok\":[true,1.20]}"));
+    reply.reset();
+    reply.send(@number 18446744073709551615);
+    TEST_ASSERT(reply.body.bytes().content_equals("18446744073709551615"));
+  }
+
   DOC <$ Encoding runs after handler-local storage can change or expire. $>
   ::owned_fields UNIT_TEST
   {

@@ -1,0 +1,54 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT net;
+
+PRIVATE(MODULE) ::listener_tests NAMESPACE
+{
+  ::loopback_endpoint FUNCTION(): net::endpoint
+  {
+    VAR loopback net::ipv4_address;
+    loopback.data[0] := 127;
+    loopback.data[3] := 1;
+    VAR local net::endpoint;
+    local.address := net::ip_address(@OTHER loopback);
+    RETURN local;
+  }
+
+  ::finite_accept_loop UNIT_TEST
+  {
+    VAR listeners net::tcp_listener_group :(@endpoint loopback_endpoint(), @partitions 1);
+    listeners.listen();
+    VAR pool io::runtime_pool :(@workers 2, @partitions 2);
+    VAR runtime MUT& io::async_runtime := pool.select(0);
+    VAR fallback unmatched;
+    VAR serving := ON(runtime) RUN serve(@listeners listeners, @pool pool, @handler fallback,
+      @connections_per_queue 1 AS SZ);
+    VAR local := listeners.local_endpoint();
+    VAR client net::tcp_connection :(@address local.address);
+    client.connect(@endpoint local);
+    client.shutdown(@direction net::shutdown_direction::send);
+    serving.get();
+    VAR storage [1]BYTE;
+    VAR destination io::buffer_ref :(@data storage[&0], @size 1);
+    TEST_ASSERT(client.read(@buffer destination) == 0);
+  }
+
+  ::queue_failure UNIT_TEST
+  {
+    VAR listeners net::tcp_listener_group :(@endpoint loopback_endpoint(), @partitions 2);
+    listeners.listen();
+    VAR pool io::runtime_pool :(@workers 2, @partitions 2);
+    VAR runtime MUT& io::async_runtime := pool.select(0);
+    VAR fallback unmatched;
+    VAR serving := ON(runtime) RUN serve(@listeners listeners, @pool pool, @handler fallback,
+      @connections_per_queue 0 AS SZ, @version version::http3);
+    VAR rejected BOOL;
+    TRY {
+      serving.get();
+    } CATCH reason CONST& error {
+      rejected := reason == error::invalid_protocol;
+    }
+    TEST_ASSERT(rejected);
+  }
+}

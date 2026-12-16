@@ -1,0 +1,236 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Row zero advances the reflected CRC-32 in RFC 1952 by one byte. Each
+    successive row accounts for one more byte following the input byte. $>
+  ::gzip_crc_table FUNCTION(): [8][256]U32
+  {
+    VAR table [8][256]U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(256) DO {
+      VAR remainder := index AS CHECKED U32;
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
+        VAR low := remainder #&& 1;
+        remainder #--= 1;
+        IF (low != 0) {
+          remainder #^^= 3988292384;
+        }
+      }
+      table[0][index] := remainder;
+    }
+    LOOP VALUE(row SZ) FROM(1) UNTIL(8) DO {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(256) DO {
+        VAR previous := table[row - 1][index];
+        table[row][index] := (previous #-- 8) #^^ table[0][previous AS PARTIAL U8 AS SZ];
+      }
+    }
+    RETURN table;
+  }
+
+  DOC <$ DEFLATE packs a Huffman code most significant bit first in a stream of low bits. $>
+  ::reversed_byte_table FUNCTION(): [256]U32
+  {
+    VAR table [256]U32;
+    LOOP VALUE(index SZ) FROM(1) UNTIL(256) DO {
+      table[index] := (table[index / 2] #-- 1) #|| (((index % 2) AS CHECKED U32) #++ 7);
+    }
+    RETURN table;
+  }
+
+  ::gzip_crc STATIC [8][256]U32 := gzip_crc_table();
+  ::reversed_byte STATIC [256]U32 := reversed_byte_table();
+
+  DOC <$ The length table contains each fixed Huffman code with its extra bits.
+    The entry at index zero represents a length of three. $>
+  ::deflate_length_codes FUNCTION(): [256]U32
+  {
+    VAR codes [256]U32;
+    LOOP VALUE(offset SZ) FROM(0) UNTIL(256) DO {
+      VAR extra SZ;
+      VAR symbol SZ := 257 + offset;
+      IF (offset == 255) {
+        symbol := 285;
+      } ELSE IF (offset >= 8) {
+        extra := std::bit_width(offset) - 3;
+        symbol := 257 + extra * 4 + (offset #-- extra);
+      }
+      VAR remainder := (offset AS CHECKED U32) #&& (((1 AS U32) #++ extra) - 1);
+      IF (symbol < 280) {
+        codes[offset] := ((reversed_byte[symbol - 256] #-- 1) #|| (remainder #++ 7)) #++ 8;
+        codes[offset] #||= (7 + extra) AS CHECKED U32;
+      } ELSE {
+        codes[offset] := (reversed_byte[symbol - 88] #|| (remainder #++ 8)) #++ 8;
+        codes[offset] #||= (8 + extra) AS CHECKED U32;
+      }
+    }
+    RETURN codes;
+  }
+
+  ::deflate_lengths STATIC [256]U32 := deflate_length_codes();
+
+  ::deflate_bits STRUCT
+  {
+    .output VAR MUT=>>BYTE;
+    .written VAR SZ;
+    .pending VAR U32;
+    .used VAR SZ;
+
+    DOC <$ The next code starts at the end of the complete bytes. A store may
+      overlap the following code. Only the final partial byte survives truncation. $>
+    .put FUNCTION(@bits U32, @count SZ) MUT
+    {
+      VAR word := .pending #|| (bits #++ .used);
+      .output[.written] := word AS PARTIAL U8 AS BYTE;
+      .output[.written + 1] := (word #-- 8) AS PARTIAL U8 AS BYTE;
+      .output[.written + 2] := (word #-- 16) AS PARTIAL U8 AS BYTE;
+      .output[.written + 3] := (word #-- 24) AS PARTIAL U8 AS BYTE;
+      .used += count;
+      VAR complete := .used / 8;
+      .pending := word #-- (complete * 8);
+      .written += complete;
+      .used %= 8;
+    }
+
+    DOC <$ A fixed-code literal produces one or two complete bytes. $>
+    .literal FUNCTION(@ARG:value BYTE) MUT
+    {
+      VAR symbol := value AS U8 AS SZ;
+      VAR bits U32;
+      VAR count SZ;
+      IF (symbol < 144) {
+        bits := reversed_byte[symbol + 48];
+        count := 8;
+      } ELSE {
+        bits := (reversed_byte[symbol] #++ 1) #|| 1;
+        count := 9;
+      }
+      VAR word := .pending #|| (bits #++ .used);
+      .output[.written] := word AS PARTIAL U8 AS BYTE;
+      .output[.written + 1] := (word #-- 8) AS PARTIAL U8 AS BYTE;
+      .used += count;
+      VAR complete := .used / 8;
+      .pending := word #-- (complete * 8);
+      .written += complete;
+      .used %= 8;
+    }
+
+    DOC <$ Each table entry stores the total bit count in its low byte. $>
+    .length FUNCTION(@ARG:length SZ) MUT
+    {
+      VAR entry := deflate_lengths[length - 3];
+      .put(@bits entry #-- 8, @count (entry #&& 255) AS SZ);
+    }
+
+    DOC <$ Distances occupy groups of two symbols per additional bit. $>
+    .distance FUNCTION(@ARG:distance SZ) MUT
+    {
+      VAR offset := distance - 1;
+      VAR extra SZ;
+      IF (offset >= 4) {
+        extra := std::bit_width(offset) - 2;
+      }
+      VAR symbol := extra * 2 + (offset #-- extra);
+      VAR remainder := (offset AS CHECKED U32) #&& (((1 AS U32) #++ extra) - 1);
+      .put(@bits (reversed_byte[symbol] #-- 3) #|| (remainder #++ 5), @count 5 + extra);
+    }
+  }
+
+  DOC <$ A slot stores the low sixteen bits of one position. Every candidate within the
+    32 KiB window requires a byte comparison, including positions that wrap or collide. $>
+  ::deflate_block FUNCTION(@input buffer_const_ref, @output MUT& byte_writer)
+  {
+    VAR bits deflate_bits;
+    VAR start := output.size();
+    // A literal uses at most nine bits. A match uses at most 31 bits for at least
+    // four bytes. The block header and the end symbol use ten bits in total.
+    // The last four-byte store can extend three bytes past the encoded data.
+    bits.output := output.extend_for_overwrite(input.size +? (input.size / 8) +? 6).data;
+    bits.put(@bits 3, @count 3);
+    VAR positions [4096]U16;
+    VAR position SZ;
+    LOOP WHILE (input.size - position >= 4) DO {
+      VAR word U32;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+        word #||= (input.data[position + index] AS U8 AS U32) #++ (index * 8);
+      }
+      VAR slot := ((word * 2654435761) #-- 20) AS SZ;
+      VAR current := position AS PARTIAL U16;
+      VAR distance := (current - positions[slot]) AS SZ;
+      positions[slot] := current;
+      IF (distance != 0 && distance <= 32768 && distance <= position) {
+        VAR available := input.size - position;
+        IF (available > 258) {
+          available := 258;
+        }
+        VAR length SZ;
+        LOOP WHILE (available - length >= 4) DO {
+          VAR difference U32;
+          LOOP VALUE(delta SZ) FROM(0) UNTIL(4) DO {
+            VAR left := input.data[position + length + delta] AS U8;
+            VAR right := input.data[position - distance + length + delta] AS U8;
+            difference #||= ((left #^^ right) AS U32) #++ (delta * 8);
+          }
+          IF (difference != 0) {
+            BREAK;
+          }
+          length += 4;
+        }
+        LOOP WHILE (length < available && input.data[position + length] == input.data[position - distance + length]) DO {
+          length++;
+        }
+        IF (length >= 4) {
+          bits.length(length);
+          bits.distance(distance);
+          position += length;
+          CONTINUE;
+        }
+      }
+      bits.literal(input.data[position]);
+      position++;
+    }
+    LOOP WHILE (position < input.size) DO {
+      bits.literal(input.data[position]);
+      position++;
+    }
+    bits.put(@bits 0, @count 7);
+    output.truncate(start + bits.written);
+    IF (bits.used != 0) {
+      output.write_byte(bits.pending AS CHECKED U8 AS BYTE);
+    }
+  }
+}
+
+DOC <$ Appends one gzip member with a fixed Huffman DEFLATE block. Input storage
+  must be independent of the destination. The size field counts bytes modulo 2^32. $>
+::write_gzip FUNCTION(@input buffer_const_ref, @output MUT& byte_writer)
+{
+  VAR header [10]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+  output.write(buffer_const_ref(@data header[&0], @size 10));
+  deflate_block(@input input, @output output);
+  VAR crc := (0 AS U32) #!!;
+  VAR position SZ;
+  LOOP WHILE (input.size - position >= 8) DO {
+    crc := gzip_crc[7][((input.data[position] AS U8) #^^ (crc AS PARTIAL U8)) AS SZ] #^^
+      gzip_crc[6][((input.data[position + 1] AS U8) #^^ ((crc #-- 8) AS PARTIAL U8)) AS SZ] #^^
+      gzip_crc[5][((input.data[position + 2] AS U8) #^^ ((crc #-- 16) AS PARTIAL U8)) AS SZ] #^^
+      gzip_crc[4][((input.data[position + 3] AS U8) #^^ ((crc #-- 24) AS PARTIAL U8)) AS SZ] #^^
+      gzip_crc[3][input.data[position + 4] AS U8 AS SZ] #^^
+      gzip_crc[2][input.data[position + 5] AS U8 AS SZ] #^^
+      gzip_crc[1][input.data[position + 6] AS U8 AS SZ] #^^
+      gzip_crc[0][input.data[position + 7] AS U8 AS SZ];
+    position += 8;
+  }
+  LOOP VALUE(index SZ) FROM(position) UNTIL(input.size) DO {
+    VAR slot := (crc AS PARTIAL U8) #^^ (input.data[index] AS U8);
+    crc := gzip_crc[0][slot AS SZ] #^^ (crc #-- 8);
+  }
+  crc := crc #!!;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    output.write_byte((crc #-- (index * 8)) AS PARTIAL U8 AS BYTE);
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    output.write_byte((input.size #-- (index * 8)) AS PARTIAL U8 AS BYTE);
+  }
+}

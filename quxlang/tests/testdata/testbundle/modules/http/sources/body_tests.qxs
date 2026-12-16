@@ -1,0 +1,202 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::body_tests NAMESPACE
+{
+  DOC <$ The next packet becomes available only after the handler starts reading.
+    The packet ends with an independent request on the same connection. $>
+  ::connection STRUCT
+  {
+    .headers VAR io::buffer_const_ref;
+    .payload VAR io::buffer_const_ref;
+    .reading VAR BOOL;
+    .output VAR io::byte_writer;
+    .write_limit VAR SZ;
+
+    .read FUNCTION(@buffer io::buffer_ref) MUT: SZ
+    {
+      VAR packet := .headers;
+      IF (packet.size != 0) {
+        .headers := io::buffer_const_ref();
+      } ELSE {
+        TEST_ASSERT(.reading);
+        packet := .payload;
+        .payload := io::buffer_const_ref();
+      }
+      TEST_ASSERT(packet.size <= buffer.size);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(packet.size) DO {
+        buffer.data[index] := packet.data[index];
+      }
+      RETURN packet.size;
+    }
+
+    .write FUNCTION(@buffer io::buffer_const_ref) MUT: SZ
+    {
+      IF (.write_limit != 0 && buffer.size > .write_limit) {
+        buffer := buffer.subrange(@offset 0, @size .write_limit);
+      }
+      .output.write(buffer);
+      RETURN buffer.size;
+    }
+  }
+
+  ::consumer STRUCT
+  {
+    .stream VAR MUT->connection;
+
+    .handle FUNCTION(@request CONST& request_view, @reader MUT& AUTO, @response:reply MUT& response) ASYNC CONST
+    {
+      TEST_ASSERT(request.body.size == 0);
+      .stream->.reading := TRUE;
+      VAR bytes [2]BYTE;
+      VAR buffer io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+      LOOP DO {
+        VAR count := reader.read(@buffer buffer);
+        IF (count == 0) {
+          BREAK;
+        }
+        reply.body.write(io::buffer_const_ref(@data bytes[&0], @size count));
+      }
+      TEST_ASSERT(reader.read(@buffer buffer) == 0);
+      TEST_ASSERT(request.header("Host").value().content_equals("localhost"));
+      reply.body.write(request.path);
+    }
+  }
+
+  DOC <$ Each final response carries one Date field between the status line and the representation. $>
+  ::check_response FUNCTION(@reader MUT& io::byte_reader, @status io::buffer_const_ref, @content io::buffer_const_ref)
+  {
+    TEST_ASSERT(reader.take(status.size).content_equals(status));
+    TEST_ASSERT(reader.take(6).content_equals("Date: "));
+    TEST_ASSERT(reader.take(29).subrange(@offset 25).content_equals(" GMT"));
+    TEST_ASSERT(reader.take(2).content_equals("\r\n"));
+    TEST_ASSERT(reader.take(content.size).content_equals(content));
+  }
+
+  ::delayed_route FUNCTION(@request CONST& routed_request, @response:reply MUT& response) ASYNC
+  {
+    reply.body.write(request.path_value("name"));
+  }
+
+  DOC <$ A partial HTTP/2 preface can turn out to be an HTTP/1.1 method.
+    A pipeline preserves method selection and response order across short writes. $>
+  ::mixed_pipeline UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR stream connection;
+    stream.headers := "P";
+    stream.reading := TRUE;
+    stream.write_limit := 7;
+    stream.payload := "OST /later/a HTTP/1.1\r\nHost: a\r\n\r\nGET /now HTTP/1.1\r\nHost: b\r\n\r\nGET /later/end HTTP/1.1\r\nHost: c\r\nConnection: close\r\n\r\n";
+    VAR routes := async_router(@routes :[
+      route#(@method "GET", @path "/later/{name}")(@handler delayed_route)
+    ]);
+    VAR session := ON(runtime) RUN serve_connection(@stream stream, @handler routes,
+      @accept_http2 TRUE, @batch_bytes 128);
+    session.get();
+    VAR reader io::byte_reader :(@input stream.output.bytes());
+    check_response(@reader reader, @status "HTTP/1.1 405 Method Not Allowed\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 0\r\nAllow: GET, HEAD\r\n\r\n");
+    check_response(@reader reader, @status "HTTP/1.1 404 Not Found\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 0\r\n\r\n");
+    check_response(@reader reader, @status "HTTP/1.1 200 OK\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend");
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  ::application STRUCT
+  {
+    .handle FUNCTION(@request CONST& request_view, @response:reply MUT& response) CONST
+    {
+      reply.body.write(request.path);
+    }
+
+    .try_fallback FUNCTION(@request CONST& request_view, @response:reply MUT& response) CONST: BOOL
+    {
+      reply.status := 404;
+      RETURN TRUE;
+    }
+  }
+
+  DOC <$ The handler contract designates handle as the application entry point.
+    Other methods on an application do not participate in route selection. $>
+  ::application_entry UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR stream connection;
+    stream.headers := "GET /app HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+    VAR handler application;
+    VAR session := ON(runtime) RUN serve_connection(@stream stream, @handler handler);
+    session.get();
+    VAR reader io::byte_reader :(@input stream.output.bytes());
+    check_response(@reader reader, @status "HTTP/1.1 200 OK\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\n/app");
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  ::read_upload UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+      VAR stream connection;
+      IF (index == 0) {
+        stream.headers := "POST /a HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n";
+        stream.payload := "helloGET /b HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+      } ELSE {
+        stream.headers := "POST /a HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n";
+        stream.payload := "3\r\nhel\r\n2\r\nlo\r\n0\r\nNote: ok\r\n\r\nGET /b HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+      }
+      VAR handler consumer;
+      handler.stream := stream<-;
+      VAR session := ON(runtime) RUN serve_connection(@stream stream, @handler handler);
+      session.get();
+      VAR reader io::byte_reader :(@input stream.output.bytes());
+      check_response(@reader reader, @status "HTTP/1.1 200 OK\r\n",
+        @content "Content-Type: text/plain\r\nContent-Length: 7\r\n\r\nhello/a");
+      check_response(@reader reader, @status "HTTP/1.1 200 OK\r\n",
+        @content "Content-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n/b");
+      TEST_ASSERT(reader.remaining() == 0);
+    }
+  }
+
+  DOC <$ A framing error replaces any response bytes the handler prepared while reading. $>
+  ::invalid_trailer UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR stream connection;
+    stream.headers := "POST /a HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
+    stream.payload := "3\r\nabc\r\n0\r\nContent-Length: 3\r\n\r\nGET /b HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    VAR handler consumer;
+    handler.stream := stream<-;
+    VAR session := ON(runtime) RUN serve_connection(@stream stream, @handler handler);
+    session.get();
+    VAR reader io::byte_reader :(@input stream.output.bytes());
+    check_response(@reader reader, @status "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 400 Bad Request\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  ::reject_upload STRUCT
+  {
+    .handle FUNCTION(@request CONST& request_view, @reader MUT& AUTO, @response:reply MUT& response) CONST
+    {
+      reply.status := 413;
+    }
+  }
+
+  DOC <$ Returning with an unread body closes the connection without waiting for the payload. $>
+  ::unread_payload UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR stream connection;
+    stream.headers := "POST /a HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1024\r\n\r\n";
+    VAR handler reject_upload;
+    VAR session := ON(runtime) RUN serve_connection(@stream stream, @handler handler);
+    session.get();
+    VAR reader io::byte_reader :(@input stream.output.bytes());
+    check_response(@reader reader, @status "HTTP/1.1 413 Content Too Large\r\n",
+      @content "Content-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+}

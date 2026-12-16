@@ -1,0 +1,308 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The directory contains regular files with flat, portable names.
+    The first component also excludes reserved device names. $>
+  ::valid_asset_name FUNCTION(@ARG:name io::buffer_const_ref): BOOL
+  {
+    IF (name.size == 0 || name.data[0] == '.' || name.data[name.size - 1] == '.') {
+      RETURN FALSE;
+    }
+    VAR stem_size := name.size;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
+      VAR byte := name.data[index];
+      IF (byte == '.') {
+        IF (stem_size == name.size) {
+          stem_size := index;
+        }
+      } ELSE IF ((byte < 'a' || byte > 'z') && (byte < 'A' || byte > 'Z') &&
+        (byte < '0' || byte > '9') && byte != '-' && byte != '_') {
+        RETURN FALSE;
+      }
+    }
+    VAR stem := name.subrange(@offset 0, @size stem_size);
+    IF (stem_size == 4 && stem.data[3] >= '0' && stem.data[3] <= '9') {
+      VAR prefix := stem.subrange(@offset 0, @size 3);
+      RETURN token_equals(@left prefix, @right "com") == FALSE &&
+        token_equals(@left prefix, @right "lpt") == FALSE;
+    }
+    RETURN token_equals(@left stem, @right "con") == FALSE && token_equals(@left stem, @right "prn") == FALSE &&
+      token_equals(@left stem, @right "aux") == FALSE && token_equals(@left stem, @right "nul") == FALSE;
+  }
+
+  DOC <$ The original extension determines the media type of every content coding. $>
+  ::asset_media_type FUNCTION(@ARG:name io::buffer_const_ref): STRING_CONSTANT
+  {
+    VAR start := name.size;
+    LOOP WHILE (start != 0 && name.data[start - 1] != '.') DO {
+      start--;
+    }
+    VAR extension := name.subrange(@offset start);
+    IF (extension.content_equals("css")) {
+      RETURN "text/css";
+    }
+    IF (extension.content_equals("js")) {
+      RETURN "application/javascript";
+    }
+    IF (extension.content_equals("json")) {
+      RETURN "application/json";
+    }
+    IF (extension.content_equals("html")) {
+      RETURN "text/html";
+    }
+    IF (extension.content_equals("woff2")) {
+      RETURN "font/woff2";
+    }
+    IF (extension.content_equals("svg")) {
+      RETURN "image/svg+xml";
+    }
+    IF (extension.content_equals("webp")) {
+      RETURN "image/webp";
+    }
+    RETURN "application/octet-stream";
+  }
+
+  DOC <$ Reads the selected representation directly into reusable response storage. $>
+  ::read_asset FUNCTION(@source CONST& io::file, @body MUT& io::byte_writer)
+  {
+    LOOP DO {
+      VAR offset := body.size();
+      VAR range := body.extend_for_overwrite(16384);
+      VAR count SZ;
+      source.read_bytes(@buffer_ref range, @read_count count);
+      IF (count < range.size) {
+        body.truncate(offset + count);
+        RETURN;
+      }
+    }
+  }
+
+  ::asset_state ENUM [unchecked DEFAULT, missing, stored];
+
+  DOC <$ An absent compressed variant and a stored empty file have distinct states. $>
+  ::asset_representation STRUCT
+  {
+    .state VAR asset_state;
+    .content VAR io::byte_writer;
+
+    DOC <$ A file larger than the remaining budget is read directly into the response. $>
+    .read FUNCTION(@source CONST& io::file, @body MUT& io::byte_writer, @remaining MUT& SZ) MUT
+    {
+      read_asset(@source source, @body body);
+      IF (body.size() <= remaining) {
+        .content.write(body.bytes());
+        remaining -= body.size();
+        .state := asset_state::stored;
+      }
+    }
+
+    DOC <$ Opens a sibling only when its availability or contents are unknown. $>
+    .compressed FUNCTION(@path CONST& std::string, @suffix io::buffer_const_ref,
+      @body MUT& io::byte_writer, @remaining MUT& SZ) MUT: BOOL
+    {
+      IF (.state == asset_state::missing) {
+        RETURN FALSE;
+      }
+      IF (.state == asset_state::stored) {
+        body.write(.content.bytes());
+        RETURN TRUE;
+      }
+      VAR filename std::string := path;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(suffix.size) DO {
+        filename.push_back(suffix.data[index]);
+      }
+      VAR source := io::open_read(@path filename, @allow_missing TRUE);
+      IF (source.is_open() == FALSE) {
+        .state := asset_state::missing;
+        RETURN FALSE;
+      }
+      .read(@source source, @body body, @remaining remaining);
+      RETURN TRUE;
+    }
+  }
+
+  DOC <$ Negotiates each request separately, including after a representation has been stored. $>
+  ::asset_variants STRUCT
+  {
+    .identity VAR asset_representation;
+    .brotli VAR asset_representation;
+    .gzip VAR asset_representation;
+
+    .serve FUNCTION(@path CONST& std::string, @original MUT& io::file, @remaining MUT& SZ,
+      @request CONST& request_view, @reply MUT& response) MUT
+    {
+      VAR identity := request.encoding_preference("identity");
+      VAR brotli := request.encoding_preference("br");
+      VAR gzip := request.encoding_preference("gzip");
+      LOOP WHILE (brotli != 0 || gzip != 0) DO {
+        IF (identity > brotli && identity > gzip) {
+          BREAK;
+        }
+        IF (brotli >= gzip) {
+          IF (.brotli.compressed(@path path, @suffix ".br", @body reply.body, @remaining remaining)) {
+            reply.add_header(@name "Content-Encoding", @value "br");
+            RETURN;
+          }
+          brotli := 0;
+        } ELSE {
+          IF (.gzip.compressed(@path path, @suffix ".gz", @body reply.body, @remaining remaining)) {
+            reply.add_header(@name "Content-Encoding", @value "gzip");
+            RETURN;
+          }
+          gzip := 0;
+        }
+      }
+      IF (identity == 0) {
+        reply.status := 406;
+        RETURN;
+      }
+      IF (.identity.state == asset_state::stored) {
+        reply.body.write(.identity.content.bytes());
+        RETURN;
+      }
+      IF (original.is_open() == FALSE) {
+        original := io::open_read(@path path, @allow_missing TRUE);
+        IF (original.is_open() == FALSE) {
+          reply.status := 404;
+          RETURN;
+        }
+      }
+      .identity.read(@source original, @body reply.body, @remaining remaining);
+    }
+  }
+
+  DOC <$ Each partition owns its observation and entries. A busy partition permits direct reads
+    so an unrelated file transfer cannot delay another worker. $>
+  ::static_partition STRUCT ROOTED
+  {
+    PRIVATE(CLASS)
+    {
+      .guard VAR std::unfair_mutex;
+      .observation VAR io::directory_observation;
+      .budget VAR SZ;
+      .remaining VAR SZ;
+      .entries VAR std::map#[std::string:asset_variants];
+
+      DOC <$ Any observed change invalidates positive and negative lookups together. $>
+      .refresh FUNCTION(@directory CONST& std::string) MUT: BOOL
+      {
+        IF (.observation.unchanged()) {
+          RETURN TRUE;
+        }
+        .entries.clear();
+        .remaining := .budget;
+        RETURN .observation.begin(@directory directory);
+      }
+    }
+
+    .CONSTRUCTOR FUNCTION(@directory CONST& std::string, @budget SZ)
+    {
+      IF (budget != 0 && .observation.begin(@directory directory)) {
+        .budget := budget;
+        .remaining := budget;
+      }
+    }
+
+    .serve FUNCTION(@directory CONST& std::string, @path CONST& std::string,
+      @request CONST& request_view, @reply MUT& response) MUT
+    {
+      VAR original io::file;
+      VAR locked := .budget != 0 && .guard.try_lock();
+      DEFER {
+        IF (locked) {
+          .guard.unlock();
+        }
+      }
+      VAR observed := locked && .refresh(@directory directory);
+      IF (observed) {
+        VAR position := .entries.find(@key path);
+        IF (position != .entries.END()) {
+          position->.VALUE().serve(@path path, @original original, @remaining .remaining, @request request, @reply reply);
+          RETURN;
+        }
+      }
+      original := io::open_read(@path path, @allow_missing TRUE);
+      IF (original.is_open() == FALSE) {
+        reply.status := 404;
+        RETURN;
+      }
+      VAR variants asset_variants;
+      VAR charge := SIZEOF(asset_variants) +? path.size();
+      IF (observed && charge <= .remaining) {
+        VAR remaining := .remaining - charge;
+        variants.serve(@path path, @original original, @remaining remaining, @request request, @reply reply);
+        .entries.insert(@key path, @value MOVE(variants));
+        .remaining := remaining;
+      } ELSE {
+        VAR uncached SZ;
+        variants.serve(@path path, @original original, @remaining uncached, @request request, @reply reply);
+      }
+    }
+  }
+
+  DOC <$ A worker selects the same partition across requests. Partition locks cover collisions
+    when more threads serve a directory than the configured partition count. $>
+  ::next_file_worker VAR ATOMIC#SZ;
+  ::file_worker VAR PER_THREAD SZ := next_file_worker.FETCH_ADD#ATOMIC_RELAXED(1);
+}
+
+DOC <$ Serves regular files in a trusted flat directory. A positive cache budget enables
+  content reuse when local writes and directory entries can be observed. $>
+::static_directory STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .directory VAR std::string;
+    .partitions VAR std::dynarr#(std::unique_ptr#static_partition);
+  }
+
+  .CONSTRUCTOR FUNCTION(@directory CONST& std::string, @cache_bytes_per_partition SZ DEFAULT(0), @partitions SZ DEFAULT(1))
+    :> .directory:(@OTHER directory)
+  {
+    VAR count := partitions;
+    VAR budget := cache_bytes_per_partition;
+    IF (directory.size() == 0 || count == 0 || budget == 0) {
+      count := 1;
+      budget := 0;
+    }
+    .partitions.reserve(count);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR partition := NEW static_partition :(@directory directory, @budget budget);
+      .partitions.push_back(std::unique_ptr#static_partition(@pointer partition));
+    }
+  }
+
+  DOC <$ Serves one filename. The original must exist even if the client selects an encoded variant. $>
+  .serve FUNCTION(@name io::buffer_const_ref, @request CONST& request_view, @response:reply MUT& response) MUT
+  {
+    IF (.directory.size() == 0 || valid_asset_name(name) == FALSE) {
+      reply.status := 404;
+      RETURN;
+    }
+    VAR path std::string;
+    path.reserve(.directory.size() +? 1 +? name.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.directory.size()) DO {
+      path.push_back(.directory[index]);
+    }
+    path.push_back('/');
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
+      path.push_back(name.data[index]);
+    }
+    reply.set_content_type(asset_media_type(name));
+    reply.add_header(@name "Vary", @value "Accept-Encoding");
+    VAR partition := file_worker % .partitions.size();
+    TRY {
+      .partitions[partition].get()->.serve(@directory .directory, @path path, @request request, @reply reply);
+    } CATCH reason CONST& I32 {
+      reply.reset();
+      reply.status := 500;
+    } CATCH reason CONST& io::transfer_failure {
+      reply.reset();
+      reply.status := 500;
+    }
+  }
+}

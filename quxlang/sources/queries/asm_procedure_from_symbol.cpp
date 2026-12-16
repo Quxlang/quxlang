@@ -10,6 +10,9 @@
 #include <quxlang/macros.hpp>
 #include <rpnx/annex.hpp>
 
+#include <map>
+#include <string_view>
+
 #include "query_helpers.hpp"
 
 namespace quxlang::detail
@@ -98,7 +101,7 @@ rpnx::querygraph::coroutine< quxlang::asm_procedure_from_symbol_spec > quxlang::
         declaration_symbol = as< temploid_reference >(input).templexoid;
     }
 
-    auto const& ast = co_await rpnx::querygraph::request< symboid_query >(declaration_symbol);
+    ast2_symboid const& ast = co_await rpnx::querygraph::request< symboid_query >(declaration_symbol);
 
     rpnx::annex<asm_procedure> out = asm_procedure{};
 
@@ -143,7 +146,7 @@ rpnx::querygraph::coroutine< quxlang::asm_procedure_from_symbol_spec > quxlang::
         throw quxlang::compiler_bug("Not an asm procedure");
     }
 
-    auto proc = as< ast2_asm_procedure_declaration >(ast);
+    ast2_asm_procedure_declaration const& proc = as< ast2_asm_procedure_declaration >(ast);
     if (proc.kind == ast2_asm_declaration_kind::inline_function)
     {
         throw quxlang::semantic_compilation_error("ASM_INLINE_FUNCTION backend support is not implemented");
@@ -184,12 +187,56 @@ rpnx::querygraph::coroutine< quxlang::asm_procedure_from_symbol_spec > quxlang::
         out->callable_interface = std::move(selected_callable);
     }
 
+    // Numeric local labels are scoped by direction and can recur in the next routine.
+    // Mach-O requires conditional branch targets to belong to the same assembly atom.
+    std::map< std::string_view, std::size_t > labels;
     for (ast2_asm_statement const& statement : proc.instructions)
     {
         if (statement.type_is< ast2_asm_label >())
         {
-            ast2_asm_label const& label = statement.get_as< ast2_asm_label >();
-            out->instructions.push_back(asm_label{.name = label.name});
+            std::string const& name = statement.get_as< ast2_asm_label >().name;
+            if (!labels.emplace(name, labels.size() + 1).second)
+            {
+                throw quxlang::semantic_compilation_error("Duplicate assembly label " + name);
+            }
+        }
+    }
+
+    std::size_t defined_labels = 0;
+    /// Preserves operand punctuation and resolves local symbols in address expressions and branch targets.
+    auto append_assembly_operand = [&labels, &defined_labels](std::string& output, std::string_view text)
+    {
+        constexpr std::string_view separators = " \t+-*/%:!#()~&|^=,[]@<>";
+        while (!text.empty())
+        {
+            std::size_t start = text.find_first_not_of(separators);
+            output += text.substr(0, start);
+            if (start == std::string_view::npos)
+            {
+                break;
+            }
+            text.remove_prefix(start);
+            std::string_view token = text.substr(0, text.find_first_of(separators));
+            std::map< std::string_view, std::size_t >::const_iterator label = labels.find(token);
+            if (label == labels.end())
+            {
+                output += token;
+            }
+            else
+            {
+                output += std::to_string(label->second);
+                output += label->second <= defined_labels ? 'b' : 'f';
+            }
+            text.remove_prefix(token.size());
+        }
+    };
+
+    for (ast2_asm_statement const& statement : proc.instructions)
+    {
+        if (statement.type_is< ast2_asm_label >())
+        {
+            ++defined_labels;
+            out->instructions.push_back(asm_label{.name = std::to_string(defined_labels)});
             continue;
         }
 
@@ -197,14 +244,22 @@ rpnx::querygraph::coroutine< quxlang::asm_procedure_from_symbol_spec > quxlang::
         asm_instruction out_inst;
         out_inst.opcode_mnemonic = inst.opcode_mnemonic;
 
-        for (auto const& operand : inst.operands)
+        for (ast2_asm_operand const& operand : inst.operands)
         {
             std::string operand_str;
-            for (auto const& part : operand.components)
+            for (ast2_asm_operand_component const& part : operand.components)
             {
                 if (typeis< std::string >(part))
                 {
-                    operand_str += as< std::string >(part);
+                    std::string_view text = as< std::string >(part);
+                    if (labels.empty() || inst.opcode_mnemonic.starts_with('.'))
+                    {
+                        operand_str += text;
+                    }
+                    else
+                    {
+                        append_assembly_operand(operand_str, text);
+                    }
                 }
                 else if (typeis< ast2_procedure_ref >(part))
                 {

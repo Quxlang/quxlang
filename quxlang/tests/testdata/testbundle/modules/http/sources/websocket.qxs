@@ -1,0 +1,278 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ The payload of a text message contains a complete UTF-8 sequence. $>
+::websocket_kind ENUM [text DEFAULT, binary];
+
+DOC <$ A complete WebSocket message. The payload is valid through the handler call. $>
+::websocket_message STRUCT
+{
+  .kind VAR websocket_kind;
+  .payload VAR io::buffer_const_ref;
+}
+
+DOC <$ The server invokes the handler once per complete data message in wire order. $>
+::websocket_handler ALIAS CONST->PROCEDURE(@message CONST& websocket_message, @sender MUT& websocket_sender);
+
+PRIVATE(MODULE)
+{
+  ::websocket_opcode NAMESPACE
+  {
+    ::continuation STATIC U8 := 0;
+    ::text STATIC U8 := 1;
+    ::binary STATIC U8 := 2;
+    ::close STATIC U8 := 8;
+    ::ping STATIC U8 := 9;
+    ::pong STATIC U8 := 10;
+  }
+
+  DOC <$ Server frames carry unmasked data and the shortest length encoding. $>
+  ::websocket_frame FUNCTION(@opcode U8, @payload io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    output.write_byte((opcode #|| 128) AS BYTE);
+    IF (payload.size < 126) {
+      output.write_byte(payload.size AS CHECKED U8 AS BYTE);
+    } ELSE IF (payload.size <= 65535) {
+      output.write_byte(126);
+      output.number(@value payload.size AS U64, @width 2);
+    } ELSE {
+      output.write_byte(127);
+      output.number(@value payload.size AS U64, @width 8);
+    }
+    output.write(payload);
+  }
+
+  ::valid_close_code FUNCTION(@ARG:code U16): BOOL
+  {
+    RETURN (code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006) ||
+      (code >= 3000 && code <= 4999);
+  }
+}
+
+DOC <$ Queues data and close frames for the current WebSocket connection. $>
+::websocket_sender STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .output VAR MUT->io::byte_writer;
+    .closed VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@output MUT& io::byte_writer)
+    {
+      .output := output<-;
+    }
+  }
+
+  DOC <$ Copies one complete message. Invalid text raises io::invalid_unicode. $>
+  .send FUNCTION(@kind websocket_kind, @payload io::buffer_const_ref) MUT
+  {
+    IF (.closed || (payload.size AS U64) > 9223372036854775807) {
+      THROW error::invalid_response;
+    }
+    VAR opcode U8 := websocket_opcode::binary;
+    IF (kind == websocket_kind::text) {
+      VAR validator io::utf8_validator;
+      validator.update(payload);
+      validator.finish();
+      opcode := websocket_opcode::text;
+    }
+    websocket_frame(@opcode opcode, @payload payload, @output .output->);
+  }
+
+  DOC <$ Finishes the session with a status code and up to 123 UTF-8 bytes. $>
+  .close FUNCTION(@code U16 DEFAULT(1000), @reason io::buffer_const_ref DEFAULT(io::buffer_const_ref())) MUT
+  {
+    IF (.closed || valid_close_code(code) == FALSE || reason.size > 123) {
+      THROW error::invalid_response;
+    }
+    VAR validator io::utf8_validator;
+    validator.update(reason);
+    validator.finish();
+    .output->.write_byte(136);
+    .output->.write_byte((reason.size + 2) AS CHECKED U8 AS BYTE);
+    .output->.number(@value code AS U64, @width 2);
+    .output->.write(reason);
+    .closed := TRUE;
+  }
+}
+
+PRIVATE(MODULE)
+{
+  DOC <$ A control frame can interrupt a fragmented message without changing its UTF-8 state. $>
+  ::websocket_control FUNCTION(@opcode U8, @payload io::buffer_const_ref, @sender MUT& websocket_sender)
+  {
+    IF (opcode == websocket_opcode::ping) {
+      websocket_frame(@opcode websocket_opcode::pong, @payload payload, @output sender.output->);
+    } ELSE IF (opcode == websocket_opcode::close) {
+      IF (payload.size == 1) {
+        sender.close(@code 1002);
+        RETURN;
+      }
+      IF (payload.size >= 2) {
+        VAR reader io::byte_reader :(@input payload);
+        IF (valid_close_code(reader.number(2) AS CHECKED U16) == FALSE) {
+          sender.close(@code 1002);
+          RETURN;
+        }
+        VAR validator io::utf8_validator;
+        validator.update(payload.subrange(@offset 2));
+        validator.finish();
+      }
+      websocket_frame(@opcode opcode, @payload payload, @output sender.output->);
+      sender.closed := TRUE;
+    }
+  }
+
+  DOC <$ Tracks the active data message independently of the boundaries of socket reads. $>
+  ::websocket_session STRUCT
+  {
+    .handler VAR websocket_handler;
+    .limit VAR SZ;
+    .fragment VAR U8;
+    .unmasked VAR SZ;
+    .collected VAR io::byte_writer;
+    .text VAR io::utf8_validator;
+
+    .deliver FUNCTION(@opcode U8, @payload io::buffer_const_ref, @final BOOL, @sender MUT& websocket_sender) MUT
+    {
+      VAR kind U8 := opcode;
+      IF (opcode == websocket_opcode::continuation) {
+        kind := .fragment;
+      }
+      VAR message websocket_message;
+      IF (kind == websocket_opcode::binary) {
+        message.kind := websocket_kind::binary;
+      }
+      IF (final == FALSE) {
+        .fragment := kind;
+        .collected.write(payload);
+        RETURN;
+      }
+      IF (opcode == websocket_opcode::continuation) {
+        .collected.write(payload);
+        message.payload := .collected.bytes();
+        .fragment := 0;
+      } ELSE {
+        message.payload := payload;
+      }
+      TRY {
+        .handler(@message message, @sender sender);
+      } CATCH DEFAULT {
+        IF (sender.closed == FALSE) {
+          sender.close(@code 1011);
+        }
+      }
+      .collected.clear();
+    }
+
+    DOC <$ Returns the size of the consumed frame. The unmasked prefix stays in the input buffer
+      across reads so each byte is decoded once and an impossible text prefix fails immediately. $>
+    .consume FUNCTION(@input io::buffer_ref, @sender MUT& websocket_sender) MUT: SZ
+    {
+      IF (input.size < 2) {
+        RETURN 0;
+      }
+      VAR first U8 := input.data[0] AS U8;
+      VAR second U8 := input.data[1] AS U8;
+      VAR opcode U8 := first #&& 15;
+      VAR final BOOL := (first #&& 128) != 0;
+      VAR control BOOL := opcode >= websocket_opcode::close;
+      VAR length U64 := (second #&& 127) AS U64;
+      IF ((first #&& 112) != 0 || (second #&& 128) == 0 ||
+        (control && (opcode > websocket_opcode::pong || final == FALSE || length > 125)) ||
+        (control == FALSE && (opcode > websocket_opcode::binary ||
+          ((opcode == websocket_opcode::continuation) != (.fragment != 0))))) {
+        sender.close(@code 1002);
+        RETURN 0;
+      }
+      VAR offset SZ := 2;
+      IF (length >= 126) {
+        VAR width SZ := 2;
+        IF (length == 127) {
+          width := 8;
+        }
+        IF (input.size < offset + width) {
+          RETURN 0;
+        }
+        VAR reader io::byte_reader :(@input input.subrange(@offset offset));
+        length := reader.number(width);
+        IF (length < 126 || (width == 8 && length <= 65535) || length > 9223372036854775807) {
+          sender.close(@code 1002);
+          RETURN 0;
+        }
+        offset += width;
+      }
+      IF (control == FALSE && (length > ((.limit - .collected.size()) AS U64) ||
+        length > ((((0 AS SZ) #!!) - offset - 4) AS U64))) {
+        sender.close(@code 1009);
+        RETURN 0;
+      }
+      VAR size := length AS CHECKED SZ;
+      IF (input.size - offset < 4) {
+        RETURN 0;
+      }
+      VAR available := input.size - offset - 4;
+      IF (available > size) {
+        available := size;
+      }
+      VAR payload := input.subrange(@offset offset + 4, @size available);
+      LOOP VALUE(index SZ) FROM(.unmasked) UNTIL(available) DO {
+        payload.data[index] #^^= input.data[offset + (index #&& 3)];
+      }
+      IF (opcode == websocket_opcode::text ||
+        (opcode == websocket_opcode::continuation && .fragment == websocket_opcode::text)) {
+        .text.update(payload.subrange(@offset .unmasked));
+        IF (available == size && final) {
+          .text.finish();
+        }
+      }
+      IF (available < size) {
+        .unmasked := available;
+        RETURN 0;
+      }
+      .unmasked := 0;
+      IF (control) {
+        websocket_control(@opcode opcode, @payload payload, @sender sender);
+      } ELSE {
+        .deliver(@opcode opcode, @payload payload, @final final, @sender sender);
+      }
+      RETURN offset + 4 + size;
+    }
+  }
+
+  DOC <$ Processes coalesced frames in one write and flushes pending replies before waiting for input. $>
+  ::serve_websocket FUNCTION(@stream MUT& AUTO, @decoder MUT& request_decoder, @handler websocket_handler,
+    @limit SZ, @output MUT& io::byte_writer, @batch_bytes SZ) ASYNC
+  {
+    VAR state websocket_session;
+    state.handler := handler;
+    state.limit := limit;
+    VAR sender websocket_sender :(@output output);
+    decoder.discard_pending(0);
+    LOOP DO {
+      VAR consumed SZ;
+      TRY {
+        consumed := state.consume(@input decoder.pending_bytes(), @sender sender);
+      } CATCH invalid CONST& io::invalid_unicode {
+        sender.close(@code 1007);
+      }
+      IF (consumed != 0) {
+        decoder.discard_pending(consumed);
+      }
+      IF (output.size() != 0 && (consumed == 0 || sender.closed || output.size() >= batch_bytes)) {
+        write_batch(@stream stream, @output output);
+      }
+      IF (sender.closed) {
+        RETURN;
+      }
+      IF (consumed == 0) {
+        VAR count SZ := stream.read(@buffer decoder.input());
+        IF (count == 0) {
+          RETURN;
+        }
+        decoder.commit(count);
+      }
+    }
+  }
+}

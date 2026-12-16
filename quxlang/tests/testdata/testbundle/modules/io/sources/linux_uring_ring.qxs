@@ -147,11 +147,17 @@ PRIVATE(MODULE)
 
     .DESTRUCTOR FUNCTION() { .release(); }
 
+    DOC <$ The kernel rounds the submission queue size to a power of two. $>
+    .submission_capacity FUNCTION() CONST: U32
+    {
+      RETURN .submission_mask + 1;
+    }
+
     DOC <$ Returns the number of submission slots available to the serialized producer. $>
     .submission_space FUNCTION(@tail U32) CONST: U32
     {
       VAR head U32 := .submission_head->.LOAD#ATOMIC_ACQUIRE();
-      RETURN (.submission_mask + 1) - (tail - head);
+      RETURN .submission_capacity() - (tail - head);
     }
 
     DOC <$ Checks completion delivery and reserves the current tail for the serialized producer. $>

@@ -6,6 +6,7 @@
 
 #include "linked_dwarf_sections.hpp"
 #include "macho_linker_internal.hpp"
+#include "unwind_directory.hpp"
 #include <llvm/DWARFLinker/DWARFLinkerBase.h>
 
 #include <llvm/ADT/ArrayRef.h>
@@ -153,6 +154,7 @@ namespace quxlang::detail
             open_objects();
             collect_symbols();
             collect_sections();
+            reserve_unwind_directory();
             allocate_common_symbols();
             collect_dynamic_imports();
             collect_got_slots();
@@ -174,6 +176,14 @@ namespace quxlang::detail
             populate_got();
             populate_dynamic_import_stubs();
             apply_relocations();
+            if (unwind.has_value())
+            {
+                populate_unwind_sections(machine, *unwind, [&](std::size_t index)
+                {
+                    macho_output_section& section = output_sections.at(index);
+                    return unwind_section_data{section.contents, section.virtual_address};
+                });
+            }
             if (options.preserve_debug_information)
             {
                 std::vector< relocated_dwarf_input > inputs(input_objects.size());
@@ -232,6 +242,7 @@ namespace quxlang::detail
         std::optional< std::size_t > got_output_section_index;
         std::optional< std::size_t > import_stubs_output_section_index;
         std::optional< std::size_t > common_output_section_index;
+        std::optional< unwind_sections > unwind;
         bool has_thread_local_sections = false;
         macho_segment_layout text_segment;
         macho_segment_layout data_segment;
@@ -650,6 +661,34 @@ namespace quxlang::detail
                     section_input_addresses.emplace(input.id, header.addr);
                 }
             }
+        }
+
+        /** Places the runtime search table beside the read-only frame records in the text segment. */
+        void reserve_unwind_directory()
+        {
+            std::map< std::pair< std::string, std::string >, std::size_t >::const_iterator frames =
+                output_section_indices.find({"__TEXT", "__eh_frame"});
+            if (frames == output_section_indices.end())
+            {
+                return;
+            }
+            std::size_t count = unwind_frame_count(machine, output_sections.at(frames->second).contents);
+            bool needs_tree = global_symbols.contains(std::string(unwind_directory8_symbol));
+            unwind = reserve_unwind_sections(machine, frames->second, count, needs_tree,
+                {"__eh_frame_hdr", "__eh_frame_hdr8", "__eh_frame8_loc"},
+                [&](std::string_view name, std::size_t size, std::size_t alignment)
+                {
+                    std::size_t index = select_output_section("__TEXT", std::string(name), alignment, llvm::MachO::S_REGULAR, false);
+                    macho_output_section& section = output_sections.at(index);
+                    if (!section.contents.empty())
+                    {
+                        throw semantic_compilation_error("Input section conflicts with Mach-O unwind directory");
+                    }
+                    section.synthetic = true;
+                    section.contents.resize(size);
+                    section.memory_size = size;
+                    return index;
+                });
         }
 
         /** Allocates unresolved common symbols in a synthetic zero-fill section. */
@@ -1092,16 +1131,13 @@ namespace quxlang::detail
         /** Resolves one canonical global symbol to its selected definition or common allocation. */
         auto resolved_symbol_address(std::string const& name) const -> std::uint64_t
         {
-            if (name == "quxlang_unwind_begin" || name == "quxlang_unwind_end")
+            if (name == unwind_directory8_symbol)
             {
-                for (macho_output_section const& section : output_sections)
-                {
-                    if (section.section_name == "__eh_frame")
-                    {
-                        return section.virtual_address + (name == "quxlang_unwind_end" ? section.memory_size : 0);
-                    }
-                }
-                return 0;
+                return unwind && unwind->tree ? output_sections.at(unwind->tree->keys).virtual_address : 0;
+            }
+            if (name == unwind_directory_symbol)
+            {
+                return unwind ? output_sections.at(unwind->directory).virtual_address : 0;
             }
             std::map< std::string, macho_resolved_symbol >::const_iterator found = global_symbols.find(name);
             if (found == global_symbols.end())

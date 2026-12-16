@@ -17,6 +17,19 @@ DOC <$ Compares equal-length byte sequences without an early exit on a mismatche
 
 PRIVATE(MODULE)
 {
+  DOC <$ SHA-1 and SHA-256 append a single set bit, zero padding and the original 64-bit bit count. $>
+  ::pad_hash FUNCTION(@hash MUT& AUTO, @length U64)
+  {
+    VAR padding [72]BYTE;
+    padding[0] := 128;
+    VAR count SZ := 64 - (((length + 8) #&& 63) AS PARTIAL U8 AS SZ);
+    VAR bits U64 := length *? 8;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      padding[count + 7 - index] := (bits #-- (8 * index)) AS PARTIAL U8 AS BYTE;
+    }
+    hash.update(io::buffer_const_ref(@data padding[&0], @size count + 8));
+  }
+
   DOC <$ The SHA-256 round constants are the fractional cube roots from FIPS 180-4, section 4.2.2. $>
   ::round_constants STATIC [64]U32 := [64]U32(% [
     1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
@@ -116,14 +129,7 @@ DOC <$ A streaming SHA-256 hash. A digest snapshots the state so that additional
   .digest FUNCTION() CONST: [32]BYTE
   {
     VAR snapshot sha256 := THIS;
-    VAR padding [72]BYTE;
-    padding[0] := 128;
-    VAR count SZ := 64 - (((.length + 8) #&& 63) AS PARTIAL U8 AS SZ);
-    VAR bits U64 := .length *? 8;
-    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
-      padding[count + 7 - index] := (bits #-- (8 * index)) AS PARTIAL U8 AS BYTE;
-    }
-    snapshot.update(io::buffer_const_ref(@data padding[&0], @size count + 8));
+    pad_hash(@hash snapshot, @length .length);
     VAR result [32]BYTE;
     LOOP VALUE(index SZ) FROM(0) UNTIL(32) DO {
       result[index] := (snapshot.state[index / 4] #-- (24 - (index % 4) * 8)) AS PARTIAL U8 AS BYTE;

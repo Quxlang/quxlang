@@ -1,0 +1,96 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ SHA-1 supplies the legacy checksum required by the WebSocket opening handshake.
+  The hash lacks collision resistance and is unsuitable for digital signatures. $>
+::sha1 STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .state VAR [5]U32;
+    .block VAR [64]BYTE;
+    .length VAR U64;
+
+    DOC <$ Incorporates one complete block into the chaining state. $>
+    .compress FUNCTION() MUT
+    {
+      VAR words [80]U32;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        VAR offset SZ := index * 4;
+        words[index] := ((.block[offset] AS U8 AS U32) #++ 24)
+          #|| ((.block[offset + 1] AS U8 AS U32) #++ 16)
+          #|| ((.block[offset + 2] AS U8 AS U32) #++ 8)
+          #|| (.block[offset + 3] AS U8 AS U32);
+      }
+      LOOP VALUE(index SZ) FROM(16) UNTIL(80) DO {
+        words[index] := (words[index - 3] #^^ words[index - 8] #^^ words[index - 14] #^^ words[index - 16]) #+% 1;
+      }
+      VAR a U32 := .state[0];
+      VAR b U32 := .state[1];
+      VAR c U32 := .state[2];
+      VAR d U32 := .state[3];
+      VAR e U32 := .state[4];
+      LOOP VALUE(index SZ) FROM(0) UNTIL(80) DO {
+        VAR mix U32;
+        VAR constant U32;
+        IF (index < 20) {
+          mix := d #^^ (b #&& (c #^^ d));
+          constant := 1518500249;
+        } ELSE IF (index < 40) {
+          mix := b #^^ c #^^ d;
+          constant := 1859775393;
+        } ELSE IF (index < 60) {
+          mix := (b #&& c) #^^ ((b #^^ c) #&& d);
+          constant := 2400959708;
+        } ELSE {
+          mix := b #^^ c #^^ d;
+          constant := 3395469782;
+        }
+        VAR next U32 := (a #+% 5) + mix + e + constant + words[index];
+        e := d;
+        d := c;
+        c := b #+% 30;
+        b := a;
+        a := next;
+      }
+      .state[0] += a;
+      .state[1] += b;
+      .state[2] += c;
+      .state[3] += d;
+      .state[4] += e;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    .state := [5]U32(% [1732584193, 4023233417, 2562383102, 271733878, 3285377520]);
+  }
+
+  DOC <$ Appends the next bytes in message order. $>
+  .update FUNCTION(@ARG:input io::buffer_const_ref) MUT
+  {
+    VAR used SZ := (.length #&& 63) AS PARTIAL U8 AS SZ;
+    .length := .length +? (input.size AS U64);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      .block[used] := input.data[index];
+      used++;
+      IF (used == 64) {
+        .compress();
+        used := 0;
+      }
+    }
+  }
+
+  DOC <$ Returns the 20-byte big-endian message digest. $>
+  .digest FUNCTION() CONST: [20]BYTE
+  {
+    VAR snapshot sha1 := THIS;
+    pad_hash(@hash snapshot, @length .length);
+    VAR result [20]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(20) DO {
+      result[index] := (snapshot.state[index / 4] #-- (24 - (index % 4) * 8)) AS PARTIAL U8 AS BYTE;
+    }
+    RETURN result;
+  }
+}

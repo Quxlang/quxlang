@@ -82,9 +82,9 @@ returns a single-consumer `std::future` of its result type. For example,
 `ON(runtime) RUN` uses `io::async_controller` to adapt all six socket operations. Nested coroutine calls and coroutines launched with `GO` inherit the selected runtime.
 
 For an ordinary socket call under `io::async_controller`, the calling frame
-awaits the socket operation directly. On macOS and Windows, the frame holds
-the native operation. On Linux it holds the future of the operation selected
-by the runtime. A directly launched member, such as `ON(runtime) RUN listener.accept()`,
+holds the native operation at a stable address and awaits it directly. On
+Linux the runtime selects the io_uring or epoll operation when the frame
+constructs the awaitable. A directly launched member, such as `ON(runtime) RUN listener.accept()`,
 awaits the same operation in the launched coroutine and returns its result through the launch future.
 Immediate completion lets the caller continue in its current
 activation. A pending operation schedules the continuation when it completes.
@@ -134,8 +134,10 @@ socket before the program receives it:
 
 A TCP socket uses the stream type with the TCP protocol, and a UDP socket uses
 the datagram type with the UDP protocol. The address family is IPv4 or IPv6
-according to the address given at creation. The module sets no other socket
-option; in particular, no address-reuse option is set.
+according to the address given at creation. Linux socket groups can enable
+`SO_REUSEPORT` before binding. References support
+[`set_receive_buffer_size`](socket-references.md#set_receive_buffer_size),
+and UDP references support [`prevent_fragmentation`](udp-session.md#prevent_fragmentation).
 
 ## Platform implementations
 
@@ -149,7 +151,7 @@ uses kqueue, and on Windows it uses an I/O completion port. [`io::async_runtime`
 
 | Target | Synchronous form | Future and coroutine forms |
 | --- | --- | --- |
-| Linux, io_uring selected | Nonblocking native call followed by `ppoll` and a retry if the call would block | Operations submit to a worker ring. A UDP receive first attempts a nonblocking `recvmsg` on the submitting thread. |
+| Linux, io_uring selected | Nonblocking native call followed by `ppoll` and a retry if the call would block | Operations submit to a worker ring. UDP operations can complete through nonblocking socket calls on the submitting worker. |
 | Linux, epoll selected | As above | The submitting thread attempts the nonblocking operation. The runtime waits for epoll readiness after a would-block result. |
 | macOS | Nonblocking native call; on a would-block result, `poll` on the calling thread, then a repeated call | As for the Linux epoll backend, with a one-shot kqueue event as the readiness registration |
 | Windows | Blocking Winsock call | Overlapped Winsock call whose completion packet is delivered to the I/O completion port of the runtime |
@@ -174,13 +176,18 @@ nonblocking calls and waits with `ppoll` (Linux) or `poll` (macOS) without a
 time limit. A wait that a signal interrupts is repeated. `connect` reads the
 pending error of the socket after the socket becomes writable.
 
-**Linux io_uring**. `connect`, `accept`, `read`, and `write` submit the corresponding connect,
-accept, receive, and send requests. A UDP send or receive retains one socket
-descriptor, a 28-byte IPv4/IPv6 address buffer, one `iovec`, and one
-`msghdr` at a stable address. The completed byte count replaces the vector
-length. A UDP receive that would block or receives `EINTR` submits the same
-message to io_uring. Both completion paths decode the source endpoint when
-the caller retrieves the result. A request that
+**Linux io_uring**. A worker can accept queued connections immediately.
+During submission batching, accepts and nonblocking TCP writes share an
+allowance of one immediate attempt per submission slot in each activation.
+Outside batching, TCP writes first attempt a nonblocking send. TCP connect
+and receive operations submit directly to the ring.
+
+UDP sends and receives use the worker's immediate allowance for nonblocking
+`sendto` and `recvmsg` calls. A [batch send](udp-session.md#sending-a-sequence-of-datagrams) can use one attempt for several messages. An exhausted allowance, an interruption
+or an operation that would block sends the request to the ring. A UDP
+operation retains the address, vector and message header until completion.
+The receiver decodes the source endpoint when the caller retrieves the
+result. A request that
 completes with an interruption is submitted again, except for `connect`, which
 reports `error::interrupted`. Accepted sockets are created nonblocking and
 close-on-exec.

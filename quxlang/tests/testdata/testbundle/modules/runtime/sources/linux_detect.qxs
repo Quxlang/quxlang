@@ -2,6 +2,21 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT syscall;
 
+DOC <$ The ASIMD bit in AT_HWCAP indicates support for Advanced SIMD instructions. $>
+::arm64_has_advanced_simd INCLUDE_IF(OS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
+{
+  RETURN (linux_auxiliary_hardware_capabilities #&& 2) != 0;
+}
+
+DOC <$ Linux reports AES and 64-bit polynomial multiplication separately in AT_HWCAP. $>
+::arm64_has_aes INCLUDE_IF(OS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
+{
+  VAR aes UINTPTR := (1 AS UINTPTR) #++ 3;
+  VAR polynomial_multiply UINTPTR := (1 AS UINTPTR) #++ 4;
+  VAR required := aes #|| polynomial_multiply;
+  RETURN (linux_auxiliary_hardware_capabilities #&& required) == required;
+}
+
 DOC <$
   Requires the Linux futex_waitv system call to be available at program startup.
   $>

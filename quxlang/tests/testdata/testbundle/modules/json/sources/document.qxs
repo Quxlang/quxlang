@@ -49,6 +49,22 @@ PRIVATE(MODULE)
   }
 }
 
+DOC <$ A validated UTF-8 string refers to the decoded storage in its source document. $>
+::string_view STRUCT
+{
+  PRIVATE(MODULE)
+  {
+    .bytes VAR io::buffer_const_ref;
+    .escaped VAR BOOL;
+  }
+
+  DOC <$ Returns the decoded UTF-8 bytes without the quotation marks. $>
+  .text FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN .bytes;
+  }
+}
+
 DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and decimal lexemes live as long as the document. $>
 ::document STRUCT
 {
@@ -218,13 +234,23 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
     RETURN .storage.bytes().subrange(@offset item.offset, @size item.length);
   }
 
-  DOC <$ Borrows a string value and rejects other categories. $>
-  .string FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  DOC <$ Preserves the parser's escape information for subsequent writes. $>
+  .string_view FUNCTION(@ARG:index SZ) CONST: string_view
   {
-    IF (.type(index) != kind::string) {
+    VAR item CONST& entry := .at(index);
+    IF (item.type != kind::string) {
       THROW error::wrong_type;
     }
-    RETURN .text(index);
+    VAR result string_view;
+    result.bytes := .storage.bytes().subrange(@offset item.offset + 1, @size item.length - 2);
+    result.escaped := item.escaped;
+    RETURN result;
+  }
+
+  DOC <$ Returns the decoded bytes of a string and rejects other categories. $>
+  .string FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    RETURN .string_view(index).text();
   }
 
   .boolean FUNCTION(@ARG:index SZ) CONST: BOOL
@@ -277,6 +303,62 @@ DOC <$ Owns one JSON value. Index zero denotes the root. Decoded strings and dec
       index := .after(index + 1);
     }
     THROW error::missing_key;
+  }
+
+  DOC <$ Reorders the immediate children of each array. The callback receives the ordinals
+    in source order and must leave a permutation. The traversal visits parents before
+    their children. It commits new indices only after every permutation succeeds. $>
+  .reorder_arrays FUNCTION(@order AUTO) MUT
+  {
+    VAR reordered std::dynarr#entry;
+    reordered.reserve(.entries.size());
+    VAR pending std::dynarr#SZ;
+    VAR children std::dynarr#SZ;
+    VAR positions std::dynarr#SZ;
+    pending.push_back(0);
+    LOOP WHILE (pending.empty() == FALSE) DO {
+      VAR index := pending.back();
+      pending.pop_back();
+      VAR item := .entries[index];
+      // The descendants occupy the same number of entries in either order.
+      item.next := reordered.size() + (item.next - index);
+      reordered.push_back(item);
+      IF (item.type == kind::object) {
+        VAR end := pending.size() +? item.length *? 2;
+        pending.resize(end);
+        VAR name := index + 1;
+        LOOP VALUE(member SZ) FROM(0) UNTIL(item.length) DO {
+          pending[end - 1] := name;
+          pending[end - 2] := name + 1;
+          end -= 2;
+          name := .entries[name + 1].next;
+        }
+      } ELSE IF (item.type == kind::array) {
+        children.clear();
+        positions.clear();
+        VAR child := index + 1;
+        LOOP VALUE(position SZ) FROM(0) UNTIL(item.length) DO {
+          children.push_back(child);
+          positions.push_back(position);
+          child := .entries[child].next;
+        }
+        order(@positions positions);
+        IF (positions.size() != item.length) {
+          THROW error::invalid_sequence;
+        }
+        LOOP WHILE (positions.empty() == FALSE) DO {
+          VAR position := positions.back();
+          positions.pop_back();
+          // Index zero belongs to the root and can never identify a child.
+          IF (position >= item.length || children[position] == 0) {
+            THROW error::invalid_sequence;
+          }
+          pending.push_back(children[position]);
+          children[position] := 0;
+        }
+      }
+    }
+    .entries <-> reordered;
   }
 
   DOC <$ Writes a value and its descendants, preserving member order, duplicates, and number spellings. $>

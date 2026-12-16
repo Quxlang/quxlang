@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT std;
 IMPORT syscall;
 
 PRIVATE(MODULE)
@@ -9,6 +10,54 @@ PRIVATE(MODULE)
   ::native_socket_calls INCLUDE_IF(OS_LINUX) ALIAS syscall::linux;
   ::native_socket_calls INCLUDE_IF(OS_MACOS) ALIAS syscall::macos;
   ::native_socket_calls INCLUDE_IF(OS_WINDOWS) ALIAS syscall::windows;
+
+  DOC <$ A reader that treats a reset as terminal input receives an empty prefix.
+    The default policy reports a reset to the caller. $>
+  ::read_failure FUNCTION(@reason error, @end_on_reset BOOL): SZ
+  {
+    IF (end_on_reset && reason == error::connection_reset) {
+      RETURN 0;
+    }
+    THROW reason;
+  }
+
+  DOC <$ Transfers one TCP prefix. Interrupted calls retry. A blocked operation
+    returns FALSE so that the caller can register for readiness. $>
+  ::transfer_socket TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO, @result MUT& SZ,
+      @end_on_reset BOOL DEFAULT(FALSE)): BOOL
+  {
+    IF (buffer.size == 0) {
+      IF (handle == invalid_socket_handle()) {
+        THROW error::closed;
+      }
+      result := 0;
+      RETURN TRUE;
+    }
+    LOOP DO {
+      VAR transferred := transfer_tcp_prefix#(@writing writing)(@handle handle, @buffer buffer);
+      IF (transferred >= 0) {
+        result := transferred AS CHECKED SZ;
+        RETURN TRUE;
+      }
+      VAR failure := translate_socket_error(@code socket_failure_code(@status transferred AS I64));
+      IF (failure == error::interrupted) {
+        CONTINUE;
+      }
+      IF (failure == error::would_block) {
+        STATIC_IF (std::coroutine_diagnostics && writing == FALSE) {
+          std::coroutine_counters::read_would_block.ADD#ATOMIC_RELAXED(1);
+        }
+        RETURN FALSE;
+      }
+      STATIC_IF (writing) {
+        THROW failure;
+      } STATIC_ELSE {
+        result := read_failure(@reason failure, @end_on_reset end_on_reset);
+        RETURN TRUE;
+      }
+    }
+  }
 
   DOC <$ The listen_socket function places a bound TCP socket into the listening state. $>
   ::listen_socket INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@handle native_socket_ref, @backlog I32)

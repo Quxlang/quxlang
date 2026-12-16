@@ -1,0 +1,103 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  ::base64_digit FUNCTION(@ARG:character BYTE): U8
+  {
+    VAR value U8 := character AS U8;
+    IF (value >= 65 && value <= 90) {
+      RETURN value - 65;
+    }
+    IF (value >= 97 && value <= 122) {
+      RETURN value - 97 + 26;
+    }
+    IF (value >= 48 && value <= 57) {
+      RETURN value - 48 + 52;
+    }
+    IF (value == 43) {
+      RETURN 62;
+    }
+    IF (value == 47) {
+      RETURN 63;
+    }
+    THROW invalid_encoding();
+  }
+
+  DOC <$ Processes the alphabet and padding after the enclosing format removes whitespace. $>
+  ::base64_decoder STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .decoded VAR io::buffer;
+      .bits VAR U32;
+      .available VAR SZ;
+      .padding VAR SZ;
+    }
+
+    .append FUNCTION(@ARG:character BYTE) MUT
+    {
+      IF (character == 61) {
+        .padding++;
+        IF (.padding > 2) {
+          THROW invalid_encoding();
+        }
+        RETURN;
+      }
+      IF (.padding != 0) {
+        THROW invalid_encoding();
+      }
+      .bits := (.bits #++ 6) #|| (base64_digit(character) AS U32);
+      .available += 6;
+      IF (.available >= 8) {
+        .available -= 8;
+        .decoded.push_back((.bits #-- .available) AS PARTIAL U8 AS BYTE);
+        .bits #&&= ((1 AS U32) #++ .available) - 1;
+      }
+    }
+
+    .finish FUNCTION() MUT: io::buffer
+    {
+      IF (.available != .padding * 2 || .bits != 0) {
+        THROW invalid_encoding();
+      }
+      VAR result io::buffer;
+      result <-> .decoded;
+      RETURN MOVE(result);
+    }
+  }
+}
+
+DOC <$ Decodes canonical padded RFC 4648 Base64. Invalid digits, whitespace and nonzero pad bits raise invalid_encoding. $>
+::decode_base64 FUNCTION(@ARG:input io::buffer_const_ref): io::buffer
+{
+  VAR decoder base64_decoder;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+    decoder.append(input.data[index]);
+  }
+  RETURN decoder.finish();
+}
+
+DOC <$ Appends a padded RFC 4648 Base64 representation without line breaks. $>
+::write_base64 FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  VAR alphabet io::buffer_const_ref := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  VAR bits U32;
+  VAR available SZ;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+    bits := (bits #++ 8) #|| (input.data[index] AS U8 AS U32);
+    available += 8;
+    LOOP WHILE (available >= 6) DO {
+      available -= 6;
+      output.write_byte(alphabet.data[((bits #-- available) #&& 63) AS CHECKED SZ]);
+    }
+  }
+  IF (available != 0) {
+    output.write_byte(alphabet.data[((bits #++ (6 - available)) #&& 63) AS CHECKED SZ]);
+    IF (available == 2) {
+      output.write_byte(61);
+    }
+    output.write_byte(61);
+  }
+}

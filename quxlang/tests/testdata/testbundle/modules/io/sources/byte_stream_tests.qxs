@@ -2,6 +2,41 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
 {
+  DOC <$ Decimal formatting checks the destination before writing any digit. $>
+  ::unsigned_range DUAL_TEST
+  {
+    VAR storage [3]BYTE :['a', 'b', 'c'];
+    VAR digits buffer_ref :(@data storage[&0], @size storage.SIZE());
+    TRY {
+      digits.write_unsigned(1000);
+      TEST_ASSERT(FALSE);
+    } CATCH short CONST& invalid_transfer_size {
+    }
+    TEST_ASSERT(digits.content_equals("abc"));
+    TEST_ASSERT(digits.write_unsigned(10) == 2);
+    TEST_ASSERT(digits.content_equals("10c"));
+  }
+
+  DOC <$ Reads and views share a cursor. A final short read preserves the rest of the destination. $>
+  ::partial_read DUAL_TEST
+  {
+    VAR input byte_reader :(@input "abcde");
+    VAR bytes [2]BYTE;
+    VAR target buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    TEST_ASSERT(input.read(@buffer target) == 2);
+    TEST_ASSERT(bytes[0] == 'a' && bytes[1] == 'b');
+    TEST_ASSERT(input.take(2).content_equals("cd"));
+    TEST_ASSERT(input.read(@buffer target) == 1);
+    TEST_ASSERT(bytes[0] == 'e' && bytes[1] == 'b');
+    TEST_ASSERT(input.read(@buffer target) == 0 && input.remaining() == 0);
+    TRY {
+      input.read(@buffer buffer_ref());
+    } CATCH reason CONST& invalid_transfer_size {
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+
   DOC <$ Empty owners have empty views even when capacity has been reserved. Both access modes
     share the live elements of a nonempty owner. $>
   ::buffer_views DUAL_TEST
@@ -76,6 +111,23 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     output.truncate(2);
     TEST_ASSERT(output.bytes().content_equals("a\0"));
     TEST_ASSERT(output.bytes().subrange(@offset 2).content_equals(buffer_const_ref()));
+    VAR range := output.extend_for_overwrite(@ARG 2, @prefix "bc");
+    TEST_ASSERT(range.size == 2);
+    range.data[0] := 'd';
+    output.truncate(5);
+    TEST_ASSERT(output.bytes().content_equals("a\0bcd"));
+  }
+
+  DOC <$ A decimal field includes its prefix once, including at zero and both integer limits. $>
+  ::decimal_fields DUAL_TEST
+  {
+    VAR output byte_writer;
+    output.write_unsigned(@ARG 0, @prefix "id=");
+    output.write_unsigned(@ARG 10000, @prefix "&page=");
+    output.write_unsigned(@ARG ((0 AS U64) #!!), @prefix "&last=");
+    output.write_byte('/');
+    output.write_signed(-9223372036854775808);
+    TEST_ASSERT(output.bytes().content_equals("id=0&page=10000&last=18446744073709551615/-9223372036854775808"));
   }
 
   DOC <$ A repeated range survives growth and cannot read bytes beyond the logical end. $>
@@ -97,6 +149,19 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
       rejected := TRUE;
     }
     TEST_ASSERT(rejected && output.bytes().content_equals("!ab"));
+  }
+
+  DOC <$ A fixed Huffman gzip member includes the CRC-32 check value for the ASCII
+    digits from one through nine, followed by the uncompressed size, both little endian. $>
+  ::gzip_member DUAL_TEST
+  {
+    VAR expected [29]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 51, 52, 50, 54, 49,
+      53, 51, 183, 176, 4, 0, 38, 57, 244, 203, 9, 0, 0, 0];
+    VAR output byte_writer;
+    output.write("prefix");
+    write_gzip(@input "123456789", @output output);
+    TEST_ASSERT(output.bytes().subrange(@offset 0, @size 6).content_equals("prefix"));
+    TEST_ASSERT(output.bytes().subrange(@offset 6).content_equals(buffer_const_ref(@data expected[&0], @size 29)));
   }
 
   DOC <$ An incomplete read or an integer too large for a field leaves the cursor at the last valid boundary. $>

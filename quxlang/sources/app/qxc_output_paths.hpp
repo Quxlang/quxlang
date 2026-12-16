@@ -3,41 +3,31 @@
 #ifndef QUXLANG_SOURCES_APP_QXC_OUTPUT_PATHS_HEADER_GUARD
 #define QUXLANG_SOURCES_APP_QXC_OUTPUT_PATHS_HEADER_GUARD
 
-#include <algorithm>
+#include <quxlang/blake2b.hpp>
+
 #include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
 
 namespace quxlang::qxc_detail
 {
     inline constexpr std::size_t max_vmir2_path_component_length = 200;
-    inline constexpr std::size_t max_vmir2_dir_stem_length = max_vmir2_path_component_length - 4;
-    inline constexpr std::size_t max_vmir2_file_stem_length = max_vmir2_path_component_length - 6;
 
     /**
-     * Builds an output path whose individual filesystem components stay within the qxc filename budget.
+     * Bounds the path contributed by a generated name. Nested instantiations can
+     * exceed the filesystem's full path limit even with short directory components.
+     * A separate directory distinguishes digests from literal output names.
      */
     inline auto make_artifact_output_path(std::filesystem::path const& build_dir, std::string const& mangled_stem, std::string const& extension) -> std::filesystem::path
     {
-        std::size_t const max_file_stem_length = max_vmir2_path_component_length - extension.size();
-
-        if (mangled_stem.size() <= max_file_stem_length)
+        if (mangled_stem.size() + extension.size() <= max_vmir2_path_component_length)
         {
             return build_dir / (mangled_stem + extension);
         }
 
-        std::filesystem::path result = build_dir;
-        std::size_t offset = 0;
-        while (mangled_stem.size() - offset > max_file_stem_length)
-        {
-            std::size_t const remaining = mangled_stem.size() - offset;
-            std::size_t const dir_chunk_length = std::min(max_vmir2_dir_stem_length, remaining - max_file_stem_length);
-            result /= mangled_stem.substr(offset, dir_chunk_length) + ".dir";
-            offset += dir_chunk_length;
-        }
-
-        result /= mangled_stem.substr(offset) + extension;
-        return result;
+        std::string digest = blake2b::hex(std::as_bytes(std::span(mangled_stem)));
+        return build_dir / "hashed.dir" / (digest + extension);
     }
 
     /**

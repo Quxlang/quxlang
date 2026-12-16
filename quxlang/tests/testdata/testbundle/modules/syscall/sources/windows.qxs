@@ -203,6 +203,16 @@ LANGUAGE QUXLANG EN 0.0;
   ::local_free EXTERN_PROCEDURE["kernel32":"LocalFree"]
     CALLABLE CALLCONV CCALL(@memory ADDRESS; RETURN ADDRESS);
 
+  DOC <$ FILETIME stores the low and high halves of a count of 100 ns intervals since 1601-01-01 UTC. $>
+  ::file_time IBC_STRUCT
+  {
+    .low VAR U32;
+    .high VAR U32;
+  }
+
+  ::get_system_time_as_file_time EXTERN_PROCEDURE["kernel32":"GetSystemTimeAsFileTime"]
+    CALLABLE CALLCONV CCALL(@output MUT->file_time);
+
   ::query_performance_counter EXTERN_PROCEDURE["kernel32":"QueryPerformanceCounter"]
     CALLABLE CALLCONV CCALL(@output MUT->I64; RETURN I32);
 

@@ -31,6 +31,7 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
     {
         object.lifetime_complete = true;
         object.requires_stable_address = false;
+        object.may_span_activations = false;
     }
     auto execution_parameter = [&](local_index index) -> bool
     {
@@ -46,6 +47,7 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
         if (!execution_parameter(local))
         {
             output.input.objects[index].events.push_back({.node = node, .instruction_index = instruction, .kind = kind});
+            if (output.input.nodes.at(node).may_suspend) output.input.objects[index].may_span_activations = true;
         }
     };
     std::vector< std::optional< std::size_t > > suspension_nodes(routine.blocks.size());

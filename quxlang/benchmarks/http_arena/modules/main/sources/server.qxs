@@ -27,18 +27,6 @@ PRIVATE(MODULE)
     RETURN MOVE(storage);
   }
 
-  DOC <$ Creates a listening socket for the configured local address and port. $>
-  ::listen FUNCTION(@address net::ip_address, @port U16): net::tcp_listener
-  {
-    VAR endpoint net::endpoint;
-    endpoint.address := address;
-    endpoint.port := port;
-    VAR listener net::tcp_listener :(@address address);
-    listener.bind(@endpoint endpoint);
-    listener.listen(@backlog 4096);
-    RETURN MOVE(listener);
-  }
-
   DOC <$ Parses the optional listener ports, worker layout and interface selection. $>
   ::configuration STRUCT
   {
@@ -49,6 +37,8 @@ PRIVATE(MODULE)
     .workers VAR SZ;
     .partitions VAR SZ;
     .address VAR net::ip_address;
+    .directory VAR std::string;
+    .limits VAR http::limits;
 
     .CONSTRUCTOR FUNCTION(@count SZ)
     {
@@ -78,37 +68,63 @@ PRIVATE(MODULE)
         parser.PARSE#SZ(@INPUT std::args::at(@index 9), @OUTPUT .partitions);
       }
       VAR address net::ipv4_address;
-      IF (count < 11) {
+      IF (count < 11 || std::args::at(@index 10) == "local") {
         address.data[0] := 127;
         address.data[3] := 1;
       }
       .address := net::ip_address(@OTHER address);
+      IF (count >= 12) {
+        VAR directory := std::args::at(@index 11);
+        .directory <-> directory;
+      }
+      IF (count >= 13) {
+        parser.PARSE#SZ(@INPUT std::args::at(@index 12), @OUTPUT .limits.headers);
+      }
     }
   }
 
   DOC <$ Owns the listening sockets and the runtime for the lifetime of the server. $>
-  ::run FUNCTION(@options CONST& configuration, @identity CONST& tls::server_identity, @routes CONST& application)
+  ::run FUNCTION(@options CONST& configuration, @identity CONST& tls::server_identity, @routes:handlers CONST& application)
   {
-    VAR plain := listen(@address options.address, @port options.http_port);
-    VAR secure := listen(@address options.address, @port options.https_port);
-    VAR h2c := listen(@address options.address, @port options.h2c_port);
-    VAR h2 := listen(@address options.address, @port options.multiplexed_port);
-    VAR udp_endpoint net::endpoint;
-    udp_endpoint.address := options.address;
-    udp_endpoint.port := options.multiplexed_port;
-    VAR udp net::udp_session :(@address options.address);
-    udp.bind(@endpoint udp_endpoint);
+    STATIC backlog I32 := 4096;
+    VAR local net::endpoint;
+    local.address := options.address;
+    local.port := options.http_port;
+    VAR plain net::tcp_listener_group :(@endpoint local, @partitions options.partitions);
+    plain.listen(@backlog backlog);
+    local.port := options.https_port;
+    VAR secure net::tcp_listener_group :(@endpoint local, @partitions options.partitions);
+    secure.listen(@backlog backlog);
+    local.port := options.h2c_port;
+    VAR h2c net::tcp_listener_group :(@endpoint local, @partitions options.partitions);
+    h2c.listen(@backlog backlog);
+    local.port := options.multiplexed_port;
+    VAR h2 net::tcp_listener_group :(@endpoint local, @partitions options.partitions);
+    h2.listen(@backlog backlog);
+    VAR udp net::udp_session_group :(@endpoint local, @partitions options.partitions);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(udp.size()) DO {
+      udp.session(index).set_receive_buffer_size(1048576);
+    }
     VAR timers io::timer_queue;
+    VAR timer_handler delays;
+    timer_handler.timers := timers<-;
+    VAR routes := http::with_middleware(@middleware endpoints::validate, @handler handlers.dispatch);
+    VAR checked := http::with_middleware(@middleware endpoints::validate, @handler handlers.dispatch_compressed);
+    VAR plaintext := http::async_router(@routes :[
+      http::route#(@method "GET", @path "/delay/{milliseconds}")(@handler timer_handler.delay)
+    ], @fallback checked);
     VAR pool io::runtime_pool :(@workers options.workers, @partitions options.partitions, @cooperative TRUE);
     VAR runtime MUT& io::async_runtime := pool.select(0);
-    VAR http_server := ON(runtime) RUN http::serve(@pool pool<-, @listener plain.reference(), @handler routes);
-    VAR https_server := ON(runtime) RUN http::serve(@pool pool<-, @listener secure.reference(), @handler routes, @identity identity<-);
-    VAR h2c_server := ON(runtime) RUN http::serve(@pool pool<-, @listener h2c.reference(), @handler routes,
-      @version http::version::http2);
-    VAR h2_server := ON(runtime) RUN http::serve(@pool pool<-, @listener h2.reference(), @handler routes,
-      @version http::version::http2, @identity identity<-);
-    VAR http3_server := ON(runtime) RUN http::serve_http3(@socket udp.reference(), @handler routes,
-      @identity identity, @timers timers);
+    VAR http_server := ON(runtime) RUN http::serve(@listeners plain, @pool pool, @handler plaintext,
+      @limits options.limits, @accept_http2 TRUE);
+    VAR https_server := ON(runtime) RUN http::serve(@listeners secure, @pool pool, @handler routes,
+      @limits options.limits, @identity identity<-);
+    VAR h2c_server := ON(runtime) RUN http::serve(@listeners h2c, @pool pool, @handler routes,
+      @limits options.limits, @version http::version::http2);
+    VAR h2_server := ON(runtime) RUN http::serve(@listeners h2, @pool pool, @handler routes,
+      @limits options.limits, @version http::version::http2, @identity identity<-);
+    VAR http3_server := ON(runtime) RUN http::serve_http3(@sockets udp, @pool pool, @handler routes,
+      @limits options.limits, @identity identity, @timers timers);
     std::printfln#("Listening {} {} {} {} {}")(% [plain.local_endpoint().port, secure.local_endpoint().port,
       h2c.local_endpoint().port, h2.local_endpoint().port, udp.local_endpoint().port]);
     http_server.get();
@@ -123,8 +139,9 @@ DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. 
 ::main FUNCTION(): I32
 {
   VAR count := std::args::count();
-  IF (count < 4 || count > 11 || (count == 11 && std::args::at(@index 10) != "public")) {
-    std::println("Usage: server certificate.pem private-key.pem dataset.json [http-port https-port h2c-port h2-h3-port workers partitions [public]]");
+  IF (count < 4 || count > 13 ||
+    (count >= 11 && std::args::at(@index 10) != "public" && std::args::at(@index 10) != "local")) {
+    std::println("Usage: server certificate.pem private-key.pem dataset.json [http-port https-port h2c-port h2-h3-port workers partitions [local|public [static-directory [header-bytes]]]]");
     RETURN 2;
   }
   TRY {
@@ -132,7 +149,10 @@ DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. 
     VAR identity tls::server_identity :(
       @certificates io::buffer_const_ref(@buffer read_file(std::args::at(@index 1))),
       @private_key io::buffer_const_ref(@buffer read_file(std::args::at(@index 2))));
-    VAR routes application :(@dataset io::buffer_const_ref(@buffer read_file(std::args::at(@index 3))));
+    VAR files http::static_directory :(@directory options.directory, @partitions options.workers,
+      @cache_bytes_per_partition 4194304);
+    VAR routes application :(@dataset io::buffer_const_ref(@buffer read_file(std::args::at(@index 3))),
+      @files files<-);
     run(@options options, @identity identity, @routes routes);
     RETURN 0;
   } CATCH DEFAULT {

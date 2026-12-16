@@ -1,0 +1,23 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A target without a capability query uses the baseline instruction set. $>
+::arm64_has_aes INCLUDE_IF(ARCH_IS_ARM64 && (OS_LINUX || OS_MACOS) == FALSE) FUNCTION(): BOOL
+{
+  RETURN FALSE;
+}
+
+::arm64_has_advanced_simd INCLUDE_IF(ARCH_IS_ARM64 && (OS_LINUX || OS_MACOS) == FALSE) FUNCTION(): BOOL
+{
+  RETURN FALSE;
+}
+
+::DETECT_ARM64_FEATURE_ADVANCED_SIMD INCLUDE_IF(ARCH_IS_ARM64) FUNCTION()
+{
+  ARM64_FEATURE_ADVANCED_SIMD_ENABLED := arm64_has_advanced_simd();
+}
+
+DOC <$ The ARM64 AES feature includes both AES rounds and polynomial multiplication. $>
+::DETECT_ARM64_FEATURE_AES INCLUDE_IF(ARCH_IS_ARM64) FUNCTION()
+{
+  ARM64_FEATURE_AES_ENABLED := arm64_has_aes();
+}

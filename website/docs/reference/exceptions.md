@@ -226,11 +226,51 @@ diagnostic. Tests expecting that failure use `STATIC_TEST EXPECT_FAIL`;
 invalid syntax or binding types use `EXPECT_COMPILATION_FAILURE`.
 
 Native exception handling uses the Quxlang unwinder in `MODULE(RUNTIME)`.
-Execution has been validated on macOS ARM64 and Linux x86, x86-64 (static and
-glibc), ARM64, and s390x. Windows x64 cross-compiles; Windows execution remains
-unverified. Exception handling on the Cortado/JVM backend is not implemented.
+Execution has been validated on macOS ARM64, Windows x64, and Linux x86,
+x86-64 (static and glibc), ARM32, ARM64, and s390x. Exception handling on the
+Cortado/JVM backend is not implemented.
 
-Native propagation currently covers frames in the Qxc-produced executable.
+Native propagation covers frames in the QXC-produced executable.
 Foreign C++/SEH exception translation and unwinding through external shared
-libraries are not implemented. Handle exceptions before crossing those
-boundaries. The native runtime does not depend on libunwind or libgcc.
+libraries are not implemented. Callers must handle exceptions before crossing
+those boundaries. The native runtime does not depend on libunwind or libgcc.
+
+### Native frame lookup
+
+The linker sorts DWARF frame descriptions by their initial instruction
+addresses after relocation. The unwinder looks up the instruction immediately
+before a return address. It selects the last entry whose start is at or below
+the instruction and checks the descriptor's extent. A gap between functions
+therefore has no matching descriptor.
+
+The standard version 1 directory uses pointer-width displacements for both
+the initial address and the frame location. The runtime searches this
+directory by binary search during startup and on processors without the
+required vector instructions.
+
+On x64 with SSE4.2 and ARM64 with Advanced SIMD, the runtime can search an
+additional eight-way index. Each 64-byte node contains eight signed 64-bit
+displacements from the start of the index. The root has index zero. The
+children of node `i` occupy indices `8*i + 1` through `8*i + 8`. An internal
+key identifies the lowest instruction address in its child. A leaf key
+identifies the start of a frame. The linker fills a partial leaf by repeating
+its last key. It fills a partial internal node by repeating its first key on
+the left. The search selects the last allocated child while comparing the
+keys, then subtracts the number of keys greater than the instruction.
+
+The index begins with 64 bytes of metadata. Its first four 64-bit words
+encode the internal node count, the last allocated node index, the
+displacement to the location section and the number of frame descriptions.
+The node array begins at byte 64. Both sections have 64-byte alignment.
+
+The location section contains one signed 64-bit displacement from the
+start of the index for each leaf slot, including padding. The runtime
+reads one location after the search selects a leaf and slot. For leaf
+index `i`, internal node count `b` and slot `s`, the location index
+is `8*(i - b) + s`.
+
+| Image format | Binary directory | Eight-way index | Frame locations |
+| --- | --- | --- | --- |
+| ELF | `.eh_frame_hdr` | `.eh_frame_hdr8` | `.eh_frame_hdr8_loc` |
+| Mach-O | `__eh_frame_hdr` | `__eh_frame_hdr8` | `__eh_frame8_loc` |
+| PE | `.ehhdr` | `.ehhdr8` | `.ehloc8` |

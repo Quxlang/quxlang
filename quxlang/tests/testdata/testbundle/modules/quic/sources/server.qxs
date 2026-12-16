@@ -101,10 +101,22 @@ PRIVATE(MODULE)
     }
   }
 
-  ::outbound_datagram STRUCT
+  DOC <$ Ready datagrams occupy a prefix. Each send pass reuses packet storage
+    from the preceding pass on the same coroutine. $>
+  ::send_queue STRUCT
   {
-    .destination VAR net::endpoint;
-    .data VAR io::byte_writer;
+    .packets VAR std::dynarr#net::outgoing_datagram;
+    .count VAR SZ;
+
+    .available FUNCTION() MUT: MUT& net::outgoing_datagram
+    {
+      IF (.count == .packets.size()) {
+        VAR packet net::outgoing_datagram;
+        packet.data.reserve(datagram_size);
+        .packets.push_back(MOVE(packet));
+      }
+      RETURN .packets[.count];
+    }
   }
 
   DOC <$ Routes by connection ID and the validated network path. A failing peer releases only its own state. $>
@@ -124,21 +136,21 @@ PRIVATE(MODULE)
       .maximum := maximum;
     }
 
-    .flush FUNCTION(@current MUT& peer#state_type, @now U64, @output MUT& std::dynarr#outbound_datagram) MUT
+    .flush FUNCTION(@current MUT& peer#state_type, @now U64, @output MUT& send_queue) MUT
     {
       LOOP DO {
-        VAR datagram outbound_datagram;
+        VAR datagram MUT& net::outgoing_datagram := output.available();
         IF (current.connection.transmit(@now now, @output datagram.data) == FALSE) {
           BREAK;
         }
         datagram.destination := current.origin.path;
-        output.push_back(MOVE(datagram));
+        output.count++;
       }
     }
 
     DOC <$ The coroutine with a populated batch owns the socket's send direction. While a send is suspended,
       receivers queue work on their connections. The sender drains it before releasing ownership. $>
-    .poll FUNCTION(@output MUT& std::dynarr#outbound_datagram, @continuation BOOL DEFAULT(FALSE)) MUT
+    .poll FUNCTION(@output MUT& send_queue, @continuation BOOL DEFAULT(FALSE)) MUT
     {
       .mutex.lock();
       DEFER {
@@ -170,12 +182,12 @@ PRIVATE(MODULE)
         }
         .peers.remove(id);
       }
-      .sending := output.empty() == FALSE;
+      .sending := output.count != 0;
     }
 
     .receive FUNCTION(@input io::buffer_ref, @source net::endpoint,
       @identity CONST& tls::server_identity, @protocol io::buffer_const_ref, @handler CONST& AUTO,
-      @output MUT& std::dynarr#outbound_datagram) MUT
+      @output MUT& send_queue) MUT
     {
       .mutex.lock();
       DEFER {
@@ -223,27 +235,27 @@ PRIVATE(MODULE)
           .peers.remove(id.value());
         }
       }
-      IF (output.empty() == FALSE) {
+      IF (output.count != 0) {
         .sending := TRUE;
       }
     }
   }
 
-  ::send_datagrams FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @output MUT& std::dynarr#outbound_datagram) ASYNC
+  ::send_datagrams FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @output MUT& send_queue) ASYNC
   {
-    LOOP WHILE (output.empty() == FALSE) DO {
-      LOOP VALUE(index SZ) FROM(0) UNTIL(output.size()) DO {
-        VAR item CONST& outbound_datagram := output[index];
+    LOOP WHILE (output.count != 0) DO {
+      VAR index SZ;
+      LOOP WHILE (index < output.count) DO {
         TRY {
-          socket.send(@buffer item.data.bytes(), @destination item.destination);
-        }
-        CATCH reason CONST& net::error {
+          index += net::send_batch(@socket socket, @packets output.packets[&index], @count output.count - index);
+        } CATCH reason CONST& net::error {
           IF (reason == net::error::closed) {
             RETHROW;
           }
+          index++;
         }
       }
-      output.clear();
+      output.count := 0;
       state.poll(@output output, @continuation TRUE);
     }
   }
@@ -251,14 +263,16 @@ PRIVATE(MODULE)
   DOC <$ Advances loss detection and idle timeouts independently of inbound datagram delivery. $>
   ::process_timeouts FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @timers MUT& io::timer_queue) ASYNC
   {
-    VAR output std::dynarr#outbound_datagram;
+    VAR output send_queue;
     LOOP DO {
       timers.delay(@milliseconds 10);
       IF (state.stopping.LOAD#ATOMIC_ACQUIRE()) {
         RETURN;
       }
       state.poll(@output output);
-      send_datagrams(@state state, @socket socket, @output output);
+      IF (output.count != 0) {
+        send_datagrams(@state state, @socket socket, @output output);
+      }
     }
   }
 }
@@ -269,10 +283,12 @@ DOC <$ Accepts QUIC v1 datagrams. Each peer owns one instance of the handler's c
   @protocol io::buffer_const_ref, @handler CONST& AUTO(handler_type), @timers MUT& io::timer_queue, @limits:bounds limits DEFAULT(limits()),
   @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
 {
-  VAR state dispatcher#(handler_type::connection_state) :(@limits bounds, @maximum maximum_connections);
+  VAR transport := bounds;
+  transport.probe_path := socket.prevent_fragmentation();
+  VAR state dispatcher#(handler_type::connection_state) :(@limits transport, @maximum maximum_connections);
   VAR input io::buffer;
   input.resize(65535);
-  VAR output std::dynarr#outbound_datagram;
+  VAR output send_queue;
   VAR tasks std::task_group;
   DEFER {
     state.stopping.STORE#ATOMIC_RELEASE(TRUE);
@@ -286,7 +302,7 @@ DOC <$ Accepts QUIC v1 datagrams. Each peer owns one instance of the handler's c
       // A receive on a shared UDP socket can report an unreachable destination
       // from an earlier send. The indication cannot identify a QUIC connection.
       IF (reason == net::error::connection_reset || reason == net::error::connection_refused ||
-        reason == net::error::network_unreachable) {
+        reason == net::error::network_unreachable || reason == net::error::message_too_large) {
         CONTINUE;
       }
       RETHROW;
@@ -296,6 +312,8 @@ DOC <$ Accepts QUIC v1 datagrams. Each peer owns one instance of the handler's c
     }
     state.receive(@input io::buffer_ref(@buffer input).subrange(@offset 0, @size datagram.size),
       @source datagram.source, @identity identity, @protocol protocol, @handler handler, @output output);
-    send_datagrams(@state state, @socket socket, @output output);
+    IF (output.count != 0) {
+      send_datagrams(@state state, @socket socket, @output output);
+    }
   }
 }

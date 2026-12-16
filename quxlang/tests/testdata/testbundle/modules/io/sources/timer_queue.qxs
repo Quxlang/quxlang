@@ -65,6 +65,9 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
 
     .run FUNCTION() MUT
     {
+      // A bounded pass through the heap gives new submissions a chance to acquire
+      // the mutex. Only deadlines due at the same clock sample enter the batch.
+      VAR ready [64]std::optional#deadline;
       .mutex.lock();
       LOOP WHILE (.stopping == FALSE) DO {
         IF (.heap.empty()) {
@@ -80,9 +83,16 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
           .changed.wait(@locked_mutex .mutex, @timeout_milliseconds wait AS CHECKED U32);
           CONTINUE;
         }
-        VAR ready := .take();
+        VAR count SZ;
+        LOOP WHILE (count < ready.SIZE() && .heap.empty() == FALSE && .heap[0].time <= now) DO {
+          ready[count].emplace(@OTHER .take());
+          count++;
+        }
         .mutex.unlock();
-        ready.notification.set_value();
+        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+          ready[index].value().notification.set_value();
+          ready[index].reset();
+        }
         .mutex.lock();
       }
       .mutex.unlock();

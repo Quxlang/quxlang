@@ -16,6 +16,7 @@ A runtime occupies a stable address for the lifetime of its workers and outstand
 .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2),
   @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
 .batching_uring_submissions INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
+.try_immediate_operation INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
 ```
 
 ## Byte transfers
@@ -75,21 +76,47 @@ The Linux runtime selects epoll if ring setup fails or the kernel lacks `IORING_
 
 On Linux with io_uring, `@entries` requests the capacity of the submission queue and the completion queue on each worker’s ring. The default is 256 entries per queue. The kernel can reuse a submission slot as soon as it consumes the entry, while the I/O itself can remain pending. The number of outstanding operations can therefore exceed the number of slots.
 
-Each worker initially submits requests immediately. During continuous dispatch,
-the worker records the time after every 32 local submissions. Two consecutive
-timestamps at most 320 microseconds apart indicate a rate of at least 100,000
-submissions per second and enable batching. A slower sample, an expired sample
-at a dispatch check, or the next idle boundary disables batching.
-External submissions flush earlier entries and submit
-immediately. `batching_uring_submissions()` reports the current worker's batching
-decision for this runtime. A TCP write can join a busy worker's batch directly.
+The numeric module option `io::async_io_batch_idle_threshold` specifies how
+many milliseconds a worker must stay busy before it can batch local io_uring
+submissions. The default is 10. Each worker starts a new interval at startup
+and when it leaves an idle wait. The worker submits each operation immediately
+until the interval reaches the threshold. It can then batch submissions until
+the next idle wait. Time spent waiting contributes nothing to the interval.
+A value of zero permits batching immediately.
 
-The worker submits a batch when it reaches 32 requests or the configured ring
+```yaml
+io:
+  source: io
+  options:
+    async_io_batch_idle_threshold: 10
+```
+
+External submissions flush earlier entries and submit immediately.
+`batching_uring_submissions()` reports the current worker's batching
+decision for this runtime. During batching, a worker can attempt a nonblocking
+TCP send in the activation that produced the bytes. Accepts and these sends
+share an allowance of one immediate attempt per submission slot per activation.
+Once the worker exhausts the allowance, further operations join the ring.
+
+The worker submits a batch when it reaches 64 requests or the configured ring
 capacity, whichever is smaller. The worker flushes partial batches every 64
-activations and before waiting. The reaper also attempts to submit pending
-entries on each periodic pass. If the kernel rejects a suffix of an accepted
-batch, each unconsumed operation receives the native error as its terminal
-completion. The consumed prefix receives its kernel completions.
+activations and before waiting. On each periodic pass, an available reaper
+tries to submit pending entries on every ring before it dispatches completion
+callbacks. It schedules the next pass after 1 ms if it observes a peer running
+an activation and after 5 ms otherwise. If another producer holds a ring's
+submission lock, the reaper skips that ring and retries on the next pass.
+Scheduling delays and lock contention can extend the interval.
+
+If the kernel rejects a suffix of an accepted batch, each unconsumed operation
+receives the native error as its terminal completion. The consumed prefix
+receives its kernel completions.
+
+`try_immediate_operation()` reserves one nonblocking attempt from the active
+worker's allowance. The allowance equals the submission queue capacity at the
+start of each scheduler activation. The method returns `FALSE` when the
+allowance runs out or the caller runs outside the runtime's own ring.
+TCP listeners use this allowance to accept queued connections while
+giving other ready operations time to run.
 
 The default scheduling mode permits Linux to interrupt the submitting thread
 to process pending completions. The optional `@cooperative TRUE` requests
@@ -117,7 +144,7 @@ On Linux a custom native operation using `submit_uring(@operation)` participates
 
 | Backend | Operation delivery |
 | --- | --- |
-| Linux with io_uring | A worker reserved for newly published CPU work takes an activation from the shared FIFO first. At other dispatch boundaries it drains up to 64 completions on its ring. An elected reaper also waits for readiness on rings whose owners have yet to enter their dispatch loops. At 5 ms intervals it can collect completions from a peer that remained in the same activation across consecutive samples. The reaper publishes those continuations to the shared FIFO. A ring has one completion consumer at a time. |
+| Linux with io_uring | A worker reserved for newly published CPU work takes an activation from the shared FIFO first. At other dispatch boundaries it drains up to 64 completions on its ring. An elected reaper also waits for readiness on rings whose owners have yet to enter their dispatch loops. The reaper can collect completions from a peer that stayed in the same activation across consecutive samples. It publishes those continuations to the shared FIFO. A ring has one completion consumer at a time. |
 | Linux with epoll | Nonblocking sockets use one-shot readiness. Positioned transfers use a dedicated file worker pool with a fixed capacity of one worker per online physical core. Cursor transfers use the pool sized by `@file_workers`. |
 | macOS | Socket operations retry after kqueue readiness. On macOS 26 (Darwin 25) and later, positioned reads and writes use `aio_read` and `aio_write` with `SIGEV_KEVENT`. A scheduler worker receives the transfer result through kqueue. File workers perform cursor transfers and handle positioned transfers on older kernels or when AIO submission returns `EAGAIN`. |
 | Windows | Positioned file and socket operations use overlapped requests. Accepted operations complete through the port, including immediate native successes. |

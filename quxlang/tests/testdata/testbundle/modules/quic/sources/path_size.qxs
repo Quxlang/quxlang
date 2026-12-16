@@ -1,0 +1,124 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  // A 1500-byte IP packet accommodates the IPv6 base header and UDP.
+  ::ethernet_payload STATIC SZ := 1500 - 40 - 8;
+
+  DOC <$ A confirmed handshake establishes the base datagram size on this path.
+    The sender tests a larger size with an isolated, ack-eliciting PING. Only
+    an authenticated ACK for that packet raises the application payload limit.
+    RFC 9000 section 14.3 and RFC 8899 section 5 describe the search and timers. $>
+  ::path_size STRUCT
+  {
+    .target VAR SZ;
+    .current VAR SZ;
+
+    PRIVATE(CLASS)
+    {
+      ::probe_interval STATIC U64 := 16000;
+      ::search_interval STATIC U64 := 600000;
+      ::attempt_limit STATIC SZ := 3;
+      .probe VAR std::optional#U64;
+      .sent_at VAR U64;
+      .attempts VAR SZ;
+      .large_losses VAR SZ;
+      .largest_delivery VAR U64;
+    }
+
+    .CONSTRUCTOR FUNCTION()
+    {
+      .target := datagram_size;
+      .current := datagram_size;
+    }
+
+    DOC <$ A pending probe occupies congestion credit until acknowledgement or loss. $>
+    .reserved FUNCTION() CONST: SZ
+    {
+      IF (.probe.has_value()) {
+        RETURN .target;
+      }
+      RETURN 0;
+    }
+
+    DOC <$ A probe leaves room for at least one ordinary packet. $>
+    .can_probe FUNCTION(@now U64, @in_flight SZ, @window SZ) MUT: BOOL
+    {
+      IF (.target <= .current) {
+        RETURN FALSE;
+      }
+      // Congestion can reduce the window below the combined size of a probe
+      // and a base packet. Release the probe credit so normal traffic can resume.
+      IF (window < .target + .current) {
+        .probe.reset();
+        RETURN FALSE;
+      }
+      IF (.attempts != 0 && now - .sent_at < probe_interval) {
+        RETURN FALSE;
+      }
+      .probe.reset();
+      IF (.attempts >= attempt_limit) {
+        IF (now - .sent_at < search_interval) {
+          RETURN FALSE;
+        }
+        .attempts := 0;
+      }
+      RETURN in_flight <= window - .target - .current;
+    }
+
+    .sent FUNCTION(@number U64, @now U64) MUT
+    {
+      .probe.emplace(@OTHER number);
+      .attempts++;
+      .sent_at := now;
+    }
+
+    .acknowledge FUNCTION(@low U64, @high U64) MUT
+    {
+      IF (.probe.has_value() && low <= .probe.value() && .probe.value() <= high) {
+        .current := .target;
+        .largest_delivery := .probe.value();
+        .probe.reset();
+        .large_losses := 0;
+      }
+    }
+
+    DOC <$ Older losses cannot invalidate a later successful delivery. $>
+    .delivered FUNCTION(@ARG:number U64) MUT
+    {
+      IF (number > .largest_delivery) {
+        .largest_delivery := number;
+        .large_losses := 0;
+      }
+    }
+
+    DOC <$ Consecutive losses of large packets return the path to its base size.
+      The next search is delayed while smaller retransmissions restore progress. $>
+    .lost FUNCTION(@number U64, @now U64) MUT
+    {
+      IF (.current > datagram_size && number > .largest_delivery) {
+        .large_losses++;
+        IF (.large_losses == attempt_limit) {
+          .current := datagram_size;
+          .attempts := attempt_limit;
+          .sent_at := now;
+        }
+      }
+    }
+
+    .stream_limit FUNCTION() CONST: SZ
+    {
+      RETURN stream_payload_size + (.current - datagram_size);
+    }
+
+    .frame_budget FUNCTION() CONST: SZ
+    {
+      IF (.current > datagram_size) {
+        RETURN 2 * maximum_frame_overhead;
+      }
+      RETURN maximum_frame_overhead;
+    }
+  }
+}

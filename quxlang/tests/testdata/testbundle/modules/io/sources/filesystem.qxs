@@ -101,6 +101,18 @@ DOC <$
     .size := bytes.size();
   }
 
+  DOC <$ Formats an unsigned decimal into the beginning of this range and returns its length.
+    An insufficient destination raises invalid_transfer_size before the first write. $>
+  .write_unsigned FUNCTION(@ARG:value U64) CONST: SZ
+  {
+    VAR count := decimal_size(value);
+    IF (count > .size) {
+      THROW invalid_transfer_size();
+    }
+    decimal_digits(@value value, @digits .subrange(@offset 0, @size count));
+    RETURN count;
+  }
+
   DOC <$ Compares the contents without modifying either range. $>
   .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
   {
@@ -875,21 +887,41 @@ PRIVATE(MODULE)
   ::posix_filesystem INCLUDE_IF(OS_LINUX) ALIAS syscall::linux;
   ::posix_filesystem INCLUDE_IF(OS_MACOS) ALIAS syscall::macos;
 
-  DOC <$
-    Opens a null-terminated copy of path with flags and transfers the descriptor
-    to an owning file. Embedded null bytes and open failures throw an I32 value.
-    Creation permissions are read/write for all users, restricted by the process umask.
-    $>
-  ::open_posix INCLUDE_IF(OS_LINUX || OS_MACOS)
-    FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags): file
+  DOC <$ Linux returns the negated errno from open. Darwin records errno on the calling thread. $>
+  ::posix_open_error INCLUDE_IF(OS_LINUX) FUNCTION(@result I32): I32
+  {
+    RETURN 0 - result;
+  }
+
+  ::posix_open_error INCLUDE_IF(OS_MACOS) FUNCTION(@result I32): I32
+  {
+    RETURN syscall::macos::errno_location()->;
+  }
+
+  DOC <$ Produces a terminated native pathname after rejecting embedded null bytes. $>
+  ::posix_path INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
   {
     VAR native_path std::dynarr#BYTE;
+    native_path.reserve(path.size() +? 1);
     LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
       VAR character BYTE := path[index];
       IF (character == 0) { THROW (-1 AS I32); }
       native_path.push_back(character);
     }
     native_path.push_back(0);
+    RETURN native_path;
+  }
+
+  DOC <$
+    Opens a null-terminated copy of path with flags and transfers the descriptor
+    to an owning file. The caller can opt into a closed result for ENOENT.
+    Embedded null bytes and other open failures throw an I32 value.
+    Creation permissions are read/write for all users, restricted by the process umask.
+    $>
+  ::open_posix INCLUDE_IF(OS_LINUX || OS_MACOS)
+    FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
+  {
+    VAR native_path := posix_path(path);
     VAR descriptor I32 := posix_filesystem::open(
       @path native_path[&0],
       @flags flags #|| posix_filesystem::open_flags::cloexec,
@@ -897,19 +929,25 @@ PRIVATE(MODULE)
         #|| posix_filesystem::file_mode::rgrp #|| posix_filesystem::file_mode::wgrp
         #|| posix_filesystem::file_mode::roth #|| posix_filesystem::file_mode::woth
     );
-    IF (descriptor < 0) { THROW descriptor; }
+    IF (descriptor < 0) {
+      IF (allow_missing && posix_open_error(@result descriptor) == 2) { // ENOENT
+        RETURN file();
+      }
+      THROW descriptor;
+    }
     RETURN file(@native_ref file_ref(@descriptor io_descriptor_ref(@native_handle descriptor)));
   }
 }
 
 DOC <$
-  Opens an existing path for reading and returns its owner. Embedded null bytes
-  and open failures throw an I32 value. The file is closed during unwinding.
+  Opens an existing path for reading and returns its owner. When allow_missing
+  is true, an absent path produces a closed file. Embedded null bytes and
+  other open failures throw an I32 value. The file is closed during unwinding.
   $>
 ::open_read INCLUDE_IF(OS_LINUX || OS_MACOS)
-  FUNCTION(@path CONST& std::string): file
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
-  RETURN open_posix(@path path, @flags posix_filesystem::rdonly);
+  RETURN open_posix(@path path, @flags posix_filesystem::rdonly, @allow_missing allow_missing);
 }
 
 DOC <$

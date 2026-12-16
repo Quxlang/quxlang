@@ -2250,8 +2250,8 @@ TEST(qxc, vmir2_output_path_spills_long_mangled_names_into_subdirectories)
     std::filesystem::path const relative_path = output_path.lexically_relative(build_dir);
     std::vector< std::string > components;
 
-    ASSERT_GT(mangled_name.size(), quxlang::qxc_detail::max_vmir2_file_stem_length);
-    EXPECT_NE(output_path, build_dir / (mangled_name + ".vmir2"));
+    ASSERT_GT(mangled_name.size(), quxlang::qxc_detail::max_vmir2_path_component_length);
+    EXPECT_NE(output_path, build_dir / (mangled_name + ".functanoid.vmir2"));
 
     for (std::filesystem::path const& component : relative_path)
     {
@@ -2267,6 +2267,13 @@ TEST(qxc, vmir2_output_path_spills_long_mangled_names_into_subdirectories)
 
     EXPECT_TRUE(components.back().ends_with(".functanoid.vmir2"));
     EXPECT_LE(components.back().size(), quxlang::qxc_detail::max_vmir2_path_component_length);
+
+    std::string shared_prefix(4096, 'x');
+    std::filesystem::path first = quxlang::qxc_detail::make_vmir2_output_path(build_dir, shared_prefix + "a");
+    std::filesystem::path second = quxlang::qxc_detail::make_vmir2_output_path(build_dir, shared_prefix + "b");
+    EXPECT_NE(first, second);
+    EXPECT_LE(first.lexically_relative(build_dir).generic_string().size(), quxlang::qxc_detail::max_vmir2_path_component_length);
+    EXPECT_EQ(first.lexically_relative(build_dir), quxlang::qxc_detail::make_vmir2_output_path("other", shared_prefix + "a").lexically_relative("other"));
 }
 
 TEST(qxc, final_functanoid_llvm_output_path_spills_long_mangled_names_into_subdirectories)

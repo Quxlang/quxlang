@@ -54,6 +54,12 @@ Output-specific intermediates retain the output key's directory structure
 beneath that target's build directory. Shared routine artifacts remain grouped
 by target.
 
+When a generated filename including its extension exceeds 200 bytes, QXC stores
+the artifact in a `hashed.dir` subdirectory. The filename consists of the
+lowercase hexadecimal BLAKE2b-512 digest of the complete stem followed by the
+artifact extension. The length of the generated path then stays independent of
+the nesting of the symbol's template arguments.
+
 ## Reproducibility boundary
 
 Artifact-affecting choices belong to `qxcbuild.yml`: module versions, target

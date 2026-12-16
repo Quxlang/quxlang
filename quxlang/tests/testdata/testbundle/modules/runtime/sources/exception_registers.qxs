@@ -197,115 +197,59 @@ PRIVATE(MODULE) ::unwind_restore ASM_PROCEDURE Z_ARCH
   BR %r1
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  MOVABS RAX, OFFSET quxlang_unwind_begin
+  MOVABS RAX, OFFSET quxlang_unwind_directory
   RET
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_MACOS)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_MACOS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  LEA RAX, [RIP+_quxlang_unwind_begin]
+  LEA RAX, [RIP+_quxlang_unwind_directory]
   RET
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE X86
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  MOV EAX, OFFSET quxlang_unwind_begin
+  MOV EAX, OFFSET quxlang_unwind_directory
   RET
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE ARM64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  ADRP X0, quxlang_unwind_begin
-  ADD X0, X0, :lo12:quxlang_unwind_begin
+  ADRP X0, quxlang_unwind_directory
+  ADD X0, X0, :lo12:quxlang_unwind_directory
   RET
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_MACOS)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_MACOS)
 ASM_PROCEDURE ARM64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  ADRP X0, _quxlang_unwind_begin@PAGE
-  ADD X0, X0, _quxlang_unwind_begin@PAGEOFF
+  ADRP X0, _quxlang_unwind_directory@PAGE
+  ADD X0, X0, _quxlang_unwind_directory@PAGEOFF
   RET
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE Z_ARCH
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  LARL %r2, quxlang_unwind_begin
-  BR %r14
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE X64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  MOVABS RAX, OFFSET quxlang_unwind_end
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_MACOS)
-ASM_PROCEDURE X64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  LEA RAX, [RIP+_quxlang_unwind_end]
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE X86
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  MOV EAX, OFFSET quxlang_unwind_end
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE ARM64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  ADRP X0, quxlang_unwind_end
-  ADD X0, X0, :lo12:quxlang_unwind_end
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_MACOS)
-ASM_PROCEDURE ARM64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  ADRP X0, _quxlang_unwind_end@PAGE
-  ADD X0, X0, _quxlang_unwind_end@PAGEOFF
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE Z_ARCH
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  LARL %r2, quxlang_unwind_end
+  LARL %r2, quxlang_unwind_directory
   BR %r14
 }
 
@@ -417,21 +361,12 @@ ASM_PROCEDURE X64
   JMP R11
 }
 
-DOC <$ Returns a boundary of the executable DWARF unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_WINDOWS)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_WINDOWS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  LEA RAX, [RIP+quxlang_unwind_begin]
-  RET
-}
-
-DOC <$ Returns a boundary of the executable DWARF unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_WINDOWS)
-ASM_PROCEDURE X64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  LEA RAX, [RIP+quxlang_unwind_end]
+  LEA RAX, [RIP+quxlang_unwind_directory]
   RET
 }
 
@@ -526,23 +461,13 @@ PRIVATE(MODULE) ::unwind_restore ASM_PROCEDURE ARM32
   BX LR
 }
 
-DOC <$ Returns the begin of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE ARM32
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  MOVW R0, :lower16:quxlang_unwind_begin
-  MOVT R0, :upper16:quxlang_unwind_begin
-  BX LR
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE ARM32
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  MOVW R0, :lower16:quxlang_unwind_end
-  MOVT R0, :upper16:quxlang_unwind_end
+  MOVW R0, :lower16:quxlang_unwind_directory
+  MOVT R0, :upper16:quxlang_unwind_directory
   BX LR
 }
 
@@ -718,21 +643,12 @@ ASM_PROCEDURE RISCV32
   JR t2
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE RISCV32
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  LA a0, quxlang_unwind_begin
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE RISCV32
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  LA a0, quxlang_unwind_end
+  LA a0, quxlang_unwind_directory
   RET
 }
 
@@ -808,20 +724,11 @@ ASM_PROCEDURE RISCV64
   JR t2
 }
 
-DOC <$ Returns the beginning of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_begin INCLUDE_IF(OS_LINUX)
+DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
 ASM_PROCEDURE RISCV64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
-  LA a0, quxlang_unwind_begin
-  RET
-}
-
-DOC <$ Returns the end of the executable unwind section. $>
-PRIVATE(MODULE) ::unwind_section_end INCLUDE_IF(OS_LINUX)
-ASM_PROCEDURE RISCV64
-  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
-{
-  LA a0, quxlang_unwind_end
+  LA a0, quxlang_unwind_directory
   RET
 }

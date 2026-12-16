@@ -89,7 +89,7 @@ namespace quxlang::parsers
                     out.instructions.push_back(std::move(*label));
                     continue;
                 }
-                auto next = try_parse_arm_instruction(ctx);
+                std::optional< ast2_asm_instruction > next = try_parse_arm_instruction(ctx, arch);
                 if (!next.has_value())
                 {
                     break;

@@ -6,6 +6,12 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
+  ::ipv4_fragmentation_option INCLUDE_IF(OS_WINDOWS) STATIC I32 := 14;
+  ::ipv6_fragmentation_option INCLUDE_IF(OS_WINDOWS) STATIC I32 := 14;
+  ::prevent_fragmentation_value INCLUDE_IF(OS_WINDOWS) STATIC I32 := 1;
+  ::socket_option_level INCLUDE_IF(OS_WINDOWS) STATIC I32 := 65535;
+  ::receive_buffer_option INCLUDE_IF(OS_WINDOWS) STATIC I32 := 4098;
+
   DOC <$ The translate_socket_error function translates the target's socket error numbers into portable categories. $>
   ::translate_socket_error INCLUDE_IF(OS_WINDOWS) FUNCTION(@code I64): error
   {
@@ -81,7 +87,7 @@ PRIVATE(MODULE)
     {
       RETURN error::invalid_argument;
     }
-    IF (code == 10045)
+    IF (code == 10042 || code == 10045)
     {
       RETURN error::unsupported;
     }
@@ -192,50 +198,25 @@ PRIVATE(MODULE)
     RETURN TRUE;
   }
 
-  DOC <$ Transfers one TCP prefix and returns FALSE when the socket would block. Empty requests complete with zero bytes. A zero-byte read of a nonempty request denotes orderly EOF. $>
-  ::transfer_socket INCLUDE_IF(OS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
-    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO, @result MUT& SZ): BOOL
+  DOC <$ Performs one native stream transfer and preserves the native error indication. $>
+  ::transfer_tcp_prefix INCLUDE_IF(OS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO): syscall::signed_byte_count
   {
-    IF (buffer.size == 0)
-    {
-      IF (handle == invalid_socket_handle()) { THROW error::closed; }
-      result := 0;
-      RETURN TRUE;
+    VAR native_buffer := windows_transfer_buffer(@buffer buffer);
+    VAR size U32;
+    VAR status I32;
+    STATIC_IF (writing) {
+      status := syscall::windows::socket_send(@socket handle, @buffers native_buffer<-, @count 1,
+        @transferred size<-, @flags 0, @overlapped NULL, @completion NULL);
+    } STATIC_ELSE {
+      VAR flags U32;
+      status := syscall::windows::socket_receive(@socket handle, @buffers native_buffer<-, @count 1,
+        @transferred size<-, @flags flags<-, @overlapped NULL, @completion NULL);
     }
-    LOOP WHILE(TRUE) DO
-    {
-      VAR transferred syscall::signed_byte_count;
-      VAR native_buffer syscall::windows::socket_buffer;
-      native_buffer.data := IBC_GETADDR(@PTR buffer.data);
-      native_buffer.length := socket_transfer_size(@size buffer.size);
-      VAR size U32;
-      VAR status I32;
-      STATIC_IF(writing)
-      {
-        status := syscall::windows::socket_send(@socket handle, @buffers native_buffer<-, @count 1,
-          @transferred size<-, @flags 0, @overlapped NULL, @completion NULL);
-      }
-      STATIC_ELSE
-      {
-        VAR flags U32;
-        status := syscall::windows::socket_receive(@socket handle, @buffers native_buffer<-, @count 1,
-          @transferred size<-, @flags flags<-, @overlapped NULL, @completion NULL);
-      }
-      IF (status == 0)
-      {
-        result := size AS SZ;
-        RETURN TRUE;
-      }
-      transferred := -1;
-      IF (transferred >= 0)
-      {
-        result := transferred AS CHECKED SZ;
-        RETURN TRUE;
-      }
-      VAR failure error := translate_socket_error(@code socket_failure_code(@status transferred AS I64));
-      IF (failure == error::would_block) { RETURN FALSE; }
-      IF (failure != error::interrupted) { THROW failure; }
-    };
+    IF (status != 0) {
+      RETURN -1;
+    }
+    RETURN size AS CHECKED syscall::signed_byte_count;
   }
 
   DOC <$ Sends one complete UDP message and returns FALSE when the socket would block. Oversized messages fail before transmission. $>

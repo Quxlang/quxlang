@@ -18,7 +18,7 @@ and delivers ordered bytes on independent streams.
   @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
 ```
 
-The server borrows a bound UDP socket, an identity, an ALPN name, a handler
+The server uses a bound UDP socket, an identity, an ALPN name, a handler
 and a [timer queue](../io/runtime-services.md#iotimer_queue). Their owners
 keep them alive for the duration of the call. A receive coroutine and a
 timer coroutine advance the connections. The timer schedules work at
@@ -28,7 +28,8 @@ The default admits the full `SZ` range.
 
 The UDP socket can report a destination failure during a later receive.
 The server resumes receiving after `net::error::connection_reset`,
-`net::error::connection_refused` or `net::error::network_unreachable`.
+`net::error::connection_refused`, `net::error::network_unreachable` or
+`net::error::message_too_large`.
 These indications carry no authenticated connection ID. Other receive
 failures propagate to the caller.
 
@@ -98,8 +99,14 @@ the same monotonic clock in milliseconds.
 
 `receive` removes packet protection in place and reports whether the
 datagram contained an accepted packet. Invalid authentication causes a
-packet to be discarded. A transport or handshake exception retires the
-connection. `connected()` indicates that the client has authenticated
+packet to be discarded. An authenticated protocol failure queues a
+transport CONNECTION_CLOSE for the next `transmit` call. Its code
+identifies the [transport error](https://www.rfc-editor.org/rfc/rfc9000#section-20.1)
+or [TLS alert](https://www.rfc-editor.org/rfc/rfc9001#section-4.8).
+`error::frame_encoding` identifies invalid transport frames.
+`error::stream_state` identifies operations that the stream direction
+or state prohibits. Packet keys and the address validation budget must
+permit transmission of the close. `connected()` indicates that the client has authenticated
 the handshake and the application can use streams. `closed()` indicates
 that the dispatcher can release the connection.
 
@@ -109,9 +116,39 @@ caller also invokes `transmit` on timer ticks to process loss detection,
 probes and idle expiration. The sender tracks acknowledgements separately
 for Initial, Handshake and application packets. Address validation,
 congestion control and peer flow control constrain transmission.
-Retransmissions reuse the queued payload and acquire a fresh packet
-number. An acknowledgement of the current or immediately preceding
-transmission releases that payload.
+
+A fresh application packet can carry complete STREAM frames from
+several streams. Each frame consumes credit on its own stream. A
+retransmission carries the outstanding frames under a new packet number.
+Resetting one stream removes its bytes from future transmissions. The
+congestion window accounts for the size of the packet that was sent.
+An acknowledgement of the current or immediately preceding transmission
+releases the outstanding writes carried by that packet. Later writes
+have independent packet numbers. A short header reserves space for a
+single acknowledgement range. If additional ranges exceed the available
+space, the sender transmits a separate acknowledgement before the data.
+
+### Datagram size
+
+A connection starts with a 1,200-byte UDP payload limit.
+`quic::serve` requests [unfragmented transmission](../net/udp-session.md#prevent_fragmentation)
+on its socket. When the socket supports the option, the handshake has
+completed and the send queue has room, the sender can test a larger
+datagram with PING and PADDING. The probe size is the smaller of the
+peer's `max_udp_payload_size` and 1,452 bytes, which leaves space for
+the IPv6 and UDP headers on a 1,500-byte path. A standalone
+`server_connection` uses the base size.
+
+An authenticated acknowledgement of the pending probe enables the
+larger size. After three successive losses of large packets, the sender
+returns to the base size. It splits outstanding frames as needed and
+preserves the stream offsets and final sizes. An acknowledgement of a
+packet replaced by this split cannot release the new transmissions.
+The queue reserves an additional STREAM header for each oversized
+payload. [RFC 9000 section 14](https://www.rfc-editor.org/rfc/rfc9000#section-14)
+defines QUIC datagram sizing.
+
+### Stream operations
 
 | Operation | Contract |
 | --- | --- |

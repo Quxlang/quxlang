@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT syscall;
 
-DOC <$ Indicates a failed native monotonic clock query. $>
+DOC <$ Indicates that a native clock could not supply the requested timestamp. $>
 ::clock_failure STRUCT
 {
 }
@@ -11,7 +11,7 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
 ::monotonic_nanoseconds INCLUDE_IF(OS_LINUX) FUNCTION(): U64
 {
   VAR stamp syscall::timespec64;
-  IF (syscall::linux::clock_gettime(@clock 1, @output stamp<-) != 0) {
+  IF (linux_time(@clock 1, @output stamp<-) != 0) {
     THROW clock_failure();
   }
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);

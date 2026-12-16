@@ -16,10 +16,10 @@ PRIVATE(MODULE)
 {
   ::uring_at_boundary STATIC U32 := 0;
   ::uring_unowned STATIC U32 := 1; // The ring has no running owner.
-  ::uring_reap_period STATIC U64 := 5000000;
-  ::uring_batch_limit STATIC U32 := 32;
-  // At 100,000 submissions per second, each submission takes 10,000 nanoseconds on average.
-  ::uring_activity_interval STATIC U64 := (uring_batch_limit AS U64) * 10000;
+  ::uring_idle_reap_period STATIC U64 := 5000000;
+  ::uring_active_reap_period STATIC U64 := 1000000;
+  ::uring_batch_limit STATIC U32 := 64;
+  ::uring_batch_threshold_nanoseconds STATIC U64 := (async_io_batch_idle_threshold AS U64) *? 1000000;
   ::uring_wait_readable STATIC I16 := 1; // POLLIN
   ::uring_wake_would_block STATIC I32 := -11; // EAGAIN
   ::uring_worker_role ENUM [absent, idle, reaper, io_wait, cpu_busy];
@@ -31,27 +31,6 @@ PRIVATE(MODULE)
     .nanoseconds VAR I32;
   }
   ::uring_poll_timeout INCLUDE_IF(OS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
-
-  DOC <$ Measures one worker's submission rate over a full batch. Sampling at this interval
-    reduces switches between immediate and queued writes during bursts of varying cost.
-    A wait resets both the measurement and the decision. $>
-  ::uring_activity INCLUDE_IF(OS_LINUX) STRUCT
-  {
-    .operations VAR U32;
-    .sample VAR U64;
-    .batching VAR BOOL;
-
-    .record FUNCTION() MUT
-    {
-      .operations++;
-      IF (.operations == uring_batch_limit) {
-        VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
-        .batching := .sample != 0 && now - .sample <= uring_activity_interval;
-        .sample := now;
-        .operations := 0;
-      }
-    }
-  }
 
   DOC <$ Stores terminal failures for the suffix that the kernel rejected. The producer publishes the count
     after withdrawing the entries. The sole consumer clears it after delivering all notifications. $>
@@ -96,9 +75,11 @@ PRIVATE(MODULE)
     .processor VAR io_uring_processor;
     .submitting VAR std::unfair_mutex;
     .collecting VAR std::unfair_mutex;
-    .activity VAR uring_activity;
+    .last_idle_nanoseconds VAR U64;
+    .batching VAR BOOL;
     .rejected VAR uring_rejections;
     .batch_limit VAR U32;
+    .immediate_budget VAR U32;
     .activation VAR ATOMIC#U32;
     .sampled_activation VAR U32;
     .generation VAR ATOMIC#U32;
@@ -120,6 +101,24 @@ PRIVATE(MODULE)
         .batch_limit := uring_batch_limit;
       }
       .activation.STORE#ATOMIC_RELAXED(uring_unowned);
+    }
+
+    DOC <$ The owner starts a new busy interval at startup and when it leaves an idle wait.
+      Time spent waiting contributes nothing to the next interval. $>
+    .begin_busy_interval FUNCTION() MUT
+    {
+      .last_idle_nanoseconds := RUNTIME_MODULE::monotonic_nanoseconds();
+      .batching := uring_batch_threshold_nanoseconds == 0;
+    }
+
+    DOC <$ Only the owner tests its busy interval. Once the threshold is reached,
+      submissions can use the current batch without reading the clock again. $>
+    .can_batch FUNCTION() MUT: BOOL
+    {
+      IF (.batching == FALSE) {
+        .batching := RUNTIME_MODULE::monotonic_nanoseconds() - .last_idle_nanoseconds >= uring_batch_threshold_nanoseconds;
+      }
+      RETURN .batching;
     }
 
     DOC <$ Submits all published operations while holding the producer lock. Failures after acceptance
@@ -165,9 +164,6 @@ PRIVATE(MODULE)
     .service_submissions FUNCTION() MUT
     {
       .flush_submissions(@wait_for_producer TRUE);
-      IF (.activity.sample != 0 && RUNTIME_MODULE::monotonic_nanoseconds() - .activity.sample > uring_activity_interval) {
-        .activity := uring_activity();
-      }
       IF ((.processor.ring.submission_flags->.LOAD#ATOMIC_ACQUIRE() #&& 4) != 0 && .collecting.try_lock()) {
         DEFER {
           .collecting.unlock();
@@ -414,20 +410,18 @@ PRIVATE(MODULE)
     .submit FUNCTION(@operation io_uring_operation_ref) MUT
     {
       VAR target := uring_submission_ring;
-      VAR external := target!? || IBC_GETADDR(@PTR target->.driver) != IBC_GETADDR(@PTR THIS<-);
+      VAR external := target!? || target->.driver != THIS<-;
       IF (external) { target := .workers[uring_producer_index % .workers.size()]; }
       DEFER { IF (external) { .update_waiting_role(@worker target); } }
       target->.submitting.lock();
       DEFER { target->.submitting.unlock(); }
-      IF (external == FALSE && target == uring_owner) {
-        target->.activity.record();
-        IF (target->.activity.batching && target->.rejected.count.LOAD#ATOMIC_ACQUIRE() == 0) {
-          target->.processor.enqueue(@operation operation);
-          IF (target->.processor.ring.queued_count() >= target->.batch_limit) {
-            target->.submit_batch();
-          }
-          RETURN;
+      IF (external == FALSE && target == uring_owner && target->.can_batch() &&
+        target->.rejected.count.LOAD#ATOMIC_ACQUIRE() == 0) {
+        target->.processor.enqueue(@operation operation);
+        IF (target->.processor.ring.queued_count() >= target->.batch_limit) {
+          target->.submit_batch();
         }
+        RETURN;
       }
       target->.submit_batch();
       target->.processor.submit(@operation operation);
@@ -457,7 +451,7 @@ PRIVATE(MODULE)
       };
       VAR rejected := ring->.rejected.dispatch(@processor ring->.processor);
       TRY {
-        RETURN rejected + ring->.processor.dispatch_completions(@maximum 64 - rejected, @notify notify);
+        RETURN rejected + ring->.processor.dispatch_completions(@maximum (uring_batch_limit AS SZ) - rejected, @notify notify);
       }
       CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
     }
@@ -470,9 +464,6 @@ PRIVATE(MODULE)
       {
         IF (waiter?? && waiter->.generation.LOAD#ATOMIC_SEQCST() != observed) { BREAK; }
         VAR ring := .workers[index];
-        IF (sample) {
-          ring->.flush_submissions(@wait_for_producer FALSE);
-        }
         VAR activation := ring->.activation.LOAD#ATOMIC_ACQUIRE();
         VAR eligible := activation == uring_unowned || (sample && activation > uring_unowned && ring->.sampled_activation == activation);
         IF (sample) { ring->.sampled_activation := activation; }
@@ -501,7 +492,18 @@ PRIVATE(MODULE)
       LOOP WHILE (worker->.generation.LOAD#ATOMIC_SEQCST() == observed && worker->.has_completions() == FALSE) DO {
         VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
         VAR sample := now >= .next_sample;
-        IF (sample) { .next_sample := now + uring_reap_period; }
+        IF (sample) {
+          VAR period := uring_idle_reap_period;
+          // A completion can wake this worker and end the scan. Visit every producer first.
+          LOOP VALUE(index SZ) FROM(0) UNTIL(.workers.size()) DO {
+            VAR ring := .workers[index];
+            IF (ring->.activation.LOAD#ATOMIC_ACQUIRE() > uring_unowned) {
+              period := uring_active_reap_period;
+            }
+            ring->.flush_submissions(@wait_for_producer FALSE);
+          }
+          .next_sample := now + period;
+        }
         .collect_peers(@sample sample, @waiter worker, @observed observed);
         IF (worker->.generation.LOAD#ATOMIC_SEQCST() != observed) { RETURN; }
         VAR count SZ := 1;
@@ -574,6 +576,7 @@ PRIVATE(MODULE)
       VAR collect_local := -< [=driver, =ring] { driver->.collect_ring(@ring ring, @activation uring_at_boundary, @wait_for_consumer TRUE); };
       VAR next_activation U32 := uring_unowned + 1;
       VAR requested BOOL;
+      ring->.begin_busy_interval();
       LOOP DO
       {
         VAR activation std::cort_activation;
@@ -586,6 +589,7 @@ PRIVATE(MODULE)
         IF (activation.exists())
         {
           ring->.activation.STORE#ATOMIC_SEQCST(next_activation);
+          ring->.immediate_budget := ring->.processor.ring.submission_capacity();
           .scheduler->.run(activation);
           ring->.activation.STORE#ATOMIC_RELEASE(uring_at_boundary);
           next_activation++;
@@ -595,7 +599,6 @@ PRIVATE(MODULE)
           IF (next_activation <= uring_unowned) { next_activation := uring_unowned + 1; }
           CONTINUE;
         }
-        ring->.activity := uring_activity();
         ring->.flush_submissions(@wait_for_producer TRUE);
         IF (pending()) { .collect_peers(@sample FALSE); CONTINUE; }
         VAR observed := ring->.generation.LOAD#ATOMIC_SEQCST();
@@ -604,6 +607,7 @@ PRIVATE(MODULE)
         VAR action := .scheduler->.park_worker(@pending pending, @wait wait);
         requested := .end_wait(@worker ring, @stopping action == std::cort_wait::stop);
         IF (action == std::cort_wait::stop) { BREAK; }
+        ring->.begin_busy_interval();
       };
       // Retire the internal registration while its originating thread and wake word are still live.
       ring->.collecting.lock();

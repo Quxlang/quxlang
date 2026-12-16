@@ -4,64 +4,236 @@ IMPORT io;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Encodes an unindexed value using the static name index for its compression format. $>
-  ::named_field TEMPLATE(@qpack VALUE BOOL) FUNCTION(@hpack_index U64, @qpack_index U64,
-    @value io::buffer_const_ref, @output MUT& io::byte_writer)
+  DOC <$ A decimal U64 has at most twenty digits. Its literal length fits in one prefix byte. $>
+  ::decimal_field_value FUNCTION(@value U64, @output MUT& io::byte_writer): U64
   {
-    STATIC_IF(qpack) {
-      write_prefix(@value qpack_index, @pattern 80, @mask 15, @output output);
+    VAR prefix := output.size();
+    output.write_byte(0);
+    output.write_unsigned(value);
+    VAR length := output.size() - prefix - 1;
+    output.writable().data[prefix] := length AS CHECKED U8 AS BYTE;
+    RETURN length AS U64;
+  }
+
+  DOC <$ The HTTP/2 encoder indexes generated fields together. Content-Length,
+    Content-Type and the optional Date occupy indices 62, 63 and 64. Application
+    fields use literals so they cannot displace these entries. $>
+  ::hpack_encoder STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .capacity VAR U64;
+      .minimum VAR U64;
+      .announced VAR U64;
+      .media_type VAR io::byte_writer;
+      .length VAR SZ;
+      .date_key VAR U64;
+      .pending_date VAR U64;
+      .entry_size VAR U64;
+      .pending_size VAR U64;
     }
-    STATIC_ELSE {
-      write_prefix(@value hpack_index, @pattern 0, @mask 15, @output output);
+
+    .CONSTRUCTOR FUNCTION()
+    {
+      .capacity := 4096;
+      .minimum := .capacity;
+      .announced := .capacity;
     }
-    write_prefix(@value value.size AS U64, @pattern 0, @mask 127, @output output);
-    output.write(value);
+
+    DOC <$ The peer can lower the table limit and subsequently raise it before the next section.
+      RFC 7541 section 4.2 requires the smallest intervening limit to appear first. $>
+    .resize FUNCTION(@ARG:limit U64) MUT
+    {
+      .capacity := limit;
+      IF (.capacity > 4096) {
+        .capacity := 4096;
+      }
+      IF (.capacity < .minimum) {
+        .minimum := .capacity;
+      }
+      IF (.entry_size > .capacity) {
+        .entry_size := 0;
+        .media_type.clear();
+      }
+    }
+
+    DOC <$ Starts a section without committing its table changes until the stream accepts it. $>
+    .status FUNCTION(@code U16, @output MUT& io::byte_writer) MUT
+    {
+      .pending_size := 0;
+      IF (.minimum < .announced && .minimum != .capacity) {
+        write_prefix(@value .minimum, @pattern 32, @mask 31, @output output);
+      }
+      IF (.capacity != .announced || .minimum < .announced) {
+        write_prefix(@value .capacity, @pattern 32, @mask 31, @output output);
+      }
+      IF (code == 200) {
+        output.write_byte(136);
+      } ELSE {
+        output.write_byte(8);
+        decimal_field_value(@value code AS U64, @output output);
+      }
+    }
+
+    .date FUNCTION(@value io::buffer_const_ref, @insert BOOL, @output MUT& io::byte_writer) CONST
+    {
+      IF (insert) {
+        output.write_byte(97);
+      } ELSE {
+        write_prefix(@value 33, @pattern 0, @mask 15, @output output);
+      }
+      output.write_byte(29);
+      output.write(value);
+    }
+
+    DOC <$ Writes indexed or literal fields and returns their uncompressed list size. $>
+    .representation FUNCTION(@response:reply CONST& response, @output MUT& io::byte_writer) MUT: U64
+    {
+      VAR type := reply.content_type();
+      VAR length := reply.body.size();
+      .pending_date := 0;
+      IF (reply.date == date_source::clock) {
+        .pending_date := reply.timestamp.key();
+      }
+      IF (.entry_size != 0 && .length == length && .date_key == .pending_date &&
+        .media_type.bytes().content_equals(type)) {
+        IF (.date_key != 0) {
+          output.write_byte(192);
+        }
+        output.write_byte(191);
+        output.write_byte(190);
+        RETURN .entry_size;
+      }
+      // A Date entry needs 32 bytes of overhead, four name bytes and 29 value bytes.
+      VAR size := 44 + (type.size AS U64) + 46;
+      IF (.pending_date != 0) {
+        size += 65;
+      }
+      VAR insert := size + 20 <= .capacity;
+      IF (.pending_date != 0) {
+        .date(@value reply.timestamp.bytes(), @insert insert, @output output);
+      }
+      IF (insert) {
+        output.write_byte(95);
+      } ELSE {
+        write_prefix(@value 31, @pattern 0, @mask 15, @output output);
+      }
+      write_prefix(@value type.size AS U64, @pattern 0, @mask 127, @output output);
+      output.write(type);
+      IF (insert) {
+        output.write_byte(92);
+      } ELSE {
+        write_prefix(@value 28, @pattern 0, @mask 15, @output output);
+      }
+      size += decimal_field_value(@value length AS U64, @output output);
+      IF (insert) {
+        .pending_size := size;
+      }
+      RETURN size;
+    }
+
+    .literal_name FUNCTION(@size SZ, @output MUT& io::byte_writer) CONST
+    {
+      output.write_byte(0);
+      write_prefix(@value size AS U64, @pattern 0, @mask 127, @output output);
+    }
+
+    DOC <$ Commits the size updates and insertions of a queued field section. $>
+    .commit FUNCTION(@type io::buffer_const_ref, @length SZ) MUT
+    {
+      .minimum := .capacity;
+      .announced := .capacity;
+      IF (.pending_size != 0) {
+        .media_type.clear();
+        .media_type.write(type);
+        .length := length;
+        .date_key := .pending_date;
+        .entry_size := .pending_size;
+      }
+    }
+  }
+
+  DOC <$ HTTP/3 responses use the QPACK static table and literal values. $>
+  ::qpack_encoder STRUCT
+  {
+    .status FUNCTION(@code U16, @output MUT& io::byte_writer) CONST
+    {
+      output.number(@value 0, @width 2);
+      IF (code == 200) {
+        output.write_byte(217);
+      } ELSE {
+        write_prefix(@value 25, @pattern 80, @mask 15, @output output);
+        decimal_field_value(@value code AS U64, @output output);
+      }
+    }
+
+    .date FUNCTION(@value io::buffer_const_ref, @insert BOOL, @output MUT& io::byte_writer) CONST
+    {
+      output.write_byte(86);
+      output.write_byte(29);
+      output.write(value);
+    }
+
+    .representation FUNCTION(@response:reply CONST& response, @output MUT& io::byte_writer) CONST: U64
+    {
+      VAR type := reply.content_type();
+      VAR length := reply.body.size();
+      VAR size := 44 + (type.size AS U64) + 46;
+      VAR date := reply.generated_date();
+      IF (date.size != 0) {
+        .date(@value date, @insert FALSE, @output output);
+        size += 65;
+      }
+      IF (type.content_equals("text/plain")) {
+        output.write_byte(245);
+      } ELSE IF (type.content_equals("application/json")) {
+        output.write_byte(238);
+      } ELSE {
+        write_prefix(@value 44, @pattern 80, @mask 15, @output output);
+        write_prefix(@value type.size AS U64, @pattern 0, @mask 127, @output output);
+        output.write(type);
+      }
+      write_prefix(@value 4, @pattern 80, @mask 15, @output output);
+      VAR digits := decimal_field_value(@value length AS U64, @output output);
+      RETURN size + digits;
+    }
+
+    .literal_name FUNCTION(@size SZ, @output MUT& io::byte_writer) CONST
+    {
+      write_prefix(@value size AS U64, @pattern 32, @mask 7, @output output);
+    }
   }
 
   DOC <$ Encodes an HPACK or QPACK response and returns its uncompressed field section size. $>
-  ::encode_fields TEMPLATE(@qpack VALUE BOOL) FUNCTION(@response:reply CONST& response, @output MUT& io::byte_writer): U64
+  ::encode_fields FUNCTION(@response:reply CONST& response, @encoder MUT& AUTO, @output MUT& io::byte_writer): U64
   {
-    IF (reply.status < 200 || reply.status > 599) {
+    IF (reply.status < 200 || reply.status > 599 || reply.websocket?? ||
+      ((reply.status == 204 || reply.status == 304) && reply.trailers.size() != 0)) {
       THROW error::invalid_response;
     }
-    STATIC_IF(qpack) {
-      output.number(@value 0, @width 2);
-    }
+    encoder.status(@code reply.status, @output output);
     // The :status name and three digits contribute ten octets in addition to the per-field overhead.
     VAR size U64 := 42;
-    VAR digits io::byte_writer;
-    IF (reply.status == 200) {
-      STATIC_IF(qpack) {
-        output.write_byte(217);
-      }
-      STATIC_ELSE {
-        output.write_byte(136);
-      }
-    } ELSE {
-      digits.write_unsigned(reply.status AS U64);
-      named_field#(@qpack qpack)(@hpack_index 8, @qpack_index 25, @value digits.bytes(), @output output);
-    }
     IF (reply.status != 204 && reply.status != 304) {
-      VAR media_type := reply.content_type();
-      STATIC_IF(qpack) {
-        IF (media_type.content_equals("text/plain")) {
-          output.write_byte(245);
-        }
-        ELSE IF (media_type.content_equals("application/json")) {
-          output.write_byte(238);
-        }
-        ELSE {
-          named_field#(@qpack TRUE)(@hpack_index 31, @qpack_index 44, @value media_type, @output output);
-        }
-      } STATIC_ELSE {
-        named_field#(@qpack FALSE)(@hpack_index 31, @qpack_index 44, @value media_type, @output output);
+      size += encoder.representation(@response reply, @output output);
+    } ELSE {
+      VAR date := reply.generated_date();
+      IF (date.size != 0) {
+        encoder.date(@value date, @insert FALSE, @output output);
+        size += 65;
       }
-      digits.clear();
-      digits.write_unsigned(reply.body.size() AS U64);
-      named_field#(@qpack qpack)(@hpack_index 28, @qpack_index 4, @value digits.bytes(), @output output);
-      size += 44 + (media_type.size AS U64) + 46 + (digits.size() AS U64);
     }
-    VAR fields := reply.fields.bytes();
+    IF (reply.fields.size() != 0) {
+      size += encode_additional_fields(@fields reply.fields.bytes(), @encoder encoder, @output output);
+    }
+    RETURN size;
+  }
+
+  DOC <$ Literal names and values use no dynamic table references. Trailers can wait for stream credit
+    while intervening responses update the compression context. $>
+  ::encode_additional_fields FUNCTION(@fields io::buffer_const_ref, @encoder MUT& AUTO, @output MUT& io::byte_writer): U64
+  {
+    VAR size U64;
     VAR position SZ;
     LOOP WHILE (position < fields.size) DO {
       VAR colon := find_byte(@input fields, @value ':', @start position);
@@ -69,13 +241,7 @@ PRIVATE(MODULE)
       VAR name := fields.subrange(@offset position, @size colon - position);
       VAR value := fields.subrange(@offset colon + 2, @size end - colon - 2);
       size += 32 + (name.size AS U64) + (value.size AS U64);
-      STATIC_IF(qpack) {
-        write_prefix(@value name.size AS U64, @pattern 32, @mask 7, @output output);
-      }
-      STATIC_ELSE {
-        output.write_byte(0);
-        write_prefix(@value name.size AS U64, @pattern 0, @mask 127, @output output);
-      }
+      encoder.literal_name(@size name.size, @output output);
       lowercase_name(@name name, @output output);
       write_prefix(@value value.size AS U64, @pattern 0, @mask 127, @output output);
       output.write(value);

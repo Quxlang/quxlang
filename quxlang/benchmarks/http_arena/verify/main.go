@@ -67,9 +67,11 @@ func check(err error) {
 	}
 }
 
-func launch(id identity, workers, partitions string) listeners {
+func launch(id identity, workers, partitions string, headerBudget ...string) listeners {
 	stop()
-	command := exec.Command(*server, id.certificate, id.key, *dataset, "0", "0", "0", "0", workers, partitions)
+	args := []string{id.certificate, id.key, *dataset, "0", "0", "0", "0", workers, partitions,
+		"local", filepath.Join(work, "assets")}
+	command := exec.Command(*server, append(args, headerBudget...)...)
 	command.Stderr = os.Stderr
 	out, err := command.StdoutPipe()
 	check(err)
@@ -102,18 +104,30 @@ func (s listeners) connect(address, protocol string) net.Conn {
 	check(secure.Handshake())
 	state := secure.ConnectionState()
 	require(state.Version == tls.VersionTLS13 && state.NegotiatedProtocol == protocol, "unexpected TLS negotiation")
-	require(state.CipherSuite == tls.TLS_CHACHA20_POLY1305_SHA256, "unexpected cipher suite %s", tls.CipherSuiteName(state.CipherSuite))
+	require(state.CipherSuite == tls.TLS_AES_128_GCM_SHA256 || state.CipherSuite == tls.TLS_CHACHA20_POLY1305_SHA256,
+		"unexpected cipher suite %s", tls.CipherSuiteName(state.CipherSuite))
 	return secure
+}
+
+func rejectCredentials(certificate, key string) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, *server, certificate, key, *dataset, "0", "0", "0", "0")
+	err := command.Run()
+	require(err != nil && ctx.Err() == nil && command.ProcessState != nil && command.ProcessState.ExitCode() == 1,
+		"server must reject invalid signing credentials for %s", key)
 }
 
 func verifyKeys(id identity) {
 	other := newIdentity(filepath.Join(work, "3072"), 3072)
 	defer stop()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	command := exec.CommandContext(ctx, *server, id.certificate, other.key, *dataset, "0", "0", "0", "0")
-	err := command.Run()
-	require(err != nil && ctx.Err() == nil && command.ProcessState != nil && command.ProcessState.ExitCode() == 1, "mismatched certificate and key must fail startup")
+	rejectCredentials(id.certificate, other.key)
+	// The last integer of a two-prime PKCS #1 private key is the CRT coefficient.
+	invalid := x509.MarshalPKCS1PrivateKey(id.private)
+	invalid[len(invalid)-1] ^= 1
+	corrupt := filepath.Join(work, "wrong-coefficient.key")
+	writePEM(corrupt, "RSA PRIVATE KEY", invalid)
+	rejectCredentials(id.certificate, corrupt)
 	other.key = filepath.Join(work, "pkcs1.key")
 	writePEM(other.key, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(other.private))
 	// Non-word-aligned moduli exercise both possible EMSA-PSS encoding lengths.
@@ -144,19 +158,26 @@ func main() {
 	work = directory
 	defer cleanup()
 	id := newIdentity(filepath.Join(work, "localhost Ω"), 2048)
+	check(os.Mkdir(filepath.Join(work, "assets"), 0700))
 	s := launch(id, "4", "4")
 	verifyHTTP1(s)
+	verifyWebSocket(s)
 	verifyHTTP2(s)
+	verifyAssets(s)
 	verifyTLS(s)
 	verifyQUICRouting(s)
 	verifyHTTP3(s)
+	verifyHTTP3Errors(s)
 	verifyHTTP3Credit(s)
 	verifyHTTP3Upload(s)
+	verifyHTTP3Path(s, false)
+	verifyHTTP3Path(s, true)
 	verifyHTTP3Backlog(s)
 	if *arenaStreams {
 		verifyHTTP2Connections(s)
 		verifyHTTP3Connections(s)
 	}
+	verifyHeaderBudget(id)
 	stop()
 	verifyKeys(id)
 	fmt.Println("All checks passed")

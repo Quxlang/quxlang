@@ -1,9 +1,43 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT json;
 
 PRIVATE(MODULE)
 {
+  DOC <$ Applications supply end-to-end fields. The response encoder owns transport framing. $>
+  ::validate_response_field FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref)
+  {
+    IF (valid_token(name) == FALSE || valid_field_value(value) == FALSE || trim(value).size != value.size ||
+      token_equals(@left name, @right "Content-Length") || token_equals(@left name, @right "Transfer-Encoding") ||
+      token_equals(@left name, @right "Keep-Alive") || token_equals(@left name, @right "Upgrade") ||
+      token_equals(@left name, @right "Proxy-Connection") || token_equals(@left name, @right "TE") ||
+      token_equals(@left name, @right "Connection") || token_equals(@left name, @right "Content-Type") ||
+      token_equals(@left name, @right "Trailer")) {
+      THROW error::invalid_response;
+    }
+  }
+
+  DOC <$ HTTP/1.1 chunk lengths use unprefixed hexadecimal digits. $>
+  ::write_chunk FUNCTION(@payload io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    VAR alphabet io::buffer_const_ref := "0123456789abcdef";
+    VAR length := payload.size;
+    VAR digits [16]BYTE;
+    VAR start SZ := 16;
+    LOOP WHILE (length != 0) DO {
+      start--;
+      digits[start] := alphabet.data[length #&& 15];
+      length := length #-- 4;
+    }
+    output.write(io::buffer_const_ref(@data digits[&start], @size 16 - start));
+    output.write("\r\n");
+    output.write(payload);
+    output.write("\r\n");
+  }
+
+  ::date_source ENUM [absent DEFAULT, application, clock];
+
   DOC <$ Supplies conventional reason phrases for common response statuses. $>
   ::reason_phrase FUNCTION(@ARG:status U16): STRING_CONSTANT
   {
@@ -37,11 +71,20 @@ PRIVATE(MODULE)
     IF (status == 405) {
       RETURN "Method Not Allowed";
     }
+    IF (status == 406) {
+      RETURN "Not Acceptable";
+    }
     IF (status == 413) {
       RETURN "Content Too Large";
     }
+    IF (status == 415) {
+      RETURN "Unsupported Media Type";
+    }
     IF (status == 417) {
       RETURN "Expectation Failed";
+    }
+    IF (status == 426) {
+      RETURN "Upgrade Required";
     }
     IF (status == 431) {
       RETURN "Request Header Fields Too Large";
@@ -56,6 +99,19 @@ PRIVATE(MODULE)
   }
 }
 
+DOC <$ A name and value supplied to response.send. Both ranges must live through the call. $>
+::response_header STRUCT
+{
+  .name VAR io::buffer_const_ref;
+  .value VAR io::buffer_const_ref;
+
+  .CONSTRUCTOR FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref)
+  {
+    .name := name;
+    .value := value;
+  }
+}
+
 DOC <$ A handler supplies a status, media type, additional fields and representation. The server owns response framing. $>
 ::response STRUCT
 {
@@ -65,11 +121,47 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
   PRIVATE(MODULE)
   {
     .fields VAR io::byte_writer;
+    .trailers VAR io::byte_writer;
+    .websocket VAR websocket_handler;
+    .timestamp VAR response_date;
+    .date VAR date_source;
+
+    DOC <$ The server samples the clock once per batch. An explicit application
+      field takes precedence over the automatic Date field. $>
+    .stamp FUNCTION(@first BOOL) MUT
+    {
+      IF (first) {
+        .timestamp.refresh();
+      }
+      IF (.date == date_source::absent) {
+        .date := date_source::clock;
+      }
+    }
+
+    .generated_date FUNCTION() CONST: io::buffer_const_ref
+    {
+      IF (.date == date_source::clock) {
+        RETURN .timestamp.bytes();
+      }
+      RETURN io::buffer_const_ref();
+    }
   }
 
   PRIVATE(CLASS)
   {
     .media_type VAR io::byte_writer;
+
+    .describe FUNCTION(@status U16, @media_type io::buffer_const_ref, %...headers response_header) MUT
+    {
+      .status := status;
+      .set_content_type(media_type);
+      .body.clear();
+      STATIC_VAR index SZ := 0;
+      STATIC_WHILE (index < PACK_SIZE(headers)) {
+        .add_header(@name PACK_ARG(headers, index).name, @value PACK_ARG(headers, index).value);
+        STATIC_EVAL index++;
+      }
+    }
   }
 
   .CONSTRUCTOR FUNCTION()
@@ -85,6 +177,42 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
     .close := FALSE;
     .body.clear();
     .fields.clear();
+    .trailers.clear();
+    .websocket := NULL;
+    .date := date_source::absent;
+  }
+
+  DOC <$ Copies a representation and additional fields. The source ranges must be
+    independent of the response storage. An empty media type selects text/plain. $>
+  .send FUNCTION(@body:content io::buffer_const_ref, @status U16 DEFAULT(200),
+    @media_type io::buffer_const_ref DEFAULT(io::buffer_const_ref()), %...headers response_header) MUT
+  {
+    .describe(@status status, @media_type media_type, ...FORWARD PACK(headers));
+    .body.write(content);
+  }
+
+  DOC <$ Formats an integer as an unsigned decimal representation. $>
+  .send FUNCTION(@number U64, @status U16 DEFAULT(200), %...headers response_header) MUT
+  {
+    .describe(@status status, @media_type io::buffer_const_ref(), ...FORWARD PACK(headers));
+    .body.write_unsigned(number);
+  }
+
+  DOC <$ Serializes one document or application value with a serialize(@output) method. $>
+  .send FUNCTION(@json:value CONST& AUTO, @status U16 DEFAULT(200), %...headers response_header) MUT
+  {
+    .describe(@status status, @media_type "application/json", ...FORWARD PACK(headers));
+    VAR output json::writer :(@output .body);
+    value.serialize(@output output);
+    output.finish();
+  }
+
+  DOC <$ Reads a regular file from its current position to the end. The caller retains the file. $>
+  .send FUNCTION(@file CONST& io::file, @status U16 DEFAULT(200),
+    @media_type io::buffer_const_ref DEFAULT("application/octet-stream"), %...headers response_header) MUT
+  {
+    .describe(@status status, @media_type media_type, ...FORWARD PACK(headers));
+    read_asset(@source file, @body .body);
   }
 
   DOC <$ Copies the media type into the response. An empty value restores the default text media type. $>
@@ -109,12 +237,12 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
   DOC <$ Appends an additional end-to-end field. The server generates the framing, type and connection fields. $>
   .add_header FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref) MUT
   {
-    IF (valid_token(name) == FALSE || valid_field_value(value) == FALSE || trim(value).size != value.size ||
-      token_equals(@left name, @right "Content-Length") || token_equals(@left name, @right "Transfer-Encoding") ||
-      token_equals(@left name, @right "Keep-Alive") || token_equals(@left name, @right "Upgrade") ||
-      token_equals(@left name, @right "Proxy-Connection") || token_equals(@left name, @right "TE") ||
-      token_equals(@left name, @right "Connection") || token_equals(@left name, @right "Content-Type")) {
-      THROW error::invalid_response;
+    validate_response_field(@name name, @value value);
+    IF (token_equals(@left name, @right "Date")) {
+      IF (.date == date_source::application) {
+        THROW error::invalid_response;
+      }
+      .date := date_source::application;
     }
     .fields.write(name);
     .fields.write(": ");
@@ -122,23 +250,97 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
     .fields.write("\r\n");
   }
 
+  DOC <$ Adds end-to-end metadata after the representation. HTTP/1.1 uses chunked
+    framing. HTTP/2 and HTTP/3 use a final field section. $>
+  .add_trailer FUNCTION(@name io::buffer_const_ref, @value io::buffer_const_ref) MUT
+  {
+    validate_response_field(@name name, @value value);
+    IF (token_equals(@left name, @right "Host") || token_equals(@left name, @right "Date") ||
+      token_equals(@left name, @right "Content-Encoding") || token_equals(@left name, @right "Content-Range") ||
+      token_equals(@left name, @right "Authorization") || token_equals(@left name, @right "Set-Cookie") ||
+      token_equals(@left name, @right "Cache-Control") || token_equals(@left name, @right "WWW-Authenticate")) {
+      THROW error::invalid_response;
+    }
+    .trailers.write(name);
+    .trailers.write(": ");
+    .trailers.write(value);
+    .trailers.write("\r\n");
+  }
+
+  DOC <$ Validates an RFC 6455 handshake and selects a handler for the upgraded connection. $>
+  .upgrade_websocket FUNCTION(@request CONST& request_view, @handler websocket_handler) MUT
+  {
+    websocket_handshake(@request request, @response THIS, @handler handler);
+  }
+
+  DOC <$ Selects gzip or identity for an unencoded representation. An unacceptable
+    representation produces an empty 406 response. The application enables this
+    operation only for content suitable for compression. $>
+  .negotiate_gzip FUNCTION(@request CONST& request_view) MUT
+  {
+    VAR gzip := request.encoding_preference("gzip");
+    VAR identity := request.encoding_preference("identity");
+    .add_header(@name "Vary", @value "Accept-Encoding");
+    IF (gzip != 0 && gzip >= identity) {
+      VAR encoded io::byte_writer;
+      encoded.reserve(.body.size());
+      io::write_gzip(@input .body.bytes(), @output encoded);
+      .body <-> encoded;
+      .add_header(@name "Content-Encoding", @value "gzip");
+    } ELSE IF (identity == 0) {
+      .status := 406;
+      .body.clear();
+    }
+  }
+
   DOC <$ Appends a complete HTTP/1.1 response. HEAD carries the representation length without the body octets. $>
   .encode FUNCTION(@output MUT& io::byte_writer, @head BOOL, @close BOOL) CONST
   {
+    IF (.websocket??) {
+      IF (.status != 101 || close || .close || head || .body.size() != 0 || .trailers.size() != 0) {
+        THROW error::invalid_response;
+      }
+      output.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n");
+      output.write(.fields.bytes());
+      output.write("\r\n");
+      RETURN;
+    }
     IF (.status < 200 || .status > 599) {
       THROW error::invalid_response;
     }
     VAR representation BOOL := .status != 204 && .status != 304;
-    output.write("HTTP/1.1 ");
-    output.write_unsigned(.status AS U64);
+    IF (representation == FALSE && .trailers.size() != 0) {
+      THROW error::invalid_response;
+    }
+    output.write_unsigned(@ARG .status AS U64, @prefix "HTTP/1.1 ");
     output.write_byte(32);
     output.write(reason_phrase(.status));
     output.write("\r\n");
+    VAR date := .generated_date();
+    IF (date.size != 0) {
+      output.write("Date: ");
+      output.write(date);
+      output.write("\r\n");
+    }
     IF (representation) {
       output.write("Content-Type: ");
       output.write(.content_type());
-      output.write("\r\nContent-Length: ");
-      output.write_unsigned(.body.size() AS U64);
+      IF (.trailers.size() == 0) {
+        output.write_unsigned(@ARG .body.size() AS U64, @prefix "\r\nContent-Length: ");
+      } ELSE {
+        output.write("\r\nTransfer-Encoding: chunked\r\nTrailer: ");
+        VAR trailers header_reader :(@input .trailers.bytes());
+        VAR name io::buffer_const_ref;
+        VAR value io::buffer_const_ref;
+        VAR first BOOL := TRUE;
+        LOOP WHILE (trailers.read(@name name, @value value)) DO {
+          IF (first == FALSE) {
+            output.write(", ");
+          }
+          output.write(name);
+          first := FALSE;
+        }
+      }
       output.write("\r\n");
     }
     output.write(.fields.bytes());
@@ -147,7 +349,16 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
     }
     output.write("\r\n");
     IF (representation && head == FALSE) {
-      output.write(.body.bytes());
+      IF (.trailers.size() == 0) {
+        output.write(.body.bytes());
+      } ELSE {
+        IF (.body.size() != 0) {
+          write_chunk(@payload .body.bytes(), @output output);
+        }
+        output.write("0\r\n");
+        output.write(.trailers.bytes());
+        output.write("\r\n");
+      }
     }
   }
 }

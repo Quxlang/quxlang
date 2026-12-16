@@ -103,8 +103,11 @@ selected architecture parser. A label uses the `LABEL` form:
 ```
 
 The compiler checks each instruction and operand against the selected
-architecture. Platform-specific relocation suffixes remain part of the
-instruction operand where supported.
+architecture. Each `LABEL` declares a name local to its assembly procedure.
+A branch can refer to a label before or after its declaration. The same
+name can occur in separate procedures. Duplicate definitions within one
+procedure are ill-formed. Platform-specific relocation suffixes remain
+part of the instruction operand where supported.
 
 ## Quxlang symbol operands
 
@@ -127,13 +130,39 @@ Assembly names Quxlang entities through structured operands:
 
 An empty string in `PROCEDURE_REF` selects the default calling convention. The
 target must be concrete: supply template arguments and, when necessary, a
-zero-based overload identifier such as `!$[0]`. An unresolved symbol, a
+zero-based overload identifier such as `!$[0]`. For an `ASM_PROCEDURE`,
+the selected `CALLABLE` interface identifies the declaration's shared
+assembly entry point. An unresolved symbol, a
 non-global `OBJECT_REF`, or an uninstantiated or noncallable `PROCEDURE_REF`
 causes compilation to fail.
 
 Relocation spelling depends on the object format and architecture. For
 example, Mach-O ARM64 code may use `OBJECT_REF(name)@PAGE` together with
 `OBJECT_REF(name)@PAGEOFF`.
+
+## ARM instruction set extensions
+
+An ARM32 or ARM64 assembly procedure can enable an instruction set extension
+for the integrated assembler with `.ARCH_EXTENSION` and a lowercase extension
+name. The assembler checks the extension name and instructions at build time.
+The caller must verify processor support before executing those instructions.
+The directive applies to subsequent assembly until another directive changes
+the selected extensions. A procedure that enables an optional extension should
+disable it after the last instruction that requires it.
+
+```quxlang
+::encrypt_round ASM_PROCEDURE ARM64
+  CALLABLE CALLCONV CCALL(@state MUT -> [16]BYTE, @key CONST -> [16]BYTE)
+{
+  .ARCH_EXTENSION aes
+  LDR Q0, [X0]
+  LDR Q1, [X1]
+  AESE V0.16B, V1.16B
+  STR Q0, [X0]
+  .ARCH_EXTENSION noaes
+  RET
+}
+```
 
 ## Execution and target support
 

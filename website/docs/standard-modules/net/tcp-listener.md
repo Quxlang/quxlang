@@ -118,6 +118,33 @@ closed before the exception propagates.
 operation creates the socket for the incoming connection, with the IP version
 of the local endpoint of the listener, when the operation starts.
 
+## TCP listener groups
+
+```quxlang
+::tcp_listener_group ALIAS socket_group#(@kind socket_kind::listener);
+.CONSTRUCTOR FUNCTION(@endpoint:address CONST& endpoint, @partitions SZ)
+.size FUNCTION() CONST: SZ
+.local_endpoint FUNCTION() CONST: endpoint
+.listen FUNCTION(@backlog I32 DEFAULT(128)) CONST
+.listener FUNCTION(@ARG:index SZ) CONST: tcp_listener_ref
+```
+
+A rooted `tcp_listener_group` owns the accept queues for a single TCP
+endpoint. A partition count of zero raises `net::error::invalid_argument`.
+The first bind selects the port when the supplied port is zero. The other
+sockets bind to that same port. A construction failure closes all sockets
+that the group opened. `local_endpoint()` returns the bound endpoint.
+
+The Linux transport uses `SO_REUSEPORT` to distribute connections across
+the requested queues. A single partition or a transport without flow
+distribution uses one queue. `size()` returns the actual queue count.
+`listen` applies the backlog to each queue. A listen failure propagates
+the socket error and earlier queues may already be listening.
+
+`listener(index)` requires an index less than `size()`. Each queue
+supports one pending accept. Accepts on distinct queues can run
+concurrently. The group must outlive every pending accept.
+
 ## Scope of the listener interface
 
 `accept` does not report the remote endpoint of the accepted connection, and

@@ -83,6 +83,34 @@ PRIVATE(MODULE)
     RETURN groups == 8;
   }
 
+  DOC <$ Locates the authority and path of an HTTP or HTTPS absolute-form request target.
+    An empty path can be followed directly by a query. $>
+  ::absolute_target STRUCT
+  {
+    .authority VAR io::buffer_const_ref;
+    .path_start VAR SZ;
+
+    .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref)
+    {
+      VAR start SZ;
+      IF (input.size >= 7 && token_equals(@left input.subrange(@offset 0, @size 7), @right "http://")) {
+        start := 7;
+      } ELSE IF (input.size >= 8 && token_equals(@left input.subrange(@offset 0, @size 8), @right "https://")) {
+        start := 8;
+      } ELSE {
+        THROW error::bad_request;
+      }
+      .path_start := start;
+      LOOP WHILE (.path_start < input.size && input.data[.path_start] != '/' && input.data[.path_start] != '?') DO {
+        .path_start++;
+      }
+      .authority := input.subrange(@offset start, @size .path_start - start);
+      IF (valid_host(.authority) == FALSE) {
+        THROW error::bad_request;
+      }
+    }
+  }
+
   DOC <$ Checks a registered host name or a bracketed IPv6 address and an optional numeric port. $>
   ::valid_host FUNCTION(@ARG:value io::buffer_const_ref): BOOL
   {

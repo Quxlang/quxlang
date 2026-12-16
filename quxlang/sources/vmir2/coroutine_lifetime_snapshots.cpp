@@ -44,6 +44,14 @@ auto quxlang::vmir2::record_coroutine_snapshot_lifetimes(functanoid_routine3 con
     roots.reserve(observations.size());
     for (coroutine_snapshot_observation const& observation : observations) roots.push_back(graph.append(observation.root));
     statistics.nodes = graph.nodes().size();
+    // The suspended state and each possible re-entry cover ordinary resumption,
+    // cancellation and destruction. Shared cleanup metadata inherits this evidence.
+    std::vector< bool > activation_entries(output.input.nodes.size());
+    for (coroutine_cfg_node const& node : output.input.nodes)
+    {
+        if (!node.may_suspend) continue;
+        for (std::size_t successor : node.successors) activation_entries.at(successor) = true;
+    }
     std::vector< lifetime_snapshot_range > ranges(graph.nodes().size());
     for (std::size_t index = 0; index < observations.size(); ++index)
     {
@@ -51,7 +59,12 @@ auto quxlang::vmir2::record_coroutine_snapshot_lifetimes(functanoid_routine3 con
         std::optional< std::size_t > component = order.component_ranks.at(observation.node);
         if (roots[index].has_value() && component.has_value())
         {
-            ranges[*roots[index]].include({.component = *component, .node = observation.node, .instruction = observation.instruction});
+            lifetime_snapshot_range& range = ranges[*roots[index]];
+            range.include({.component = *component, .node = observation.node, .instruction = observation.instruction});
+            executable_block const& block = routine.blocks.at(observation.node);
+            bool boundary = observation.instruction == 0 ? activation_entries[observation.node] :
+                block.terminator.has_value() && block.terminator->type_is< co_suspend >();
+            range.at_suspension |= boundary;
         }
     }
     graph.propagate(ranges);
@@ -60,6 +73,7 @@ auto quxlang::vmir2::record_coroutine_snapshot_lifetimes(functanoid_routine3 con
         ++statistics.metadata_operands;
         if (local == routine.coroutine->frame || local == routine.coroutine->controller || !range.first.has_value()) return;
         coroutine_frame_object& object = output.input.objects.at(static_cast< std::uint64_t >(local));
+        object.may_span_activations |= range.at_suspension;
         object.events.push_back({.node = range.first->node, .instruction_index = range.first->instruction, .kind = coroutine_lifetime_event_kind::access});
         if (range.last != range.first)
         {

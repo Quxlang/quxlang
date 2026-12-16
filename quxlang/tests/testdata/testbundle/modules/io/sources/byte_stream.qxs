@@ -1,5 +1,42 @@
 LANGUAGE QUXLANG EN 0.0;
 
+PRIVATE(MODULE)
+{
+  DOC <$ The decimal representation of a nonnegative integer always contains at least one digit. $>
+  ::decimal_size FUNCTION(@ARG:value U64): SZ
+  {
+    VAR count SZ := 1;
+    VAR leading := value;
+    LOOP WHILE (leading >= 10000) DO {
+      count += 4;
+      leading /= 10000;
+    }
+    IF (leading >= 1000) {
+      count += 3;
+    } ELSE IF (leading >= 100) {
+      count += 2;
+    } ELSE IF (leading >= 10) {
+      count++;
+    }
+    RETURN count;
+  }
+
+  DOC <$ The caller supplies exactly decimal_size(value) writable bytes. $>
+  ::decimal_digits FUNCTION(@value U64, @digits buffer_ref)
+  {
+    VAR count := digits.size;
+    VAR remaining U64 := value;
+    LOOP DO {
+      count--;
+      digits.data[count] := ((remaining % 10) + 48) AS CHECKED U8 AS BYTE;
+      remaining /= 10;
+      IF (count == 0) {
+        BREAK;
+      }
+    }
+  }
+}
+
 DOC <$ Reads contiguous fields and network byte order integers from a borrowed range. $>
 ::byte_reader STRUCT
 {
@@ -19,6 +56,24 @@ DOC <$ Reads contiguous fields and network byte order integers from a borrowed r
     RETURN .bytes.size;
   }
 
+  DOC <$ Copies the next bytes into a nonempty destination. A short read consumes
+    the remaining input. Zero denotes the end of the stream. $>
+  .read FUNCTION(@buffer buffer_ref) MUT: SZ
+  {
+    IF (buffer.size == 0) {
+      THROW invalid_transfer_size();
+    }
+    VAR count := buffer.size;
+    IF (count > .bytes.size) {
+      count := .bytes.size;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      buffer.data[index] := .bytes.data[index];
+    }
+    .bytes := .bytes.subrange(@offset count);
+    RETURN count;
+  }
+
   DOC <$ Consumes a field or throws unexpected_eof before advancing the reader. $>
   .take FUNCTION(@ARG:count SZ) MUT: buffer_const_ref
   {
@@ -36,11 +91,14 @@ DOC <$ Reads contiguous fields and network byte order integers from a borrowed r
     IF (width == 0 || width > 8) {
       THROW invalid_transfer_size();
     }
-    VAR field := .take(width);
+    IF (width > .bytes.size) {
+      THROW unexpected_eof();
+    }
     VAR result U64;
     LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
-      result := (result #++ 8) #|| (field.data[index] AS U8 AS U64);
+      result := (result #++ 8) #|| (.bytes.data[index] AS U8 AS U64);
     }
+    .bytes := .bytes.subrange(@offset width);
     RETURN result;
   }
 
@@ -63,16 +121,21 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     .storage VAR buffer;
     .used VAR SZ;
 
-    DOC <$ Claims space for an immediate overwrite. Previously initialized bytes are reused across batches. $>
-    .append_range FUNCTION(@ARG:count SZ) MUT: buffer_ref
+    DOC <$ Expands initialized storage when a write crosses the preceding high-water mark. $>
+    .grow FUNCTION(@ARG:count SZ) MUT
     {
-      VAR offset := .used;
-      VAR end := offset +? count;
-      IF (end > .storage.size()) {
-        .storage.resize(end);
+      .storage.resize(.used +? count);
+    }
+
+    DOC <$ Claims space for an immediate overwrite. The available space also bounds the sum. $>
+    .append_range FUNCTION(@ARG:count SZ) MUT: MUT=>>BYTE
+    {
+      IF (count > .storage.size() - .used) {
+        .grow(count);
       }
-      .used := end;
-      RETURN buffer_ref(@buffer .storage).subrange(@offset offset, @size count);
+      VAR offset := .used;
+      .used += count;
+      RETURN .storage[&offset];
     }
   }
 
@@ -110,10 +173,23 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     RETURN buffer_ref(@buffer .storage).subrange(@offset 0, @size .used);
   }
 
-  DOC <$ Appends count zero bytes and borrows the new range. $>
+  DOC <$ Appends an independent prefix and space for count bytes in one allocation.
+    The returned range follows the prefix. Its contents are unspecified until written.
+    The caller writes every byte or truncates the unwritten suffix before exposing the output. $>
+  .extend_for_overwrite FUNCTION(@ARG:count SZ, @prefix buffer_const_ref DEFAULT(buffer_const_ref())) MUT: buffer_ref
+  {
+    VAR destination := .append_range(prefix.size +? count);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(prefix.size) DO {
+      destination[index] := prefix.data[index];
+    }
+    VAR offset := .used - count;
+    RETURN buffer_ref(@data .storage[&offset], @size count);
+  }
+
+  DOC <$ Appends count zero bytes and returns the new range. $>
   .extend FUNCTION(@ARG:count SZ) MUT: buffer_ref
   {
-    VAR field := .append_range(count);
+    VAR field := buffer_ref(@data .append_range(count), @size count);
     LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
       field.data[index] := 0;
     }
@@ -136,7 +212,7 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   {
     VAR destination := .append_range(source.size);
     LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
-      destination.data[index] := source.data[index];
+      destination[index] := source.data[index];
     }
   }
 
@@ -149,7 +225,7 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     VAR destination := .append_range(size);
     VAR source := .bytes();
     LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
-      destination.data[index] := source.data[offset + index];
+      destination[index] := source.data[offset + index];
     }
   }
 
@@ -161,7 +237,7 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     }
     VAR field := .append_range(width);
     LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
-      field.data[width - 1 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      field[width - 1 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
     }
   }
 
@@ -172,21 +248,12 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     .write(value);
   }
 
-  DOC <$ Appends the unsigned decimal representation of value. $>
-  .write_unsigned FUNCTION(@ARG:value U64) MUT
+  DOC <$ Appends an optional prefix followed by the unsigned decimal representation of value.
+    Counting digits in groups of four locates the last digit without a temporary string. $>
+  .write_unsigned FUNCTION(@ARG:value U64, @prefix buffer_const_ref DEFAULT(buffer_const_ref())) MUT
   {
-    VAR digits [20]BYTE;
-    VAR index SZ := 20;
-    VAR remaining U64 := value;
-    LOOP DO {
-      index--;
-      digits[index] := ((remaining % 10) + 48) AS CHECKED U8 AS BYTE;
-      remaining /= 10;
-      IF (remaining == 0) {
-        BREAK;
-      }
-    }
-    .write(buffer_const_ref(@data digits[&index], @size 20 - index));
+    VAR digits := .extend_for_overwrite(@ARG decimal_size(value), @prefix prefix);
+    decimal_digits(@value value, @digits digits);
   }
 
   DOC <$ Appends the signed decimal representation, including the minimum signed value. $>

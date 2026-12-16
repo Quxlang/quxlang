@@ -90,6 +90,11 @@ The `:>` list constructs fields before the constructor body:
 A field not explicitly delegated follows its applicable default construction
 rule.
 
+A field whose type is a bound method accepts one positional initializer or
+one initializer named `OTHER`. Both forms retain the original receiver.
+A generic field delegate such as `.action:(@OTHER callback)` can initialize
+either a method binding or an object with a copy constructor.
+
 Base subobjects use the same delegate list. A named direct base is selected by
 its base selector; the sole anonymous base is selected by its base type.
 Virtual bases and `VIRTUAL_POLYMORPHIC` full-object/subobject constructor forms

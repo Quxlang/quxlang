@@ -222,7 +222,8 @@ namespace quxlang::parsers
     }
 
 
-    inline std::optional< ast2_asm_instruction > try_parse_arm_instruction(parsing_context& ctx)
+    /** Parses an instruction or an ARM architecture extension directive. */
+    inline std::optional< ast2_asm_instruction > try_parse_arm_instruction(parsing_context& ctx, std::string const& architecture)
     {
         auto trial = ctx;
         auto& pos = trial.iter_pos;
@@ -230,8 +231,28 @@ namespace quxlang::parsers
 
         skip_whitespace_and_comments(pos, end);
 
-        std::string kw = parse_keyword(pos, end);
+        if ((architecture == "ARM64" || architecture == "ARM32") && skip_symbol_if_is(pos, end, "."))
+        {
+            if (!skip_keyword_if_is(pos, end, "ARCH_EXTENSION"))
+            {
+                throw syntax_compilation_error("Expected .ARCH_EXTENSION in ARM assembly");
+            }
+            skip_whitespace_and_comments(pos, end);
+            std::string extension = parse_identifier(pos, end);
+            if (extension.empty())
+            {
+                throw syntax_compilation_error("Expected an ARM instruction set extension name");
+            }
+            ctx.iter_pos = pos;
+            ast2_asm_operand operand;
+            operand.components.emplace_back(std::move(extension));
+            ast2_asm_instruction directive;
+            directive.opcode_mnemonic = ".ARCH_EXTENSION";
+            directive.operands.push_back(std::move(operand));
+            return directive;
+        }
 
+        std::string kw = parse_keyword(pos, end);
         if (kw == "")
         {
             return std::nullopt;

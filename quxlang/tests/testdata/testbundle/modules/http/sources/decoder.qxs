@@ -25,11 +25,11 @@ DOC <$ Applications can restrict request and connection sizes independently. Eac
 }
 
 DOC <$ A decoder may require input, an interim response or dispatch of a completed request. $>
-::parse_result ENUM [need_input, send_continue, ready];
+::parse_result ENUM [need_input, send_continue, ready, headers_ready, body_data];
 
 PRIVATE(MODULE)
 {
-  ::stage ENUM [request_line DEFAULT, fields, fixed_body, chunk_size, chunk_data, trailers, complete];
+  ::stage ENUM [request_line DEFAULT, fields, body_pending, fixed_body, chunk_size, chunk_data, trailers, complete];
 
   DOC <$ Checks each extension name and its optional token or quoted value. The decoder ignores
     extension semantics after checking the wire syntax. $>
@@ -112,8 +112,8 @@ PRIVATE(MODULE)
       ELSE {
         BREAK;
       }
-      IF ((digit AS SZ) > remaining || value > ((remaining - (digit AS SZ)) / 16)) {
-        THROW error::body_too_large;
+      IF (value > ((0 AS SZ) #!!) / 16) {
+        THROW error::bad_request;
       }
       value := value * 16 + (digit AS SZ);
       index++;
@@ -124,11 +124,14 @@ PRIVATE(MODULE)
     IF (index < line.size) {
       validate_extensions(line.subrange(@offset index));
     }
+    IF (value > remaining) {
+      THROW error::body_too_large;
+    }
     RETURN value;
   }
 }
 
-DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive input growth and compaction. Chunk data is decoded in place. $>
+DOC <$ Incrementally decodes HTTP/1.1 requests. Offsets survive input growth and compaction. Chunk data is decoded in place. $>
 ::request_decoder STRUCT ROOTED
 {
   PRIVATE(CLASS)
@@ -141,6 +144,7 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
     .position VAR SZ;
     .line_start VAR SZ;
     .method_length VAR SZ;
+    .path_start VAR SZ;
     .target_end VAR SZ;
     .fields_start VAR SZ;
     .body_start VAR SZ;
@@ -153,45 +157,77 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
     .expect_continue VAR BOOL;
     .close VAR BOOL;
 
-    DOC <$ Scans only bytes that have not already been examined, including an incomplete final CR. $>
+    DOC <$ A request line exceeds the message budget before any header field has been read. $>
+    .line_size_error FUNCTION() CONST: error
+    {
+      IF (.state == stage::request_line) {
+        RETURN error::bad_request;
+      }
+      RETURN error::headers_too_large;
+    }
+
+    DOC <$ Each line permits field content between delimiters. The request line and chunk
+      extensions impose their own syntax. A trailing CR is rechecked after the next read. $>
     .next_line FUNCTION(@bytes io::buffer_const_ref, @limit SZ) MUT: BOOL
     {
-      LOOP WHILE (.position < bytes.size) DO {
-        IF (.position - .line_start >= limit) {
-          THROW error::headers_too_large;
-        }
-        VAR character BYTE := bytes.data[.position];
+      VAR end := bytes.size;
+      IF (end - .line_start > limit) {
+        end := .line_start + limit;
+      }
+      VAR position := .position;
+      LOOP WHILE (position < end) DO {
+        VAR character := bytes.data[position];
         IF (character == '\r') {
-          IF (.position + 1 == bytes.size) {
+          IF (position + 1 == bytes.size) {
+            .position := position;
             RETURN FALSE;
           }
-          IF (bytes.data[.position + 1] != '\n') {
+          IF (bytes.data[position + 1] != '\n') {
             THROW error::bad_request;
           }
-          .position += 2;
+          .position := position + 2;
           IF (.position - .line_start > limit) {
-            THROW error::headers_too_large;
+            THROW .line_size_error();
           }
           RETURN TRUE;
         }
-        IF (character == '\n') {
+        IF (field_character(character) == FALSE) {
           THROW error::bad_request;
         }
-        .position++;
+        position++;
+      }
+      .position := position;
+      IF (end < bytes.size) {
+        THROW .line_size_error();
       }
       RETURN FALSE;
     }
 
     .request_line FUNCTION(@ARG:line io::buffer_const_ref) MUT
     {
-      .method_length := find_byte(@input line, @value ' ');
-      IF (.method_length >= line.size || valid_token(line.subrange(@offset 0, @size .method_length)) == FALSE) {
+      .method_length := token_length(line);
+      IF (.method_length == 0 || .method_length == line.size || line.data[.method_length] != ' ') {
         THROW error::bad_request;
       }
-      VAR start SZ := .method_length + 1;
-      .target_end := find_byte(@input line, @start start, @value ' ');
-      IF (.target_end == line.size || valid_target(line.subrange(@offset start, @size .target_end - start)) == FALSE ||
-        line.subrange(@offset .target_end + 1).content_equals("HTTP/1.1") == FALSE) {
+      VAR start := .method_length + 1;
+      VAR suffix io::buffer_const_ref := " HTTP/1.1";
+      IF (line.size - start <= suffix.size) {
+        THROW error::bad_request;
+      }
+      .target_end := line.size - suffix.size;
+      IF (line.subrange(@offset .target_end).content_equals(suffix) == FALSE) {
+        THROW error::bad_request;
+      }
+      VAR target := line.subrange(@offset start, @size .target_end - start);
+      .path_start := 0;
+      IF (target.data[0] == '*') {
+        IF (line.subrange(@offset 0, @size .method_length).content_equals("OPTIONS") == FALSE) {
+          THROW error::bad_request;
+        }
+      } ELSE IF (target.data[0] != '/') {
+        .path_start := absolute_target(@input target).path_start;
+      }
+      IF (valid_target(@ARG target, @path_start .path_start) == FALSE) {
         THROW error::bad_request;
       }
       .fields_start := .position;
@@ -204,23 +240,21 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
         THROW error::bad_request;
       }
       .known_length := TRUE;
-      .content_length := parse_length(@value value, @maximum .bounds.body);
+      .content_length := decimal(@value value, @maximum .bounds.body, @overflow error::body_too_large);
     }
 
     DOC <$ Validates a complete field line. Trailers cannot change message framing or routing. $>
     .field FUNCTION(@line io::buffer_const_ref, @trailer BOOL) MUT
     {
-      VAR colon := find_byte(@input line, @value ':');
-      IF (colon == line.size) {
+      VAR colon := token_length(line);
+      IF (colon == 0 || colon == line.size || line.data[colon] != ':') {
         THROW error::bad_request;
       }
       VAR name := line.subrange(@offset 0, @size colon);
       VAR value := trim(line.subrange(@offset colon + 1));
-      IF (valid_token(name) == FALSE || valid_field_value(value) == FALSE) {
-        THROW error::bad_request;
-      }
       IF (token_equals(@left name, @right "Host")) {
-        IF (trailer || .host || valid_host(value) == FALSE) {
+        VAR absolute := .path_start != 0;
+        IF (trailer || .host || ((value.size != 0 || absolute == FALSE) && valid_host(value) == FALSE)) {
           THROW error::bad_request;
         }
         .host := TRUE;
@@ -248,29 +282,31 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
         .expect_continue := TRUE;
       }
     }
-
-    DOC <$ Advances a request boundary while retaining any bytes of a subsequent pipelined request. $>
-    .advance FUNCTION() MUT
-    {
-      .begin += .position;
-      IF (.begin == .end) {
-        .begin := 0;
-        .end := 0;
-      }
-      .state := stage::request_line;
-      .position := 0;
-      .line_start := 0;
-      .content_length := 0;
-      .metadata := 0;
-      .known_length := FALSE;
-      .chunked := FALSE;
-      .host := FALSE;
-      .close := FALSE;
-      .expect_continue := FALSE;
-    }
   }
 
-  .CONSTRUCTOR FUNCTION(@limits:bounds limits DEFAULT(limits()), @capacity SZ DEFAULT(2048))
+  DOC <$ Retires a completed request and retains the next pipelined request.
+    TRUE indicates that the decoder needs another read before it can proceed. $>
+  PRIVATE(MODULE) .finish_request FUNCTION() MUT: BOOL
+  {
+    .begin += .position;
+    IF (.begin == .end) {
+      .begin := 0;
+      .end := 0;
+    }
+    .state := stage::request_line;
+    .position := 0;
+    .line_start := 0;
+    .content_length := 0;
+    .metadata := 0;
+    .known_length := FALSE;
+    .chunked := FALSE;
+    .host := FALSE;
+    .close := FALSE;
+    .expect_continue := FALSE;
+    RETURN .begin == .end;
+  }
+
+  .CONSTRUCTOR FUNCTION(@limits:bounds limits DEFAULT(limits()), @capacity SZ DEFAULT(1024))
   {
     .bounds := bounds;
     IF (capacity == 0) {
@@ -279,7 +315,7 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
     .storage.resize(capacity);
   }
 
-  DOC <$ Borrows writable space after need_input. The next commit must describe the received prefix. $>
+  DOC <$ Returns writable space for input. The next commit must describe the received prefix. $>
   .input FUNCTION() MUT: io::buffer_ref
   {
     IF (.end == .storage.size() && .begin != 0) {
@@ -304,15 +340,39 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
     .end += count;
   }
 
-  DOC <$ Consumes complete lines and body segments. A subsequent parse retires a previously completed request. $>
-  .parse FUNCTION() MUT: parse_result
+  DOC <$ A protocol switch transfers the bytes beyond the current HTTP message to the next parser. $>
+  PRIVATE(MODULE) .pending_bytes FUNCTION() MUT: io::buffer_ref
+  {
+    VAR start := .begin + .position;
+    RETURN io::buffer_ref(@buffer .storage).subrange(@offset start, @size .end - start);
+  }
+
+  PRIVATE(MODULE) .discard_pending FUNCTION(@ARG:count SZ) MUT
+  {
+    .begin += .position + count;
+    .position := 0;
+    IF (.begin == .end) {
+      .begin := 0;
+      .end := 0;
+    }
+  }
+
+  DOC <$ A streamed body releases input as the handler reads it. A buffered body occupies
+    contiguous storage after the header section. Both modes use the same framing rules. $>
+  PRIVATE(MODULE) .progress FUNCTION(@streaming BOOL) MUT: parse_result
   {
     IF (.state == stage::complete) {
-      .advance();
+      .finish_request();
     }
     VAR bytes := io::buffer_ref(@buffer .storage).subrange(@offset .begin, @size .end - .begin);
     LOOP DO {
+      IF (.state == stage::body_pending) {
+        RETURN parse_result::headers_ready;
+      }
       IF (.state == stage::fixed_body) {
+        IF (streaming && .content_length != 0 && .position < bytes.size) {
+          RETURN parse_result::body_data;
+        }
         IF (bytes.size - .position < .content_length) {
           RETURN parse_result::need_input;
         }
@@ -322,6 +382,9 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
       }
       IF (.state == stage::chunk_data) {
         VAR available SZ := bytes.size - .position;
+        IF (streaming && .chunk_bytes != 0 && available != 0) {
+          RETURN parse_result::body_data;
+        }
         IF (available < 2 || .chunk_bytes > available - 2) {
           RETURN parse_result::need_input;
         }
@@ -354,6 +417,14 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
       }
       .line_start := .position;
       IF (.state == stage::request_line) {
+        // RFC 9112 section 2.2 permits empty CRLF lines before a request.
+        IF (line.size == 0) {
+          .begin += .position;
+          bytes := bytes.subrange(@offset .position);
+          .position := 0;
+          .line_start := 0;
+          CONTINUE;
+        }
         .request_line(line);
       } ELSE IF (.state == stage::fields) {
         IF (line.size != 0) {
@@ -364,7 +435,9 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
           THROW error::bad_request;
         }
         .body_start := .position;
-        IF (.chunked) {
+        IF (streaming) {
+          .state := stage::body_pending;
+        } ELSE IF (.chunked) {
           .state := stage::chunk_size;
         }
         ELSE {
@@ -396,19 +469,90 @@ DOC <$ Incrementally decodes HTTP/1.1 origin-form requests. Offsets survive inpu
     }
   }
 
-  DOC <$ Borrows the completed request until the next decoder operation. $>
+  DOC <$ Buffers one complete request. A subsequent parse retires the completed request. $>
+  .parse FUNCTION() MUT: parse_result
+  {
+    RETURN .progress(@streaming FALSE);
+  }
+
+  PRIVATE(CLASS) .head FUNCTION(@ARG:bytes io::buffer_const_ref) CONST: request_view
+  {
+    VAR result request_view;
+    result.method := bytes.subrange(@offset 0, @size .method_length);
+    result.set_target(@ARG bytes.subrange(@offset .method_length + 1, @size .target_end - .method_length - 1),
+      @path_start .path_start);
+    result.headers := bytes.subrange(@offset .fields_start, @size .body_start - .fields_start - 2);
+    result.close := .close;
+    RETURN result;
+  }
+
+  DOC <$ Provides the completed request until the next decoder operation. $>
   .current FUNCTION() CONST: request_view
   {
-    IF (.state != stage::complete) {
+    IF (.state != stage::complete || .body_start == 0) {
       THROW error::bad_request;
     }
     VAR bytes := io::buffer_const_ref(@buffer .storage).subrange(@offset .begin, @size .position);
-    VAR result request_view;
-    result.method := bytes.subrange(@offset 0, @size .method_length);
-    result.set_target(bytes.subrange(@offset .method_length + 1, @size .target_end - .method_length - 1));
-    result.headers := bytes.subrange(@offset .fields_start, @size .body_start - .fields_start - 2);
+    VAR result := .head(bytes);
     result.body := bytes.subrange(@offset .body_start, @size .content_length);
-    result.close := .close;
     RETURN result;
+  }
+
+  DOC <$ The handler retains the header section while body reads recycle decoder storage. $>
+  PRIVATE(MODULE) .start_body FUNCTION(@headers MUT& io::byte_writer) MUT: request_view
+  {
+    headers.clear();
+    headers.write(io::buffer_const_ref(@buffer .storage).subrange(@offset .begin, @size .body_start));
+    VAR message := .head(headers.bytes());
+    .begin += .position;
+    .position := 0;
+    .line_start := 0;
+    .body_start := 0;
+    IF (.chunked) {
+      .state := stage::chunk_size;
+    } ELSE IF (.content_length == 0) {
+      .state := stage::complete;
+    } ELSE {
+      .state := stage::fixed_body;
+    }
+    RETURN message;
+  }
+
+  DOC <$ Consumes at most one contiguous payload fragment. A following delimiter or
+    pipelined request stays in the decoder. The destination must be nonempty. $>
+  PRIVATE(MODULE) .transfer_body FUNCTION(@buffer io::buffer_ref) MUT: SZ
+  {
+    VAR count := .end - .begin - .position;
+    IF (count > buffer.size) {
+      count := buffer.size;
+    }
+    IF (.state == stage::fixed_body) {
+      IF (count > .content_length) {
+        count := .content_length;
+      }
+      .content_length -= count;
+      IF (.content_length == 0) {
+        .state := stage::complete;
+      }
+    } ELSE {
+      IF (count > .chunk_bytes) {
+        count := .chunk_bytes;
+      }
+      .chunk_bytes -= count;
+      .content_length += count;
+    }
+    VAR start := .begin + .position;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      buffer.data[index] := .storage[start + index];
+    }
+    .begin := start + count;
+    .position := 0;
+    .line_start := 0;
+    RETURN count;
+  }
+
+  PRIVATE(MODULE) .body_finished FUNCTION() CONST: BOOL
+  {
+    RETURN .state == stage::complete;
   }
 }

@@ -50,8 +50,29 @@ PRIVATE(MODULE) ::settings_tests NAMESPACE
     TRY {
       VAR duplicate http3_state;
       duplicate.settings(@input bytes.bytes());
-    } CATCH reason CONST& error {
-      rejected := reason == error::bad_request;
+    } CATCH reason CONST& connection_error {
+      rejected := reason.code == http3_code::settings_error;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  DOC <$ The control stream parser waits for a complete frame, skips extension frames and
+    enforces monotonic MAX_PUSH_ID and GOAWAY values across deliveries. $>
+  ::control_stream UNIT_TEST
+  {
+    VAR data [16]BYTE :[4, 0, 33, 3, 0, 0, 0, 13, 1, 6, 7, 1, 3, 7, 1, 4];
+    VAR bytes io::buffer_const_ref :(@data data[&0], @size 16);
+    VAR state http3_state;
+    LOOP VALUE(size SZ) FROM(1) UNTIL(16) DO {
+      state.control_frames(@input bytes.subrange(@offset 0, @size size));
+    }
+    TEST_ASSERT(state.maximum_push.value() == 6);
+    TEST_ASSERT(state.goaway.value() == 3);
+    VAR rejected BOOL;
+    TRY {
+      state.control_frames(@input bytes);
+    } CATCH reason CONST& connection_error {
+      rejected := reason.code == http3_code::id_error;
     }
     TEST_ASSERT(rejected);
   }

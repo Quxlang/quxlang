@@ -4,6 +4,10 @@ IMPORT std;
 
 ::linux_use_io_uring OPTION BOOL DEFAULT_VALUE(TRUE);
 
+DOC <$ Milliseconds of uninterrupted worker activity before local io_uring submissions can accumulate.
+  Zero permits batching from the first submission after a wait. $>
+::async_io_batch_idle_threshold OPTION NUMBER DEFAULT_VALUE(10);
+
 DOC <$ Identifies invalid runtime worker counts and native socket operations rejected during submission. $>
 ::async_error ENUM [initialization_failed, submission_failed];
 
@@ -131,12 +135,24 @@ DOC <$
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
   .uses_io_uring INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL { RETURN .backend.uring??; }
 
-  DOC <$ Reports whether this worker is accumulating requests for its own busy io_uring loop.
-    Socket operations can use the current batch in place of an immediate transfer attempt. $>
+  DOC <$ Reserves one nonblocking attempt from the current worker's allowance.
+    Each scheduler activation starts with one attempt per submission slot.
+    Exhausting the allowance returns subsequent operations to the ring. $>
+  .try_immediate_operation INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
+  {
+    VAR owner := uring_owner;
+    IF (owner!? || owner != uring_submission_ring || owner->.driver != .backend.uring || owner->.immediate_budget == 0) {
+      RETURN FALSE;
+    }
+    owner->.immediate_budget--;
+    RETURN TRUE;
+  }
+
+  DOC <$ Reports whether this worker has been busy long enough to batch submissions to its own ring. $>
   .batching_uring_submissions INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
   {
     VAR owner := uring_owner;
-    RETURN owner?? && owner == uring_submission_ring && owner->.driver == .backend.uring && owner->.activity.batching;
+    RETURN owner?? && owner == uring_submission_ring && owner->.driver == .backend.uring && owner->.can_batch();
   }
 
   DOC <$ Returns a coherent snapshot of the live io_uring worker roles. The optional is empty on the epoll backend. $>

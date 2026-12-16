@@ -34,8 +34,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
       VAR finished BOOL := TRUE;
       TRY
       {
-        IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
-        finished := operation->.attempt();
+        finished := operation->.attempt(@code code);
       }
       CATCH DEFAULT { operation->.failure := CURRENT_EXCEPTION(); }
       IF (finished) { reader->.pending := NULL; }
@@ -114,13 +113,19 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
       :> .bytes:(@OTHER bytes), .completion:(@runtime reader.runtime->)
     { .reader := reader<-; .request := request; .partial := partial; }
 
-    .attempt FUNCTION() MUT: BOOL
+    .attempt FUNCTION(@code U32 DEFAULT(0)) MUT: BOOL
     {
-      LOOP WHILE (.bytes.size != 0) DO
-      {
+      IF (code != 0) {
+        read_failure(@reason translate_socket_error(@code code AS I64), @end_on_reset .reader->.socket.end_on_reset);
+        .request.require_eof_allowed();
+        RETURN TRUE;
+      }
+      LOOP WHILE (.bytes.size != 0) DO {
         VAR transferred SZ;
-        IF (transfer_socket#(@writing FALSE)(@handle .reader->.socket.native_socket(), @buffer .bytes, @result transferred) == FALSE)
-        { RETURN FALSE; }
+        IF (transfer_socket#(@writing FALSE)(@handle .reader->.socket.native_socket(), @buffer .bytes,
+          @result transferred, @end_on_reset .reader->.socket.end_on_reset) == FALSE) {
+          RETURN FALSE;
+        }
         .size += transferred;
         IF (transferred == 0) { .request.require_eof_allowed(); RETURN TRUE; }
         .bytes := .bytes.subrange(@offset transferred);
@@ -139,8 +144,9 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
         .reader->.readable := FALSE;
         VAR code := .reader->.status;
         .reader->.status := 0;
-        IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
-        IF (.attempt()) { RETURN TRUE; }
+        IF (.attempt(@code code)) {
+          RETURN TRUE;
+        }
       }
       .completion.begin();
       .reader->.pending := THIS<-;

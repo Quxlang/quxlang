@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/tls"
 	"encoding/binary"
 	"net"
 	"slices"
@@ -73,6 +74,10 @@ type transmission struct {
 }
 
 type peer struct {
+	datagramLimit                 int
+	probeReceived                 bool
+	discardLarge                  bool
+	discarded                     int
 	socket                        net.Conn
 	datagram                      [65535]byte
 	deadline                      time.Time
@@ -83,6 +88,7 @@ type peer struct {
 	next                          [3]uint64
 	connectionLimit, requestLimit int
 	streamLimits                  map[int]int
+	expectedFailure               *quicFailure
 }
 
 func (p *peer) install(level int, client, server []byte) {
@@ -123,6 +129,8 @@ func (p *peer) sendData(frames []byte) {
 	p.outstanding = append(p.outstanding, transmission{number, frames})
 }
 
+const minimumDatagramSize = 1200
+
 // Probe with fresh packet numbers when the loopback UDP queue loses a request.
 // Backoff never extends the deadline for completing the exchange.
 func (p *peer) readDatagram() []byte {
@@ -134,6 +142,7 @@ func (p *peer) readDatagram() []byte {
 		check(p.socket.SetReadDeadline(deadline))
 		size, err := p.socket.Read(p.datagram[:])
 		if err == nil {
+			require(size <= p.datagramLimit, "received %d bytes with a QUIC UDP payload limit of %d", size, p.datagramLimit)
 			return p.datagram[:size]
 		}
 		failure, ok := err.(net.Error)
@@ -151,6 +160,10 @@ func (p *peer) readDatagram() []byte {
 // within the first packet number range of each encryption level.
 func (p *peer) receive() (int, int, wire) {
 	packet := p.readDatagram()
+	for p.discardLarge && len(packet) > minimumDatagramSize {
+		p.discarded++
+		packet = p.readDatagram()
+	}
 	data := wire(packet)
 	first := data.number(1)
 	level := application
@@ -181,6 +194,11 @@ func (p *peer) receive() (int, int, wire) {
 	check(err)
 	if level == initial {
 		p.remote = bytes.Clone(source)
+	}
+	if level == application && len(packet) > minimumDatagramSize && !p.probeReceived {
+		require(len(packet) == p.datagramLimit, "unexpected QUIC path probe length %d", len(packet))
+		require(len(payload) > 0 && payload[0] == 1 && bytes.Equal(payload[1:], make([]byte, len(payload)-1)), "expected a PING and padding")
+		p.probeReceived = true
 	}
 	return level, number, payload
 }
@@ -232,19 +250,19 @@ func (p *peer) readCrypto(level int) []byte {
 	}
 }
 
-func startQUIC(s listeners, destination []byte, responseWindow int) (*peer, *handshake) {
+func startQUIC(s listeners, destination []byte, responseWindow, datagramLimit int) (*peer, *handshake) {
 	socket, err := net.DialTimeout("udp", s.h3, timeout)
 	check(err)
-	p := &peer{socket: socket, deadline: time.Now().Add(timeout), local: randomBytes(8), remote: destination}
+	p := &peer{socket: socket, deadline: time.Now().Add(timeout), local: randomBytes(8), remote: destination, datagramLimit: datagramLimit}
 	check(socket.SetWriteDeadline(p.deadline))
 	salt := encoded("38762cf7f55934b34d179ae6a4c80cadccbb7f0a")
 	secret := extract(p.remote, salt)
 	p.install(initial, expand(secret, "client in", nil, 32), expand(secret, "server in", nil, 32))
-	params := join(integer(15), field(p.local))
+	params := join(integer(15), field(p.local), integer(3), field(integer(p.datagramLimit)))
 	for i, value := range []int{1 << 20, responseWindow, 65536, 65536, 64, 8} {
 		params = join(params, integer(i+4), field(integer(value)))
 	}
-	return p, begin("h3", params)
+	return p, begin("h3", params, tls.TLS_AES_128_GCM_SHA256)
 }
 
 func (p *peer) completeQUIC(s listeners, h *handshake, offset int) {
@@ -268,7 +286,7 @@ func (p *peer) completeQUIC(s listeners, h *handshake, offset int) {
 }
 
 func openQUIC(s listeners) *peer {
-	p, h := startQUIC(s, randomBytes(8), 65536)
+	p, h := startQUIC(s, randomBytes(8), 65536, minimumDatagramSize)
 	p.completeQUIC(s, h, 0)
 	return p
 }

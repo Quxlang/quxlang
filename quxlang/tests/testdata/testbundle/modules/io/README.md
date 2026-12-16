@@ -88,3 +88,13 @@ io:
   options:
     linux_use_io_uring: false
 ```
+
+The numeric option `io::async_io_batch_idle_threshold` sets the number of
+milliseconds of uninterrupted worker activity required for io_uring batching.
+The default is 10. A worker flushes a partial batch before waiting. On wake
+it starts a fresh interval and submits each operation immediately until the
+threshold is reached. Zero enables batching from the first local submission.
+The batch size is at most 64 requests and cannot exceed the ring capacity.
+An available reaper tries to submit pending entries on every ring before
+dispatching callbacks on each periodic pass. It schedules the next pass
+after 1 ms if a peer is running an activation and after 5 ms otherwise.

@@ -4,60 +4,110 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Packet numbers identify individual sends. The payload identifier survives retransmission. $>
-  ::sent_packet STRUCT
+  DOC <$ Adjacent packet numbers share one tree node. A native word records the
+    occupied positions. A gap in the number space costs no storage. $>
+  ::packet_block_size STATIC SZ := SIZEOF(SZ) * 8;
+
+  ::packet_block STRUCT
   {
     .number VAR U64;
-    .payload VAR U64;
-
-    .CONSTRUCTOR FUNCTION(@number U64, @payload U64)
-    {
-      .number := number;
-      .payload := payload;
-    }
-  }
-
-  DOC <$ A packet number locates the start of an acknowledgement range. $>
-  ::packet_search STRUCT
-  {
-    .number VAR U64;
+    .present VAR SZ;
+    .payloads VAR [packet_block_size]SZ;
 
     .CONSTRUCTOR FUNCTION(@ARG:number U64)
     {
       .number := number;
     }
+  }
 
-    .OPERATOR<=> FUNCTION(@OTHER CONST& sent_packet) CONST: ORDER
+  DOC <$ Compares the block containing a packet number with a stored block. $>
+  ::packet_search STRUCT
+  {
+    .block VAR U64;
+
+    .CONSTRUCTOR FUNCTION(@ARG:number U64)
     {
-      RETURN .number <=> OTHER.number;
+      .block := number / (packet_block_size AS U64);
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER CONST& packet_block) CONST: ORDER
+    {
+      RETURN .block <=> OTHER.number;
     }
   }
 
-  DOC <$ Indexes packet numbers in one encryption level. The oldest and newest numbers also
-    identify the earliest and latest send times because packet numbers increase on each send. $>
+  DOC <$ Packet numbers increase with each send. Acknowledgements can erase
+    arbitrary subranges, including packets in the middle of a block. $>
   ::packet_index STRUCT
   {
-    .packets VAR std::avl_tree#sent_packet;
-
-    .insert FUNCTION(@number U64, @payload U64) MUT
+    PRIVATE(CLASS)
     {
-      VAR rank SZ := .packets.lower_bound(packet_search(number));
-      .packets.insert(@index rank, @value sent_packet(@number number, @payload payload));
+      .blocks VAR std::avl_tree#packet_block;
+    }
+
+    .empty FUNCTION() CONST: BOOL
+    {
+      RETURN .blocks.empty();
+    }
+
+    .first FUNCTION() CONST: SZ
+    {
+      VAR block CONST& packet_block := .blocks[0];
+      RETURN block.payloads[std::bit_width(block.present #&& (0 - block.present)) - 1];
+    }
+
+    .last FUNCTION() CONST: SZ
+    {
+      VAR block CONST& packet_block := .blocks[.blocks.size() - 1];
+      RETURN block.payloads[std::bit_width(block.present) - 1];
+    }
+
+    .insert FUNCTION(@number U64, @payload SZ) MUT
+    {
+      VAR key packet_search :(number);
+      VAR rank := .blocks.lower_bound(key);
+      IF (rank == .blocks.size() || .blocks[rank].number != key.block) {
+        .blocks.insert(@index rank, @value packet_block(key.block));
+      }
+      VAR index := (number % (packet_block_size AS U64)) AS CHECKED SZ;
+      VAR block MUT& packet_block := .blocks[rank];
+      block.payloads[index] := payload;
+      block.present #||= (1 AS SZ) #++ index;
     }
 
     .erase FUNCTION(@ARG:number U64) MUT
     {
-      .packets.erase(.packets.lower_bound(packet_search(number)));
+      VAR rank := .blocks.lower_bound(packet_search(number));
+      VAR index := (number % (packet_block_size AS U64)) AS CHECKED SZ;
+      VAR block MUT& packet_block := .blocks[rank];
+      block.present #&&= (((1 AS SZ) #++ index) #!!);
+      IF (block.present == 0) {
+        .blocks.erase(rank);
+      }
     }
 
-    DOC <$ Returns one outstanding payload in an inclusive acknowledgement range. $>
-    .find FUNCTION(@low U64, @high U64) CONST: std::optional#U64
+    DOC <$ Finds the first outstanding payload in an inclusive acknowledgement range.
+      Only the first block can contain entries below the lower bound. $>
+    .find FUNCTION(@low U64, @high U64) CONST: std::optional#SZ
     {
-      VAR rank SZ := .packets.lower_bound(packet_search(low));
-      IF (rank == .packets.size() || .packets[rank].number > high) {
-        RETURN NULL;
+      VAR key packet_search :(low);
+      VAR rank := .blocks.lower_bound(key);
+      LOOP WHILE (rank < .blocks.size()) DO {
+        VAR block CONST& packet_block := .blocks[rank];
+        VAR bits := block.present;
+        IF (block.number == key.block) {
+          bits #&&= ((0 AS SZ) #!!) #++ ((low % (packet_block_size AS U64)) AS CHECKED SZ);
+        }
+        IF (bits != 0) {
+          VAR index := std::bit_width(bits #&& (0 - bits)) - 1;
+          IF (block.number * (packet_block_size AS U64) + (index AS U64) > high) {
+            RETURN NULL;
+          }
+          RETURN block.payloads[index];
+        }
+        rank++;
       }
-      RETURN .packets[rank].payload;
+      RETURN NULL;
     }
   }
 
@@ -71,23 +121,23 @@ PRIVATE(MODULE)
   DOC <$ The oldest outstanding payload is the next probe candidate. The most recent send arms the timer. $>
   ::probe_candidate STRUCT
   {
-    .payload VAR std::optional#U64;
+    .payload VAR std::optional#SZ;
     .oldest VAR U64;
     .latest VAR U64;
 
-    .consider FUNCTION(@history CONST& packet_history, @pending CONST& std::map#[U64:transmission]) MUT
+    .consider FUNCTION(@history CONST& packet_history, @pending CONST& transmission_store) MUT
     {
-      VAR active CONST& std::avl_tree#sent_packet := history.active.packets;
+      VAR active CONST& packet_index := history.active;
       IF (active.empty()) {
         RETURN;
       }
-      VAR first := active[0].payload;
-      VAR oldest := pending.at(@key first).sent_at;
+      VAR first := active.first();
+      VAR oldest := pending.slots[first].sent_at;
       IF (.payload.has_value() == FALSE || oldest < .oldest) {
         .payload.emplace(@OTHER first);
         .oldest := oldest;
       }
-      VAR latest := pending.at(@key active[active.size() - 1].payload).sent_at;
+      VAR latest := pending.slots[active.last()].sent_at;
       IF (latest > .latest) {
         .latest := latest;
       }

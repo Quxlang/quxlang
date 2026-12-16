@@ -49,6 +49,7 @@ The following members exist in all three reference types.
 | [`is_valid`](#is_valid) | Reports whether the reference stores a socket handle. |
 | [`local_endpoint`](#local_endpoint) | Returns the local address and port of the socket. |
 | [`bind`](#bind) | Binds the socket to a local endpoint. |
+| [`set_receive_buffer_size`](#set_receive_buffer_size) | Requests receive queue space in bytes. |
 | [`close`](#close) | Closes the socket. |
 
 ## Obtaining a reference
@@ -129,7 +130,21 @@ On macOS, an endpoint whose IP version differs from the version of the socket,
 and a second `bind` of a socket that is already bound, throw
 `error::invalid_argument`.
 
-The module sets no address-reuse option on a socket before binding.
+On Linux, [TCP listener groups](tcp-listener.md) and
+[UDP session groups](udp-session.md#udp-session-groups) can enable
+`SO_REUSEPORT` before binding several sockets to a common endpoint.
+
+### `set_receive_buffer_size`
+
+```quxlang
+.set_receive_buffer_size FUNCTION(@ARG:bytes SZ) CONST
+```
+
+The reference requests `bytes` of receive queue space through `SO_RCVBUF`.
+The kernel can adjust the capacity to account for socket limits and packet
+metadata. The change applies to every reference to the socket.
+Zero and values above 2,147,483,647 raise `error::invalid_argument`.
+A native failure raises the translated [`net::error`](error.md).
 
 ### `close`
 

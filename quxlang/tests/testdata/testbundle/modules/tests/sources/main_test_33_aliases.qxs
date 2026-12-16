@@ -170,6 +170,16 @@ DOC <$ Transparent aliases preserve identity, lexical lookup, and declaration pr
     VAR value library::alias_exports::public_type;
     value.number := 43;
     TEST_ASSERT(value.number == 43);
+    VAR values [2]library::alias_exports::public_type;
+    values[0] := value;
+    TEST_ASSERT(values.SIZE() == 2);
+    TEST_ASSERT(values.BEGIN()[0].number == 43);
+  }
+
+  DOC <$ Naming the private target as an array element requires access to its declaration. $>
+  ::private_array_element_across_modules_test STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR values [2]library::alias_exports::hidden_type;
   }
 
   ::private_alias_across_modules_test STATIC_TEST EXPECT_COMPILATION_FAILURE

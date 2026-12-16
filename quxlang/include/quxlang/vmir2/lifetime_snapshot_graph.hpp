@@ -31,6 +31,8 @@ namespace quxlang::vmir2
     {
         std::optional< lifetime_snapshot_position > first;
         std::optional< lifetime_snapshot_position > last;
+        /// A suspension can occur between the two recorded endpoints of a shared lifetime.
+        bool at_suspension = false;
 
         /** Extends the range by one reachable CFG position. */
         void include(lifetime_snapshot_position position)
@@ -44,6 +46,7 @@ namespace quxlang::vmir2
         {
             if (range.first.has_value()) include(*range.first);
             if (range.last.has_value()) include(*range.last);
+            at_suspension |= range.at_suspension;
         }
     };
 

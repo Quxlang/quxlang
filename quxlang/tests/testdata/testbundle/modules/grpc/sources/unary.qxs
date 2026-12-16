@@ -1,0 +1,101 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+IMPORT protobuf;
+
+DOC <$ Standard gRPC completion codes. A handler can throw a nonzero status to discard its partial reply. $>
+::status ENUM BITS(8) [
+  ok DEFAULT = 0, cancelled = 1, unknown = 2, invalid_argument = 3, deadline_exceeded = 4,
+  not_found = 5, already_exists = 6, permission_denied = 7, resource_exhausted = 8,
+  failed_precondition = 9, aborted = 10, out_of_range = 11, unimplemented = 12,
+  internal = 13, unavailable = 14, data_loss = 15, unauthenticated = 16
+];
+
+PRIVATE(MODULE)
+{
+  DOC <$ A unary call carries exactly one length-prefixed message. $>
+  ::request_message FUNCTION(@ARG:body io::buffer_const_ref): io::buffer_const_ref
+  {
+    IF (body.size < 5) {
+      THROW status::invalid_argument;
+    }
+    VAR input io::byte_reader :(@input body);
+    VAR compression := input.number(1);
+    VAR length := input.number(4);
+    IF (compression > 1 || length != (input.remaining() AS U64)) {
+      THROW status::invalid_argument;
+    }
+    IF (compression == 1) {
+      THROW status::unimplemented;
+    }
+    RETURN body.subrange(@offset 5);
+  }
+
+  DOC <$ Fills the reserved frame prefix after the handler has appended its serialized reply. $>
+  ::finish_message FUNCTION(@ARG:body MUT& io::byte_writer)
+  {
+    IF (body.size() < 5) {
+      THROW status::internal;
+    }
+    VAR size := body.size() - 5;
+    IF ((size AS U64) > 4294967295) {
+      THROW status::resource_exhausted;
+    }
+    VAR bytes := body.writable();
+    bytes.data[0] := 0;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      bytes.data[4 - index] := (size #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+  }
+}
+
+DOC <$ Handles an uncompressed unary Protocol Buffers call over HTTP/2. The handler reads
+  one message through @input and appends a serialized message to @output. The response
+  carries the completion code in a final grpc-status field. $>
+::unary FUNCTION(@request CONST& http::request_view, @response MUT& http::response, @handler AUTO)
+{
+  IF (request.protocol != http::version::http2 || request.method.content_equals("POST") == FALSE) {
+    response.status := 400;
+    RETURN;
+  }
+  VAR media := request.header("content-type");
+  IF (media.has_value() == FALSE ||
+    (http::token_equals(@left media.value(), @right "application/grpc") == FALSE &&
+      http::token_equals(@left media.value(), @right "application/grpc+proto") == FALSE)) {
+    response.status := 415;
+    RETURN;
+  }
+  VAR transfer := request.header("te");
+  IF (transfer.has_value() == FALSE || http::contains_token(@value transfer.value(), @token "trailers") == FALSE) {
+    response.status := 400;
+    RETURN;
+  }
+  response.set_content_type("application/grpc");
+  VAR result status;
+  TRY {
+    VAR message := request_message(request.body);
+    response.body.extend(5);
+    handler(@input message, @output response.body);
+    finish_message(response.body);
+  } CATCH failure CONST& status {
+    result := failure;
+    IF (result == status::ok) {
+      result := status::internal;
+    }
+  } CATCH invalid CONST& protobuf::invalid_encoding {
+    result := status::invalid_argument;
+  } CATCH DEFAULT {
+    result := status::internal;
+  }
+  IF (result == status::ok) {
+    response.add_trailer(@name "grpc-status", @value "0");
+  } ELSE {
+    response.body.clear();
+    VAR code io::byte_writer;
+    VAR number [1]BYTE;
+    result.SERIALIZE(@OUTPUT_ITERATOR number[&0]);
+    code.write_unsigned(number[0] AS U8 AS U64);
+    response.add_trailer(@name "grpc-status", @value code.bytes());
+  }
+}

@@ -1,0 +1,119 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ A field number, wire type, varint, length or group boundary violates the Protocol Buffers wire format. $>
+::invalid_encoding STRUCT
+{
+}
+
+DOC <$ The low three bits of a field key identify the encoding of its value. $>
+::wire_type ENUM BITS(8) [varint DEFAULT = 0, fixed64 = 1, length_delimited = 2,
+  start_group = 3, end_group = 4, fixed32 = 5];
+
+DOC <$ Reads an unsigned base-128 integer, including a possible tenth byte carrying only bit 63. $>
+::read_varint FUNCTION(@ARG:input MUT& io::byte_reader): U64
+{
+  VAR value U64;
+  VAR shift SZ;
+  LOOP WHILE (input.remaining() != 0) DO {
+    VAR octet := input.number(1);
+    IF (shift == 63 && octet > 1) {
+      THROW invalid_encoding();
+    }
+    value #||= (octet #&& 127) #++ shift;
+    IF (octet < 128) {
+      RETURN value;
+    }
+    shift += 7;
+  }
+  THROW invalid_encoding();
+}
+
+DOC <$ Appends an unsigned integer in the shortest base-128 representation. $>
+::write_varint FUNCTION(@value U64, @output MUT& io::byte_writer)
+{
+  VAR remaining := value;
+  LOOP WHILE (remaining >= 128) DO {
+    output.write_byte(((remaining #&& 127) #|| 128) AS CHECKED U8 AS BYTE);
+    remaining := remaining #-- 7;
+  }
+  output.write_byte(remaining AS CHECKED U8 AS BYTE);
+}
+
+DOC <$ A field key separates the schema field number from the wire type. $>
+::field_key STRUCT
+{
+  .number VAR U32;
+  .encoding VAR wire_type;
+
+  DOC <$ Returns FALSE at a message boundary. The caller consumes or skips each field value before the next key. $>
+  .read FUNCTION(@ARG:input MUT& io::byte_reader) MUT: BOOL
+  {
+    IF (input.remaining() == 0) {
+      RETURN FALSE;
+    }
+    VAR key := read_varint(input);
+    IF (key < 8 || key > 4294967295 || (key #&& 7) > 5) {
+      THROW invalid_encoding();
+    }
+    .number := (key #-- 3) AS CHECKED U32;
+    VAR tag [1]BYTE;
+    tag[0] := (key #&& 7) AS CHECKED U8 AS BYTE;
+    .encoding.DESERIALIZE(@INPUT_ITERATOR tag[&0]);
+    RETURN TRUE;
+  }
+
+  DOC <$ Skips an unknown field. An explicit stack checks matching end tags in nested groups. $>
+  .skip FUNCTION(@ARG:input MUT& io::byte_reader) CONST
+  {
+    VAR key := THIS;
+    VAR groups std::dynarr#U32;
+    LOOP DO {
+      IF (key.encoding == wire_type::varint) {
+        read_varint(input);
+      } ELSE IF (key.encoding == wire_type::start_group) {
+        groups.push_back(key.number);
+      } ELSE IF (key.encoding == wire_type::end_group) {
+        IF (groups.empty() || groups.back() != key.number) {
+          THROW invalid_encoding();
+        }
+        groups.pop_back();
+      } ELSE {
+        VAR length U64 := 4;
+        IF (key.encoding == wire_type::fixed64) {
+          length := 8;
+        } ELSE IF (key.encoding == wire_type::length_delimited) {
+          length := read_varint(input);
+        }
+        IF (length > (input.remaining() AS U64)) {
+          THROW invalid_encoding();
+        }
+        input.take(length AS CHECKED SZ);
+      }
+      IF (groups.empty()) {
+        RETURN;
+      }
+      IF (key.read(input) == FALSE) {
+        THROW invalid_encoding();
+      }
+    }
+  }
+}
+
+DOC <$ Reads an int32 value from the low 32 bits of a varint. $>
+::read_int32 FUNCTION(@ARG:input MUT& io::byte_reader): I32
+{
+  RETURN read_varint(input) AS PARTIAL I32;
+}
+
+DOC <$ Writes the key and value of an int32 field. Negative values use a sign-extended ten-byte varint. $>
+::write_int32 FUNCTION(@field U32, @value I32, @output MUT& io::byte_writer)
+{
+  IF (field == 0 || field > 536870911) {
+    THROW invalid_encoding();
+  }
+  write_varint(@value (field AS U64) #++ 3, @output output);
+  write_varint(@value value AS I64 AS PARTIAL U64, @output output);
+}

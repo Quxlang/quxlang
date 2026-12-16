@@ -1,0 +1,31 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::http3_tests NAMESPACE
+{
+  DOC <$ The request body limit applies across DATA frames. A rejected stream
+    cannot contribute fields or bytes to the next request on the queue. $>
+  ::successive_messages UNIT_TEST
+  {
+    VAR input [21]BYTE :[1, 8, 0, 0, 212, 215, 193, 80, 1, 97, 0, 2, 97, 98, 0, 0, 0, 3, 99, 100, 101];
+    VAR data io::buffer_const_ref :(@data input[&0], @size input.SIZE());
+    VAR incoming http3_message;
+    VAR rejected BOOL;
+    TRY {
+      incoming.decode(@input data, @limits limits(@body 4));
+    } CATCH reason CONST& error {
+      rejected := reason == error::body_too_large;
+    }
+    TEST_ASSERT(rejected);
+    VAR full := incoming.decode(@input data, @limits limits(@body 5));
+    TEST_ASSERT(full.method.content_equals("POST"));
+    TEST_ASSERT(full.body.content_equals("abcde"));
+    input[4] := 209;
+    input[9] := 98;
+    VAR next := incoming.decode(@input data.subrange(@offset 0, @size 10), @limits limits(@body 0));
+    TEST_ASSERT(next.method.content_equals("GET"));
+    TEST_ASSERT(next.header("Host").value().content_equals("b"));
+    TEST_ASSERT(next.body.size == 0);
+  }
+}

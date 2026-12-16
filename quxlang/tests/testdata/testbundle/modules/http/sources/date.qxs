@@ -1,0 +1,120 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A response batch uses a single clock sample. The 29-byte IMF-fixdate
+    representation changes only when the sample crosses a second boundary. $>
+  ::response_date STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .text VAR [29]BYTE;
+      .seconds VAR U64;
+      .valid VAR BOOL;
+
+      .pair FUNCTION(@offset SZ, @value U32) MUT
+      {
+        .text[offset] := (48 + (value / 10)) AS CHECKED U8 AS BYTE;
+        .text[offset + 1] := (48 + (value % 10)) AS CHECKED U8 AS BYTE;
+      }
+    }
+
+    DOC <$ The Gregorian calendar repeats after 146097 days. Beginning each
+      year in March puts the possible leap day at the end of the year. $>
+    .set FUNCTION(@seconds U64) MUT
+    {
+      IF (.valid && .seconds == seconds) {
+        RETURN;
+      }
+      // IMF-fixdate requires a four-digit year.
+      IF (seconds >= 253402300800) {
+        .valid := FALSE;
+        RETURN;
+      }
+      VAR days := (seconds / 86400) AS CHECKED U32;
+      VAR within_day := (seconds % 86400) AS CHECKED U32;
+      VAR march_days := days + 719468;
+      VAR cycle := march_days / 146097;
+      VAR day := march_days % 146097;
+      VAR year := (day - (day / 1460) + (day / 36524) - (day / 146096)) / 365;
+      VAR within_year := day - (365 * year + (year / 4) - (year / 100));
+      VAR month := (5 * within_year + 2) / 153;
+      VAR date := within_year - ((153 * month + 2) / 5) + 1;
+      year += 400 * cycle;
+      IF (month >= 10) {
+        year++;
+      }
+      VAR weekdays io::buffer_const_ref := "ThuFriSatSunMonTueWed";
+      VAR months io::buffer_const_ref := "MarAprMayJunJulAugSepOctNovDecJanFeb";
+      LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
+        .text[index] := weekdays.data[((days % 7) AS SZ) * 3 + index];
+        .text[8 + index] := months.data[(month AS SZ) * 3 + index];
+      }
+      .text[3] := ',';
+      .text[4] := ' ';
+      .pair(@offset 5, @value date);
+      .text[7] := ' ';
+      .text[11] := ' ';
+      .pair(@offset 12, @value year / 100);
+      .pair(@offset 14, @value year % 100);
+      .text[16] := ' ';
+      .pair(@offset 17, @value within_day / 3600);
+      .text[19] := ':';
+      .pair(@offset 20, @value (within_day / 60) % 60);
+      .text[22] := ':';
+      .pair(@offset 23, @value within_day % 60);
+      .text[25] := ' ';
+      .text[26] := 'G';
+      .text[27] := 'M';
+      .text[28] := 'T';
+      .seconds := seconds;
+      .valid := TRUE;
+    }
+
+    .refresh FUNCTION() MUT
+    {
+      TRY {
+        .set(@seconds RUNTIME_MODULE::unix_seconds());
+      } CATCH failure CONST& RUNTIME_MODULE::clock_failure {
+        .valid := FALSE;
+      }
+    }
+
+    .bytes FUNCTION() CONST: io::buffer_const_ref
+    {
+      IF (.valid == FALSE) {
+        RETURN io::buffer_const_ref();
+      }
+      RETURN io::buffer_const_ref(@data .text[&0], @size .text.SIZE());
+    }
+
+    DOC <$ Each valid second has a distinct nonzero table key, including the epoch. $>
+    .key FUNCTION() CONST: U64
+    {
+      IF (.valid) {
+        RETURN .seconds + 1;
+      }
+      RETURN 0;
+    }
+  }
+}
+
+PRIVATE(MODULE) ::gregorian_dates DUAL_TEST
+{
+  VAR date response_date;
+  TEST_ASSERT(date.bytes().size == 0);
+  date.set(@seconds 0);
+  TEST_ASSERT(date.bytes().content_equals("Thu, 01 Jan 1970 00:00:00 GMT"));
+  date.set(@seconds 784111777);
+  TEST_ASSERT(date.bytes().content_equals("Sun, 06 Nov 1994 08:49:37 GMT"));
+  date.set(@seconds 951782400);
+  TEST_ASSERT(date.bytes().content_equals("Tue, 29 Feb 2000 00:00:00 GMT"));
+  date.set(@seconds 4107542400);
+  TEST_ASSERT(date.bytes().content_equals("Mon, 01 Mar 2100 00:00:00 GMT"));
+  date.set(@seconds 253402300799);
+  TEST_ASSERT(date.bytes().content_equals("Fri, 31 Dec 9999 23:59:59 GMT"));
+  date.set(@seconds 253402300800);
+  TEST_ASSERT(date.bytes().size == 0);
+}

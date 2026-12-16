@@ -26,4 +26,74 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
     TEST_ASSERT(value == 12);
   }
+
+  ::accumulate FUNCTION(@VALUE:value MUT& I32) ASYNC
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+      VAR increment I32;
+      {
+        VAR scratch [128]I32;
+        IF (index == 0) {
+          scratch[index] := 1;
+        } ELSE {
+          scratch[index] := 2;
+        }
+        increment := value + scratch[index];
+      }
+      AWAIT(FALSE);
+      value += increment;
+    }
+  }
+
+  DOC <$ Each iteration releases its array before suspending. The loop index and
+    the computed increment survive the suspension. $>
+  ::branch_before_suspension DUAL_TEST
+  {
+    VAR driver coroutine_frame_tests::controller;
+    VAR value I32 := 3;
+    VAR frame accumulate#(@VALUE MUT& I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
+    TEST_ASSERT(SIZEOF(DECLTYPE(frame)) < SIZEOF([128]I32));
+    frame.INITIALIZE(@VALUE value);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(value == 3);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(value == 7);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver));
+    TEST_ASSERT(value == 16);
+  }
+
+  ::per_iteration_cleanup FUNCTION(@result MUT& I32) ASYNC CANCELLABLE(INSTANT)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+      VAR state [2]I32;
+      IF (index == 0) {
+        state[index] := 7;
+      } ELSE {
+        state[index] := result + 5;
+      }
+      DEFER {
+        result := state[index];
+      }
+      AWAIT(FALSE);
+      state[index] += 1;
+    }
+  }
+
+  DOC <$ Cancellation uses the live array of the suspended iteration, including
+    when only the deferred cleanup reads the value along the cancellation path. $>
+  ::cancel_second_iteration DUAL_TEST
+  {
+    VAR driver coroutine_frame_tests::controller;
+    driver.quiescent := TRUE;
+    VAR value I32;
+    VAR frame per_iteration_cleanup#(@result MUT& I32, @CONTROLLER coroutine_frame_tests::controller)::FRAME_TYPE;
+    frame.INITIALIZE(@result value);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(value == 0);
+    TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
+    TEST_ASSERT(value == 8);
+    TEST_ASSERT(frame.TRY_CANCEL(@CO_CONTROLLER driver));
+    TEST_ASSERT(value == 13);
+    TEST_ASSERT(driver.cancellations == 1);
+  }
 }

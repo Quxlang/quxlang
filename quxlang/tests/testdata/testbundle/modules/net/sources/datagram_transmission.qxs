@@ -1,0 +1,36 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Each outgoing UDP datagram owns one message and its destination. $>
+::outgoing_datagram STRUCT
+{
+  .destination VAR endpoint;
+  .data VAR io::byte_writer;
+}
+
+DOC <$ Sends a prefix of the datagrams in order and returns its length in messages.
+  A nonempty range sends at least one datagram or raises the first socket error.
+  The socket and the input range must outlive the operation. $>
+::send_batch FUNCTION(@socket udp_session_ref, @packets CONST=>>outgoing_datagram, @count SZ) AUTOASYNC: SZ
+{
+  IF (count == 0) {
+    RETURN 0;
+  }
+  STATIC_IF (OS_LINUX) {
+    IF (count > 1) {
+      VAR immediate := TRUE;
+      STATIC_IF (HAVE_ARGUMENT(CONTROLLER)) {
+        immediate := CONTROLLER.io_runtime().try_immediate_operation();
+      }
+      IF (immediate) {
+        VAR sent := send_datagram_prefix(@handle socket.native_socket(), @packets packets, @count count);
+        IF (sent != 0) {
+          RETURN sent;
+        }
+      }
+    }
+  }
+  socket.send(@buffer packets[0].data.bytes(), @destination packets[0].destination);
+  RETURN 1;
+}

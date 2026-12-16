@@ -127,7 +127,8 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ The owner submits an isolated operation immediately and flushes a final partial batch before sleeping. $>
+  DOC <$ A busy owner flushes its partial batch before sleeping. The first operation after
+    an idle wait uses the new busy interval, even when the previous interval enabled batching. $>
   ::flush_before_ring_wait INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver io_uring_driver :(@entries 8, @workers 1, @cooperative TRUE);
@@ -135,27 +136,43 @@ PRIVATE(MODULE)
     driver.attach(@scheduler scheduler);
     VAR first submission_observer;
     VAR last submission_observer;
-    VAR immediate BOOL;
+    VAR restarted BOOL;
     VAR batched BOOL;
     VAR worker std::thread :(@ARG -< [driver] { driver.work(@worker 0); });
     DEFER {
       scheduler.stop();
       worker.join();
     }
-    scheduler.post(@operation -< [driver, first, last, immediate, batched] {
+    scheduler.post(@operation -< [driver, first, batched] {
       VAR owner := driver.workers[0];
+      // Advance the busy interval without making the test wait for the configured duration.
+      owner->.last_idle_nanoseconds -= uring_batch_threshold_nanoseconds;
       driver.submit(@operation first);
-      immediate := owner->.processor.ring.queued_count() == 0;
-      owner->.activity.batching := TRUE;
-      driver.submit(@operation last);
       batched := owner->.processor.ring.queued_count() == 1;
     });
     scheduler.drain();
     VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 2000000000;
+    LOOP WHILE (driver.worker_counts().idle == 0 || first.deliveries.LOAD#ATOMIC_ACQUIRE() == 0) DO {
+      TEST_ASSERT(RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline);
+      RUNTIME_MODULE::yield_thread_execution();
+    }
+    VAR posted := RUNTIME_MODULE::monotonic_nanoseconds();
+    scheduler.post(@operation -< [driver, last, restarted, =posted] {
+      VAR owner := driver.workers[0];
+      VAR before := RUNTIME_MODULE::monotonic_nanoseconds() - owner->.last_idle_nanoseconds;
+      driver.submit(@operation last);
+      VAR queued := owner->.processor.ring.queued_count();
+      VAR after := RUNTIME_MODULE::monotonic_nanoseconds() - owner->.last_idle_nanoseconds;
+      // The worker can cross the threshold during the submission itself.
+      restarted := owner->.last_idle_nanoseconds >= posted &&
+        ((queued == 0 && before < uring_batch_threshold_nanoseconds) ||
+          (queued == 1 && after >= uring_batch_threshold_nanoseconds));
+    });
+    scheduler.drain();
     LOOP WHILE (last.deliveries.LOAD#ATOMIC_ACQUIRE() == 0 && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
       RUNTIME_MODULE::yield_thread_execution();
     }
-    TEST_ASSERT(immediate && batched);
+    TEST_ASSERT(batched && restarted);
     TEST_ASSERT(first.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && first.result == 0);
     TEST_ASSERT(last.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && last.result == 0);
   }
@@ -177,7 +194,7 @@ PRIVATE(MODULE)
     }
     scheduler.post(@operation -< [driver, operation, started, batched, delivered] {
       VAR owner := driver.workers[0];
-      owner->.activity.batching := TRUE;
+      owner->.last_idle_nanoseconds -= uring_batch_threshold_nanoseconds;
       driver.submit(@operation operation);
       batched := owner->.processor.ring.queued_count() == 1;
       started.release();
@@ -201,14 +218,16 @@ PRIVATE(MODULE)
     operations each receive their native completion. $>
   ::failed_ring_batch INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR driver io_uring_driver :(@entries 8, @workers 1);
+    VAR driver io_uring_driver :(@entries uring_batch_limit, @workers 1);
     VAR worker := driver.workers[0];
     VAR processor MUT& io_uring_processor := worker->.processor;
     VAR accepted submission_observer;
-    VAR rejected submission_observer;
+    VAR rejected [uring_batch_limit - 1]submission_observer;
     VAR later submission_observer;
     processor.enqueue(@operation accepted);
-    processor.enqueue(@operation rejected);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(rejected.SIZE()) DO {
+      processor.enqueue(@operation rejected[index]);
+    }
     VAR descriptor := processor.ring.descriptor;
     VAR submitted := syscall::linux::io_uring_enter(@descriptor descriptor, @submission_count 1,
       @minimum_completion_count 0, @flags 0, @signal_mask NULL, @signal_mask_size 0);
@@ -219,8 +238,12 @@ PRIVATE(MODULE)
     TEST_ASSERT(processor.ring.queued_count() == 0);
     processor.submit(@operation later);
     TEST_ASSERT(processor.wait(@minimum 2, @timeout_nanoseconds 2000000000));
-    TEST_ASSERT(driver.collect_ring(@ring worker, @activation uring_unowned) == 3);
-    TEST_ASSERT(rejected.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && rejected.result == -9);
+    VAR delivered := driver.collect_ring(@ring worker, @activation uring_unowned);
+    delivered += driver.collect_ring(@ring worker, @activation uring_unowned);
+    TEST_ASSERT(delivered == rejected.SIZE() + 2);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(rejected.SIZE()) DO {
+      TEST_ASSERT(rejected[index].deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && rejected[index].result == -9);
+    }
     TEST_ASSERT(accepted.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && accepted.result == 0);
     TEST_ASSERT(later.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && later.result == 0);
     TEST_ASSERT(processor.pending_count() == 0);
@@ -326,6 +349,33 @@ PRIVATE(MODULE)
       .total-> := .last;
       IF (.last == .expected) { .scheduler->.stop(); }
     }
+  }
+
+  DOC <$ The reaper submits work from later rings before an earlier completion can end its wait. $>
+  ::reaper_submits_before_handoff INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers 3);
+    VAR scheduler std::cort_scheduler :(@workers 3, @wake_context NULL, @wake NULL);
+    driver.attach(@scheduler scheduler);
+    VAR total SZ;
+    VAR first ring_delivery_order;
+    first.scheduler := scheduler<-;
+    first.total := total<-;
+    first.expected := 1;
+    VAR pending submission_observer;
+    VAR ready := driver.workers[0];
+    VAR later := driver.workers[1];
+    ready->.processor.submit(@operation first);
+    TEST_ASSERT(ready->.processor.wait(@minimum 1, @timeout_nanoseconds 2000000000));
+    later->.processor.enqueue(@operation pending);
+    driver.work(@worker 2);
+    VAR queued := later->.processor.ring.queued_count();
+    // Retire the registration even if the reaper missed this ring.
+    later->.processor.flush();
+    TEST_ASSERT(later->.processor.wait(@minimum 1, @timeout_nanoseconds 2000000000));
+    TEST_ASSERT(later->.processor.process_completions(@maximum 1) == 1);
+    TEST_ASSERT(first.last == 1 && queued == 0);
+    TEST_ASSERT(pending.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && pending.result == 0);
   }
 
   DOC <$ A worker discovers a later completion while a previously advertised ring has several batches ready. $>
