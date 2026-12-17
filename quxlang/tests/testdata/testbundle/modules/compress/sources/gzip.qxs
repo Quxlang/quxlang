@@ -1,0 +1,19 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Appends one gzip member with a fixed Huffman DEFLATE block. Input storage
+  must be independent of the destination. The size field counts bytes modulo 2^32. $>
+::write_gzip FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  VAR header [10]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+  output.write(io::buffer_const_ref(@data header[&0], @size 10));
+  deflate_block(@input input, @output output);
+  VAR crc := crc32(input);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    output.write_byte((crc #-- (index * 8)) AS PARTIAL U8 AS BYTE);
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+    output.write_byte((input.size #-- (index * 8)) AS PARTIAL U8 AS BYTE);
+  }
+}

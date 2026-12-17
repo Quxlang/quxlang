@@ -1,0 +1,146 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::scale STATIC U32 := 4;
+::columns STATIC U32 := 160;
+::rows STATIC U32 := 100;
+::width STATIC U32 := columns * scale;
+::height STATIC U32 := rows * scale;
+::horizon STATIC U32 := 62;
+
+::rgb ALIAS [3]U32;
+
+DOC <$ Each rectangle records one Vulkan color attachment clear at pixel-art resolution. $>
+::drawing STRUCT
+{
+  .commands VAR ADDRESS;
+  .clear VAR clear_regions;
+
+  .rectangle FUNCTION(@x U32, @y U32, @width:w U32, @height:h U32, @color rgb) CONST
+  {
+    VAR attachment clear_attachment;
+    attachment.aspect := 1;
+    attachment.red := (color[0] AS APPROXIMATE F32) / 255.0;
+    attachment.green := (color[1] AS APPROXIMATE F32) / 255.0;
+    attachment.blue := (color[2] AS APPROXIMATE F32) / 255.0;
+    attachment.alpha := 1.0;
+    VAR rect clear_rectangle;
+    rect.x := (x * scale) AS CHECKED I32;
+    rect.y := (y * scale) AS CHECKED I32;
+    rect.width := w * scale;
+    rect.height := h * scale;
+    rect.layers := 1;
+    VAR commands := .commands;
+    .clear(% [commands, 1, IBC_GETADDR(@PTR attachment<-), 1, IBC_GETADDR(@PTR rect<-)]);
+  }
+
+  .gradient FUNCTION(@from U32, @until U32, @top rgb, @bottom rgb) CONST
+  {
+    LOOP VALUE(y U32) FROM(from) UNTIL(until) DO {
+      VAR color rgb;
+      LOOP VALUE(channel SZ) FROM(0) UNTIL(3) DO {
+        color[channel] := ((top[channel] * (until - y)) + (bottom[channel] * (y - from))) / (until - from);
+      }
+      .rectangle(@x 0, @y y, @width columns, @height 1, @color color);
+    }
+  }
+
+  DOC <$ A piecewise linear ridge joins elevations spaced ten columns apart. $>
+  .ridge FUNCTION(@profile [17]U32, @color rgb, @shore U32) CONST
+  {
+    LOOP VALUE(x U32) FROM(0) UNTIL(columns) DO {
+      VAR index := (x / 10) AS SZ;
+      VAR step := x % 10;
+      VAR y := ((profile[index] * (10 - step)) + (profile[index + 1] * step)) / 10;
+      IF (y < shore) {
+        .rectangle(@x x, @y y, @width 1, @height shore - y, @color color);
+      }
+    }
+  }
+
+  .pine FUNCTION(@x U32, @base U32, @size U32, @color rgb) CONST
+  {
+    .rectangle(@x x, @y base - size, @width 1, @height size, @color color);
+    LOOP VALUE(level U32) FROM(1) UNTIL(size - 2) DO {
+      VAR reach := (level / 5) + (level % 5) / 2;
+      .rectangle(@x x - reach, @y (base - size) + level, @width (reach * 2) + 1, @height 1, @color color);
+    }
+  }
+}
+
+::paint FUNCTION(@canvas CONST& drawing)
+{
+  VAR dusk rgb :[45, 36, 104];
+  VAR rose rgb :[220, 89, 132];
+  VAR peach rgb :[255, 180, 108];
+  VAR gold rgb :[255, 219, 136];
+  VAR light rgb :[255, 243, 182];
+  VAR water rgb :[137, 76, 145];
+  VAR deep rgb :[40, 36, 94];
+  VAR distant rgb :[168, 81, 130];
+  VAR middle rgb :[104, 59, 122];
+  VAR dark rgb :[51, 39, 93];
+  VAR ink rgb :[22, 21, 56];
+  canvas.gradient(@from 0, @until 38, @top dusk, @bottom rose);
+  canvas.gradient(@from 38, @until horizon, @top rose, @bottom peach);
+  canvas.gradient(@from horizon, @until rows, @top water, @bottom deep);
+  VAR stars [21]U32 :[6, 12, 17, 23, 31, 39, 43, 52, 60, 65, 69, 76, 84, 94, 102, 115, 121, 132, 137, 144, 154];
+  VAR elevations [21]U32 :[16, 4, 24, 12, 8, 19, 5, 23, 10, 15, 6, 21, 12, 4, 15, 7, 17, 10, 23, 5, 14];
+  LOOP VALUE(index SZ) FROM(0) UNTIL(stars.SIZE()) DO {
+    VAR x := stars[index];
+    VAR y := elevations[index];
+    IF (index == 4 || index == 17) {
+      canvas.rectangle(@x x - 1, @y y, @width 3, @height 1, @color rose);
+      canvas.rectangle(@x x, @y y - 1, @width 1, @height 3, @color rose);
+    }
+    canvas.rectangle(@x x, @y y, @width 1, @height 1, @color light);
+  }
+
+  LOOP VALUE(y U32) FROM(22) UNTIL(57) DO {
+    VAR distance := (y AS CHECKED I32) - 39;
+    VAR radius U32;
+    LOOP WHILE (((radius + 1) * (radius + 1)) + ((distance * distance) AS CHECKED U32) <= 304) DO {
+      radius++;
+    }
+    VAR sun := light;
+    IF (y >= 40) {
+      sun := gold;
+    }
+    IF (y >= 49) {
+      sun := peach;
+    }
+    IF (y < 44 || y % 4 != 0) {
+      canvas.rectangle(@x 101 - radius, @y y, @width (radius * 2) + 1, @height 1, @color sun);
+    }
+  }
+  VAR far [17]U32 :[50, 44, 47, 41, 49, 46, 51, 45, 50, 52, 56, 53, 47, 49, 40, 45, 41];
+  VAR hills [17]U32 :[38, 44, 49, 47, 53, 50, 55, 58, 56, 60, 62, 58, 55, 52, 53, 46, 49];
+  VAR banks [17]U32 :[48, 50, 55, 56, 59, 60, 64, 68, 71, 70, 69, 66, 62, 59, 58, 55, 51];
+  canvas.ridge(@profile far, @color distant, @shore horizon);
+  canvas.ridge(@profile hills, @color middle, @shore horizon);
+  canvas.ridge(@profile banks, @color dark, @shore 65);
+  LOOP VALUE(index U32) FROM(0) UNTIL(52) DO {
+    VAR y := 65 + ((index * 13) % 33);
+    VAR x := (index * 47) % 151;
+    canvas.rectangle(@x x, @y y, @width 2 + (index % 8), @height 1, @color water);
+  }
+  VAR reflections [18]U32 :[96, 102, 94, 99, 95, 104, 94, 89, 100, 98, 104, 92, 102, 95, 88, 107, 99, 103];
+  VAR lengths [18]U32 :[10, 6, 7, 11, 5, 2, 12, 3, 8, 3, 7, 9, 4, 4, 6, 3, 8, 4];
+  LOOP VALUE(index SZ) FROM(0) UNTIL(reflections.SIZE()) DO {
+    VAR reflection := peach;
+    IF (index < 5) {
+      reflection := gold;
+    } ELSE IF (index >= 13) {
+      reflection := rose;
+    }
+    VAR y := 63 + (index AS CHECKED U32) + (((index * index) / 23) AS CHECKED U32);
+    canvas.rectangle(@x reflections[index], @y y, @width lengths[index], @height 1, @color reflection);
+  }
+  VAR foreground [17]U32 :[64, 69, 72, 80, 83, 91, 94, 100, 101, 105, 108, 101, 97, 94, 87, 83, 81];
+  canvas.ridge(@profile foreground, @color ink, @shore rows);
+  canvas.pine(@x 9, @base 71, @size 43, @color ink);
+  canvas.pine(@x 23, @base 77, @size 30, @color ink);
+  canvas.pine(@x 34, @base 84, @size 20, @color ink);
+  canvas.pine(@x 43, @base 89, @size 14, @color ink);
+  canvas.pine(@x 141, @base 89, @size 20, @color ink);
+  canvas.pine(@x 152, @base 85, @size 31, @color ink);
+}

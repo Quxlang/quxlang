@@ -321,11 +321,11 @@ keep the original and its encoded variants consistent.
 `response.negotiate_gzip(@request request)` selects a representation after
 the handler writes the unencoded body. The method adds
 `Vary: Accept-Encoding`. When the request accepts gzip with a weight at
-least as high as identity, the method replaces the body with one
-[`io::write_gzip`](../io/byte-streams.md#iowrite_gzip) member and adds
-`Content-Encoding: gzip`. Otherwise, an acceptable identity representation
-uses the existing body. If both codings are unacceptable, the method sets
-status 406 and clears the body.
+least as high as identity, the method encodes the body as one gzip
+member with [`compress::write_gzip`](../compress/index.md#compresswrite_gzip)
+and adds `Content-Encoding: gzip`. Otherwise, an acceptable identity
+representation uses the existing body. If both codings are unacceptable,
+the method sets status 406 and clears the body.
 
 The handler calls this method once for an unencoded representation.
 Compression can reveal information through the length of a response that

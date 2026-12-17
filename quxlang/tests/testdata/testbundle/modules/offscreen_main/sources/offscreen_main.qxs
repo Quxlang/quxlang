@@ -1,0 +1,217 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT io;
+IMPORT dynamic;
+IMPORT xdl;
+
+DOC <$ The example reserves static TLS in every calling thread for the driver's PT_TLS image. $>
+::storage VAR PER_THREAD [131072]BYTE ALIGN(64);
+
+::thread_bytes FUNCTION(): io::buffer_ref
+{
+  RETURN io::buffer_ref(@data storage[&0], @size storage.SIZE());
+}
+
+::get_instance_procedure ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, CONST=>>BYTE: ADDRESS);
+::create_resource ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS, ADDRESS: I32);
+::destroy_resource ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS);
+::destroy_owner ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS);
+
+::failure STRUCT
+{
+  .operation VAR STRING_CONSTANT;
+  .status VAR I32;
+  .CONSTRUCTOR FUNCTION(@ARG:operation STRING_CONSTANT, @status I32 DEFAULT(0))
+  {
+    .operation := operation;
+    .status := status;
+  }
+}
+
+::check FUNCTION(@ARG:status I32, @operation STRING_CONSTANT)
+{
+  IF (status != 0) {
+    THROW failure(@ARG operation, @status status);
+  }
+}
+
+DOC <$ The instance dispatch function supplies the core entry points used by the example. $>
+::dispatch STRUCT
+{
+  .get VAR get_instance_procedure;
+  .instance VAR ADDRESS;
+
+  .entry TEMPLATE(@T TYPE AUTO) FUNCTION(@ARG:name STRING_CONSTANT) CONST: T
+  {
+    VAR instance := .instance;
+    VAR address := .get(% [instance, name.BEGIN()]);
+    IF (address!?) {
+      THROW failure(name);
+    }
+    RETURN IBC_PUN#T(@ADDR address);
+  }
+
+  DOC <$ A failed creation can leave the output handle undefined. Only a
+    successful call transfers the handle to the resource owner. $>
+  .create FUNCTION(@ARG:name STRING_CONSTANT, @owner ADDRESS, @parameters CONST& AUTO) CONST: ADDRESS
+  {
+    VAR invoke := THIS.entry#create_resource(name);
+    VAR result ADDRESS;
+    check(@ARG invoke(% [owner, IBC_GETADDR(@PTR parameters<-), NULL, IBC_GETADDR(@PTR result<-)]), @operation name);
+    RETURN result;
+  }
+}
+
+::graphics_family FUNCTION(@api CONST& dispatch, @physical ADDRESS): U32
+{
+  VAR query := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS))("vkGetPhysicalDeviceQueueFamilyProperties\0");
+  VAR count U32;
+  query(% [physical, IBC_GETADDR(@PTR count<-), NULL]);
+  IF (count == 0) {
+    THROW failure("No Vulkan queue families");
+  }
+  VAR families std::dynarr#queue_family;
+  families.resize(count AS SZ);
+  query(% [physical, IBC_GETADDR(@PTR count<-), IBC_GETADDR(@PTR families[&0])]);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(count AS SZ) DO {
+    IF (families[index].count != 0 && (families[index].flags #&& 1) != 0) {
+      RETURN index AS CHECKED U32;
+    }
+  }
+  THROW failure("No graphics queue");
+}
+
+DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
+  first instance query. The executable uses only the core off-screen API. $>
+::driver_entry FUNCTION(@library CONST& dynamic::library): get_instance_procedure
+{
+  VAR negotiate := library.procedure#(@signature CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: I32))(
+    @name "vk_icdNegotiateLoaderICDInterfaceVersion");
+  VAR protocol U32 := 5;
+  check(@ARG negotiate(% [IBC_GETADDR(@PTR protocol<-)]), @operation "Driver negotiation");
+  RETURN library.procedure#(@signature get_instance_procedure)(@name "vk_icdGetInstanceProcAddr");
+}
+
+::render FUNCTION(@entry get_instance_procedure, @assets CONST& scene_assets, @path CONST& std::string)
+{
+  VAR api dispatch;
+  api.get := entry;
+  VAR create := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS: I32))("vkCreateInstance\0");
+  VAR info instance_parameters;
+  info.type := structure_type::instance;
+  VAR instance ADDRESS;
+  check(@ARG create(% [IBC_GETADDR(@PTR info<-), NULL, IBC_GETADDR(@PTR instance<-)]), @operation "vkCreateInstance");
+  api.instance := instance;
+  VAR destroy := api.entry#destroy_owner("vkDestroyInstance\0");
+  DEFER { destroy(% [instance, NULL]); }
+
+  VAR enumerate := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS: I32))("vkEnumeratePhysicalDevices\0");
+  VAR count U32;
+  check(@ARG enumerate(% [instance, IBC_GETADDR(@PTR count<-), NULL]), @operation "vkEnumeratePhysicalDevices");
+  IF (count == 0) {
+    THROW failure("No Vulkan device");
+  }
+  VAR devices std::dynarr#ADDRESS;
+  devices.resize(count AS SZ);
+  check(@ARG enumerate(% [instance, IBC_GETADDR(@PTR count<-), IBC_GETADDR(@PTR devices[&0])]),
+    @operation "vkEnumeratePhysicalDevices");
+  VAR physical := devices[0];
+  VAR properties := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS))("vkGetPhysicalDeviceProperties\0");
+  VAR data physical_device_properties;
+  properties(% [physical, IBC_GETADDR(@PTR data<-)]);
+  VAR device_name std::string;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(data.name.SIZE()) DO {
+    IF (data.name[index] == 0) {
+      BREAK;
+    }
+    device_name.push_back(data.name[index]);
+  }
+  std::println(device_name);
+  VAR family := graphics_family(@api api, @physical physical);
+  VAR priority F32 := 1.0;
+  VAR queues queue_parameters;
+  queues.type := structure_type::device_queue;
+  queues.family := family;
+  queues.count := 1;
+  queues.priorities := IBC_GETADDR(@PTR priority<-);
+  VAR device_info device_parameters;
+  device_info.type := structure_type::device;
+  device_info.queue_count := 1;
+  device_info.queues := IBC_GETADDR(@PTR queues<-);
+
+  VAR destroy_device := api.entry#destroy_owner("vkDestroyDevice\0");
+  VAR device := api.create(@ARG "vkCreateDevice\0", @owner physical, @parameters device_info);
+  DEFER { destroy_device(% [device, NULL]); }
+  VAR context renderer :(@api api, @physical physical, @device device, @family family);
+  render_target(@context context, @assets assets, @path path);
+}
+
+::main FUNCTION(): I32
+{
+  VAR count := std::args::count();
+  VAR driver SZ := 1;
+  LOOP WHILE (driver < count) DO {
+    VAR option := std::args::at(@index driver);
+    IF (option != "-L" && option != "--preload") {
+      BREAK;
+    }
+    driver += 2;
+  }
+  IF (count != driver + 2 && count != driver + 3) {
+    std::println("Usage: offscreen [-L directory] [--preload library] <driver> <output.png> [scene directory]");
+    RETURN 2;
+  }
+  VAR destination := driver + 1;
+  VAR directory := driver + 2;
+  VAR extra xdl::extensions;
+  extra.resolve := resolve_driver_import<-;
+  VAR current_path SZ := 1;
+  TRY {
+    VAR loader xdl::loader :(@thread_storage thread_bytes<-, @extensions extra);
+    LOOP WHILE (current_path < driver) DO {
+      VAR option := std::args::at(@index current_path);
+      current_path++;
+      VAR path := std::args::at(@index current_path);
+      IF (option == "-L") {
+        loader.add_search_directory(@path MOVE(path));
+      } ELSE {
+        loader.load(@path path);
+      }
+      current_path++;
+    }
+    VAR library CONST& dynamic::library := loader.load(@path std::args::at(@index driver));
+    VAR entry := driver_entry(@library library);
+    VAR assets scene_assets;
+    IF (count > directory) {
+      current_path := directory;
+      assets.load(@directory std::args::at(@index directory));
+    }
+    current_path := destination;
+    render(@entry entry, @assets assets, @path std::args::at(@index destination));
+    RETURN 0;
+  } CATCH code CONST& I32 {
+    std::println(std::args::at(@index current_path));
+    std::printfln#("File open failed with status {}")(% [code]);
+  } CATCH error CONST& io::transfer_failure {
+    std::println(std::args::at(@index current_path));
+    std::printfln#("File transfer failed with status {}")(% [error.code]);
+  } CATCH error CONST& io::incomplete_write {
+    std::println(std::args::at(@index current_path));
+    std::println("PNG write did not complete");
+  } CATCH reason CONST& dynamic::load_error {
+    std::println(std::args::at(@index current_path));
+    std::println(reason.reason);
+    IF (reason.name.size() != 0) {
+      std::println(reason.name);
+    }
+  } CATCH reason CONST& failure {
+    std::println(reason.operation);
+    IF (reason.status != 0) {
+      std::printfln#("Vulkan status {}")(% [reason.status]);
+    }
+  } CATCH DEFAULT {
+    std::println("Off-screen rendering failed");
+  }
+  RETURN 1;
+}

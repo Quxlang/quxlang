@@ -1,0 +1,134 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ _setjmp records the nonvolatile registers, resume address and caller
+    stack pointer. The flag following the register block disables signal mask
+    restoration. Only the paired XDL entry points consume the saved context. $>
+  ::save_context ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS; RETURN I32)
+  {
+    MOV [RDI], RBX
+    MOV [RDI+8], RBP
+    MOV [RDI+16], R12
+    MOV [RDI+24], R13
+    MOV [RDI+32], R14
+    MOV [RDI+40], R15
+    LEA RAX, [RSP+8]
+    MOV [RDI+48], RAX
+    MOV RAX, [RSP]
+    MOV [RDI+56], RAX
+    XOR EAX, EAX
+    MOV [RDI+64], EAX
+    RET
+  }
+
+  DOC <$ Fortified longjmp accepts a saved frame at or above the current
+    stack pointer on the same downward-growing stack. $>
+  ::invalid_context FUNCTION() NOEXCEPT
+  {
+    RUNTIME_MODULE::write(@fd 2, @msg "XDL rejected an invalid jump target.\n");
+    RUNTIME_MODULE::exit(@code 134);
+  }
+
+  ::checked_resume ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS, @result I32)
+  {
+    MOV RAX, [RDI+48]
+    CMP RAX, RSP
+    JB invalid_frame
+    JMP PROCEDURE_REF("CCALL", resume_context!$[0])
+  LABEL invalid_frame;
+    JMP PROCEDURE_REF("CCALL", invalid_context!$[0])
+  }
+
+  ::resume_context ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS, @result I32)
+  {
+    MOV RBX, [RDI]
+    MOV RBP, [RDI+8]
+    MOV R12, [RDI+16]
+    MOV R13, [RDI+24]
+    MOV R14, [RDI+32]
+    MOV R15, [RDI+40]
+    MOV RSP, [RDI+48]
+    MOV R11, [RDI+56]
+    MOV EAX, ESI
+    TEST EAX, EAX
+    JNZ resume_nonzero
+    MOV EAX, 1
+  LABEL resume_nonzero;
+    JMP R11
+  }
+
+  ::save_context ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS; RETURN I32)
+  {
+    STR X19, [X0, 0]
+    STR X20, [X0, 8]
+    STR X21, [X0, 16]
+    STR X22, [X0, 24]
+    STR X23, [X0, 32]
+    STR X24, [X0, 40]
+    STR X25, [X0, 48]
+    STR X26, [X0, 56]
+    STR X27, [X0, 64]
+    STR X28, [X0, 72]
+    STR X29, [X0, 80]
+    STR X30, [X0, 88]
+    STR D8, [X0, 112]
+    STR D9, [X0, 120]
+    STR D10, [X0, 128]
+    STR D11, [X0, 136]
+    STR D12, [X0, 144]
+    STR D13, [X0, 152]
+    STR D14, [X0, 160]
+    STR D15, [X0, 168]
+    MOV X9, SP
+    STR X9, [X0, 104]
+    MOV X9, 0
+    STR X9, [X0, 176]
+    MOV X0, 0
+    RET
+  }
+
+  ::checked_resume ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS, @result I32)
+  {
+    LDR X2, [X0, 104]
+    MOV X3, SP
+    CMP X2, X3
+    B.LO invalid_frame
+    B PROCEDURE_REF("CCALL", resume_context!$[0])
+  LABEL invalid_frame;
+    B PROCEDURE_REF("CCALL", invalid_context!$[0])
+  }
+
+  ::resume_context ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(@storage ADDRESS, @result I32)
+  {
+    LDR X19, [X0, 0]
+    LDR X20, [X0, 8]
+    LDR X21, [X0, 16]
+    LDR X22, [X0, 24]
+    LDR X23, [X0, 32]
+    LDR X24, [X0, 40]
+    LDR X25, [X0, 48]
+    LDR X26, [X0, 56]
+    LDR X27, [X0, 64]
+    LDR X28, [X0, 72]
+    LDR X29, [X0, 80]
+    LDR X30, [X0, 88]
+    LDR D8, [X0, 112]
+    LDR D9, [X0, 120]
+    LDR D10, [X0, 128]
+    LDR D11, [X0, 136]
+    LDR D12, [X0, 144]
+    LDR D13, [X0, 152]
+    LDR D14, [X0, 160]
+    LDR D15, [X0, 168]
+    LDR X9, [X0, 104]
+    MOV SP, X9
+    MOV W0, W1
+    CBNZ W0, resume_nonzero
+    MOV X0, 1
+  LABEL resume_nonzero;
+    RET
+  }
+}

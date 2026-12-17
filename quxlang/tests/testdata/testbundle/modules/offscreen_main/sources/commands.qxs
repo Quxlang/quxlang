@@ -1,0 +1,102 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT png;
+IMPORT std;
+
+::clear_regions ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, ADDRESS, U32, ADDRESS);
+::pipeline_barrier ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, U32, U32, U32, ADDRESS, U32, ADDRESS, U32, ADDRESS);
+
+DOC <$ The transfer writes become visible to the host before the queue reaches idle. $>
+::record_readback FUNCTION(@api CONST& dispatch, @commands ADDRESS, @size extent, @image ADDRESS, @buffer ADDRESS)
+{
+  VAR copy := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, U32, ADDRESS, U32, ADDRESS))("vkCmdCopyImageToBuffer\0");
+  VAR source image_copy;
+  source.aspect := 1;
+  source.layers := 1;
+  source.width := size.width;
+  source.height := size.height;
+  source.depth := 1;
+  copy(% [commands, image, transfer_source_layout, buffer, 1, IBC_GETADDR(@PTR source<-)]);
+  VAR barrier := api.entry#pipeline_barrier("vkCmdPipelineBarrier\0");
+  VAR visibility memory_barrier;
+  visibility.type := structure_type::memory_barrier;
+  visibility.source := 4096; // TRANSFER_WRITE
+  visibility.destination := 8192; // HOST_READ
+  barrier(% [commands, transfer_stage, 16384, 0, 1, IBC_GETADDR(@PTR visibility<-), 0, NULL, 0, NULL]);
+  VAR end_commands := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: I32))("vkEndCommandBuffer\0");
+  check(@ARG end_commands(% [commands]), @operation "vkEndCommandBuffer");
+}
+
+::submit_frame FUNCTION(@context CONST& renderer, @size extent, @assets CONST& scene_assets,
+  @target CONST& image_storage, @readback CONST& host_buffer)
+{
+  VAR api CONST& dispatch := context.api;
+  VAR device := context.device;
+  VAR family := context.family;
+  VAR get_queue := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, U32, ADDRESS))("vkGetDeviceQueue\0");
+  VAR queue ADDRESS;
+  get_queue(% [device, family, 0, IBC_GETADDR(@PTR queue<-)]);
+
+  VAR destroy := api.entry#destroy_resource("vkDestroyCommandPool\0");
+  VAR pool_info pool_parameters;
+  pool_info.type := structure_type::command_pool;
+  pool_info.family := family;
+  VAR pool := api.create(@ARG "vkCreateCommandPool\0", @owner device, @parameters pool_info);
+  DEFER { destroy(% [device, pool, NULL]); }
+  VAR allocate := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS: I32))("vkAllocateCommandBuffers\0");
+  VAR allocation command_parameters;
+  allocation.type := structure_type::command_buffer_allocation;
+  allocation.pool := pool;
+  allocation.count := 1;
+  VAR commands ADDRESS;
+  check(@ARG allocate(% [device, IBC_GETADDR(@PTR allocation<-), IBC_GETADDR(@PTR commands<-)]),
+    @operation "vkAllocateCommandBuffers");
+  VAR begin_commands := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS: I32))("vkBeginCommandBuffer\0");
+  VAR begin command_begin;
+  begin.type := structure_type::command_buffer_begin;
+  begin.flags := 1;
+  check(@ARG begin_commands(% [commands, IBC_GETADDR(@PTR begin<-)]), @operation "vkBeginCommandBuffer");
+
+  VAR canvas_pass render_pass;
+  VAR scene landscape;
+  IF (assets.vertices.size() != 0) {
+    scene.record(@context context, @assets assets, @commands commands, @size size, @output target.view);
+  } ELSE {
+    canvas_pass.prepare(@context context, @size size, @destination transfer_source_layout, @color target.view);
+    canvas_pass.begin(@api api, @commands commands);
+    VAR canvas drawing;
+    canvas.commands := commands;
+    canvas.clear := api.entry#clear_regions("vkCmdClearAttachments\0");
+    paint(@canvas canvas);
+    VAR end_pass := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS))("vkCmdEndRenderPass\0");
+    end_pass(% [commands]);
+  }
+  record_readback(@api api, @commands commands, @size size, @image target.image, @buffer readback.buffer);
+  VAR submit := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, ADDRESS, ADDRESS: I32))("vkQueueSubmit\0");
+  VAR wait := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: I32))("vkQueueWaitIdle\0");
+  VAR info submission;
+  info.type := structure_type::submit;
+  info.command_count := 1;
+  info.commands := IBC_GETADDR(@PTR commands<-);
+  check(@ARG submit(% [queue, 1, IBC_GETADDR(@PTR info<-), NULL]), @operation "vkQueueSubmit");
+  check(@ARG wait(% [queue]), @operation "vkQueueWaitIdle");
+}
+
+::render_target FUNCTION(@context CONST& renderer, @assets CONST& scene_assets, @path CONST& std::string)
+{
+  VAR size extent :(@width width, @height height);
+  IF (assets.vertices.size() != 0) {
+    size := extent(@width 1920, @height 1200);
+  }
+  VAR target image_storage;
+  target.allocate(@context context, @size size, @aspect color_aspect,
+    @format rgba8_unorm, @usage color_usage #|| transfer_source_usage);
+  VAR readback host_buffer;
+  VAR bytes := (size.width AS SZ) * (size.height AS SZ) * 4;
+  readback.allocate(@context context, @size bytes, @usage readback_usage);
+  submit_frame(@context context, @size size, @assets assets, @target target, @readback readback);
+  VAR pixels io::buffer_const_ref :(@data IBC_PUN#(CONST=>>BYTE)(@ADDR readback.mapped), @size bytes);
+  VAR result png::image_view :(@width size.width AS SZ, @height size.height AS SZ, @pixels pixels);
+  result.save(@path path);
+}

@@ -1,0 +1,197 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::rgba8_unorm STATIC U32 := 37;
+::color_attachment_layout STATIC U32 := 2;
+::transfer_source_layout STATIC U32 := 6;
+::transfer_stage STATIC U32 := 4096;
+::memory_query ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS);
+::bind_memory ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS, U64: I32);
+
+DOC <$ The image accepts any compatible memory type. The readback buffer
+  requires both host visibility and host coherence. $>
+::allocate_memory FUNCTION(@api CONST& dispatch, @device ADDRESS, @requirements memory_requirements,
+  @properties CONST& memory_properties, @flags U32): ADDRESS
+{
+  LOOP VALUE(index SZ) FROM(0) UNTIL(properties.type_count AS SZ) DO {
+    IF ((requirements.types #&& ((1 AS U32) #++ index)) != 0 && (properties.types[index].flags #&& flags) == flags) {
+      VAR info allocation_parameters;
+      info.type := structure_type::memory_allocation;
+      info.size := requirements.size;
+      info.index := index AS CHECKED U32;
+      RETURN api.create(@ARG "vkAllocateMemory\0", @owner device, @parameters info);
+    }
+  }
+  THROW failure("No compatible memory type");
+}
+
+::depth_float STATIC U32 := 126;
+::depth_attachment_layout STATIC U32 := 3;
+::shader_read_layout STATIC U32 := 5;
+::color_aspect STATIC U32 := 1;
+::depth_aspect STATIC U32 := 2;
+::color_usage STATIC U32 := 16;
+::depth_usage STATIC U32 := 32;
+::sampled_usage STATIC U32 := 4;
+::transfer_source_usage STATIC U32 := 1;
+::readback_usage STATIC U32 := 2;
+::vertex_usage STATIC U32 := 128;
+
+::extent STRUCT
+{
+  .width VAR U32;
+  .height VAR U32;
+
+  .CONSTRUCTOR FUNCTION() {}
+  .CONSTRUCTOR FUNCTION(@width U32, @height U32)
+  {
+    .width := width;
+    .height := height;
+  }
+}
+
+::renderer STRUCT ROOTED
+{
+  .api VAR dispatch;
+  .device VAR ADDRESS;
+  .family VAR U32;
+  .properties VAR memory_properties;
+
+  .CONSTRUCTOR FUNCTION(@api CONST& dispatch, @physical ADDRESS, @device ADDRESS, @family U32)
+  {
+    .api := api;
+    .device := device;
+    .family := family;
+    VAR query := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS))("vkGetPhysicalDeviceMemoryProperties\0");
+    query(% [physical, IBC_GETADDR(@PTR .properties<-)]);
+  }
+}
+
+DOC <$ Each attachment owns its image, view and underlying allocation in
+  destruction order. The device outlives all three resources. $>
+::image_storage STRUCT ROOTED
+{
+  .device VAR ADDRESS;
+  .image VAR ADDRESS;
+  .memory VAR ADDRESS;
+  .view VAR ADDRESS;
+  .destroy_image VAR destroy_resource;
+  .destroy_view VAR destroy_resource;
+  .release VAR destroy_resource;
+
+  .allocate FUNCTION(@context CONST& renderer, @size extent, @format U32, @usage U32,
+    @aspect U32, @samples U32 DEFAULT(1)) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    VAR device := context.device;
+    .device := device;
+    .destroy_image := api.entry#destroy_resource("vkDestroyImage\0");
+    .destroy_view := api.entry#destroy_resource("vkDestroyImageView\0");
+    .release := api.entry#destroy_resource("vkFreeMemory\0");
+
+    VAR info image_parameters;
+    info.type := structure_type::image;
+    info.dimension := 1;
+    info.format := format;
+    info.width := size.width;
+    info.height := size.height;
+    info.depth := 1;
+    info.levels := 1;
+    info.layers := 1;
+    info.samples := samples;
+    info.usage := usage;
+    .image := api.create(@ARG "vkCreateImage\0", @owner device, @parameters info);
+    VAR query := api.entry#memory_query("vkGetImageMemoryRequirements\0");
+    VAR requirements memory_requirements;
+    VAR image := .image;
+    query(% [device, image, IBC_GETADDR(@PTR requirements<-)]);
+    .memory := allocate_memory(@api api, @device device, @requirements requirements, @properties context.properties, @flags 0);
+    VAR bind := api.entry#bind_memory("vkBindImageMemory\0");
+    VAR memory := .memory;
+    check(@ARG bind(% [device, image, memory, 0]), @operation "vkBindImageMemory");
+
+    VAR view_info view_parameters;
+    view_info.type := structure_type::image_view;
+    view_info.image := image;
+    view_info.dimension := 1;
+    view_info.format := format;
+    view_info.range.aspect := aspect;
+    view_info.range.levels := 1;
+    view_info.range.layers := 1;
+    .view := api.create(@ARG "vkCreateImageView\0", @owner device, @parameters view_info);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    VAR device := .device;
+    IF (.view??) {
+      VAR view := .view;
+      .destroy_view(% [device, view, NULL]);
+    }
+    IF (.image??) {
+      VAR image := .image;
+      .destroy_image(% [device, image, NULL]);
+    }
+    IF (.memory??) {
+      VAR memory := .memory;
+      .release(% [device, memory, NULL]);
+    }
+  }
+}
+
+DOC <$ Host-coherent memory supports vertex uploads and color readback.
+  Each buffer stays mapped until its owner releases it. $>
+::host_buffer STRUCT ROOTED
+{
+  .device VAR ADDRESS;
+  .buffer VAR ADDRESS;
+  .memory VAR ADDRESS;
+  .mapped VAR ADDRESS;
+  .destroy VAR destroy_resource;
+  .release VAR destroy_resource;
+  .unmap VAR destroy_owner;
+
+  .allocate FUNCTION(@context CONST& renderer, @size SZ, @usage U32) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    VAR device := context.device;
+    .device := device;
+    .destroy := api.entry#destroy_resource("vkDestroyBuffer\0");
+    .release := api.entry#destroy_resource("vkFreeMemory\0");
+    .unmap := api.entry#destroy_owner("vkUnmapMemory\0");
+
+    VAR info buffer_parameters;
+    info.type := structure_type::buffer;
+    info.size := size AS U64;
+    info.usage := usage;
+    .buffer := api.create(@ARG "vkCreateBuffer\0", @owner device, @parameters info);
+    VAR query := api.entry#memory_query("vkGetBufferMemoryRequirements\0");
+    VAR requirements memory_requirements;
+    VAR buffer := .buffer;
+    query(% [device, buffer, IBC_GETADDR(@PTR requirements<-)]);
+    .memory := allocate_memory(@api api, @device device, @requirements requirements, @properties context.properties, @flags 6);
+    VAR bind := api.entry#bind_memory("vkBindBufferMemory\0");
+    VAR memory := .memory;
+    check(@ARG bind(% [device, buffer, memory, 0]), @operation "vkBindBufferMemory");
+    VAR map := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, U64, U64, U32, ADDRESS: I32))("vkMapMemory\0");
+    VAR mapped ADDRESS;
+    check(@ARG map(% [device, memory, 0, (info.size), 0, IBC_GETADDR(@PTR mapped<-)]), @operation "vkMapMemory");
+    .mapped := mapped;
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    VAR device := .device;
+    IF (.mapped??) {
+      VAR memory := .memory;
+      .unmap(% [device, memory]);
+    }
+    IF (.buffer??) {
+      VAR buffer := .buffer;
+      .destroy(% [device, buffer, NULL]);
+    }
+    IF (.memory??) {
+      VAR memory := .memory;
+      .release(% [device, memory, NULL]);
+    }
+  }
+}

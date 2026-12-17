@@ -1,0 +1,314 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ On the Linux LP64 targets the optional mode occupies the third
+    argument register. The kernel consults it only for creation requests. $>
+  ::open_file FUNCTION(%path CONST=>>BYTE, %flags syscall::linux::open_flags, %mode syscall::linux::file_mode) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::open(@path path, @flags flags, @mode mode));
+  }
+
+  ::open_without_mode FUNCTION(%path CONST=>>BYTE, %flags syscall::linux::open_flags) NOEXCEPT: I32
+  {
+    IF ((flags #&& syscall::linux::open_flags::creat) != syscall::linux::rdonly) {
+      error_number := linux_error::invalid_argument;
+      RETURN -1;
+    }
+    RETURN open_file(% [path, flags, syscall::linux::file_mode::rusr]);
+  }
+
+  ::close_file FUNCTION(%descriptor I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::close(@fd descriptor));
+  }
+
+  ::transfer_count FUNCTION(@ARG:result I64) NOEXCEPT: I64
+  {
+    IF (result < 0) {
+      error_number := (0 - result) AS CHECKED I32;
+      RETURN -1;
+    }
+    RETURN result;
+  }
+
+  ::read_file FUNCTION(%descriptor I32, %data MUT=>>BYTE, %count SZ) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::read(@fd descriptor, @buffer data, @count count) AS PARTIAL I64);
+  }
+
+  ::read_at FUNCTION(%descriptor I32, %data MUT=>>BYTE, %count SZ, %offset U64) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::pread64(@descriptor descriptor, @buffer data,
+      @count count, @offset offset) AS PARTIAL I64);
+  }
+
+  ::write_at FUNCTION(%descriptor I32, %data CONST=>>BYTE, %count SZ, %offset U64) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::pwrite64(@descriptor descriptor, @buffer data,
+      @count count, @offset offset) AS PARTIAL I64);
+  }
+
+  ::write_file FUNCTION(%descriptor I32, %data CONST=>>BYTE, %count SZ) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::write(@fd descriptor, @buffer data, @count count) AS PARTIAL I64);
+  }
+
+  DOC <$ Inline FILE operations on LP64 inspect the flags, buffer pointers
+    and descriptor. Empty buffers direct every transfer through the stream
+    functions. The descriptor resides at offset 112. $>
+  ::stream_state IBC_STRUCT
+  {
+    .flags VAR U32;
+    .padding VAR U32;
+    .buffers VAR [13]ADDRESS;
+    .descriptor VAR I32;
+    .reserved VAR [100]BYTE;
+  }
+
+  ::end_of_file STATIC U32 := 16;
+  ::stream_error STATIC U32 := 32;
+
+  ::stream STRUCT ROOTED
+  {
+    .state VAR stream_state;
+    .pointer VAR ADDRESS;
+
+    .attach FUNCTION(@ARG:descriptor I32) MUT
+    {
+      .state.descriptor := descriptor;
+      .pointer := IBC_GETADDR(@PTR .state<-);
+    }
+  }
+
+  ::stream_descriptor FUNCTION(%file ADDRESS) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(IBC CONST->stream_state)(@ADDR file);
+    RETURN state->.descriptor;
+  }
+
+  ::stream_flag TEMPLATE(@flag VALUE U32) FUNCTION(%file ADDRESS) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(IBC CONST->stream_state)(@ADDR file);
+    RETURN (state->.flags #&& flag) AS PARTIAL I32;
+  }
+
+  ::stream_mode FUNCTION(@mode ADDRESS, @flags WRITE& syscall::linux::open_flags): BOOL
+  {
+    VAR requested := string_bytes(mode);
+    flags := syscall::linux::rdonly;
+    IF (requested.size == 0) {
+      error_number := linux_error::invalid_argument;
+      RETURN FALSE;
+    }
+    VAR access := requested.data[0];
+    IF (access == 'w') {
+      flags := syscall::linux::open_flags::creat #|| syscall::linux::open_flags::trunc;
+    } ELSE IF (access == 'a') {
+      flags := syscall::linux::open_flags::creat #|| syscall::linux::open_flags::append;
+    } ELSE IF (access != 'r') {
+      error_number := linux_error::invalid_argument;
+      RETURN FALSE;
+    }
+    VAR update BOOL;
+    LOOP VALUE(index SZ) FROM(1) UNTIL(requested.size) DO {
+      VAR option := requested.data[index];
+      IF (option == '+') {
+        update := TRUE;
+      } ELSE IF (option == 'e') {
+        flags #||= syscall::linux::open_flags::cloexec;
+      } ELSE IF (option == 'x') {
+        flags #||= syscall::linux::open_flags::excl;
+      } ELSE IF (option != 'b') {
+        error_number := linux_error::unsupported;
+        RETURN FALSE;
+      }
+    }
+    IF (update) {
+      flags #||= syscall::linux::open_flags::rdwr;
+    } ELSE IF (access != 'r') {
+      flags #||= syscall::linux::open_flags::wronly;
+    }
+    RETURN TRUE;
+  }
+
+  ::attach_stream FUNCTION(@descriptor I32): ADDRESS
+  {
+    VAR result := allocate_zeroed(% [1, SIZEOF(stream_state)]);
+    IF (result??) {
+      VAR state := IBC_PUN#(IBC MUT->stream_state)(@ADDR result);
+      state->.descriptor := descriptor;
+    }
+    RETURN result;
+  }
+
+  ::open_stream FUNCTION(%name ADDRESS, %mode ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR flags syscall::linux::open_flags;
+    IF (stream_mode(@mode mode, @flags flags) == FALSE) {
+      RETURN NULL;
+    }
+    VAR descriptor := open_file(% [IBC_PUN#(CONST=>>BYTE)(@ADDR name), flags,
+      ((438 AS U32) AS syscall::linux::file_mode)]);
+    IF (descriptor < 0) {
+      RETURN NULL;
+    }
+    VAR result := attach_stream(@descriptor descriptor);
+    IF (result!?) {
+      syscall::linux::close(@fd descriptor);
+    }
+    RETURN result;
+  }
+
+  DOC <$ fdopen takes ownership on success. The mode must be compatible
+    with the existing descriptor. Append mode sets O_APPEND, while a
+    write mode leaves existing file contents intact. $>
+  ::descriptor_stream FUNCTION(%descriptor I32, %mode ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR flags syscall::linux::open_flags;
+    IF (stream_mode(@mode mode, @flags flags) == FALSE) {
+      RETURN NULL;
+    }
+    VAR existing := descriptor_control(% [descriptor, 3, 0]); // F_GETFL
+    IF (existing < 0) { RETURN NULL; }
+    VAR access := existing #&& 3;
+    VAR requested := (flags AS U32) #&& 3;
+    IF (access != 2 && access != requested AS CHECKED I32) {
+      error_number := linux_error::invalid_argument;
+      RETURN NULL;
+    }
+    VAR result := attach_stream(@descriptor descriptor);
+    IF (result?? && (flags #&& syscall::linux::open_flags::append) != syscall::linux::rdonly) {
+      VAR updated := (existing AS CHECKED SZ) #|| (syscall::linux::open_flags::append AS U32 AS SZ);
+      IF (descriptor_control(% [descriptor, 4, updated]) < 0) { // F_SETFL
+        release(% [result]);
+        RETURN NULL;
+      }
+    }
+    RETURN result;
+  }
+
+  ::close_stream FUNCTION(%file ADDRESS) NOEXCEPT: I32
+  {
+    VAR result := close_file(% [stream_descriptor(% [file])]);
+    IF (file != current->.input.pointer && file != current->.output.pointer && file != current->.error.pointer) {
+      release(% [file]);
+    }
+    RETURN result;
+  }
+
+  ::seek_stream FUNCTION(%file ADDRESS, %offset SZ, %whence syscall::linux::seek_whence) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(IBC MUT->stream_state)(@ADDR file);
+    IF (seek(% [(state->.descriptor), offset, whence]) < 0) {
+      RETURN -1;
+    }
+    state->.flags #&&= end_of_file #!!;
+    RETURN 0;
+  }
+
+  ::clear_stream_status FUNCTION(%file ADDRESS) NOEXCEPT
+  {
+    VAR state := IBC_PUN#(IBC MUT->stream_state)(@ADDR file);
+    state->.flags #&&= (stream_error #|| end_of_file) #!!;
+  }
+
+  ::rewind_stream FUNCTION(%file ADDRESS) NOEXCEPT
+  {
+    seek_stream(% [file, 0, syscall::linux::seek_whence::set]);
+    clear_stream_status(% [file]);
+  }
+
+  ::stream_position FUNCTION(%file ADDRESS) NOEXCEPT: I64
+  {
+    RETURN seek(% [stream_descriptor(% [file]), 0, syscall::linux::seek_whence::cur]);
+  }
+
+  ::flush_stream FUNCTION(%file ADDRESS) NOEXCEPT: I32
+  {
+    RETURN 0;
+  }
+
+  ::stream_transfer TEMPLATE(@writing VALUE BOOL) FUNCTION(%data ADDRESS, %size SZ, %count SZ, %file ADDRESS) NOEXCEPT: SZ
+  {
+    IF (size == 0 || count == 0 || count > ((0 AS SZ) #!!) / size) {
+      RETURN 0;
+    }
+    VAR state := IBC_PUN#(IBC MUT->stream_state)(@ADDR file);
+    VAR descriptor := state->.descriptor;
+    VAR total := count * size;
+    VAR position SZ;
+    LOOP WHILE (position < total) DO {
+      VAR result I64;
+      STATIC_IF(writing) {
+        result := syscall::linux::write(@fd descriptor, @count total - position,
+          @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR data + position)) AS PARTIAL I64;
+      } STATIC_ELSE {
+        result := syscall::linux::read(@fd descriptor, @count total - position,
+          @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR data + position)) AS PARTIAL I64;
+      }
+      IF (result == -4) {
+        CONTINUE;
+      }
+      IF (result <= 0) {
+        IF (result < 0) {
+          state->.flags #||= stream_error;
+          error_number := (0 - result) AS CHECKED I32;
+        } ELSE {
+          state->.flags #||= end_of_file;
+        }
+        BREAK;
+      }
+      position += result AS CHECKED SZ;
+    }
+    RETURN position / size;
+  }
+
+  ::checked_stream_read FUNCTION(%data ADDRESS, %capacity SZ, %size SZ, %count SZ, %file ADDRESS) NOEXCEPT: SZ
+  {
+    IF (size != 0 && count > capacity / size) {
+      buffer_failure();
+      RETURN 0;
+    }
+    RETURN stream_transfer#(@writing FALSE)(% [data, size, count, file]);
+  }
+
+  ::get_character FUNCTION(%file ADDRESS) NOEXCEPT: I32
+  {
+    VAR value BYTE;
+    IF (stream_transfer#(@writing FALSE)(% [IBC_GETADDR(@PTR value<-), 1, 1, file]) != 1) {
+      RETURN -1;
+    }
+    RETURN value AS U8 AS I32;
+  }
+
+  ::put_character FUNCTION(%value I32, %file ADDRESS) NOEXCEPT: I32
+  {
+    VAR character := value AS PARTIAL U8 AS BYTE;
+    IF (stream_transfer#(@writing TRUE)(% [IBC_GETADDR(@PTR character<-), 1, 1, file]) != 1) {
+      RETURN -1;
+    }
+    RETURN character AS U8 AS I32;
+  }
+
+  ::put_line FUNCTION(%text ADDRESS) NOEXCEPT: I32
+  {
+    VAR output := current->.output.pointer;
+    IF (put_string(% [text, output]) < 0) {
+      RETURN -1;
+    }
+    RETURN put_character(% [10, output]);
+  }
+
+  ::put_string FUNCTION(%text ADDRESS, %file ADDRESS) NOEXCEPT: I32
+  {
+    VAR size := string_length#BYTE(% [text]);
+    IF (stream_transfer#(@writing TRUE)(% [text, 1, size, file]) != size) {
+      RETURN -1;
+    }
+    RETURN 0;
+  }
+}

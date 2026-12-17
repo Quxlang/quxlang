@@ -1,0 +1,244 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ The default glibc rand sequence adds words 31 and 3 positions
+    behind the current term modulo 2^32. The result omits the low bit. $>
+  ::random_sequence STRUCT
+  {
+    .words VAR [31]U32;
+    .position VAR SZ;
+    .initialized VAR BOOL;
+
+    .next FUNCTION() MUT: I32
+    {
+      VAR earlier := (.position + 28) % 31;
+      VAR sum := (.words[.position] AS U64) + (.words[earlier] AS U64);
+      VAR value := sum AS PARTIAL U32;
+      .words[.position] := value;
+      .position := (.position + 1) % 31;
+      RETURN (value #-- 1) AS CHECKED I32;
+    }
+
+    .seed FUNCTION(@ARG:value U32) MUT
+    {
+      IF (value == 0) {
+        value := 1;
+      }
+      .words[0] := value;
+      VAR term := value AS PARTIAL I32 AS I64;
+      LOOP VALUE(index SZ) FROM(1) UNTIL(.words.SIZE()) DO {
+        term := (term * 16807) % 2147483647;
+        IF (term < 0) {
+          term += 2147483647;
+        }
+        .words[index] := term AS CHECKED U32;
+      }
+      .position := 3;
+      .initialized := TRUE;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(310) DO {
+        .next();
+      }
+    }
+  }
+
+  ::seed_random FUNCTION(%seed U32) NOEXCEPT
+  {
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    current->.sequence.seed(seed);
+  }
+
+  ::random_integer FUNCTION() NOEXCEPT: I32
+  {
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    IF (current->.sequence.initialized == FALSE) {
+      current->.sequence.seed(1);
+    }
+    RETURN current->.sequence.next();
+  }
+
+  ::space FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN value == ' ' || (value >= 9 && value <= 13);
+  }
+
+  ::digit_value FUNCTION(@ARG:value BYTE): SZ
+  {
+    IF (value >= '0' && value <= '9') {
+      RETURN (value AS U8 AS SZ) - 48;
+    }
+    IF (value >= 'A' && value <= 'Z') {
+      RETURN (value AS U8 AS SZ) - 55;
+    }
+    IF (value >= 'a' && value <= 'z') {
+      RETURN (value AS U8 AS SZ) - 87;
+    }
+    RETURN 36;
+  }
+
+  DOC <$ Linux LP64 gives long, long long and intmax_t the same width.
+    The C23 entry points also accept a binary prefix. Overflow consumes
+    the complete digit sequence before returning the saturated value. $>
+  ::parse_integer TEMPLATE(@signed VALUE BOOL, @binary VALUE BOOL)
+    FUNCTION(%source ADDRESS, %end ADDRESS, %base I32) NOEXCEPT: SZ
+  {
+    IF (base < 0 || base == 1 || base > 36) {
+      error_number := linux_error::invalid_argument;
+      RETURN 0;
+    }
+    VAR text := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR source);
+    VAR index SZ;
+    LOOP WHILE (space(text[index])) DO {
+      index++;
+    }
+    VAR negative := text[index] == '-';
+    IF (negative || text[index] == '+') {
+      index++;
+    }
+    VAR radix := base AS CHECKED SZ;
+    IF (text[index] == '0') {
+      VAR prefix := text[index + 1];
+      IF ((radix == 0 || radix == 16) && (prefix == 'x' || prefix == 'X') &&
+          digit_value(text[index + 2]) < 16) {
+        index += 2;
+        radix := 16;
+      } ELSE IF (binary && (radix == 0 || radix == 2) && (prefix == 'b' || prefix == 'B') &&
+          digit_value(text[index + 2]) < 2) {
+        index += 2;
+        radix := 2;
+      } ELSE IF (radix == 0) {
+        radix := 8;
+      }
+    } ELSE IF (radix == 0) {
+      radix := 10;
+    }
+    VAR maximum := (0 AS SZ) #!!;
+    STATIC_IF(signed) {
+      maximum #--= 1;
+      IF (negative) {
+        maximum++;
+      }
+    }
+    VAR quotient := maximum / radix;
+    VAR remainder := maximum % radix;
+    VAR start := index;
+    VAR result SZ;
+    VAR overflow BOOL;
+    LOOP DO {
+      VAR digit := digit_value(text[index]);
+      IF (digit >= radix) {
+        BREAK;
+      }
+      IF (result > quotient || (result == quotient && digit > remainder)) {
+        overflow := TRUE;
+      } ELSE {
+        result := result * radix + digit;
+      }
+      index++;
+    }
+    IF (end??) {
+      VAR next := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR end);
+      next-> := source;
+      IF (index != start) {
+        next-> := source + index;
+      }
+    }
+    IF (overflow) {
+      error_number := linux_error::out_of_range;
+      STATIC_IF(signed == FALSE) {
+        RETURN maximum;
+      }
+      result := maximum;
+    }
+    IF (negative) {
+      RETURN 0 - result;
+    }
+    RETURN result;
+  }
+
+  ::store_integer FUNCTION(@destination ADDRESS, @bits SZ, @value SZ)
+  {
+    IF (bits == 64) {
+      VAR wide := IBC_PUN#(IBC MUT->U64)(@ADDR destination);
+      wide-> := value AS U64;
+    } ELSE IF (bits == 32) {
+      VAR ordinary := IBC_PUN#(IBC MUT->U32)(@ADDR destination);
+      ordinary-> := value AS PARTIAL U32;
+    } ELSE IF (bits == 16) {
+      VAR short_value := IBC_PUN#(IBC MUT->U16)(@ADDR destination);
+      short_value-> := value AS PARTIAL U16;
+    } ELSE {
+      VAR small := IBC_PUN#(IBC MUT->U8)(@ADDR destination);
+      small-> := value AS PARTIAL U8;
+    }
+  }
+
+  DOC <$ Integer scans match literal separators, fold whitespace and store
+    each conversion with the width specified by its length modifier. $>
+  ::scan_integers FUNCTION(@source ADDRESS, @format ADDRESS, @arguments argument_list): I32
+  {
+    VAR pattern := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR format);
+    VAR index SZ;
+    VAR assigned I32;
+    LOOP WHILE (pattern[index] != 0) DO {
+      VAR token := pattern[index];
+      index++;
+      IF (space(token)) {
+        LOOP WHILE (space(IBC_LOAD#BYTE(@ADDR source))) DO {
+          source := source + (1 AS SZ);
+        }
+        CONTINUE;
+      }
+      IF (IBC_LOAD#BYTE(@ADDR source) == 0 && assigned == 0) {
+        RETURN -1;
+      }
+      IF (token != '%' || pattern[index] == '%') {
+        IF (IBC_LOAD#BYTE(@ADDR source) != token) {
+          BREAK;
+        }
+        IF (token == '%') { index++; }
+        source := source + (1 AS SZ);
+        CONTINUE;
+      }
+      VAR suppressed := pattern[index] == '*';
+      IF (suppressed) { index++; }
+      VAR field format_field;
+      IF (field.read(@pattern pattern, @position index, @arguments arguments) == FALSE ||
+          field.width != 0 || field.limited) {
+        error_number := linux_error::invalid_argument;
+        BREAK;
+      }
+      VAR radix I32 := 10;
+      IF (field.kind == 'x' || field.kind == 'X') {
+        radix := 16;
+      } ELSE IF (field.kind == 'o') {
+        radix := 8;
+      } ELSE IF (field.kind == 'i') {
+        radix := 0;
+      } ELSE IF (field.kind != 'u' && field.kind != 'd') {
+        error_number := linux_error::invalid_argument;
+        BREAK;
+      }
+      VAR end ADDRESS;
+      VAR value := parse_integer#(@signed FALSE, @binary FALSE)(% [source, IBC_GETADDR(@PTR end<-), radix]);
+      IF (source == end) {
+        BREAK;
+      }
+      IF (suppressed == FALSE) {
+        store_integer(@destination arguments.pointer(), @bits field.bits, @value value);
+        assigned++;
+      }
+      source := end;
+    }
+    RETURN assigned;
+  }
+
+  ::decimal_integer FUNCTION(%source ADDRESS) NOEXCEPT: I32
+  {
+    RETURN parse_integer#(@signed TRUE, @binary FALSE)(% [source, NULL, 10]) AS PARTIAL I32;
+  }
+}

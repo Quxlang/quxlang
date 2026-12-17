@@ -1,0 +1,62 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::address_information IBC_STRUCT
+  {
+    .filename VAR ADDRESS;
+    .base VAR ADDRESS;
+    .symbol VAR ADDRESS;
+    .location VAR ADDRESS;
+  }
+
+  DOC <$ Resolves the owning object for an address inside a mapped load segment. $>
+  ::address_owner FUNCTION(%address ADDRESS, %output MUT->address_information) NOEXCEPT: I32
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+      VAR library := current->.libraries[index].mapping.get();
+      IF (library->.contains_address(address)) {
+        VAR path := library->.source_path();
+        output->.filename := IBC_GETADDR(@PTR path.data);
+        output->.base := library->.load_bias();
+        output->.symbol := NULL;
+        output->.location := NULL;
+        RETURN 1;
+      }
+    }
+    RETURN 0;
+  }
+
+  ::object_information IBC_STRUCT
+  {
+    .bias VAR ADDRESS;
+    .filename VAR ADDRESS;
+    .headers VAR ADDRESS;
+    .count VAR U16;
+  }
+
+  ::object_visitor ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, SZ, ADDRESS: I32);
+
+  DOC <$ The callback receives the original four dl_phdr_info fields.
+    Its size argument describes the available fields. $>
+  ::visit_objects FUNCTION(%visit object_visitor, %argument ADDRESS) NOEXCEPT: I32
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+      VAR library := current->.libraries[index].mapping.get();
+      VAR path := library->.source_path();
+      VAR headers := library->.program_headers();
+      VAR item object_information;
+      item.bias := library->.load_bias();
+      item.filename := IBC_GETADDR(@PTR path.data);
+      item.headers := IBC_GETADDR(@PTR headers.data);
+      item.count := (headers.size / 56) AS CHECKED U16;
+      VAR result := visit(% [IBC_GETADDR(@PTR item<-), SIZEOF(object_information), argument]);
+      IF (result != 0) {
+        RETURN result;
+      }
+    }
+    RETURN 0;
+  }
+}

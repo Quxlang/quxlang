@@ -1,0 +1,155 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A pass writes either depth alone or a color target with optional depth
+  and multisample resolve attachments. The final layout identifies the next
+  consumer of the result. $>
+::render_pass STRUCT ROOTED
+{
+  .device VAR ADDRESS;
+  .pass VAR ADDRESS;
+  .framebuffer VAR ADDRESS;
+  .size VAR extent;
+  .samples VAR U32;
+  .clear_count VAR U32;
+  .destroy_pass VAR destroy_resource;
+  .destroy_framebuffer VAR destroy_resource;
+
+  .prepare FUNCTION(@context CONST& renderer, @size extent, @destination U32, @color ADDRESS DEFAULT(NULL),
+    @depth ADDRESS DEFAULT(NULL), @resolve ADDRESS DEFAULT(NULL), @samples U32 DEFAULT(1)) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    VAR device := context.device;
+    .device := device;
+    .size := size;
+    .samples := samples;
+    .destroy_pass := api.entry#destroy_resource("vkDestroyRenderPass\0");
+    .destroy_framebuffer := api.entry#destroy_resource("vkDestroyFramebuffer\0");
+
+    VAR descriptions [3]attachment;
+    VAR views [3]ADDRESS;
+    VAR count U32;
+    VAR sub subpass;
+    VAR color_reference attachment_reference;
+    VAR depth_reference attachment_reference;
+    VAR resolve_reference attachment_reference;
+    IF (color??) {
+      VAR target MUT& attachment := descriptions[0];
+      target.format := rgba8_unorm;
+      target.samples := samples;
+      target.load := 2;
+      target.stencil_load := 2;
+      target.stencil_store := 1;
+      target.final_layout := destination;
+      IF (resolve??) {
+        target.store := 1;
+        target.final_layout := color_attachment_layout;
+      }
+      color_reference.layout := color_attachment_layout;
+      sub.color_count := 1;
+      sub.colors := IBC_GETADDR(@PTR color_reference<-);
+      views[0] := color;
+      count := 1;
+    }
+    IF (depth??) {
+      VAR target MUT& attachment := descriptions[count AS SZ];
+      target.format := depth_float;
+      target.samples := samples;
+      target.load := 1; // CLEAR
+      target.stencil_load := 2;
+      target.stencil_store := 1;
+      target.final_layout := destination;
+      IF (color??) {
+        target.store := 1; // Only a depth-only pass exports its depth image.
+        target.final_layout := depth_attachment_layout;
+      }
+      depth_reference.index := count;
+      depth_reference.layout := depth_attachment_layout;
+      sub.depth := IBC_GETADDR(@PTR depth_reference<-);
+      views[count AS SZ] := depth;
+      count++;
+      .clear_count := count;
+    }
+    IF (resolve??) {
+      VAR target MUT& attachment := descriptions[count AS SZ];
+      target.format := rgba8_unorm;
+      target.samples := 1;
+      target.load := 2;
+      target.stencil_load := 2;
+      target.stencil_store := 1;
+      target.final_layout := destination;
+      resolve_reference.index := count;
+      resolve_reference.layout := color_attachment_layout;
+      sub.resolve := IBC_GETADDR(@PTR resolve_reference<-);
+      views[count AS SZ] := resolve;
+      count++;
+    }
+
+    VAR dependency subpass_dependency;
+    dependency.destination := (0 AS U32) #!!;
+    IF (color??) {
+      dependency.source_stage := 1024; // COLOR_ATTACHMENT_OUTPUT
+      dependency.source_access := 256; // COLOR_ATTACHMENT_WRITE
+    } ELSE {
+      dependency.source_stage := 768; // EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS
+      dependency.source_access := 1024; // DEPTH_STENCIL_ATTACHMENT_WRITE
+    }
+    IF (destination == shader_read_layout) {
+      dependency.destination_stage := 128; // FRAGMENT_SHADER
+      dependency.destination_access := 32; // SHADER_READ
+    } ELSE {
+      dependency.destination_stage := transfer_stage;
+      dependency.destination_access := 2048; // TRANSFER_READ
+    }
+    VAR info pass_parameters;
+    info.type := structure_type::render_pass;
+    info.attachment_count := count;
+    info.attachments := IBC_GETADDR(@PTR descriptions[&0]);
+    info.subpass_count := 1;
+    info.subpasses := IBC_GETADDR(@PTR sub<-);
+    info.dependency_count := 1;
+    info.dependencies := IBC_GETADDR(@PTR dependency<-);
+
+    .pass := api.create(@ARG "vkCreateRenderPass\0", @owner device, @parameters info);
+
+    VAR frame framebuffer_parameters;
+    frame.type := structure_type::framebuffer;
+    frame.pass := .pass;
+    frame.attachment_count := count;
+    frame.attachments := IBC_GETADDR(@PTR views[&0]);
+    frame.width := size.width;
+    frame.height := size.height;
+    frame.layers := 1;
+    .framebuffer := api.create(@ARG "vkCreateFramebuffer\0", @owner device, @parameters frame);
+  }
+
+  .begin FUNCTION(@api CONST& dispatch, @commands ADDRESS) CONST
+  {
+    VAR begin_pass := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, U32))("vkCmdBeginRenderPass\0");
+    VAR values [2][4]F32;
+    VAR region pass_begin;
+    region.type := structure_type::render_pass_begin;
+    region.pass := .pass;
+    region.framebuffer := .framebuffer;
+    region.width := .size.width;
+    region.height := .size.height;
+    IF (.clear_count != 0) {
+      values[(.clear_count - 1) AS SZ][0] := 1.0;
+      region.clear_count := .clear_count;
+      region.clear_values := IBC_GETADDR(@PTR values[&0]);
+    }
+    begin_pass(% [commands, IBC_GETADDR(@PTR region<-), 0]);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    VAR device := .device;
+    IF (.framebuffer??) {
+      VAR framebuffer := .framebuffer;
+      .destroy_framebuffer(% [device, framebuffer, NULL]);
+    }
+    IF (.pass??) {
+      VAR pass := .pass;
+      .destroy_pass(% [device, pass, NULL]);
+    }
+  }
+}

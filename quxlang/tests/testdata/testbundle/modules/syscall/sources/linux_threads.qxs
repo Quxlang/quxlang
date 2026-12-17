@@ -1,0 +1,92 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+{
+  DOC <$ Queries or updates the calling thread's signal mask with rt_sigprocmask. $>
+  ::signal_mask ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@operation I32, @requested ADDRESS, @previous ADDRESS, @size SZ; RETURN I32)
+  {
+    MOV X8, 135
+    SVC 0
+    RET
+  }
+
+  ::signal_mask ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@operation I32, @requested ADDRESS, @previous ADDRESS, @size SZ; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 14
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Returns the caller's Linux thread ID. $>
+  ::gettid ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    MOV X8, 178
+    SVC 0
+    RET
+  }
+
+  ::gettid ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    MOV RAX, 186
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Returns the byte count written to the affinity mask or a negative error number. $>
+  ::sched_getaffinity ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(@thread I32, @size SZ, @mask ADDRESS; RETURN I32)
+  {
+    MOV X8, 123
+    SVC 0
+    RET
+  }
+
+  ::sched_getaffinity ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@thread I32, @size SZ, @mask ADDRESS; RETURN I32)
+  {
+    MOV RAX, 204
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Restricts the selected thread to the processors in the supplied affinity mask. $>
+  ::sched_setaffinity ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(@thread I32, @size SZ, @mask ADDRESS; RETURN I32)
+  {
+    MOV X8, 122
+    SVC 0
+    RET
+  }
+
+  ::sched_setaffinity ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@thread I32, @size SZ, @mask ADDRESS; RETURN I32)
+  {
+    MOV RAX, 203
+    SYSCALL
+    RET
+  }
+
+  DOC <$ Sets the caller's thread name through PR_SET_NAME. $>
+  ::set_thread_name ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(@name ADDRESS; RETURN I32)
+  {
+    MOV X1, X0
+    MOV X0, 15
+    MOV X2, 0
+    MOV X3, 0
+    MOV X4, 0
+    MOV X8, 167
+    SVC 0
+    RET
+  }
+
+  ::set_thread_name ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@name ADDRESS; RETURN I32)
+  {
+    MOV RSI, RDI
+    MOV RDI, 15
+    XOR RDX, RDX
+    XOR R10, R10
+    XOR R8, R8
+    MOV RAX, 157
+    SYSCALL
+    RET
+  }
+}

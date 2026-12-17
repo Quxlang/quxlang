@@ -1,0 +1,179 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ In the C locale one ASCII byte corresponds to one wide character.
+    A null output queries the whole length without advancing the source.
+    A restartable call stores a null source after copying the terminator. $>
+  ::convert_string TEMPLATE(@widen VALUE BOOL)
+    FUNCTION(@output ADDRESS, @source ADDRESS, @length SZ, @next ADDRESS): SZ
+  {
+    VAR position SZ;
+    LOOP WHILE (output!? || position < length) DO {
+      VAR value U32;
+      STATIC_IF(widen) {
+        value := IBC_LOAD#BYTE(@ADDR source + position) AS U8 AS U32;
+      } STATIC_ELSE {
+        value := IBC_LOAD#U32(@ADDR source + (position * SIZEOF(U32)));
+      }
+      IF (value > 127) {
+        error_number := linux_error::invalid_character;
+        IF (output?? && next??) {
+          VAR cursor := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR next);
+          cursor-> := source + position;
+        }
+        RETURN (0 AS SZ) #!!;
+      }
+      IF (output??) {
+        STATIC_IF(widen) {
+          VAR target := IBC_PUN#(IBC MUT=>>U32)(@ADDR output);
+          target[position] := value;
+        } STATIC_ELSE {
+          VAR target := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR output);
+          target[position] := value AS CHECKED U8 AS BYTE;
+        }
+      }
+      IF (value == 0) {
+        IF (output?? && next??) {
+          VAR cursor := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR next);
+          cursor-> := NULL;
+        }
+        RETURN position;
+      }
+      position++;
+    }
+    IF (next??) {
+      VAR cursor := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR next);
+      cursor-> := source + position;
+    }
+    RETURN position;
+  }
+
+  ::convert_characters TEMPLATE(@widen VALUE BOOL)
+    FUNCTION(%output ADDRESS, %source ADDRESS, %length SZ) NOEXCEPT: SZ
+  {
+    RETURN convert_string#(@widen widen)(@output output, @source source, @length length, @next NULL);
+  }
+
+  ::resume_widening FUNCTION(%output ADDRESS, %source ADDRESS, %length SZ, %state ADDRESS) NOEXCEPT: SZ
+  {
+    RETURN convert_string#(@widen TRUE)(@output output, @source IBC_LOAD#ADDRESS(@ADDR source),
+      @length length, @next source);
+  }
+
+  ::checked_widen FUNCTION(%output ADDRESS, %source ADDRESS, %length SZ, %capacity SZ) NOEXCEPT: SZ
+  {
+    IF (output?? && length > capacity) {
+      buffer_failure();
+      RETURN (0 AS SZ) #!!;
+    }
+    RETURN convert_string#(@widen TRUE)(@output output, @source source, @length length, @next NULL);
+  }
+
+  ::checked_resume_widening FUNCTION(%output ADDRESS, %source ADDRESS, %length SZ,
+    %state ADDRESS, %capacity SZ) NOEXCEPT: SZ
+  {
+    IF (output?? && length > capacity) {
+      buffer_failure();
+      RETURN (0 AS SZ) #!!;
+    }
+    RETURN resume_widening(% [output, source, length, state]);
+  }
+
+  ::wide_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ) NOEXCEPT: ADDRESS
+  {
+    VAR output := IBC_PUN#(IBC MUT=>>U32)(@ADDR destination);
+    VAR input := IBC_PUN#(IBC CONST=>>U32)(@ADDR source);
+    VAR position SZ;
+    LOOP WHILE (position < limit && input[position] != 0) DO {
+      output[position] := input[position];
+      position++;
+    }
+    LOOP WHILE (position < limit) DO {
+      output[position] := 0;
+      position++;
+    }
+    RETURN destination;
+  }
+
+  ::checked_wide_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    IF (limit > capacity) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    RETURN wide_prefix(% [destination, source, limit]);
+  }
+
+  ::wide_character TEMPLATE(@last VALUE BOOL) FUNCTION(%string ADDRESS, %value I32) NOEXCEPT: ADDRESS
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>I32)(@ADDR string);
+    VAR index SZ;
+    VAR result ADDRESS;
+    LOOP DO {
+      IF (text[index] == value) {
+        result := string + (index * SIZEOF(I32));
+        STATIC_IF(last == FALSE) {
+          RETURN result;
+        }
+      }
+      IF (text[index] == 0) {
+        RETURN result;
+      }
+      index++;
+    }
+  }
+
+  ::wide_compare_prefix FUNCTION(%left ADDRESS, %right ADDRESS, %limit SZ) NOEXCEPT: I32
+  {
+    VAR first := IBC_PUN#(IBC CONST=>>I32)(@ADDR left);
+    VAR second := IBC_PUN#(IBC CONST=>>I32)(@ADDR right);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(limit) DO {
+      IF (first[index] < second[index]) { RETURN -1; }
+      IF (first[index] > second[index]) { RETURN 1; }
+      IF (first[index] == 0) { BREAK; }
+    }
+    RETURN 0;
+  }
+
+  ::wide_compare FUNCTION(%left ADDRESS, %right ADDRESS) NOEXCEPT: I32
+  {
+    RETURN wide_compare_prefix(% [left, right, ((0 AS SZ) #!!)]);
+  }
+
+  ::wide_append_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ) NOEXCEPT: ADDRESS
+  {
+    VAR length := string_length#I32(% [destination]);
+    VAR output := IBC_PUN#(IBC MUT=>>I32)(@ADDR destination);
+    VAR input := IBC_PUN#(IBC CONST=>>I32)(@ADDR source);
+    VAR index SZ;
+    LOOP WHILE (index < limit && input[index] != 0) DO {
+      output[length + index] := input[index];
+      index++;
+    }
+    output[length + index] := 0;
+    RETURN destination;
+  }
+
+  ::wide_substring FUNCTION(%string ADDRESS, %pattern ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>U32)(@ADDR string);
+    VAR needle := IBC_PUN#(IBC CONST=>>U32)(@ADDR pattern);
+    VAR index SZ;
+    LOOP DO {
+      VAR position SZ;
+      LOOP WHILE (needle[position] != 0 && text[index + position] == needle[position]) DO {
+        position++;
+      }
+      IF (needle[position] == 0) {
+        RETURN string + (index * SIZEOF(U32));
+      }
+      IF (text[index + position] == 0) {
+        RETURN NULL;
+      }
+      index++;
+    }
+  }
+}

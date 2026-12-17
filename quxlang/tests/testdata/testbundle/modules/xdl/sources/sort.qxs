@@ -1,0 +1,92 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::record_comparison ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS: I32);
+
+  ::context_comparison ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS: I32);
+
+  DOC <$ A C comparator receives pointers into the original array. A record
+    has a run-time width and can have byte alignment. Heap order permits
+    in-place sorting without any allocation or temporary record. $>
+  ::records TEMPLATE(@T:comparison TYPE AUTO) STRUCT
+  {
+    .base VAR ADDRESS;
+    .width VAR SZ;
+    .callback VAR comparison;
+    .argument VAR ADDRESS;
+
+    .compare FUNCTION(@left ADDRESS, @right ADDRESS) CONST: I32
+    {
+      STATIC_IF(SAME_TYPES(comparison, context_comparison)) {
+        RETURN .callback(% [left, right, .argument]);
+      } STATIC_ELSE {
+        RETURN .callback(% [left, right]);
+      }
+    }
+
+    .exchange FUNCTION(@left ADDRESS, @right ADDRESS) CONST
+    {
+      VAR first := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR left);
+      VAR second := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR right);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.width) DO {
+        VAR saved := first[index];
+        first[index] := second[index];
+        second[index] := saved;
+      }
+    }
+
+    .sift_down FUNCTION(@root SZ, @count SZ) CONST
+    {
+      LOOP WHILE (root < count / 2) DO {
+        VAR child := root * 2 + 1;
+        VAR selected := .base + (child * .width);
+        IF (child + 1 < count && .compare(@left selected, @right selected + .width) < 0) {
+          selected := selected + .width;
+          child++;
+        }
+        VAR parent := .base + (root * .width);
+        IF (.compare(@left parent, @right selected) >= 0) {
+          BREAK;
+        }
+        .exchange(@left parent, @right selected);
+        root := child;
+      }
+    }
+
+    .sort FUNCTION(@count SZ) CONST
+    {
+      VAR root := count / 2;
+      LOOP WHILE (root != 0) DO {
+        root--;
+        .sift_down(@root root, @count count);
+      }
+      LOOP WHILE (count > 1) DO {
+        count--;
+        .exchange(@left .base, @right .base + (count * .width));
+        .sift_down(@root 0, @count count);
+      }
+    }
+  }
+
+  ::sort_records FUNCTION(%base ADDRESS, %count SZ, %width SZ, %compare record_comparison) NOEXCEPT
+  {
+    VAR array records#record_comparison;
+    array.base := base;
+    array.width := width;
+    array.callback := compare;
+    array.sort(@count count);
+  }
+
+  ::sort_with_context FUNCTION(%base ADDRESS, %count SZ, %width SZ, %compare context_comparison, %argument ADDRESS) NOEXCEPT
+  {
+    VAR array records#context_comparison;
+    array.base := base;
+    array.width := width;
+    array.callback := compare;
+    array.argument := argument;
+    array.sort(@count count);
+  }
+}

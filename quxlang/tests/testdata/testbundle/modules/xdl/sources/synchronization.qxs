@@ -1,0 +1,244 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ The LP64 glibc static mutex initializers put the type at byte 16.
+    The lock, recursion depth and owner occupy the preceding zero-filled words. $>
+  ::mutex_view STRUCT
+  {
+    .state VAR MUT->std::thin_mutex;
+    .depth VAR IBC MUT->U32;
+    .owner VAR MUT->ATOMIC#I32;
+    .kind VAR U32;
+
+    .CONSTRUCTOR FUNCTION(@ARG:address ADDRESS)
+    {
+      .state := IBC_PUN#(MUT->std::thin_mutex)(@ADDR address);
+      .depth := IBC_PUN#(IBC MUT->U32)(@ADDR address + (4 AS SZ));
+      .owner := IBC_PUN#(MUT->ATOMIC#I32)(@ADDR address + (8 AS SZ));
+      .kind := IBC_LOAD#U32(@ADDR address + (16 AS SZ));
+    }
+
+    .acquire FUNCTION(@blocking BOOL): I32
+    {
+      IF (.kind > 2) {
+        RETURN linux_error::unsupported;
+      }
+      VAR identity I32;
+      IF (.kind != 0) {
+        identity := syscall::linux::gettid();
+        IF (.owner->.LOAD#ATOMIC_RELAXED() == identity) {
+          IF (.kind == 2) {
+            IF (blocking) {
+              RETURN linux_error::deadlock;
+            }
+            RETURN linux_error::busy;
+          }
+          IF (.depth-> == ((0 AS U32) #!!)) {
+            RETURN linux_error::try_again;
+          }
+          .depth-> += 1;
+          RETURN 0;
+        }
+      }
+      IF (blocking) {
+        .state->.lock();
+      } ELSE IF (.state->.try_lock() == FALSE) {
+        RETURN linux_error::busy;
+      }
+      IF (.kind != 0) {
+        .depth-> := 1;
+        .owner->.STORE#ATOMIC_RELAXED(identity);
+      }
+      RETURN 0;
+    }
+
+    .release FUNCTION(): I32
+    {
+      IF (.kind != 0) {
+        IF (.owner->.LOAD#ATOMIC_RELAXED() != syscall::linux::gettid()) {
+          RETURN linux_error::permission_denied;
+        }
+        .depth-> -= 1;
+        IF (.depth-> != 0) {
+          RETURN 0;
+        }
+        .owner->.STORE#ATOMIC_RELAXED(0);
+      }
+      .state->.unlock();
+      RETURN 0;
+    }
+
+    DOC <$ The condition variable borrows this lock while waiting. $>
+    .lock FUNCTION() { .acquire(@blocking TRUE); }
+    .unlock FUNCTION() { .release(); }
+  }
+
+  ::initializer ALIAS CONST->PROCEDURE CCALL NOEXCEPT();
+
+  DOC <$ The zero state elects a single initializing thread. State two
+    publishes the completed initialization to every waiter. $>
+  ::initialize_once FUNCTION(%address ADDRESS, %initialize initializer) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(MUT->ATOMIC#U32)(@ADDR address);
+    VAR expected U32;
+    IF (state->.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+        @EXPECTED expected, @DESIRED 1)) {
+      initialize();
+      state->.STORE#ATOMIC_RELEASE(2);
+      RUNTIME_MODULE::notify_all_at_address(@address address, @size SIZEOF(U32));
+    } ELSE {
+      LOOP WHILE (state->.LOAD#ATOMIC_ACQUIRE() != 2) DO {
+        RUNTIME_MODULE::wait_at_u32_address(@address address, @expected 1);
+      }
+    }
+    RETURN 0;
+  }
+
+  ::attribute_init FUNCTION(%attribute ADDRESS) NOEXCEPT: I32
+  {
+    VAR value := IBC_PUN#(IBC MUT->U32)(@ADDR attribute);
+    value-> := 0;
+    RETURN 0;
+  }
+
+  ::attribute_type FUNCTION(%attribute ADDRESS, %kind U32) NOEXCEPT: I32
+  {
+    IF (kind > 2) {
+      RETURN linux_error::invalid_argument;
+    }
+    VAR value := IBC_PUN#(IBC MUT->U32)(@ADDR attribute);
+    value-> := kind;
+    RETURN 0;
+  }
+
+  ::attribute_shared FUNCTION(%attribute ADDRESS, %shared I32) NOEXCEPT: I32
+  {
+    IF (shared != 0) {
+      RETURN linux_error::unsupported;
+    }
+    RETURN 0;
+  }
+
+  DOC <$ The synchronization objects and attributes own no external resources. $>
+  ::destroy_inline FUNCTION(%object ADDRESS) NOEXCEPT: I32
+  {
+    RETURN 0;
+  }
+
+  ::mutex_init FUNCTION(%address ADDRESS, %attributes ADDRESS) NOEXCEPT: I32
+  {
+    fill(% [address, 0, 20]);
+    IF (attributes??) {
+      VAR kind := IBC_PUN#(IBC MUT->U32)(@ADDR address + (16 AS SZ));
+      kind-> := IBC_LOAD#U32(@ADDR attributes);
+    }
+    RETURN 0;
+  }
+
+  ::mutex_lock FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR mutex mutex_view :(address);
+    RETURN mutex.acquire(@blocking TRUE);
+  }
+
+  ::mutex_try_lock FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR mutex mutex_view :(address);
+    RETURN mutex.acquire(@blocking FALSE);
+  }
+
+  ::mutex_unlock FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR mutex mutex_view :(address);
+    RETURN mutex.release();
+  }
+
+  ::condition_clock FUNCTION(%attribute ADDRESS, %clock I32) NOEXCEPT: I32
+  {
+    IF (clock != 0 && clock != 1) {
+      RETURN linux_error::invalid_argument;
+    }
+    VAR selected := IBC_PUN#(IBC MUT->I32)(@ADDR attribute);
+    selected-> := clock;
+    RETURN 0;
+  }
+
+  DOC <$ The final word of a private pthread condition stores its clock.
+    A static zero initializer selects CLOCK_REALTIME. $>
+  ::clock_offset STATIC SZ := 44;
+
+  ::condition_init FUNCTION(%address ADDRESS, %attributes ADDRESS) NOEXCEPT: I32
+  {
+    fill(% [address, 0, SIZEOF(std::condition_variable)]);
+    VAR selected := IBC_PUN#(IBC MUT->I32)(@ADDR address + clock_offset);
+    selected-> := 0;
+    IF (attributes??) {
+      selected-> := IBC_LOAD#I32(@ADDR attributes);
+    }
+    RETURN 0;
+  }
+
+  ::condition_wait FUNCTION(%address ADDRESS, %lock ADDRESS) NOEXCEPT: I32
+  {
+    VAR condition := IBC_PUN#(MUT->std::condition_variable)(@ADDR address);
+    VAR mutex mutex_view :(lock);
+    condition->.wait(@locked_mutex mutex);
+    RETURN 0;
+  }
+
+  DOC <$ The default pthread condition clock is CLOCK_REALTIME. The native
+    condition wait takes relative milliseconds. Rounding up prevents a
+    sub-millisecond deadline from expiring early. $>
+  ::condition_timed_wait FUNCTION(%address ADDRESS, %lock ADDRESS, %deadline CONST->syscall::timespec64) NOEXCEPT: I32
+  {
+    IF (deadline->.nanoseconds < 0 || deadline->.nanoseconds >= 1000000000) {
+      RETURN linux_error::invalid_argument;
+    }
+    VAR clock := IBC_LOAD#I32(@ADDR address + clock_offset);
+    VAR now syscall::timespec64;
+    VAR result := syscall::linux::clock_gettime(@clock clock, @output now<-);
+    IF (result < 0) {
+      RETURN 0 - result;
+    }
+    VAR timeout U32;
+    IF (deadline->.seconds > now.seconds + 4294966) {
+      timeout := 4294967294;
+    } ELSE IF (deadline->.seconds >= now.seconds) {
+      VAR duration := ((deadline->.seconds - now.seconds) * 1000000000) + deadline->.nanoseconds - now.nanoseconds;
+      IF (duration > 0) {
+        timeout := ((duration + 999999) / 1000000) AS CHECKED U32;
+      }
+    }
+    VAR condition := IBC_PUN#(MUT->std::condition_variable)(@ADDR address);
+    VAR mutex mutex_view :(lock);
+    condition->.wait(@locked_mutex mutex, @timeout_milliseconds timeout);
+    result := syscall::linux::clock_gettime(@clock clock, @output now<-);
+    IF (result < 0) {
+      RETURN 0 - result;
+    }
+    IF (now.seconds > deadline->.seconds ||
+        (now.seconds == deadline->.seconds && now.nanoseconds >= deadline->.nanoseconds)) {
+      RETURN linux_error::timed_out;
+    }
+    RETURN 0;
+  }
+
+  ::condition_signal FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR condition := IBC_PUN#(MUT->std::condition_variable)(@ADDR address);
+    condition->.notify_one();
+    RETURN 0;
+  }
+
+  ::condition_broadcast FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR condition := IBC_PUN#(MUT->std::condition_variable)(@ADDR address);
+    condition->.notify_all();
+    RETURN 0;
+  }
+}

@@ -1,0 +1,195 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ Each entry preserves the incoming variadic arguments and passes its
+    format identifier in a volatile scratch register. The shared adapter
+    saves the general-purpose registers and locates the first stack word. $>
+  ::format_operation IBC_ENUM [
+    print_buffer = 0,
+    checked_print_buffer = 1,
+    sprint = 2,
+    checked_sprint = 3,
+    print_stream = 4,
+    checked_print_stream = 5,
+    print_standard = 6,
+    checked_print_standard = 7,
+    scan_string = 8,
+    print_allocated = 9,
+    checked_print_allocated = 10
+  ];
+
+  ::print_buffer ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 0
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_buffer ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 0
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_buffer ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 1
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_buffer ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 1
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::sprint ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 2
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::sprint ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 2
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_sprint ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 3
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_sprint ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 3
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_stream ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 4
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_stream ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 4
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_stream ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 5
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_stream ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 5
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_standard ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 6
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_standard ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 6
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_standard ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 7
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_standard ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 7
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::scan_string ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 8
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::scan_string ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 8
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_allocated ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 9
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::print_allocated ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 9
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_allocated ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV R10, 10
+    JMP PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::checked_print_allocated ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    MOV X16, 10
+    B PROCEDURE_REF("CCALL", capture_format!$[0])
+  }
+
+  ::capture_format ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    SUB RSP, 56
+    MOV [RSP], RDI
+    MOV [RSP+8], RSI
+    MOV [RSP+16], RDX
+    MOV [RSP+24], RCX
+    MOV [RSP+32], R8
+    MOV [RSP+40], R9
+    MOV RDI, R10
+    MOV RSI, RSP
+    LEA RDX, [RSP+64]
+    MOV RCX, 6
+    CALL PROCEDURE_REF("CCALL", dispatch_format!$[0])
+    ADD RSP, 56
+    RET
+  }
+
+  ::capture_format ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN I32)
+  {
+    SUB SP, SP, 80
+    STR X30, [SP, 64]
+    STR X0, [SP, 0]
+    STR X1, [SP, 8]
+    STR X2, [SP, 16]
+    STR X3, [SP, 24]
+    STR X4, [SP, 32]
+    STR X5, [SP, 40]
+    STR X6, [SP, 48]
+    STR X7, [SP, 56]
+    MOV X0, X16
+    MOV X1, SP
+    ADD X2, SP, 80
+    MOV X3, 8
+    BL PROCEDURE_REF("CCALL", dispatch_format!$[0])
+    LDR X30, [SP, 64]
+    ADD SP, SP, 80
+    RET
+  }
+}

@@ -1,0 +1,318 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT io;
+IMPORT std;
+
+DOC <$ The callback supplies a reserved region at a fixed offset in every thread's TLS. $>
+::thread_storage ALIAS CONST->PROCEDURE(: io::buffer_ref);
+
+DOC <$ A client can supply additional libraries and symbols for application-specific dependencies. $>
+::extensions STRUCT
+{
+  .supports VAR CONST->PROCEDURE(@library io::buffer_const_ref: BOOL);
+  .resolve VAR CONST->PROCEDURE(@request CONST& dynamic::import_symbol: ADDRESS);
+}
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::cleanup ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS);
+
+  ::registration STRUCT
+  {
+    .callback VAR cleanup;
+    .argument VAR ADDRESS;
+    .object VAR ADDRESS;
+  }
+
+  ::key STRUCT
+  {
+    .active VAR BOOL;
+    .destructor VAR cleanup;
+  }
+
+  DOC <$ The lookup scope lists each dependency once in breadth-first
+    declaration order. Its prefix contains the object's direct dependencies. $>
+  ::loaded_object STRUCT MOVE_ONLY
+  {
+    .mapping VAR std::unique_ptr#dynamic::library;
+    .scope VAR std::dynarr#SZ;
+    .direct_count VAR SZ;
+    .imports_abi VAR BOOL;
+
+    .include FUNCTION(@ARG:index SZ) MUT
+    {
+      LOOP VALUE(position SZ) FROM(0) UNTIL(.scope.size()) DO {
+        IF (.scope[position] == index) {
+          RETURN;
+        }
+      }
+      .scope.push_back(index);
+    }
+
+    .build_scope FUNCTION(@image CONST& dynamic::elf_image) MUT
+    {
+      LOOP VALUE(position SZ) FROM(0) UNTIL(image.dependency_count()) DO {
+        VAR name := image.dependency(position);
+        VAR found BOOL;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+          IF (name.content_equals(current->.libraries[index].mapping.get()->.name_bytes())) {
+            .include(index);
+            found := TRUE;
+            BREAK;
+          }
+        }
+        IF (found == FALSE) { .imports_abi := TRUE; }
+      }
+      .direct_count := .scope.size();
+      VAR cursor SZ;
+      LOOP WHILE (cursor < .scope.size()) DO {
+        VAR child CONST& loaded_object := current->.libraries[.scope[cursor]];
+        .imports_abi := .imports_abi || child.imports_abi;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(child.direct_count) DO {
+          .include(child.scope[index]);
+        }
+        cursor++;
+      }
+    }
+  }
+
+  DOC <$ A driver and the threads it starts share destructor registrations and key definitions. $>
+  ::context STRUCT ROOTED
+  {
+    .owner VAR MUT->thread_handle;
+    .detached VAR MUT->thread_handle;
+    .stack_guard VAR SZ;
+    .thread_size VAR SZ;
+    .program_name VAR ADDRESS;
+    .short_name VAR ADDRESS;
+    .option_index VAR I32;
+    .locale VAR locale_data;
+    .zone VAR time_zone;
+    .sequence VAR random_sequence;
+    .libraries VAR std::dynarr#loaded_object;
+    .storage VAR thread_storage;
+    .input VAR stream;
+    .output VAR stream;
+    .error VAR stream;
+    .lock VAR std::thin_mutex;
+    .destructors VAR std::dynarr#registration;
+    .keys VAR std::dynarr#key;
+
+    .thread_bytes FUNCTION() CONST: io::buffer_ref
+    {
+      IF (.storage??) {
+        RETURN .storage();
+      }
+      RETURN io::buffer_ref(@data NULL, @size 0);
+    }
+  }
+
+  ::current VAR PER_THREAD MUT->context;
+  ::single_threaded VAR BYTE;
+
+  ::register_cleanup FUNCTION(%callback cleanup, %argument ADDRESS, %object ADDRESS) NOEXCEPT: I32
+  {
+    VAR entry registration;
+    entry.callback := callback;
+    entry.argument := argument;
+    entry.object := object;
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    TRY {
+      current->.destructors.push_back(entry);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      RETURN -1;
+    }
+    RETURN 0;
+  }
+
+  DOC <$ A callback can register other callbacks. The registry releases its lock before invoking one. $>
+  ::finalize FUNCTION(%object ADDRESS) NOEXCEPT
+  {
+    LOOP DO {
+      VAR selected registration;
+      {
+        current->.lock.lock();
+        DEFER { current->.lock.unlock(); }
+        LOOP WHILE (current->.destructors.size() != 0 &&
+            current->.destructors[current->.destructors.size() - 1].callback!?) DO {
+          current->.destructors.pop_back();
+        }
+        VAR index := current->.destructors.size();
+        LOOP WHILE (index != 0) DO {
+          index--;
+          VAR entry MUT& registration := current->.destructors[index];
+          IF (entry.callback?? && (object!? || entry.object == object)) {
+            selected := entry;
+            entry.callback := NULL;
+            BREAK;
+          }
+        }
+      }
+      IF (selected.callback!?) {
+        RETURN;
+      }
+      selected.callback(% [(selected.argument)]);
+    }
+  }
+}
+
+DOC <$ The loader owns libraries in dependency order. One loader may be active
+  per loading thread. That thread and its joinable driver workers share the ABI
+  context. All workers must finish before the loader is destroyed. $>
+::loader INCLUDE_IF(dynamic::supports_loading) STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .state VAR abi::context;
+    .provider VAR glibc;
+    .directories VAR std::dynarr#std::string;
+    .pending VAR std::dynarr#io::buffer_const_ref;
+
+    DOC <$ Each pending name borrows its parent image for the duration of
+      the recursive load. A repeated name identifies a dependency cycle. $>
+    .load_dependency FUNCTION(@name io::buffer_const_ref) MUT
+    {
+      IF (name.size == 0 || dynamic::filename(name).size != name.size ||
+          name.content_equals(".") || name.content_equals("..")) {
+        THROW dynamic::load_error(@ARG "Invalid ELF dependency name", @name name);
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.pending.size()) DO {
+        IF (.pending[index].content_equals(name)) {
+          THROW dynamic::load_error(@ARG "Cyclic ELF dependency", @name name);
+        }
+      }
+      .pending.push_back(name);
+      DEFER { .pending.pop_back(); }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.directories.size()) DO {
+        VAR path := .directories[index];
+        path.reserve(path.size() +? name.size);
+        LOOP VALUE(offset SZ) FROM(0) UNTIL(name.size) DO {
+          path.push_back(name.data[offset]);
+        }
+        VAR input := io::open_read(@path path, @allow_missing TRUE);
+        IF (input.is_open() == FALSE) {
+          CONTINUE;
+        }
+        VAR bytes := dynamic::read_file(@input input);
+        VAR image dynamic::elf_image :(@bytes io::buffer_const_ref(@buffer bytes));
+        IF (image.name().size != 0 && image.name().content_equals(name) == FALSE) {
+          THROW dynamic::load_error(@ARG "ELF dependency has a different SONAME", @name name);
+        }
+        .load(@image image, @source path);
+        RETURN;
+      }
+      THROW dynamic::load_error(@ARG "ELF dependency was not found", @name name);
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@thread_storage:storage thread_storage DEFAULT(NULL),
+    @extensions:additional extensions DEFAULT(extensions()))
+  {
+    IF (abi::current??) {
+      THROW dynamic::load_error("A driver loader is already active on this thread");
+    }
+    .state.owner := abi::thread_self();
+    IF (native_abi::external_stack_guard && RUNTIME_MODULE::linux_auxiliary_random??) {
+      abi::copy(% [IBC_GETADDR(@PTR .state.stack_guard<-), RUNTIME_MODULE::linux_auxiliary_random, SIZEOF(SZ)]);
+      .state.stack_guard #&&= (255 AS SZ) #!!;
+    }
+    .state.zone.reset();
+    .state.option_index := 1;
+    IF (RUNTIME_MODULE::linux_argument_count != 0) {
+      .state.program_name := RUNTIME_MODULE::linux_arguments[0];
+      .state.short_name := .state.program_name;
+      VAR program := abi::string_bytes(.state.program_name);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(program.size) DO {
+        IF (program.data[index] == '/') {
+          .state.short_name := .state.program_name + (index + 1);
+        }
+      }
+    }
+    .state.input.attach(0);
+    .state.output.attach(1);
+    .state.error.attach(2);
+    .state.storage := storage;
+    .provider.additional := additional;
+    abi::current := .state<-;
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    abi::release_thread();
+    abi::finalize(% [NULL]);
+    abi::collect_detached(@wait TRUE);
+    LOOP WHILE (.state.libraries.size() != 0) DO {
+      .state.libraries.pop_back();
+    }
+    abi::values.clear();
+    abi::link_error := NULL;
+    abi::active_locale := NULL;
+    abi::current := NULL;
+  }
+
+  DOC <$ Adds a trusted directory to the ordered search for DT_NEEDED
+    basenames. The default empty list requires explicit dependency loads. $>
+  .add_search_directory FUNCTION(@path std::string) MUT
+  {
+    IF (path.size() == 0) {
+      THROW dynamic::load_error("Empty library search directory");
+    }
+    IF (path[path.size() - 1] != '/') {
+      path.push_back('/');
+    }
+    .directories.push_back(MOVE(path));
+  }
+
+  DOC <$ Maps a trusted ELF file and releases the source bytes after initialization. $>
+  .load FUNCTION(@path CONST& std::string) MUT: CONST& dynamic::library
+  {
+    VAR bytes := dynamic::read_file(@path path);
+    VAR image dynamic::elf_image :(@bytes io::buffer_const_ref(@buffer bytes));
+    RETURN .load(@image image, @source path);
+  }
+
+  DOC <$ Loads a trusted image after its dependencies. The returned reference
+    borrows the mapping until loader destruction. The loader assigns each
+    PT_TLS image a distinct aligned slice of the per-thread reservation. $>
+  .load FUNCTION(@image CONST& dynamic::elf_image,
+    @source CONST& std::string DEFAULT(std::string())) MUT: CONST& dynamic::library
+  {
+    IF (abi::current != .state<- || abi::thread_self() != .state.owner) {
+      THROW dynamic::load_error("Libraries must be loaded on the owning thread");
+    }
+    VAR name := image.name();
+    IF (name.size != 0 && .provider.supports(@library name)) {
+      THROW dynamic::load_error(@ARG "Duplicate ELF library name", @name name);
+    }
+    IF (.directories.size() != 0) {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(image.dependency_count()) DO {
+        VAR dependency := image.dependency(index);
+        IF (.provider.supports(@library dependency) == FALSE) {
+          .load_dependency(@name dependency);
+        }
+      }
+    }
+    VAR storage io::buffer_ref;
+    IF (image.thread_size() != 0) {
+      VAR bytes := .state.thread_bytes();
+      IF (bytes.size < .state.thread_size) {
+        THROW dynamic::load_error("The static TLS reservation changed size");
+      }
+      storage := bytes.subrange(@offset .state.thread_size);
+    }
+    VAR object abi::loaded_object;
+    object.mapping := std::make_unique#(dynamic::library)(@image image, @provider .provider,
+      @thread_storage storage, @source source);
+    VAR loaded := object.mapping.get();
+    IF (name.size == 0 && loaded->.name_bytes().size != 0 && .provider.supports(@library loaded->.name_bytes())) {
+      THROW dynamic::load_error(@ARG "Duplicate ELF library name", @name loaded->.name_bytes());
+    }
+    object.build_scope(@image image);
+    .state.libraries.push_back(MOVE(object));
+    .state.thread_size += loaded->.thread_storage_size();
+    loaded->.initialize();
+    RETURN loaded->;
+  }
+}

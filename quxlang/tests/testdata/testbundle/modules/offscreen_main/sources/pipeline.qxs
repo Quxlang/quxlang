@@ -1,0 +1,158 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+::create_pipelines ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, U32, ADDRESS, ADDRESS, ADDRESS: I32);
+::bind_pipeline ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, ADDRESS);
+::bind_vertices ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, U32, ADDRESS, ADDRESS);
+::bind_sets ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, ADDRESS, U32, U32, ADDRESS, U32, ADDRESS);
+::push_constants ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, U32, U32, U32, ADDRESS);
+::draw_triangles ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, U32, U32, U32);
+
+DOC <$ The shader code consists of little-endian SPIR-V words. $>
+::load_shader FUNCTION(@context CONST& renderer, @bytes CONST& io::buffer): ADDRESS
+{
+  IF (bytes.size() < 20 || bytes.size() % 4 != 0 || bytes[0] != 3 || bytes[1] != 2 || bytes[2] != 35 || bytes[3] != 7) {
+    THROW failure("Expected a SPIR-V module");
+  }
+  VAR info shader_parameters;
+  info.type := structure_type::shader;
+  info.size := bytes.size();
+  info.code := IBC_GETADDR(@PTR bytes[&0]);
+
+  RETURN context.api.create(@ARG "vkCreateShaderModule\0", @owner context.device, @parameters info);
+}
+
+DOC <$ Each pipeline uses the fixed viewport, sample count and attachment
+  formats of one pass. A depth-only draw uses just the position attribute. $>
+::graphics_pipeline STRUCT ROOTED
+{
+  .device VAR ADDRESS;
+  .handle VAR ADDRESS;
+  .destroy VAR destroy_resource;
+
+  .prepare FUNCTION(@context CONST& renderer, @pass CONST& render_pass, @layout ADDRESS,
+    @vertex ADDRESS, @fragment ADDRESS DEFAULT(NULL)) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    .device := context.device;
+    .destroy := api.entry#destroy_resource("vkDestroyPipeline\0");
+    VAR entry STRING_CONSTANT := "main\0";
+    VAR stages [2]shader_stage;
+    stages[0].type := structure_type::shader_stage;
+    stages[0].stage := vertex_stage;
+    stages[0].module := vertex;
+    stages[0].name := IBC_GETADDR(@PTR entry.BEGIN());
+    stages[1].type := structure_type::shader_stage;
+    stages[1].stage := fragment_stage;
+    stages[1].module := fragment;
+    stages[1].name := stages[0].name;
+
+    VAR binding vertex_binding;
+    binding.stride := vertex_stride;
+    VAR attributes [3]vertex_attribute;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(attributes.SIZE()) DO {
+      attributes[index].location := index AS CHECKED U32;
+      attributes[index].format := 109; // R32G32B32A32_SFLOAT
+      attributes[index].offset := (index * 16) AS CHECKED U32;
+    }
+    VAR input vertex_input;
+    input.type := structure_type::vertex_input;
+    input.binding_count := 1;
+    input.bindings := IBC_GETADDR(@PTR binding<-);
+    input.attribute_count := 1;
+    input.attributes := IBC_GETADDR(@PTR attributes[&0]);
+    VAR assembly input_assembly;
+    assembly.type := structure_type::input_assembly;
+    assembly.topology := 3; // TRIANGLE_LIST
+
+    VAR area viewport;
+    area.width := pass.size.width AS APPROXIMATE F32;
+    area.height := pass.size.height AS APPROXIMATE F32;
+    area.maximum_depth := 1.0;
+    VAR clip scissor;
+    clip.width := pass.size.width;
+    clip.height := pass.size.height;
+    VAR view viewport_state;
+    view.type := structure_type::viewport_state;
+    view.viewport_count := 1;
+    view.viewports := IBC_GETADDR(@PTR area<-);
+    view.scissor_count := 1;
+    view.scissors := IBC_GETADDR(@PTR clip<-);
+    VAR raster rasterization;
+    raster.type := structure_type::rasterization;
+    raster.line_width := 1.0;
+    VAR sampling multisampling;
+    sampling.type := structure_type::multisampling;
+    sampling.samples := pass.samples;
+    VAR depth depth_stencil;
+    depth.type := structure_type::depth_stencil;
+    depth.depth_test := 1;
+    depth.depth_write := 1;
+    depth.comparison := 3; // LESS_OR_EQUAL
+
+    VAR color color_blend;
+    color.write_mask := 15;
+    VAR blending blend_parameters;
+    blending.type := structure_type::blend;
+    VAR pipeline pipeline_parameters;
+    pipeline.type := structure_type::pipeline;
+    pipeline.stage_count := 1;
+    IF (fragment??) {
+      pipeline.stage_count := 2;
+      input.attribute_count := 3;
+      blending.count := 1;
+      blending.attachments := IBC_GETADDR(@PTR color<-);
+    } ELSE {
+      raster.depth_bias := 1;
+      raster.constant_factor := 1.5;
+      raster.slope_factor := 1.5;
+    }
+    pipeline.stages := IBC_GETADDR(@PTR stages[&0]);
+    pipeline.vertex_input := IBC_GETADDR(@PTR input<-);
+    pipeline.assembly := IBC_GETADDR(@PTR assembly<-);
+    pipeline.viewport := IBC_GETADDR(@PTR view<-);
+    pipeline.rasterization := IBC_GETADDR(@PTR raster<-);
+    pipeline.sampling := IBC_GETADDR(@PTR sampling<-);
+    pipeline.depth_stencil := IBC_GETADDR(@PTR depth<-);
+    pipeline.blending := IBC_GETADDR(@PTR blending<-);
+    pipeline.layout := layout;
+    pipeline.pass := pass.pass;
+    pipeline.base_index := -1;
+    VAR create := api.entry#create_pipelines("vkCreateGraphicsPipelines\0");
+    VAR device := .device;
+    check(@ARG create(% [device, NULL, 1, IBC_GETADDR(@PTR pipeline<-), NULL, IBC_GETADDR(@PTR .handle<-)]),
+      @operation "vkCreateGraphicsPipelines");
+  }
+
+  .draw FUNCTION(@api CONST& dispatch, @commands ADDRESS, @pass CONST& render_pass, @vertices ADDRESS,
+    @count U32, @layout ADDRESS, @set ADDRESS DEFAULT(NULL), @reflected U32 DEFAULT(0)) CONST
+  {
+    VAR bind := api.entry#bind_pipeline("vkCmdBindPipeline\0");
+    VAR buffers := api.entry#bind_vertices("vkCmdBindVertexBuffers\0");
+    VAR draw := api.entry#draw_triangles("vkCmdDraw\0");
+    VAR end := api.entry#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS))("vkCmdEndRenderPass\0");
+    pass.begin(@api api, @commands commands);
+    VAR handle := .handle;
+    bind(% [commands, 0, handle]);
+    VAR offset U64;
+    buffers(% [commands, 0, 1, IBC_GETADDR(@PTR vertices<-), IBC_GETADDR(@PTR offset<-)]);
+    IF (set??) {
+      VAR descriptors := api.entry#bind_sets("vkCmdBindDescriptorSets\0");
+      descriptors(% [commands, 0, layout, 0, 1, IBC_GETADDR(@PTR set<-), 0, NULL]);
+      VAR push := api.entry#push_constants("vkCmdPushConstants\0");
+      push(% [commands, layout, (vertex_stage #|| fragment_stage), 0, 4, IBC_GETADDR(@PTR reflected<-)]);
+    }
+    draw(% [commands, count, 1, 0, 0]);
+    end(% [commands]);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    IF (.handle??) {
+      VAR device := .device;
+      VAR handle := .handle;
+      .destroy(% [device, handle, NULL]);
+    }
+  }
+}

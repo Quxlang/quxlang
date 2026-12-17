@@ -1,0 +1,501 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT syscall;
+IMPORT dynamic;
+
+DOC <$ The provider resolves glibc imports for static Linux processes.
+  A null address reports an unsupported symbol or version. $>
+PRIVATE(MODULE) ::glibc INCLUDE_IF(dynamic::supports_loading) STRUCT
+{
+  .additional VAR extensions;
+
+  .supports FUNCTION(@library io::buffer_const_ref) CONST: BOOL
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(abi::current->.libraries.size()) DO {
+      IF (library.content_equals(abi::current->.libraries[index].mapping.get()->.name_bytes())) {
+        RETURN TRUE;
+      }
+    }
+    RETURN abi::system_handle(@library library)?? ||
+      (.additional.supports?? && .additional.supports(@library library));
+  }
+
+  .resolve FUNCTION(@request CONST& dynamic::import_symbol) CONST: ADDRESS
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(abi::current->.libraries.size()) DO {
+      VAR loaded := abi::current->.libraries[index].mapping.get();
+      IF (request.library.size == 0 || request.library.content_equals(loaded->.name_bytes())) {
+        VAR exported := loaded->.resolve(@name request.name, @version request.version, @kind request.kind);
+        IF (exported??) {
+          RETURN exported;
+        }
+      }
+    }
+    VAR address := .lookup(@request request);
+    IF (address!? && request.weak == FALSE && .additional.resolve??) {
+      RETURN .additional.resolve(@request request);
+    }
+    RETURN address;
+  }
+
+  .lookup FUNCTION(@request CONST& dynamic::import_symbol) CONST: ADDRESS
+  {
+    IF (request.kind == dynamic::symbol_kind::thread_local) {
+      IF (request.name.content_equals("errno") && request.version.content_equals("GLIBC_PRIVATE") &&
+          request.library.content_equals("libc.so.6")) {
+        RETURN abi::error_location();
+      }
+      RETURN NULL;
+    }
+    IF ((request.library.content_equals(native_abi::interpreter) &&
+         (request.version.size == 0 || request.version.content_equals(native_abi::tls_version))) ||
+        (request.library.size == 0 && request.version.size == 0)) {
+      IF (request.kind != dynamic::symbol_kind::object && request.name.content_equals("__tls_get_addr")) {
+        RETURN IBC_GETADDR(@PTR dynamic::thread_address<-);
+      }
+      IF (native_abi::external_stack_guard && request.kind != dynamic::symbol_kind::function &&
+          request.name.content_equals("__stack_chk_guard")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.stack_guard<-);
+      }
+    }
+    IF ((request.library.size == 0 || request.library.content_equals("libm.so.6")) &&
+        request.kind != dynamic::symbol_kind::object) {
+      VAR standard := request.version.size == 0 || native_abi::supports_version(@request request);
+      IF (standard || request.version.content_equals("GLIBC_2.29")) {
+        IF (request.name.content_equals("log")) {
+          RETURN IBC_GETADDR(@PTR abi::natural_logarithm<-);
+        }
+        IF (request.name.content_equals("pow")) {
+          RETURN IBC_GETADDR(@PTR abi::power<-);
+        }
+        IF (request.name.content_equals("exp")) {
+          RETURN IBC_GETADDR(@PTR abi::exponential<-);
+        }
+      }
+      IF (request.name.content_equals("powf") && (standard || request.version.content_equals("GLIBC_2.27"))) {
+        RETURN IBC_GETADDR(@PTR abi::single_power<-);
+      }
+      IF (standard) {
+        VAR math := abi::math_symbol(@name request.name);
+        IF (math??) { RETURN math; }
+      }
+    }
+    IF (request.library.size != 0 && request.library.content_equals("libc.so.6") == FALSE &&
+        request.library.content_equals("libpthread.so.0") == FALSE && request.library.content_equals("libdl.so.2") == FALSE &&
+        request.library.content_equals("librt.so.1") == FALSE) {
+      RETURN NULL;
+    }
+    VAR name := request.name;
+    IF (request.kind != dynamic::symbol_kind::function && (request.version.size == 0 ||
+        native_abi::supports_version(@request request))) {
+      IF (name.content_equals("stderr")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.error.pointer<-);
+      }
+      IF (name.content_equals("stdout")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.output.pointer<-);
+      }
+      IF (name.content_equals("stdin")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.input.pointer<-);
+      }
+    }
+    IF (request.kind != dynamic::symbol_kind::function && name.content_equals("__libc_single_threaded") &&
+        (request.version.size == 0 || request.version.content_equals("GLIBC_2.32"))) {
+      RETURN IBC_GETADDR(@PTR abi::single_threaded<-);
+    }
+    IF (request.kind != dynamic::symbol_kind::function && (request.version.size == 0 ||
+        native_abi::supports_version(@request request))) {
+      IF (name.content_equals("__environ") || name.content_equals("environ")) {
+        RETURN IBC_GETADDR(@PTR RUNTIME_MODULE::linux_environment<-);
+      }
+      IF (name.content_equals("program_invocation_name") || name.content_equals("__progname_full")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.program_name<-);
+      }
+      IF (name.content_equals("program_invocation_short_name") || name.content_equals("__progname")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.short_name<-);
+      }
+      IF (name.content_equals("tzname") || name.content_equals("__tzname")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.zone.names[&0]);
+      }
+      IF (name.content_equals("timezone") || name.content_equals("__timezone")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.zone.seconds_west<-);
+      }
+      IF (name.content_equals("optind")) {
+        RETURN IBC_GETADDR(@PTR abi::current->.option_index<-);
+      }
+    }
+    IF (request.kind == dynamic::symbol_kind::object) {
+      RETURN NULL;
+    }
+    IF (request.version.size == 0 || request.version.content_equals("GLIBC_2.38")) {
+      IF (name.content_equals("__isoc23_sscanf")) {
+        RETURN IBC_GETADDR(@PTR abi::scan_string<-);
+      }
+      IF (name.content_equals("__isoc23_strtol") || name.content_equals("__isoc23_strtoll") ||
+          name.content_equals("__isoc23_strtoimax")) {
+        RETURN IBC_GETADDR(@PTR abi::parse_integer#(@signed TRUE, @binary TRUE)<-);
+      }
+      IF (name.content_equals("__isoc23_strtoul") || name.content_equals("__isoc23_strtoull") ||
+          name.content_equals("__isoc23_strtoumax")) {
+        RETURN IBC_GETADDR(@PTR abi::parse_integer#(@signed FALSE, @binary TRUE)<-);
+      }
+    }
+    IF (request.version.content_equals("GLIBC_2.34")) {
+      RETURN abi::lookup(@name name, @symbols abi::merged_symbols);
+    }
+    IF (name.content_equals("pthread_sigmask") && request.version.content_equals("GLIBC_2.32")) {
+      RETURN IBC_GETADDR(@PTR abi::thread_signal_mask<-);
+    }
+    IF (request.version.size == 0 || request.version.content_equals("GLIBC_2.33")) {
+      IF (name.content_equals("fstat") || name.content_equals("fstat64")) {
+        RETURN IBC_GETADDR(@PTR abi::file_status<-);
+      }
+      IF (name.content_equals("fstatat") || name.content_equals("fstatat64")) {
+        RETURN IBC_GETADDR(@PTR abi::relative_status<-);
+      }
+      IF (name.content_equals("stat") || name.content_equals("stat64")) {
+        RETURN IBC_GETADDR(@PTR abi::path_status#(@flags 0)<-);
+      }
+      IF (name.content_equals("lstat") || name.content_equals("lstat64")) {
+        RETURN IBC_GETADDR(@PTR abi::path_status#(@flags 256)<-);
+      }
+    }
+    IF (name.content_equals("arc4random_buf") &&
+        (request.version.size == 0 || request.version.content_equals("GLIBC_2.36"))) {
+      RETURN IBC_GETADDR(@PTR abi::fill_random<-);
+    }
+    IF (name.content_equals("__cxa_thread_atexit_impl") &&
+        (request.version.size == 0 || request.version.content_equals("GLIBC_2.18"))) {
+      RETURN IBC_GETADDR(@PTR abi::register_thread_cleanup<-);
+    }
+    IF (name.content_equals("getrandom") && (request.version.size == 0 || request.version.content_equals("GLIBC_2.25"))) {
+      RETURN IBC_GETADDR(@PTR abi::random_bytes<-);
+    }
+    IF (name.content_equals("reallocarray") && (request.version.size == 0 || request.version.content_equals("GLIBC_2.26"))) {
+      RETURN IBC_GETADDR(@PTR abi::resize_array<-);
+    }
+    IF (name.content_equals("memfd_create") && (request.version.size == 0 || request.version.content_equals("GLIBC_2.27"))) {
+      RETURN IBC_GETADDR(@PTR abi::memory_file<-);
+    }
+    IF (name.content_equals("fcntl64") && (request.version.size == 0 || request.version.content_equals("GLIBC_2.28"))) {
+      RETURN IBC_GETADDR(@PTR abi::descriptor_control<-);
+    }
+    IF (name.content_equals("pthread_getaffinity_np") &&
+        (request.version.size == 0 || request.version.content_equals("GLIBC_2.32"))) {
+      RETURN IBC_GETADDR(@PTR abi::get_affinity<-);
+    }
+    IF (request.version.size != 0 && native_abi::supports_version(@request request) == FALSE) {
+      RETURN NULL;
+    }
+    VAR address := abi::lookup(@name name, @symbols abi::base_symbols);
+    IF (address??) {
+      RETURN address;
+    }
+    RETURN abi::lookup(@name name, @symbols abi::merged_symbols);
+  }
+}
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::symbol STRUCT
+  {
+    .name VAR STRING_CONSTANT;
+    .address VAR ADDRESS;
+    .CONSTRUCTOR FUNCTION(@ARG:name STRING_CONSTANT, @address ADDRESS)
+    {
+      .name := name;
+      .address := address;
+    }
+  }
+
+  ::lookup FUNCTION(@name io::buffer_const_ref, @symbols CONST& AUTO): ADDRESS
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(symbols.SIZE()) DO {
+      IF (name.content_equals(symbols[index].name)) {
+        RETURN symbols[index].address;
+      }
+    }
+    RETURN NULL;
+  }
+
+  ::base_symbols STATIC [240]symbol := [240]symbol(% [
+    symbol(@ARG "__asprintf_chk", @address IBC_GETADDR(@PTR checked_print_allocated<-)),
+    symbol(@ARG "__ctype_b_loc", @address IBC_GETADDR(@PTR class_location<-)),
+    symbol(@ARG "__ctype_get_mb_cur_max", @address IBC_GETADDR(@PTR character_size<-)),
+    symbol(@ARG "__ctype_tolower_loc", @address IBC_GETADDR(@PTR lowercase_location<-)),
+    symbol(@ARG "__ctype_toupper_loc", @address IBC_GETADDR(@PTR uppercase_location<-)),
+    symbol(@ARG "__cxa_atexit", @address IBC_GETADDR(@PTR register_cleanup<-)),
+    symbol(@ARG "__cxa_finalize", @address IBC_GETADDR(@PTR finalize<-)),
+    symbol(@ARG "__errno_location", @address IBC_GETADDR(@PTR error_location<-)),
+    symbol(@ARG "__fprintf_chk", @address IBC_GETADDR(@PTR checked_print_stream<-)),
+    symbol(@ARG "__fread_chk", @address IBC_GETADDR(@PTR checked_stream_read<-)),
+    symbol(@ARG "__freelocale", @address IBC_GETADDR(@PTR free_locale<-)),
+    symbol(@ARG "__getauxval", @address IBC_GETADDR(@PTR read_auxiliary<-)),
+    symbol(@ARG "__isoc99_sscanf", @address IBC_GETADDR(@PTR scan_string<-)),
+    symbol(@ARG "__iswctype_l", @address IBC_GETADDR(@PTR is_wide_class<-)),
+    symbol(@ARG "__longjmp_chk", @address IBC_GETADDR(@PTR checked_resume<-)),
+    symbol(@ARG "__mbsrtowcs_chk", @address IBC_GETADDR(@PTR checked_resume_widening<-)),
+    symbol(@ARG "__mbstowcs_chk", @address IBC_GETADDR(@PTR checked_widen<-)),
+    symbol(@ARG "__memcpy_chk", @address IBC_GETADDR(@PTR checked_copy<-)),
+    symbol(@ARG "__memmove_chk", @address IBC_GETADDR(@PTR checked_move<-)),
+    symbol(@ARG "__memset_chk", @address IBC_GETADDR(@PTR checked_fill<-)),
+    symbol(@ARG "__newlocale", @address IBC_GETADDR(@PTR new_locale<-)),
+    symbol(@ARG "__open_2", @address IBC_GETADDR(@PTR open_without_mode<-)),
+    symbol(@ARG "__printf_chk", @address IBC_GETADDR(@PTR checked_print_standard<-)),
+    symbol(@ARG "__read_chk", @address IBC_GETADDR(@PTR checked_read<-)),
+    symbol(@ARG "__sched_cpualloc", @address IBC_GETADDR(@PTR allocate_cpu_mask<-)),
+    symbol(@ARG "__sched_cpucount", @address IBC_GETADDR(@PTR processor_count<-)),
+    symbol(@ARG "__sched_cpufree", @address IBC_GETADDR(@PTR release<-)),
+    symbol(@ARG "__snprintf_chk", @address IBC_GETADDR(@PTR checked_print_buffer<-)),
+    symbol(@ARG "__sprintf_chk", @address IBC_GETADDR(@PTR checked_sprint<-)),
+    symbol(@ARG "__stack_chk_fail", @address IBC_GETADDR(@PTR stack_failure<-)),
+    symbol(@ARG "__strcat_chk", @address IBC_GETADDR(@PTR checked_append<-)),
+    symbol(@ARG "__strcpy_chk", @address IBC_GETADDR(@PTR checked_copy_string<-)),
+    symbol(@ARG "__strncat_chk", @address IBC_GETADDR(@PTR checked_append_prefix<-)),
+    symbol(@ARG "__strncpy_chk", @address IBC_GETADDR(@PTR checked_copy_prefix<-)),
+    symbol(@ARG "__uselocale", @address IBC_GETADDR(@PTR use_locale<-)),
+    symbol(@ARG "__vasprintf_chk", @address IBC_GETADDR(@PTR checked_allocated_list<-)),
+    symbol(@ARG "__vfprintf_chk", @address IBC_GETADDR(@PTR checked_stream_list<-)),
+    symbol(@ARG "__vsnprintf_chk", @address IBC_GETADDR(@PTR checked_print_list<-)),
+    symbol(@ARG "__wcsncpy_chk", @address IBC_GETADDR(@PTR checked_wide_prefix<-)),
+    symbol(@ARG "__wctype_l", @address IBC_GETADDR(@PTR wide_class<-)),
+    symbol(@ARG "_setjmp", @address IBC_GETADDR(@PTR save_context<-)),
+    symbol(@ARG "access", @address IBC_GETADDR(@PTR access_path<-)),
+    symbol(@ARG "aligned_alloc", @address IBC_GETADDR(@PTR aligned_allocate<-)),
+    symbol(@ARG "alphasort", @address IBC_GETADDR(@PTR alphabetical_order<-)),
+    symbol(@ARG "alphasort64", @address IBC_GETADDR(@PTR alphabetical_order<-)),
+    symbol(@ARG "asprintf", @address IBC_GETADDR(@PTR print_allocated<-)),
+    symbol(@ARG "atoi", @address IBC_GETADDR(@PTR decimal_integer<-)),
+    symbol(@ARG "bcmp", @address IBC_GETADDR(@PTR compare#(@terminated FALSE)<-)),
+    symbol(@ARG "bind", @address IBC_GETADDR(@PTR bind_socket<-)),
+    symbol(@ARG "btowc", @address IBC_GETADDR(@PTR ascii_character<-)),
+    symbol(@ARG "c16rtomb", @address IBC_GETADDR(@PTR from_character16<-)),
+    symbol(@ARG "calloc", @address IBC_GETADDR(@PTR allocate_zeroed<-)),
+    symbol(@ARG "clearerr", @address IBC_GETADDR(@PTR clear_stream_status<-)),
+    symbol(@ARG "clock", @address IBC_GETADDR(@PTR process_clock<-)),
+    symbol(@ARG "clock_gettime", @address IBC_GETADDR(@PTR time<-)),
+    symbol(@ARG "clock_nanosleep", @address IBC_GETADDR(@PTR sleep_on_clock<-)),
+    symbol(@ARG "close", @address IBC_GETADDR(@PTR close_file<-)),
+    symbol(@ARG "closedir", @address IBC_GETADDR(@PTR close_directory<-)),
+    symbol(@ARG "connect", @address IBC_GETADDR(@PTR connect_socket<-)),
+    symbol(@ARG "dirfd", @address IBC_GETADDR(@PTR directory_descriptor<-)),
+    symbol(@ARG "dl_iterate_phdr", @address IBC_GETADDR(@PTR visit_objects<-)),
+    symbol(@ARG "eventfd", @address IBC_GETADDR(@PTR event_descriptor<-)),
+    symbol(@ARG "fclose", @address IBC_GETADDR(@PTR close_stream<-)),
+    symbol(@ARG "fcntl", @address IBC_GETADDR(@PTR descriptor_control<-)),
+    symbol(@ARG "fdopen", @address IBC_GETADDR(@PTR descriptor_stream<-)),
+    symbol(@ARG "feof", @address IBC_GETADDR(@PTR stream_flag#(@flag end_of_file)<-)),
+    symbol(@ARG "ferror", @address IBC_GETADDR(@PTR stream_flag#(@flag stream_error)<-)),
+    symbol(@ARG "fflush", @address IBC_GETADDR(@PTR flush_stream<-)),
+    symbol(@ARG "fgetc", @address IBC_GETADDR(@PTR get_character<-)),
+    symbol(@ARG "fileno", @address IBC_GETADDR(@PTR stream_descriptor<-)),
+    symbol(@ARG "flock", @address IBC_GETADDR(@PTR lock_file<-)),
+    symbol(@ARG "fopen", @address IBC_GETADDR(@PTR open_stream<-)),
+    symbol(@ARG "fopen64", @address IBC_GETADDR(@PTR open_stream<-)),
+    symbol(@ARG "fprintf", @address IBC_GETADDR(@PTR print_stream<-)),
+    symbol(@ARG "fputc", @address IBC_GETADDR(@PTR put_character<-)),
+    symbol(@ARG "fputs", @address IBC_GETADDR(@PTR put_string<-)),
+    symbol(@ARG "fread", @address IBC_GETADDR(@PTR stream_transfer#(@writing FALSE)<-)),
+    symbol(@ARG "free", @address IBC_GETADDR(@PTR release<-)),
+    symbol(@ARG "freelocale", @address IBC_GETADDR(@PTR free_locale<-)),
+    symbol(@ARG "fseek", @address IBC_GETADDR(@PTR seek_stream<-)),
+    symbol(@ARG "fseeko", @address IBC_GETADDR(@PTR seek_stream<-)),
+    symbol(@ARG "fseeko64", @address IBC_GETADDR(@PTR seek_stream<-)),
+    symbol(@ARG "fsync", @address IBC_GETADDR(@PTR synchronize_file<-)),
+    symbol(@ARG "ftell", @address IBC_GETADDR(@PTR stream_position<-)),
+    symbol(@ARG "ftello", @address IBC_GETADDR(@PTR stream_position<-)),
+    symbol(@ARG "ftello64", @address IBC_GETADDR(@PTR stream_position<-)),
+    symbol(@ARG "ftruncate", @address IBC_GETADDR(@PTR truncate_file<-)),
+    symbol(@ARG "ftruncate64", @address IBC_GETADDR(@PTR truncate_file<-)),
+    symbol(@ARG "fwrite", @address IBC_GETADDR(@PTR stream_transfer#(@writing TRUE)<-)),
+    symbol(@ARG "get_nprocs", @address IBC_GETADDR(@PTR available_processors<-)),
+    symbol(@ARG "getauxval", @address IBC_GETADDR(@PTR read_auxiliary<-)),
+    symbol(@ARG "getc", @address IBC_GETADDR(@PTR get_character<-)),
+    symbol(@ARG "getegid", @address IBC_GETADDR(@PTR syscall::linux::effective_group_id<-)),
+    symbol(@ARG "getenv", @address IBC_GETADDR(@PTR environment_value<-)),
+    symbol(@ARG "geteuid", @address IBC_GETADDR(@PTR syscall::linux::effective_user_id<-)),
+    symbol(@ARG "getgid", @address IBC_GETADDR(@PTR syscall::linux::group_id<-)),
+    symbol(@ARG "getpagesize", @address IBC_GETADDR(@PTR page_size<-)),
+    symbol(@ARG "getpid", @address IBC_GETADDR(@PTR process_id<-)),
+    symbol(@ARG "getuid", @address IBC_GETADDR(@PTR syscall::linux::user_id<-)),
+    symbol(@ARG "gmtime_r", @address IBC_GETADDR(@PTR split_time<-)),
+    symbol(@ARG "ioctl", @address IBC_GETADDR(@PTR control_device<-)),
+    symbol(@ARG "localtime_r", @address IBC_GETADDR(@PTR split_time<-)),
+    symbol(@ARG "longjmp", @address IBC_GETADDR(@PTR resume_context<-)),
+    symbol(@ARG "lseek", @address IBC_GETADDR(@PTR seek<-)),
+    symbol(@ARG "lseek64", @address IBC_GETADDR(@PTR seek<-)),
+    symbol(@ARG "madvise", @address IBC_GETADDR(@PTR memory_advice<-)),
+    symbol(@ARG "malloc", @address IBC_GETADDR(@PTR allocate<-)),
+    symbol(@ARG "mbsrtowcs", @address IBC_GETADDR(@PTR resume_widening<-)),
+    symbol(@ARG "mbstowcs", @address IBC_GETADDR(@PTR convert_characters#(@widen TRUE)<-)),
+    symbol(@ARG "mbtowc", @address IBC_GETADDR(@PTR to_wide<-)),
+    symbol(@ARG "memchr", @address IBC_GETADDR(@PTR find_character#U8<-)),
+    symbol(@ARG "memcmp", @address IBC_GETADDR(@PTR compare#(@terminated FALSE)<-)),
+    symbol(@ARG "memcpy", @address IBC_GETADDR(@PTR copy<-)),
+    symbol(@ARG "memmove", @address IBC_GETADDR(@PTR move_bytes<-)),
+    symbol(@ARG "memset", @address IBC_GETADDR(@PTR fill<-)),
+    symbol(@ARG "mkdir", @address IBC_GETADDR(@PTR create_directory<-)),
+    symbol(@ARG "mktime", @address IBC_GETADDR(@PTR calendar_seconds<-)),
+    symbol(@ARG "mmap", @address IBC_GETADDR(@PTR map_pages<-)),
+    symbol(@ARG "mmap64", @address IBC_GETADDR(@PTR map_pages<-)),
+    symbol(@ARG "mprotect", @address IBC_GETADDR(@PTR protect_pages<-)),
+    symbol(@ARG "munmap", @address IBC_GETADDR(@PTR unmap_pages<-)),
+    symbol(@ARG "nanosleep", @address IBC_GETADDR(@PTR sleep_interval<-)),
+    symbol(@ARG "newlocale", @address IBC_GETADDR(@PTR new_locale<-)),
+    symbol(@ARG "open", @address IBC_GETADDR(@PTR open_file<-)),
+    symbol(@ARG "open64", @address IBC_GETADDR(@PTR open_file<-)),
+    symbol(@ARG "opendir", @address IBC_GETADDR(@PTR open_directory<-)),
+    symbol(@ARG "poll", @address IBC_GETADDR(@PTR wait_descriptors<-)),
+    symbol(@ARG "posix_fallocate", @address IBC_GETADDR(@PTR allocate_file_range<-)),
+    symbol(@ARG "posix_fallocate64", @address IBC_GETADDR(@PTR allocate_file_range<-)),
+    symbol(@ARG "posix_madvise", @address IBC_GETADDR(@PTR advise_pages<-)),
+    symbol(@ARG "posix_memalign", @address IBC_GETADDR(@PTR allocate_aligned_output<-)),
+    symbol(@ARG "pread", @address IBC_GETADDR(@PTR read_at<-)),
+    symbol(@ARG "pread64", @address IBC_GETADDR(@PTR read_at<-)),
+    symbol(@ARG "printf", @address IBC_GETADDR(@PTR print_standard<-)),
+    symbol(@ARG "pthread_cond_broadcast", @address IBC_GETADDR(@PTR condition_broadcast<-)),
+    symbol(@ARG "pthread_cond_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_cond_init", @address IBC_GETADDR(@PTR condition_init<-)),
+    symbol(@ARG "pthread_cond_signal", @address IBC_GETADDR(@PTR condition_signal<-)),
+    symbol(@ARG "pthread_cond_timedwait", @address IBC_GETADDR(@PTR condition_timed_wait<-)),
+    symbol(@ARG "pthread_cond_wait", @address IBC_GETADDR(@PTR condition_wait<-)),
+    symbol(@ARG "pthread_condattr_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_condattr_init", @address IBC_GETADDR(@PTR attribute_init<-)),
+    symbol(@ARG "pthread_equal", @address IBC_GETADDR(@PTR same_thread<-)),
+    symbol(@ARG "pthread_mutex_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_mutex_init", @address IBC_GETADDR(@PTR mutex_init<-)),
+    symbol(@ARG "pthread_mutex_lock", @address IBC_GETADDR(@PTR mutex_lock<-)),
+    symbol(@ARG "pthread_mutex_unlock", @address IBC_GETADDR(@PTR mutex_unlock<-)),
+    symbol(@ARG "pthread_self", @address IBC_GETADDR(@PTR thread_self<-)),
+    symbol(@ARG "pthread_setschedparam", @address IBC_GETADDR(@PTR set_scheduler<-)),
+    symbol(@ARG "pthread_setschedprio", @address IBC_GETADDR(@PTR set_priority<-)),
+    symbol(@ARG "pthread_sigmask", @address IBC_GETADDR(@PTR thread_signal_mask<-)),
+    symbol(@ARG "puts", @address IBC_GETADDR(@PTR put_line<-)),
+    symbol(@ARG "pwrite", @address IBC_GETADDR(@PTR write_at<-)),
+    symbol(@ARG "pwrite64", @address IBC_GETADDR(@PTR write_at<-)),
+    symbol(@ARG "qsort", @address IBC_GETADDR(@PTR sort_records<-)),
+    symbol(@ARG "qsort_r", @address IBC_GETADDR(@PTR sort_with_context<-)),
+    symbol(@ARG "rand", @address IBC_GETADDR(@PTR random_integer<-)),
+    symbol(@ARG "read", @address IBC_GETADDR(@PTR read_file<-)),
+    symbol(@ARG "readdir", @address IBC_GETADDR(@PTR read_directory<-)),
+    symbol(@ARG "readdir64", @address IBC_GETADDR(@PTR read_directory<-)),
+    symbol(@ARG "readlink", @address IBC_GETADDR(@PTR read_link<-)),
+    symbol(@ARG "realloc", @address IBC_GETADDR(@PTR resize<-)),
+    symbol(@ARG "realpath", @address IBC_GETADDR(@PTR canonical_path<-)),
+    symbol(@ARG "regcomp", @address IBC_GETADDR(@PTR compile_expression<-)),
+    symbol(@ARG "regexec", @address IBC_GETADDR(@PTR search_expression<-)),
+    symbol(@ARG "regfree", @address IBC_GETADDR(@PTR release_expression<-)),
+    symbol(@ARG "remove", @address IBC_GETADDR(@PTR remove_path<-)),
+    symbol(@ARG "rename", @address IBC_GETADDR(@PTR rename_path<-)),
+    symbol(@ARG "rewind", @address IBC_GETADDR(@PTR rewind_stream<-)),
+    symbol(@ARG "rewinddir", @address IBC_GETADDR(@PTR rewind_directory<-)),
+    symbol(@ARG "rmdir", @address IBC_GETADDR(@PTR unlink_path#(@flags 512)<-)),
+    symbol(@ARG "scandir", @address IBC_GETADDR(@PTR scan_directory<-)),
+    symbol(@ARG "scandir64", @address IBC_GETADDR(@PTR scan_directory<-)),
+    symbol(@ARG "sched_getaffinity", @address IBC_GETADDR(@PTR get_processor_mask<-)),
+    symbol(@ARG "sched_yield", @address IBC_GETADDR(@PTR yield_thread<-)),
+    symbol(@ARG "secure_getenv", @address IBC_GETADDR(@PTR secure_environment_value<-)),
+    symbol(@ARG "setpriority", @address IBC_GETADDR(@PTR set_process_priority<-)),
+    symbol(@ARG "shutdown", @address IBC_GETADDR(@PTR shutdown_socket<-)),
+    symbol(@ARG "sigdelset", @address IBC_GETADDR(@PTR remove_signal<-)),
+    symbol(@ARG "sigfillset", @address IBC_GETADDR(@PTR fill_signal_set<-)),
+    symbol(@ARG "sigprocmask", @address IBC_GETADDR(@PTR process_signal_mask<-)),
+    symbol(@ARG "snprintf", @address IBC_GETADDR(@PTR print_buffer<-)),
+    symbol(@ARG "socket", @address IBC_GETADDR(@PTR open_socket<-)),
+    symbol(@ARG "sprintf", @address IBC_GETADDR(@PTR sprint<-)),
+    symbol(@ARG "srand", @address IBC_GETADDR(@PTR seed_random<-)),
+    symbol(@ARG "sscanf", @address IBC_GETADDR(@PTR scan_string<-)),
+    symbol(@ARG "strcasecmp", @address IBC_GETADDR(@PTR case_compare<-)),
+    symbol(@ARG "strcat", @address IBC_GETADDR(@PTR append_string<-)),
+    symbol(@ARG "strchr", @address IBC_GETADDR(@PTR find_in_string<-)),
+    symbol(@ARG "strcmp", @address IBC_GETADDR(@PTR compare_strings<-)),
+    symbol(@ARG "strcpy", @address IBC_GETADDR(@PTR copy_string<-)),
+    symbol(@ARG "strcspn", @address IBC_GETADDR(@PTR span#(@accept FALSE)<-)),
+    symbol(@ARG "strdup", @address IBC_GETADDR(@PTR duplicate_string<-)),
+    symbol(@ARG "strerror", @address IBC_GETADDR(@PTR error_message<-)),
+    symbol(@ARG "strerror_r", @address IBC_GETADDR(@PTR error_message_buffer<-)),
+    symbol(@ARG "strlen", @address IBC_GETADDR(@PTR string_length#BYTE<-)),
+    symbol(@ARG "strncasecmp", @address IBC_GETADDR(@PTR case_compare_prefix<-)),
+    symbol(@ARG "strncat", @address IBC_GETADDR(@PTR append_prefix<-)),
+    symbol(@ARG "strncmp", @address IBC_GETADDR(@PTR compare#(@terminated TRUE)<-)),
+    symbol(@ARG "strncpy", @address IBC_GETADDR(@PTR copy_prefix<-)),
+    symbol(@ARG "strndup", @address IBC_GETADDR(@PTR duplicate_prefix<-)),
+    symbol(@ARG "strnlen", @address IBC_GETADDR(@PTR bounded_length<-)),
+    symbol(@ARG "strpbrk", @address IBC_GETADDR(@PTR first_of<-)),
+    symbol(@ARG "strrchr", @address IBC_GETADDR(@PTR last_character<-)),
+    symbol(@ARG "strspn", @address IBC_GETADDR(@PTR span#(@accept TRUE)<-)),
+    symbol(@ARG "strstr", @address IBC_GETADDR(@PTR find_substring<-)),
+    symbol(@ARG "strtoimax", @address IBC_GETADDR(@PTR parse_integer#(@signed TRUE, @binary FALSE)<-)),
+    symbol(@ARG "strtok_r", @address IBC_GETADDR(@PTR next_token<-)),
+    symbol(@ARG "strtol", @address IBC_GETADDR(@PTR parse_integer#(@signed TRUE, @binary FALSE)<-)),
+    symbol(@ARG "strtoll", @address IBC_GETADDR(@PTR parse_integer#(@signed TRUE, @binary FALSE)<-)),
+    symbol(@ARG "strtoul", @address IBC_GETADDR(@PTR parse_integer#(@signed FALSE, @binary FALSE)<-)),
+    symbol(@ARG "strtoull", @address IBC_GETADDR(@PTR parse_integer#(@signed FALSE, @binary FALSE)<-)),
+    symbol(@ARG "strtoumax", @address IBC_GETADDR(@PTR parse_integer#(@signed FALSE, @binary FALSE)<-)),
+    symbol(@ARG "syscall", @address IBC_GETADDR(@PTR system_call<-)),
+    symbol(@ARG "sysconf", @address IBC_GETADDR(@PTR configuration<-)),
+    symbol(@ARG "sysinfo", @address IBC_GETADDR(@PTR system_information<-)),
+    symbol(@ARG "time", @address IBC_GETADDR(@PTR wall_seconds<-)),
+    symbol(@ARG "tolower", @address IBC_GETADDR(@PTR lower_character<-)),
+    symbol(@ARG "tzset", @address IBC_GETADDR(@PTR initialize_zone<-)),
+    symbol(@ARG "uname", @address IBC_GETADDR(@PTR machine_information<-)),
+    symbol(@ARG "unlink", @address IBC_GETADDR(@PTR unlink_path#(@flags 0)<-)),
+    symbol(@ARG "uselocale", @address IBC_GETADDR(@PTR use_locale<-)),
+    symbol(@ARG "vasprintf", @address IBC_GETADDR(@PTR print_allocated_list<-)),
+    symbol(@ARG "vfprintf", @address IBC_GETADDR(@PTR print_stream_list<-)),
+    symbol(@ARG "vsnprintf", @address IBC_GETADDR(@PTR print_list<-)),
+    symbol(@ARG "wcrtomb", @address IBC_GETADDR(@PTR from_wide<-)),
+    symbol(@ARG "wcschr", @address IBC_GETADDR(@PTR wide_character#(@last FALSE)<-)),
+    symbol(@ARG "wcscmp", @address IBC_GETADDR(@PTR wide_compare<-)),
+    symbol(@ARG "wcslen", @address IBC_GETADDR(@PTR string_length#I32<-)),
+    symbol(@ARG "wcsncat", @address IBC_GETADDR(@PTR wide_append_prefix<-)),
+    symbol(@ARG "wcsncmp", @address IBC_GETADDR(@PTR wide_compare_prefix<-)),
+    symbol(@ARG "wcsncpy", @address IBC_GETADDR(@PTR wide_prefix<-)),
+    symbol(@ARG "wcsrchr", @address IBC_GETADDR(@PTR wide_character#(@last TRUE)<-)),
+    symbol(@ARG "wcsstr", @address IBC_GETADDR(@PTR wide_substring<-)),
+    symbol(@ARG "wcstombs", @address IBC_GETADDR(@PTR convert_characters#(@widen FALSE)<-)),
+    symbol(@ARG "wctob", @address IBC_GETADDR(@PTR ascii_character<-)),
+    symbol(@ARG "wmemchr", @address IBC_GETADDR(@PTR find_character#I32<-)),
+    symbol(@ARG "wmemcpy", @address IBC_GETADDR(@PTR wide_copy<-)),
+    symbol(@ARG "wmemmove", @address IBC_GETADDR(@PTR wide_move<-)),
+    symbol(@ARG "write", @address IBC_GETADDR(@PTR write_file<-))
+  ]);
+
+  DOC <$ These symbols also have a GLIBC_2.34 definition after the libpthread and libdl merger. $>
+  ::merged_symbols STATIC [34]symbol := [34]symbol(% [
+    symbol(@ARG "call_once", @address IBC_GETADDR(@PTR initialize_once<-)),
+    symbol(@ARG "dladdr", @address IBC_GETADDR(@PTR address_owner<-)),
+    symbol(@ARG "dlclose", @address IBC_GETADDR(@PTR close_library<-)),
+    symbol(@ARG "dlerror", @address IBC_GETADDR(@PTR last_link_error<-)),
+    symbol(@ARG "dlopen", @address IBC_GETADDR(@PTR open_library<-)),
+    symbol(@ARG "dlsym", @address IBC_GETADDR(@PTR find_symbol<-)),
+    symbol(@ARG "pthread_barrier_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_barrier_init", @address IBC_GETADDR(@PTR barrier_init<-)),
+    symbol(@ARG "pthread_barrier_wait", @address IBC_GETADDR(@PTR barrier_wait<-)),
+    symbol(@ARG "pthread_condattr_setclock", @address IBC_GETADDR(@PTR condition_clock<-)),
+    symbol(@ARG "pthread_condattr_setpshared", @address IBC_GETADDR(@PTR attribute_shared<-)),
+    symbol(@ARG "pthread_create", @address IBC_GETADDR(@PTR thread_create<-)),
+    symbol(@ARG "pthread_detach", @address IBC_GETADDR(@PTR thread_detach<-)),
+    symbol(@ARG "pthread_getspecific", @address IBC_GETADDR(@PTR get_specific<-)),
+    symbol(@ARG "pthread_join", @address IBC_GETADDR(@PTR thread_join<-)),
+    symbol(@ARG "pthread_key_create", @address IBC_GETADDR(@PTR key_create<-)),
+    symbol(@ARG "pthread_key_delete", @address IBC_GETADDR(@PTR key_delete<-)),
+    symbol(@ARG "pthread_mutex_trylock", @address IBC_GETADDR(@PTR mutex_try_lock<-)),
+    symbol(@ARG "pthread_mutexattr_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_mutexattr_init", @address IBC_GETADDR(@PTR attribute_init<-)),
+    symbol(@ARG "pthread_mutexattr_setpshared", @address IBC_GETADDR(@PTR attribute_shared<-)),
+    symbol(@ARG "pthread_mutexattr_settype", @address IBC_GETADDR(@PTR attribute_type<-)),
+    symbol(@ARG "pthread_once", @address IBC_GETADDR(@PTR initialize_once<-)),
+    symbol(@ARG "pthread_rwlock_destroy", @address IBC_GETADDR(@PTR destroy_inline<-)),
+    symbol(@ARG "pthread_rwlock_init", @address IBC_GETADDR(@PTR read_write_init<-)),
+    symbol(@ARG "pthread_rwlock_rdlock", @address IBC_GETADDR(@PTR read_write_lock#(@writing FALSE, @blocking TRUE)<-)),
+    symbol(@ARG "pthread_rwlock_tryrdlock", @address IBC_GETADDR(@PTR read_write_lock#(@writing FALSE, @blocking FALSE)<-)),
+    symbol(@ARG "pthread_rwlock_trywrlock", @address IBC_GETADDR(@PTR read_write_lock#(@writing TRUE, @blocking FALSE)<-)),
+    symbol(@ARG "pthread_rwlock_unlock", @address IBC_GETADDR(@PTR read_write_unlock<-)),
+    symbol(@ARG "pthread_rwlock_wrlock", @address IBC_GETADDR(@PTR read_write_lock#(@writing TRUE, @blocking TRUE)<-)),
+    symbol(@ARG "pthread_setaffinity_np", @address IBC_GETADDR(@PTR set_affinity<-)),
+    symbol(@ARG "pthread_setname_np", @address IBC_GETADDR(@PTR thread_name<-)),
+    symbol(@ARG "pthread_setspecific", @address IBC_GETADDR(@PTR set_specific<-)),
+    symbol(@ARG "sem_destroy", @address IBC_GETADDR(@PTR destroy_inline<-))
+  ]);
+}

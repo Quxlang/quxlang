@@ -1,0 +1,76 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The command buffer borrows all these resources until queue completion.
+  The depth pass supplies shadows. The reflected camera renders everything
+  above the waterline. The main camera draws the water last and resolves
+  four color samples per pixel into the transfer image. $>
+::landscape STRUCT ROOTED
+{
+  .vertices VAR host_buffer;
+  .shadow_map VAR image_storage;
+  .reflection VAR image_storage;
+  .reflection_depth VAR image_storage;
+  .color VAR image_storage;
+  .depth VAR image_storage;
+  .light_pass VAR render_pass;
+  .reflection_pass VAR render_pass;
+  .main_pass VAR render_pass;
+  .bindings VAR scene_bindings;
+  .light_pipeline VAR graphics_pipeline;
+  .reflection_pipeline VAR graphics_pipeline;
+  .main_pipeline VAR graphics_pipeline;
+
+  .record FUNCTION(@context CONST& renderer, @assets CONST& scene_assets, @commands ADDRESS,
+    @size extent, @output ADDRESS) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    VAR device := context.device;
+    VAR samples U32 := 4;
+    VAR light_size extent :(@width 2048, @height 2048);
+    VAR mirror_size extent :(@width size.width / 2, @height size.height / 2);
+    .vertices.allocate(@context context, @size assets.vertices.size(), @usage vertex_usage);
+    VAR destination := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR .vertices.mapped);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(assets.vertices.size()) DO {
+      destination[index] := assets.vertices[index];
+    }
+
+    .shadow_map.allocate(@context context, @size light_size, @format depth_float, @aspect depth_aspect,
+      @usage depth_usage #|| sampled_usage);
+    .reflection.allocate(@context context, @size mirror_size, @format rgba8_unorm, @aspect color_aspect,
+      @usage color_usage #|| sampled_usage);
+    .reflection_depth.allocate(@context context, @size mirror_size, @format depth_float, @aspect depth_aspect,
+      @usage depth_usage);
+    .color.allocate(@context context, @size size, @format rgba8_unorm, @aspect color_aspect,
+      @usage color_usage, @samples samples);
+    .depth.allocate(@context context, @size size, @format depth_float, @aspect depth_aspect,
+      @usage depth_usage, @samples samples);
+
+    .light_pass.prepare(@context context, @size light_size, @destination shader_read_layout, @depth .shadow_map.view);
+    .reflection_pass.prepare(@context context, @size mirror_size, @destination shader_read_layout,
+      @color .reflection.view, @depth .reflection_depth.view);
+    .main_pass.prepare(@context context, @size size, @destination transfer_source_layout,
+      @color .color.view, @depth .depth.view, @resolve output, @samples samples);
+    .bindings.prepare(@context context, @shadow .shadow_map.view, @reflection .reflection.view);
+
+    VAR destroy := api.entry#destroy_resource("vkDestroyShaderModule\0");
+    VAR shadow := load_shader(@context context, @bytes assets.shadow);
+    DEFER { destroy(% [device, shadow, NULL]); }
+    VAR vertex := load_shader(@context context, @bytes assets.vertex);
+    DEFER { destroy(% [device, vertex, NULL]); }
+    VAR fragment := load_shader(@context context, @bytes assets.fragment);
+    DEFER { destroy(% [device, fragment, NULL]); }
+    .light_pipeline.prepare(@context context, @pass .light_pass, @layout .bindings.layout, @vertex shadow);
+    .reflection_pipeline.prepare(@context context, @pass .reflection_pass, @layout .bindings.layout,
+      @vertex vertex, @fragment fragment);
+    .main_pipeline.prepare(@context context, @pass .main_pass, @layout .bindings.layout,
+      @vertex vertex, @fragment fragment);
+
+    VAR solids := assets.count - water_vertices - sky_vertices;
+    .light_pipeline.draw(@api api, @commands commands, @pass .light_pass, @vertices .vertices.buffer,
+      @layout .bindings.layout, @count solids);
+    .reflection_pipeline.draw(@api api, @commands commands, @pass .reflection_pass, @vertices .vertices.buffer,
+      @layout .bindings.layout, @set .bindings.sets[0], @count assets.count - water_vertices, @reflected 1);
+    .main_pipeline.draw(@api api, @commands commands, @pass .main_pass, @vertices .vertices.buffer,
+      @layout .bindings.layout, @set .bindings.sets[1], @count assets.count);
+  }
+}

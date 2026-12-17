@@ -1,0 +1,286 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+DOC <$ These functions occur in unused paths of the tested drivers and
+  their dependencies. A call terminates the example with the import name.
+  The extension rejects unknown versions and data references. $>
+::unused_symbol STRUCT
+{
+  .name VAR STRING_CONSTANT;
+  .version VAR STRING_CONSTANT;
+  .address VAR ADDRESS;
+}
+
+::unavailable TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION() NOEXCEPT
+{
+  RUNTIME_MODULE::write(@fd 2, @msg "Unsupported driver import ");
+  RUNTIME_MODULE::write(@fd 2, @msg name);
+  RUNTIME_MODULE::write(@fd 2, @msg "\n");
+  RUNTIME_MODULE::exit(@code 125);
+}
+
+::unused TEMPLATE(@T:name VALUE STRING_CONSTANT) FUNCTION(@ARG:version STRING_CONSTANT DEFAULT("")): unused_symbol
+{
+  VAR symbol unused_symbol;
+  symbol.name := name;
+  symbol.version := version;
+  symbol.address := IBC_GETADDR(@PTR unavailable#(name)<-);
+  RETURN symbol;
+}
+
+::unsupported FUNCTION(@request CONST& dynamic::import_symbol, @functions CONST& AUTO): ADDRESS
+{
+  LOOP VALUE(index SZ) FROM(0) UNTIL(functions.SIZE()) DO {
+    IF (request.name.content_equals(functions[index].name) && request.version.content_equals(functions[index].version)) {
+      RETURN functions[index].address;
+    }
+  }
+  RETURN NULL;
+}
+
+::resolve_driver_import FUNCTION(@request CONST& dynamic::import_symbol): ADDRESS
+{
+  IF (request.kind != dynamic::symbol_kind::function) {
+    RETURN NULL;
+  }
+  IF (request.library.content_equals("libc.so.6")) {
+    RETURN unsupported(@request request, @functions c_imports);
+  }
+  IF (request.library.content_equals("libm.so.6")) {
+    RETURN unsupported(@request request, @functions math_imports);
+  }
+  IF (request.library.size == 0) {
+    RETURN unsupported(@request request, @functions unversioned_imports);
+  }
+  RETURN NULL;
+}
+
+::c_imports STATIC [497]unused_symbol := [497]unused_symbol(% [
+  unused#("_Exit")("GLIBC_2.17"), unused#("_Exit")("GLIBC_2.2.5"), unused#("__assert_fail")("GLIBC_2.17"),
+  unused#("__assert_fail")("GLIBC_2.2.5"), unused#("__duplocale")("GLIBC_2.17"), unused#("__duplocale")("GLIBC_2.2.5"),
+  unused#("__explicit_bzero_chk")("GLIBC_2.25"), unused#("__fdelt_chk")("GLIBC_2.15"),
+  unused#("__fdelt_chk")("GLIBC_2.17"), unused#("__fpurge")("GLIBC_2.17"), unused#("__fpurge")("GLIBC_2.2.5"),
+  unused#("__getcwd_chk")("GLIBC_2.4"), unused#("__getdelim")("GLIBC_2.17"), unused#("__getdelim")("GLIBC_2.2.5"),
+  unused#("__gethostname_chk")("GLIBC_2.4"), unused#("__h_errno_location")("GLIBC_2.17"),
+  unused#("__isoc23_fscanf")("GLIBC_2.38"), unused#("__isoc23_scanf")("GLIBC_2.38"),
+  unused#("__isoc23_wcstol")("GLIBC_2.38"), unused#("__mbsnrtowcs_chk")("GLIBC_2.17"),
+  unused#("__nl_langinfo_l")("GLIBC_2.17"), unused#("__nl_langinfo_l")("GLIBC_2.2.5"),
+  unused#("__openat_2")("GLIBC_2.17"), unused#("__openat_2")("GLIBC_2.7"), unused#("__poll_chk")("GLIBC_2.16"),
+  unused#("__readlink_chk")("GLIBC_2.4"), unused#("__realpath_chk")("GLIBC_2.17"),
+  unused#("__realpath_chk")("GLIBC_2.4"), unused#("__recv_chk")("GLIBC_2.17"),
+  unused#("__register_atfork")("GLIBC_2.17"), unused#("__register_atfork")("GLIBC_2.3.2"),
+  unused#("__strcoll_l")("GLIBC_2.17"), unused#("__strcoll_l")("GLIBC_2.2.5"), unused#("__strftime_l")("GLIBC_2.17"),
+  unused#("__strftime_l")("GLIBC_2.3"), unused#("__strlcpy_chk")("GLIBC_2.38"), unused#("__strtod_l")("GLIBC_2.17"),
+  unused#("__strtod_l")("GLIBC_2.2.5"), unused#("__strtof_l")("GLIBC_2.17"), unused#("__strtof_l")("GLIBC_2.2.5"),
+  unused#("__strxfrm_l")("GLIBC_2.17"), unused#("__strxfrm_l")("GLIBC_2.2.5"), unused#("__syslog_chk")("GLIBC_2.17"),
+  unused#("__syslog_chk")("GLIBC_2.4"), unused#("__towlower_l")("GLIBC_2.17"), unused#("__towlower_l")("GLIBC_2.2.5"),
+  unused#("__towupper_l")("GLIBC_2.17"), unused#("__towupper_l")("GLIBC_2.2.5"),
+  unused#("__vprintf_chk")("GLIBC_2.3.4"), unused#("__vsprintf_chk")("GLIBC_2.3.4"),
+  unused#("__vswprintf_chk")("GLIBC_2.4"), unused#("__wcscoll_l")("GLIBC_2.17"), unused#("__wcscoll_l")("GLIBC_2.2.5"),
+  unused#("__wcsftime_l")("GLIBC_2.17"), unused#("__wcsftime_l")("GLIBC_2.3"), unused#("__wcsxfrm_l")("GLIBC_2.17"),
+  unused#("__wcsxfrm_l")("GLIBC_2.2.5"), unused#("__wmemcpy_chk")("GLIBC_2.17"), unused#("__wmemcpy_chk")("GLIBC_2.4"),
+  unused#("__wmemset_chk")("GLIBC_2.17"), unused#("__wmemset_chk")("GLIBC_2.4"),
+  unused#("__xpg_basename")("GLIBC_2.2.5"), unused#("__xpg_strerror_r")("GLIBC_2.3.4"),
+  unused#("_dl_find_object")("GLIBC_2.35"), unused#("_exit")("GLIBC_2.17"), unused#("_exit")("GLIBC_2.2.5"),
+  unused#("abort")("GLIBC_2.17"), unused#("abort")("GLIBC_2.2.5"), unused#("accept")("GLIBC_2.17"),
+  unused#("accept")("GLIBC_2.2.5"), unused#("alarm")("GLIBC_2.17"), unused#("alarm")("GLIBC_2.2.5"),
+  unused#("arc4random")("GLIBC_2.36"), unused#("backtrace")("GLIBC_2.17"), unused#("backtrace")("GLIBC_2.2.5"),
+  unused#("bind_textdomain_codeset")("GLIBC_2.17"), unused#("bind_textdomain_codeset")("GLIBC_2.2.5"),
+  unused#("bindtextdomain")("GLIBC_2.17"), unused#("bindtextdomain")("GLIBC_2.2.5"), unused#("catclose")("GLIBC_2.17"),
+  unused#("catclose")("GLIBC_2.2.5"), unused#("catgets")("GLIBC_2.17"), unused#("catgets")("GLIBC_2.2.5"),
+  unused#("catopen")("GLIBC_2.17"), unused#("catopen")("GLIBC_2.2.5"), unused#("cfgetispeed")("GLIBC_2.17"),
+  unused#("cfgetispeed")("GLIBC_2.42"), unused#("cfgetospeed")("GLIBC_2.17"), unused#("cfgetospeed")("GLIBC_2.42"),
+  unused#("cfsetispeed")("GLIBC_2.17"), unused#("cfsetispeed")("GLIBC_2.42"), unused#("cfsetospeed")("GLIBC_2.17"),
+  unused#("cfsetospeed")("GLIBC_2.42"), unused#("chdir")("GLIBC_2.17"), unused#("chdir")("GLIBC_2.2.5"),
+  unused#("chmod")("GLIBC_2.17"), unused#("chmod")("GLIBC_2.2.5"), unused#("clearenv")("GLIBC_2.17"),
+  unused#("clearenv")("GLIBC_2.2.5"), unused#("closelog")("GLIBC_2.2.5"), unused#("dgettext")("GLIBC_2.17"),
+  unused#("dgettext")("GLIBC_2.2.5"), unused#("dirname")("GLIBC_2.2.5"), unused#("dup")("GLIBC_2.17"),
+  unused#("dup")("GLIBC_2.2.5"), unused#("dup2")("GLIBC_2.17"), unused#("dup2")("GLIBC_2.2.5"),
+  unused#("endmntent")("GLIBC_2.17"), unused#("endmntent")("GLIBC_2.2.5"), unused#("endpwent")("GLIBC_2.17"),
+  unused#("endpwent")("GLIBC_2.2.5"), unused#("execlp")("GLIBC_2.17"), unused#("execlp")("GLIBC_2.2.5"),
+  unused#("execv")("GLIBC_2.17"), unused#("execv")("GLIBC_2.2.5"), unused#("execve")("GLIBC_2.17"),
+  unused#("execve")("GLIBC_2.2.5"), unused#("exit")("GLIBC_2.17"), unused#("exit")("GLIBC_2.2.5"),
+  unused#("fchmod")("GLIBC_2.17"), unused#("fchmod")("GLIBC_2.2.5"), unused#("fchmodat")("GLIBC_2.17"),
+  unused#("fchmodat")("GLIBC_2.4"), unused#("fchown")("GLIBC_2.17"), unused#("fchown")("GLIBC_2.2.5"),
+  unused#("fdopendir")("GLIBC_2.17"), unused#("fdopendir")("GLIBC_2.4"), unused#("fgets")("GLIBC_2.17"),
+  unused#("fgets")("GLIBC_2.2.5"), unused#("fgetwc")("GLIBC_2.17"), unused#("fgetwc")("GLIBC_2.2.5"),
+  unused#("flockfile")("GLIBC_2.17"), unused#("flockfile")("GLIBC_2.2.5"), unused#("fopencookie")("GLIBC_2.17"),
+  unused#("fopencookie")("GLIBC_2.2.5"), unused#("fork")("GLIBC_2.17"), unused#("fork")("GLIBC_2.2.5"),
+  unused#("fputwc")("GLIBC_2.17"), unused#("fputwc")("GLIBC_2.2.5"), unused#("freeaddrinfo")("GLIBC_2.17"),
+  unused#("freeaddrinfo")("GLIBC_2.2.5"), unused#("fstatfs")("GLIBC_2.17"), unused#("fstatfs")("GLIBC_2.2.5"),
+  unused#("funlockfile")("GLIBC_2.17"), unused#("funlockfile")("GLIBC_2.2.5"), unused#("futimens")("GLIBC_2.17"),
+  unused#("futimens")("GLIBC_2.6"), unused#("gai_strerror")("GLIBC_2.2.5"), unused#("getaddrinfo")("GLIBC_2.17"),
+  unused#("getaddrinfo")("GLIBC_2.2.5"), unused#("getcontext")("GLIBC_2.2.5"), unused#("getcwd")("GLIBC_2.17"),
+  unused#("getcwd")("GLIBC_2.2.5"), unused#("getentropy")("GLIBC_2.25"), unused#("getgrgid_r")("GLIBC_2.17"),
+  unused#("getgrgid_r")("GLIBC_2.2.5"), unused#("getgrnam_r")("GLIBC_2.17"), unused#("getgrnam_r")("GLIBC_2.2.5"),
+  unused#("gethostbyname")("GLIBC_2.17"), unused#("gethostbyname")("GLIBC_2.2.5"), unused#("gethostname")("GLIBC_2.17"),
+  unused#("gethostname")("GLIBC_2.2.5"), unused#("getline")("GLIBC_2.17"), unused#("getline")("GLIBC_2.2.5"),
+  unused#("getmntent_r")("GLIBC_2.17"), unused#("getmntent_r")("GLIBC_2.2.5"), unused#("getnameinfo")("GLIBC_2.2.5"),
+  unused#("getopt")("GLIBC_2.17"), unused#("getopt")("GLIBC_2.2.5"), unused#("getpeername")("GLIBC_2.17"),
+  unused#("getpeername")("GLIBC_2.2.5"), unused#("getpwent")("GLIBC_2.17"), unused#("getpwent")("GLIBC_2.2.5"),
+  unused#("getpwnam_r")("GLIBC_2.17"), unused#("getpwnam_r")("GLIBC_2.2.5"), unused#("getpwuid")("GLIBC_2.17"),
+  unused#("getpwuid")("GLIBC_2.2.5"), unused#("getpwuid_r")("GLIBC_2.17"), unused#("getpwuid_r")("GLIBC_2.2.5"),
+  unused#("getrlimit")("GLIBC_2.17"), unused#("getrlimit")("GLIBC_2.2.5"), unused#("getrlimit64")("GLIBC_2.17"),
+  unused#("getrusage")("GLIBC_2.17"), unused#("getrusage")("GLIBC_2.2.5"), unused#("getsid")("GLIBC_2.17"),
+  unused#("getsid")("GLIBC_2.2.5"), unused#("getsockname")("GLIBC_2.17"), unused#("getsockname")("GLIBC_2.2.5"),
+  unused#("getsockopt")("GLIBC_2.17"), unused#("getsockopt")("GLIBC_2.2.5"), unused#("gettext")("GLIBC_2.17"),
+  unused#("gettext")("GLIBC_2.2.5"), unused#("gettimeofday")("GLIBC_2.17"), unused#("gettimeofday")("GLIBC_2.2.5"),
+  unused#("getwc")("GLIBC_2.17"), unused#("getwc")("GLIBC_2.2.5"), unused#("hasmntopt")("GLIBC_2.17"),
+  unused#("hasmntopt")("GLIBC_2.2.5"), unused#("iconv")("GLIBC_2.17"), unused#("iconv")("GLIBC_2.2.5"),
+  unused#("iconv_close")("GLIBC_2.17"), unused#("iconv_close")("GLIBC_2.2.5"), unused#("iconv_open")("GLIBC_2.17"),
+  unused#("iconv_open")("GLIBC_2.2.5"), unused#("inet_ntop")("GLIBC_2.17"), unused#("inet_ntop")("GLIBC_2.2.5"),
+  unused#("inotify_add_watch")("GLIBC_2.17"), unused#("inotify_add_watch")("GLIBC_2.4"),
+  unused#("inotify_init1")("GLIBC_2.17"), unused#("inotify_init1")("GLIBC_2.9"),
+  unused#("inotify_rm_watch")("GLIBC_2.17"), unused#("inotify_rm_watch")("GLIBC_2.4"), unused#("isalnum")("GLIBC_2.17"),
+  unused#("isalnum")("GLIBC_2.2.5"), unused#("isalpha")("GLIBC_2.17"), unused#("isalpha")("GLIBC_2.2.5"),
+  unused#("isatty")("GLIBC_2.17"), unused#("isatty")("GLIBC_2.2.5"), unused#("isblank")("GLIBC_2.17"),
+  unused#("isblank")("GLIBC_2.2.5"), unused#("isdigit")("GLIBC_2.2.5"), unused#("islower")("GLIBC_2.17"),
+  unused#("islower")("GLIBC_2.2.5"), unused#("isprint")("GLIBC_2.2.5"), unused#("ispunct")("GLIBC_2.2.5"),
+  unused#("isspace")("GLIBC_2.17"), unused#("isspace")("GLIBC_2.2.5"), unused#("isupper")("GLIBC_2.17"),
+  unused#("isupper")("GLIBC_2.2.5"), unused#("iswalnum")("GLIBC_2.17"), unused#("iswalnum")("GLIBC_2.2.5"),
+  unused#("iswalpha")("GLIBC_2.17"), unused#("iswalpha")("GLIBC_2.2.5"), unused#("iswcntrl")("GLIBC_2.17"),
+  unused#("iswcntrl")("GLIBC_2.2.5"), unused#("iswdigit")("GLIBC_2.17"), unused#("iswdigit")("GLIBC_2.2.5"),
+  unused#("iswgraph")("GLIBC_2.17"), unused#("iswgraph")("GLIBC_2.2.5"), unused#("iswlower")("GLIBC_2.17"),
+  unused#("iswlower")("GLIBC_2.2.5"), unused#("iswprint")("GLIBC_2.17"), unused#("iswprint")("GLIBC_2.2.5"),
+  unused#("iswspace")("GLIBC_2.17"), unused#("iswspace")("GLIBC_2.2.5"), unused#("iswupper")("GLIBC_2.17"),
+  unused#("iswupper")("GLIBC_2.2.5"), unused#("isxdigit")("GLIBC_2.17"), unused#("isxdigit")("GLIBC_2.2.5"),
+  unused#("kill")("GLIBC_2.17"), unused#("kill")("GLIBC_2.2.5"), unused#("link")("GLIBC_2.17"),
+  unused#("link")("GLIBC_2.2.5"), unused#("listen")("GLIBC_2.17"), unused#("listen")("GLIBC_2.2.5"),
+  unused#("localeconv")("GLIBC_2.17"), unused#("localeconv")("GLIBC_2.2.5"), unused#("makecontext")("GLIBC_2.2.5"),
+  unused#("mallinfo")("GLIBC_2.17"), unused#("mallinfo2")("GLIBC_2.33"), unused#("mbrtowc")("GLIBC_2.17"),
+  unused#("mbrtowc")("GLIBC_2.2.5"), unused#("mbsnrtowcs")("GLIBC_2.17"), unused#("mbsnrtowcs")("GLIBC_2.2.5"),
+  unused#("mknod")("GLIBC_2.33"), unused#("mkostemp")("GLIBC_2.7"), unused#("mkostemp64")("GLIBC_2.7"),
+  unused#("mkstemp")("GLIBC_2.17"), unused#("mkstemp")("GLIBC_2.2.5"), unused#("mkstemp64")("GLIBC_2.17"),
+  unused#("mkstemp64")("GLIBC_2.2.5"), unused#("mkstemps64")("GLIBC_2.11"), unused#("mlock")("GLIBC_2.2.5"),
+  unused#("msync")("GLIBC_2.2.5"), unused#("nl_langinfo")("GLIBC_2.17"), unused#("nl_langinfo")("GLIBC_2.2.5"),
+  unused#("nl_langinfo_l")("GLIBC_2.3"), unused#("open_memstream")("GLIBC_2.17"),
+  unused#("open_memstream")("GLIBC_2.2.5"), unused#("openat")("GLIBC_2.17"), unused#("openat")("GLIBC_2.4"),
+  unused#("openlog")("GLIBC_2.17"), unused#("openlog")("GLIBC_2.2.5"), unused#("pathconf")("GLIBC_2.17"),
+  unused#("pathconf")("GLIBC_2.2.5"), unused#("pclose")("GLIBC_2.17"), unused#("pclose")("GLIBC_2.2.5"),
+  unused#("pipe")("GLIBC_2.17"), unused#("pipe")("GLIBC_2.2.5"), unused#("popen")("GLIBC_2.17"),
+  unused#("popen")("GLIBC_2.2.5"), unused#("posix_spawn")("GLIBC_2.15"), unused#("posix_spawn")("GLIBC_2.17"),
+  unused#("posix_spawn_file_actions_adddup2")("GLIBC_2.17"), unused#("posix_spawn_file_actions_adddup2")("GLIBC_2.2.5"),
+  unused#("posix_spawn_file_actions_addopen")("GLIBC_2.17"), unused#("posix_spawn_file_actions_addopen")("GLIBC_2.2.5"),
+  unused#("posix_spawn_file_actions_destroy")("GLIBC_2.17"), unused#("posix_spawn_file_actions_destroy")("GLIBC_2.2.5"),
+  unused#("posix_spawn_file_actions_init")("GLIBC_2.17"), unused#("posix_spawn_file_actions_init")("GLIBC_2.2.5"),
+  unused#("ppoll")("GLIBC_2.17"), unused#("ppoll")("GLIBC_2.4"), unused#("pthread_attr_destroy")("GLIBC_2.17"),
+  unused#("pthread_attr_destroy")("GLIBC_2.2.5"), unused#("pthread_attr_getdetachstate")("GLIBC_2.2.5"),
+  unused#("pthread_attr_getschedparam")("GLIBC_2.2.5"), unused#("pthread_attr_init")("GLIBC_2.17"),
+  unused#("pthread_attr_init")("GLIBC_2.2.5"), unused#("pthread_attr_setdetachstate")("GLIBC_2.2.5"),
+  unused#("pthread_attr_setinheritsched")("GLIBC_2.2.5"), unused#("pthread_attr_setschedparam")("GLIBC_2.2.5"),
+  unused#("pthread_attr_setstacksize")("GLIBC_2.34"), unused#("pthread_cancel")("GLIBC_2.34"),
+  unused#("pthread_exit")("GLIBC_2.2.5"), unused#("pthread_getname_np")("GLIBC_2.34"),
+  unused#("pthread_setcanceltype")("GLIBC_2.17"), unused#("pthread_setcanceltype")("GLIBC_2.2.5"),
+  unused#("putc")("GLIBC_2.17"), unused#("putc")("GLIBC_2.2.5"), unused#("putchar")("GLIBC_2.17"),
+  unused#("putchar")("GLIBC_2.2.5"), unused#("putwc")("GLIBC_2.17"), unused#("putwc")("GLIBC_2.2.5"),
+  unused#("raise")("GLIBC_2.17"), unused#("raise")("GLIBC_2.2.5"), unused#("rand_r")("GLIBC_2.17"),
+  unused#("recv")("GLIBC_2.17"), unused#("recv")("GLIBC_2.2.5"), unused#("recvfrom")("GLIBC_2.17"),
+  unused#("recvfrom")("GLIBC_2.2.5"), unused#("recvmmsg")("GLIBC_2.12"), unused#("recvmsg")("GLIBC_2.17"),
+  unused#("recvmsg")("GLIBC_2.2.5"), unused#("sched_getscheduler")("GLIBC_2.2.5"), unused#("select")("GLIBC_2.17"),
+  unused#("select")("GLIBC_2.2.5"), unused#("sem_clockwait")("GLIBC_2.34"), unused#("sem_init")("GLIBC_2.34"),
+  unused#("sem_post")("GLIBC_2.34"), unused#("sem_timedwait")("GLIBC_2.34"), unused#("sem_trywait")("GLIBC_2.34"),
+  unused#("sem_wait")("GLIBC_2.34"), unused#("send")("GLIBC_2.17"), unused#("send")("GLIBC_2.2.5"),
+  unused#("sendfile")("GLIBC_2.17"), unused#("sendfile")("GLIBC_2.2.5"), unused#("sendmmsg")("GLIBC_2.14"),
+  unused#("sendmsg")("GLIBC_2.17"), unused#("sendmsg")("GLIBC_2.2.5"), unused#("sendto")("GLIBC_2.17"),
+  unused#("sendto")("GLIBC_2.2.5"), unused#("setbuf")("GLIBC_2.17"), unused#("setbuf")("GLIBC_2.2.5"),
+  unused#("setenv")("GLIBC_2.17"), unused#("setenv")("GLIBC_2.2.5"), unused#("setfsgid")("GLIBC_2.17"),
+  unused#("setfsgid")("GLIBC_2.2.5"), unused#("setfsuid")("GLIBC_2.17"), unused#("setfsuid")("GLIBC_2.2.5"),
+  unused#("setlocale")("GLIBC_2.17"), unused#("setlocale")("GLIBC_2.2.5"), unused#("setmntent")("GLIBC_2.17"),
+  unused#("setmntent")("GLIBC_2.2.5"), unused#("setpwent")("GLIBC_2.17"), unused#("setpwent")("GLIBC_2.2.5"),
+  unused#("setrlimit")("GLIBC_2.17"), unused#("setrlimit")("GLIBC_2.2.5"), unused#("setrlimit64")("GLIBC_2.17"),
+  unused#("setsid")("GLIBC_2.17"), unused#("setsid")("GLIBC_2.2.5"), unused#("setsockopt")("GLIBC_2.17"),
+  unused#("setsockopt")("GLIBC_2.2.5"), unused#("setvbuf")("GLIBC_2.17"), unused#("setvbuf")("GLIBC_2.2.5"),
+  unused#("shm_open")("GLIBC_2.34"), unused#("shm_unlink")("GLIBC_2.34"), unused#("shmat")("GLIBC_2.17"),
+  unused#("shmat")("GLIBC_2.2.5"), unused#("shmctl")("GLIBC_2.17"), unused#("shmctl")("GLIBC_2.2.5"),
+  unused#("shmdt")("GLIBC_2.17"), unused#("shmdt")("GLIBC_2.2.5"), unused#("shmget")("GLIBC_2.17"),
+  unused#("shmget")("GLIBC_2.2.5"), unused#("sigaction")("GLIBC_2.17"), unused#("sigaction")("GLIBC_2.2.5"),
+  unused#("sigaddset")("GLIBC_2.17"), unused#("sigaddset")("GLIBC_2.2.5"), unused#("sigaltstack")("GLIBC_2.17"),
+  unused#("sigaltstack")("GLIBC_2.2.5"), unused#("sigemptyset")("GLIBC_2.17"), unused#("sigemptyset")("GLIBC_2.2.5"),
+  unused#("signal")("GLIBC_2.2.5"), unused#("sleep")("GLIBC_2.17"), unused#("sleep")("GLIBC_2.2.5"),
+  unused#("socketpair")("GLIBC_2.2.5"), unused#("statfs")("GLIBC_2.17"), unused#("statfs")("GLIBC_2.2.5"),
+  unused#("statfs64")("GLIBC_2.17"), unused#("statvfs")("GLIBC_2.17"), unused#("statvfs")("GLIBC_2.2.5"),
+  unused#("statvfs64")("GLIBC_2.2.5"), unused#("stpcpy")("GLIBC_2.2.5"), unused#("strcoll")("GLIBC_2.17"),
+  unused#("strcoll")("GLIBC_2.2.5"), unused#("strfromf128")("GLIBC_2.26"), unused#("strftime")("GLIBC_2.17"),
+  unused#("strftime")("GLIBC_2.2.5"), unused#("strftime_l")("GLIBC_2.17"), unused#("strftime_l")("GLIBC_2.3"),
+  unused#("strsignal")("GLIBC_2.17"), unused#("strsignal")("GLIBC_2.2.5"), unused#("strtod")("GLIBC_2.17"),
+  unused#("strtod")("GLIBC_2.2.5"), unused#("strtod_l")("GLIBC_2.17"), unused#("strtod_l")("GLIBC_2.3"),
+  unused#("strtof")("GLIBC_2.17"), unused#("strtof")("GLIBC_2.2.5"), unused#("strtof128")("GLIBC_2.26"),
+  unused#("strtof_l")("GLIBC_2.17"), unused#("strtof_l")("GLIBC_2.3"), unused#("strtold")("GLIBC_2.17"),
+  unused#("strtold")("GLIBC_2.2.5"), unused#("strtold_l")("GLIBC_2.17"), unused#("strtold_l")("GLIBC_2.3"),
+  unused#("swapcontext")("GLIBC_2.2.5"), unused#("symlink")("GLIBC_2.17"), unused#("symlink")("GLIBC_2.2.5"),
+  unused#("sync")("GLIBC_2.17"), unused#("sync")("GLIBC_2.2.5"), unused#("tcflush")("GLIBC_2.17"),
+  unused#("tcflush")("GLIBC_2.2.5"), unused#("tcgetattr")("GLIBC_2.17"), unused#("tcgetattr")("GLIBC_2.2.5"),
+  unused#("tcsetattr")("GLIBC_2.17"), unused#("tcsetattr")("GLIBC_2.2.5"), unused#("tdelete")("GLIBC_2.17"),
+  unused#("tdelete")("GLIBC_2.2.5"), unused#("tfind")("GLIBC_2.17"), unused#("tfind")("GLIBC_2.2.5"),
+  unused#("toupper")("GLIBC_2.17"), unused#("toupper")("GLIBC_2.2.5"), unused#("towlower")("GLIBC_2.17"),
+  unused#("towlower")("GLIBC_2.2.5"), unused#("towupper")("GLIBC_2.17"), unused#("towupper")("GLIBC_2.2.5"),
+  unused#("truncate")("GLIBC_2.17"), unused#("truncate")("GLIBC_2.2.5"), unused#("truncate64")("GLIBC_2.2.5"),
+  unused#("tsearch")("GLIBC_2.17"), unused#("tsearch")("GLIBC_2.2.5"), unused#("twalk")("GLIBC_2.17"),
+  unused#("twalk")("GLIBC_2.2.5"), unused#("umask")("GLIBC_2.17"), unused#("umask")("GLIBC_2.2.5"),
+  unused#("ungetc")("GLIBC_2.17"), unused#("ungetc")("GLIBC_2.2.5"), unused#("ungetwc")("GLIBC_2.17"),
+  unused#("ungetwc")("GLIBC_2.2.5"), unused#("unlinkat")("GLIBC_2.17"), unused#("unlinkat")("GLIBC_2.4"),
+  unused#("unsetenv")("GLIBC_2.17"), unused#("unsetenv")("GLIBC_2.2.5"), unused#("usleep")("GLIBC_2.17"),
+  unused#("usleep")("GLIBC_2.2.5"), unused#("utime")("GLIBC_2.17"), unused#("utime")("GLIBC_2.2.5"),
+  unused#("utimensat")("GLIBC_2.17"), unused#("utimensat")("GLIBC_2.6"), unused#("wait")("GLIBC_2.17"),
+  unused#("wait")("GLIBC_2.2.5"), unused#("wait4")("GLIBC_2.17"), unused#("wait4")("GLIBC_2.2.5"),
+  unused#("waitpid")("GLIBC_2.17"), unused#("waitpid")("GLIBC_2.2.5"), unused#("warnx")("GLIBC_2.17"),
+  unused#("warnx")("GLIBC_2.2.5"), unused#("wcscspn")("GLIBC_2.17"), unused#("wcscspn")("GLIBC_2.2.5"),
+  unused#("wcsdup")("GLIBC_2.17"), unused#("wcsdup")("GLIBC_2.2.5"), unused#("wcsnrtombs")("GLIBC_2.17"),
+  unused#("wcsnrtombs")("GLIBC_2.2.5"), unused#("wcstof")("GLIBC_2.2.5"), unused#("wcstol")("GLIBC_2.2.5"),
+  unused#("wcstoul")("GLIBC_2.2.5"), unused#("wctomb")("GLIBC_2.17"), unused#("wctomb")("GLIBC_2.2.5"),
+  unused#("wcwidth")("GLIBC_2.17"), unused#("wcwidth")("GLIBC_2.2.5"), unused#("wmemcmp")("GLIBC_2.17"),
+  unused#("wmemcmp")("GLIBC_2.2.5"), unused#("wmemset")("GLIBC_2.17"), unused#("wmemset")("GLIBC_2.2.5"),
+  unused#("writev")("GLIBC_2.17"), unused#("writev")("GLIBC_2.2.5")
+]);
+
+::math_imports STATIC [95]unused_symbol := [95]unused_symbol(% [
+  unused#("acos")("GLIBC_2.17"), unused#("acos")("GLIBC_2.2.5"), unused#("acosf")("GLIBC_2.17"),
+  unused#("acosh")("GLIBC_2.17"), unused#("acoshf")("GLIBC_2.17"), unused#("asin")("GLIBC_2.17"),
+  unused#("asin")("GLIBC_2.2.5"), unused#("asinf")("GLIBC_2.17"), unused#("asinf")("GLIBC_2.2.5"),
+  unused#("asinh")("GLIBC_2.17"), unused#("asinhf")("GLIBC_2.17"), unused#("atan")("GLIBC_2.17"),
+  unused#("atan")("GLIBC_2.2.5"), unused#("atan2")("GLIBC_2.17"), unused#("atan2")("GLIBC_2.2.5"),
+  unused#("atan2f")("GLIBC_2.17"), unused#("atanf")("GLIBC_2.17"), unused#("atanh")("GLIBC_2.17"),
+  unused#("atanhf")("GLIBC_2.17"), unused#("cos")("GLIBC_2.17"), unused#("cos")("GLIBC_2.2.5"),
+  unused#("cosf")("GLIBC_2.17"), unused#("cosf")("GLIBC_2.2.5"), unused#("cosh")("GLIBC_2.17"),
+  unused#("cosh")("GLIBC_2.2.5"), unused#("coshf")("GLIBC_2.17"), unused#("erf")("GLIBC_2.17"),
+  unused#("erf")("GLIBC_2.2.5"), unused#("exp2")("GLIBC_2.29"), unused#("exp2f")("GLIBC_2.27"),
+  unused#("expf")("GLIBC_2.27"), unused#("fabs")("GLIBC_2.2.5"), unused#("feclearexcept")("GLIBC_2.17"),
+  unused#("feclearexcept")("GLIBC_2.2.5"), unused#("fegetround")("GLIBC_2.17"), unused#("fegetround")("GLIBC_2.2.5"),
+  unused#("fesetround")("GLIBC_2.17"), unused#("fesetround")("GLIBC_2.2.5"), unused#("fetestexcept")("GLIBC_2.17"),
+  unused#("fetestexcept")("GLIBC_2.2.5"), unused#("fma")("GLIBC_2.2.5"), unused#("fmaf")("GLIBC_2.17"),
+  unused#("fmaf")("GLIBC_2.2.5"), unused#("fmod")("GLIBC_2.17"), unused#("fmod")("GLIBC_2.38"),
+  unused#("fmodf")("GLIBC_2.17"), unused#("fmodf")("GLIBC_2.2.5"), unused#("fmodf")("GLIBC_2.38"),
+  unused#("frexpl")("GLIBC_2.17"), unused#("frexpl")("GLIBC_2.2.5"), unused#("ldexp")("GLIBC_2.17"),
+  unused#("ldexp")("GLIBC_2.2.5"), unused#("ldexpf")("GLIBC_2.17"), unused#("ldexpf")("GLIBC_2.2.5"),
+  unused#("log10")("GLIBC_2.17"), unused#("log10")("GLIBC_2.2.5"), unused#("log1p")("GLIBC_2.17"),
+  unused#("log1p")("GLIBC_2.2.5"), unused#("log2")("GLIBC_2.29"), unused#("log2f")("GLIBC_2.27"),
+  unused#("logb")("GLIBC_2.17"), unused#("logb")("GLIBC_2.2.5"), unused#("logf")("GLIBC_2.27"),
+  unused#("logf128")("GLIBC_2.26"), unused#("logl")("GLIBC_2.17"), unused#("logl")("GLIBC_2.2.5"),
+  unused#("modf")("GLIBC_2.17"), unused#("modf")("GLIBC_2.2.5"), unused#("nearbyintf")("GLIBC_2.17"),
+  unused#("nextafter")("GLIBC_2.17"), unused#("nextafter")("GLIBC_2.2.5"), unused#("nextafterf")("GLIBC_2.17"),
+  unused#("nextafterf")("GLIBC_2.2.5"), unused#("rint")("GLIBC_2.2.5"), unused#("round")("GLIBC_2.2.5"),
+  unused#("roundf")("GLIBC_2.2.5"), unused#("sin")("GLIBC_2.17"), unused#("sin")("GLIBC_2.2.5"),
+  unused#("sincosf")("GLIBC_2.17"), unused#("sincosf")("GLIBC_2.2.5"), unused#("sinf")("GLIBC_2.17"),
+  unused#("sinf")("GLIBC_2.2.5"), unused#("sinh")("GLIBC_2.17"), unused#("sinh")("GLIBC_2.2.5"),
+  unused#("sinhf")("GLIBC_2.17"), unused#("sqrt")("GLIBC_2.17"), unused#("sqrt")("GLIBC_2.2.5"),
+  unused#("sqrtf")("GLIBC_2.2.5"), unused#("tan")("GLIBC_2.17"), unused#("tan")("GLIBC_2.2.5"),
+  unused#("tanh")("GLIBC_2.17"), unused#("tanh")("GLIBC_2.2.5"), unused#("tanhf")("GLIBC_2.17"),
+  unused#("trunc")("GLIBC_2.2.5"), unused#("truncf")("GLIBC_2.17")
+]);
+
+::unversioned_imports STATIC [59]unused_symbol := [59]unused_symbol(% [
+  unused#("__assert_fail")(), unused#("abort")(), unused#("catclose")(), unused#("catgets")(), unused#("catopen")(),
+  unused#("dup")(), unused#("eventfd_read")(), unused#("eventfd_write")(), unused#("fputws")(), unused#("isdigit_l")(),
+  unused#("islower")(), unused#("islower_l")(), unused#("isupper_l")(), unused#("iswalpha_l")(),
+  unused#("iswblank_l")(), unused#("iswcntrl_l")(), unused#("iswdigit_l")(), unused#("iswlower_l")(),
+  unused#("iswprint_l")(), unused#("iswpunct_l")(), unused#("iswspace_l")(), unused#("iswupper_l")(),
+  unused#("iswxdigit_l")(), unused#("isxdigit")(), unused#("isxdigit_l")(), unused#("localeconv")(), unused#("log2")(),
+  unused#("mbrlen")(), unused#("mbrtowc")(), unused#("mbsnrtowcs")(), unused#("setlocale")(), unused#("strcoll_l")(),
+  unused#("strftime_l")(), unused#("strtod")(), unused#("strtod_l")(), unused#("strtof")(), unused#("strtof_l")(),
+  unused#("strtold")(), unused#("strtold_l")(), unused#("strxfrm_l")(), unused#("swprintf")(), unused#("tolower_l")(),
+  unused#("toupper_l")(), unused#("towlower_l")(), unused#("towupper_l")(), unused#("vsprintf")(), unused#("vsscanf")(),
+  unused#("wcscoll_l")(), unused#("wcsnrtombs")(), unused#("wcstod")(), unused#("wcstof")(), unused#("wcstol")(),
+  unused#("wcstold")(), unused#("wcstoll")(), unused#("wcstoul")(), unused#("wcstoull")(), unused#("wcsxfrm_l")(),
+  unused#("wmemcmp")(), unused#("wmemset")()
+]);

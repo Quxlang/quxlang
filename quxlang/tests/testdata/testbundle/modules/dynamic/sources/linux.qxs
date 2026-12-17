@@ -1,0 +1,169 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT syscall;
+
+DOC <$ This target supports loading native ELF shared objects in a static process. $>
+::supports_loading STATIC BOOL := OS_LINUX && ENVIRONMENT_IS_STATIC && (ARCH_IS_ARM64 || ARCH_IS_X64);
+
+PRIVATE(MODULE) ::native_elf INCLUDE_IF(ARCH_IS_ARM64) NAMESPACE
+{
+  ::machine STATIC SZ := 183;
+  ::absolute STATIC SZ := 257;
+  ::global_data STATIC SZ := 1025;
+  ::jump_slot STATIC SZ := 1026;
+  ::relative STATIC SZ := 1027;
+  ::thread_module STATIC SZ := 1028;
+  ::thread_dynamic_offset STATIC SZ := 1029;
+  ::thread_offset_relocation STATIC SZ := 1030;
+  ::indirect_relative STATIC SZ := 1032;
+  ::supports_indirect_functions STATIC BOOL := FALSE;
+  ::thread_descriptor STATIC SZ := 1031;
+
+  DOC <$ An AArch64 static TLS descriptor returns the offset stored in its second word.
+    The calling convention preserves every general-purpose register except X0. $>
+  ::thread_offset ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(@descriptor ADDRESS; RETURN SZ)
+  {
+    LDR X0, [X0, 8]
+    RET
+  }
+
+  ::thread_pointer ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(; RETURN ADDRESS)
+  {
+    MRS X0, TPIDR_EL0
+    RET
+  }
+}
+
+PRIVATE(MODULE) ::native_elf INCLUDE_IF(ARCH_IS_X64) NAMESPACE
+{
+  ::machine STATIC SZ := 62;
+  ::absolute STATIC SZ := 1;
+  ::global_data STATIC SZ := 6;
+  ::jump_slot STATIC SZ := 7;
+  ::relative STATIC SZ := 8;
+  ::thread_module STATIC SZ := 16;
+  ::thread_dynamic_offset STATIC SZ := 17;
+  ::thread_offset_relocation STATIC SZ := 18;
+  ::indirect_relative STATIC SZ := 37;
+  ::supports_indirect_functions STATIC BOOL := TRUE;
+  ::thread_descriptor STATIC SZ := 36;
+
+  DOC <$ The AMD64 TLS descriptor address and offset result both use RAX. $>
+  ::thread_offset ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(; RETURN SZ)
+  {
+    MOV RAX, [RAX+8]
+    RET
+  }
+
+  ::thread_pointer ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(; RETURN ADDRESS)
+  {
+    MOV RAX, FS:[0]
+    RET
+  }
+}
+
+DOC <$ Resolves a dynamic TLS index in the static reservation. The module
+  word identifies the thread-relative base and the second word selects
+  a byte within that region. $>
+::thread_address INCLUDE_IF(supports_loading) FUNCTION(%index ADDRESS) NOEXCEPT: ADDRESS
+{
+  VAR module := IBC_LOAD#SZ(@ADDR index);
+  VAR offset := IBC_LOAD#SZ(@ADDR index + SIZEOF(SZ));
+  RETURN native_elf::thread_pointer() + (module + offset);
+}
+
+PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
+{
+  .storage VAR ADDRESS;
+  .size VAR SZ;
+  .base VAR ADDRESS;
+  .page_size VAR SZ;
+
+  .DESTRUCTOR FUNCTION()
+  {
+    IF (.storage??) {
+      syscall::linux::munmap(@addr .storage, @len .size);
+    }
+  }
+
+  DOC <$ Anonymous pages provide zero initialization for the part beyond p_filesz.
+    Aligning the load bias preserves every segment's alignment. $>
+  .map FUNCTION(@image CONST& elf_image) MUT
+  {
+    .page_size := RUNTIME_MODULE::linux_auxiliary_page_size;
+    IF (.page_size == 0 || image.machine != native_elf::machine) {
+      THROW load_error("Incompatible ELF machine or missing page size");
+    }
+    .size := image.extent +? ((.page_size - (image.extent % .page_size)) % .page_size);
+    IF (image.alignment > .page_size) {
+      .size := .size +? (image.alignment - .page_size);
+    }
+    .storage := syscall::linux::mmap_anonymous_private(@size .size);
+    IF (.storage!?) {
+      THROW load_error("Cannot allocate ELF mapping");
+    }
+    .base := .storage + ((image.alignment - (.storage % image.alignment)) % image.alignment);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(image.loads.size()) DO {
+      VAR load CONST& segment := image.loads[index];
+      VAR source := image.file.part(@offset load.offset, @size load.file_size);
+      VAR target := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR .base + load.address);
+      LOOP VALUE(position SZ) FROM(0) UNTIL(load.file_size) DO {
+        target[position] := source.bytes.data[position];
+      }
+    }
+  }
+
+  .protect FUNCTION(@address ADDRESS, @size SZ, @flags syscall::linux::prot_flags) CONST
+  {
+    IF (syscall::linux::mprotect(@addr address, @len size, @prot flags) != 0) {
+      THROW load_error("Cannot protect ELF mapping");
+    }
+  }
+
+  DOC <$ The loader removes write access before granting execute access. Unused
+    pages stay inaccessible while indirect function resolvers execute. $>
+  .activate FUNCTION(@image CONST& elf_image) CONST
+  {
+    .protect(@address .storage, @size .size, @flags syscall::linux::none);
+    VAR previous_end SZ;
+    VAR valid_read_only := image.read_only.size == 0;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(image.loads.size()) DO {
+      VAR load CONST& segment := image.loads[index];
+      VAR start := load.address - (load.address % .page_size);
+      IF (start < previous_end) {
+        THROW load_error("ELF segments share a protection page");
+      }
+      previous_end := load.address + load.size;
+      VAR flags := syscall::linux::prot_flags::read;
+      IF ((load.flags #&& program::write) != 0) {
+        flags #||= syscall::linux::prot_flags::write;
+        // PT_GNU_RELRO may include padding to the end of the last writable page.
+        IF (image.read_only.size != 0 && load.contains(@address image.read_only.address, @size 1)) {
+          VAR last := image.read_only.address + image.read_only.size - 1;
+          valid_read_only := last / .page_size <= (previous_end - 1) / .page_size;
+        }
+      }
+      IF ((load.flags #&& program::execute) != 0) {
+        flags #||= syscall::linux::prot_flags::exec;
+      }
+      .protect(@address .base + start, @size previous_end - start, @flags flags);
+    }
+    IF (valid_read_only == FALSE) {
+      THROW load_error("ELF read-only range outside writable pages");
+    }
+  }
+
+  DOC <$ GNU RELRO removes write access to complete pages after the final fixups. $>
+  .seal FUNCTION(@image CONST& elf_image) CONST
+  {
+    IF (image.read_only.size != 0) {
+      VAR start := image.read_only.address;
+      VAR end := start + image.read_only.size;
+      start -= start % .page_size;
+      end -= end % .page_size;
+      IF (end > start) {
+        .protect(@address .base + start, @size end - start, @flags syscall::linux::prot_flags::read);
+      }
+    }
+  }
+}

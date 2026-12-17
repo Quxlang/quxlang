@@ -1,0 +1,277 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::elf_tests NAMESPACE
+{
+  DOC <$ A sectionless ELF64 file exports a pointer in a writable segment.
+    Its single relocation refers to an undefined data symbol. The memory
+    segment also contains sixteen bytes beyond the end of the file. $>
+  ::shared_object FUNCTION(@file MUT& io::byte_writer)
+  {
+    file.extend(336);
+    file.write("\0demo.so\0libtest.so\0state\0external\0");
+    file.extend(512 - file.size());
+    VAR data := file.writable().data;
+    data[0] := 127;
+    data[1] := 'E';
+    data[2] := 'L';
+    data[3] := 'F';
+    data[4] := 2;
+    data[5] := 1;
+    data[6] := 1;
+    data[16] := 3;
+    data[18] := 62;
+    data[20] := 1;
+    data[32] := 64;
+    data[52] := 64;
+    data[54] := 56;
+    data[56] := 2;
+
+    // PT_LOAD spans the file. PT_DYNAMIC starts at byte 176.
+    data[64] := 1;
+    data[68] := 6;
+    data[97] := 2;
+    data[104] := 16;
+    data[105] := 2;
+    data[120] := 2;
+    data[124] := 6;
+    data[128] := 176;
+    data[136] := 176;
+    data[152] := 160;
+    data[160] := 160;
+
+    // DT_NEEDED, DT_SONAME, string and symbol tables, SysV hash and RELA.
+    data[176] := 1;
+    data[184] := 9;
+    data[192] := 14;
+    data[200] := 1;
+    data[208] := 5;
+    data[216] := 80;
+    data[217] := 1;
+    data[224] := 10;
+    data[232] := 35;
+    data[240] := 6;
+    data[248] := 120;
+    data[249] := 1;
+    data[256] := 4;
+    data[264] := 192;
+    data[265] := 1;
+    data[272] := 7;
+    data[280] := 216;
+    data[281] := 1;
+    data[288] := 8;
+    data[296] := 24;
+    data[304] := 9;
+    data[312] := 24;
+
+    // The two global symbols follow the mandatory null symbol.
+    data[400] := 20;
+    data[404] := 17;
+    data[406] := 1;
+    data[408] := 248;
+    data[409] := 1;
+    data[416] := 8;
+    data[424] := 26;
+    data[428] := 17;
+    data[448] := 1;
+    data[452] := 3;
+    data[456] := 1;
+    data[472] := 248;
+    data[473] := 1;
+    data[480] := 1;
+    data[484] := 2;
+  }
+
+  ::sectionless_dependencies DUAL_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR image elf_image :(@bytes file.bytes());
+    TEST_ASSERT(image.name().content_equals("demo.so"));
+    TEST_ASSERT(image.dependency_count() == 1);
+    TEST_ASSERT(image.dependency(0).content_equals("libtest.so"));
+    TRY {
+      image.dependency(1);
+      TEST_ASSERT(FALSE);
+    } CATCH error CONST& load_error {
+    }
+  }
+
+  ::rejects_malformed_images DUAL_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR corrupt [6]SZ :[0, 5, 32, 68, 217, 370];
+    LOOP VALUE(index SZ) FROM(0) UNTIL(corrupt.SIZE()) DO {
+      VAR offset := corrupt[index];
+      VAR previous := file.bytes().data[offset];
+      file.writable().data[offset] := 255;
+      TRY {
+        VAR image elf_image :(@bytes file.bytes());
+        TEST_ASSERT(FALSE);
+      } CATCH error CONST& load_error {
+      }
+      file.writable().data[offset] := previous;
+    }
+    TRY {
+      VAR image elf_image :(@bytes file.bytes().subrange(@offset 0, @size 511));
+      TEST_ASSERT(FALSE);
+    } CATCH error CONST& load_error {
+    }
+  }
+
+  ::provider STRUCT
+  {
+    .value VAR ADDRESS;
+    .requested VAR BOOL;
+
+    .supports FUNCTION(@library io::buffer_const_ref) CONST: BOOL
+    {
+      RETURN library.content_equals("libtest.so");
+    }
+
+    .resolve FUNCTION(@request CONST& import_symbol) MUT: ADDRESS
+    {
+      IF (request.name.content_equals("external") && request.version.size == 0 && request.kind == symbol_kind::object) {
+        .requested := TRUE;
+        RETURN .value;
+      }
+      RETURN NULL;
+    }
+  }
+
+  ::relocated_data INCLUDE_IF(supports_loading) UNIT_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR bytes := file.writable().data;
+    bytes[18] := native_elf::machine AS CHECKED U8 AS BYTE;
+    bytes[480] := native_elf::absolute AS PARTIAL U8 AS BYTE;
+    bytes[481] := (native_elf::absolute #-- 8) AS CHECKED U8 AS BYTE;
+    VAR source provider;
+    VAR external U32 := 1234;
+    source.value := IBC_GETADDR(@PTR external<-);
+    VAR image elf_image :(@bytes file.bytes());
+    VAR loaded library :(@image image, @provider source);
+    loaded.initialize();
+    file.clear();
+    file.extend(512);
+    TEST_ASSERT(loaded.name_bytes().content_equals("demo.so"));
+    TEST_ASSERT(loaded.resolve(@name "missing")!?);
+    TEST_ASSERT(loaded.resolve(@name "state", @kind symbol_kind::function)!?);
+    TEST_ASSERT(loaded.resolve(@name "state", @version "OTHER_1.0")!?);
+    VAR location := loaded.resolve(@name "state");
+    TEST_ASSERT(location??);
+    TEST_ASSERT(IBC_LOAD#ADDRESS(@ADDR location) == source.value);
+    TEST_ASSERT(IBC_LOAD#U64(@ADDR location + (8 AS SZ)) == 0);
+  }
+
+  DOC <$ An ELF RELA entry can address the unaligned pointer in a packed
+    record. Relocation preserves the tag and the first byte of the next record. $>
+  ::packed_record INCLUDE_IF(supports_loading) UNIT_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR bytes := file.writable().data;
+    bytes[18] := native_elf::machine AS CHECKED U8 AS BYTE;
+    bytes[472] := 249;
+    bytes[480] := native_elf::relative AS PARTIAL U8 AS BYTE;
+    bytes[481] := (native_elf::relative #-- 8) AS CHECKED U8 AS BYTE;
+    bytes[484] := 0;
+    bytes[488] := 88;
+    bytes[504] := 43;
+    VAR source provider;
+    source.value := IBC_GETADDR(@PTR bytes[&0]);
+    VAR image elf_image :(@bytes file.bytes());
+    VAR loaded library :(@image image, @provider source, @source std::string("objects/demo.so"));
+    file.clear();
+    VAR record := loaded.resolve(@name "state");
+    TEST_ASSERT(loaded.source_path().content_equals("objects/demo.so"));
+    TEST_ASSERT(loaded.contains_address(record));
+    TEST_ASSERT(loaded.contains_address(loaded.load_bias() + (528 AS SZ)) == FALSE);
+    TEST_ASSERT(loaded.program_headers().size == 112);
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR record) == 43);
+    VAR address SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      VAR byte := IBC_LOAD#BYTE(@ADDR record + (1 AS SZ) + index);
+      address #||= (byte AS U8 AS SZ) #++ (index * 8);
+    }
+    TEST_ASSERT(address == (loaded.load_bias() - NULL) + 88);
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR record + (9 AS SZ)) == 0);
+  }
+
+  ::rejects_unresolved_strong_imports INCLUDE_IF(supports_loading) UNIT_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    file.writable().data[18] := native_elf::machine AS CHECKED U8 AS BYTE;
+    VAR image elf_image :(@bytes file.bytes());
+    VAR source provider;
+    TRY {
+      VAR loaded library :(@image image, @provider source);
+      TEST_ASSERT(FALSE);
+    } CATCH error CONST& load_error {
+      TEST_ASSERT(error.name.size() == 8);
+    }
+  }
+
+  DOC <$ An empty GNU hash table omits undefined symbols. A relocation can
+    reference an import beyond the first hashable symbol. $>
+  ::imports_without_exports INCLUDE_IF(supports_loading) UNIT_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR data := file.writable().data;
+    data[18] := native_elf::machine AS CHECKED U8 AS BYTE;
+    // DT_GNU_HASH at 448, with one empty bucket following the bloom word.
+    data[256] := 245;
+    data[257] := 254;
+    data[258] := 255;
+    data[259] := 111;
+    data[404] := 1;
+    data[452] := 1;
+    data[472] := 0;
+    data[473] := 0;
+    // DT_RELA moves to 480 to accommodate the empty bucket.
+    data[280] := 224;
+    data[480] := 248;
+    data[481] := 1;
+    data[484] := 0;
+    data[488] := native_elf::absolute AS PARTIAL U8 AS BYTE;
+    data[489] := (native_elf::absolute #-- 8) AS CHECKED U8 AS BYTE;
+    data[492] := 2;
+    VAR image elf_image :(@bytes file.bytes());
+    VAR source provider;
+    source.value := IBC_GETADDR(@PTR source<-);
+    VAR loaded library :(@image image, @provider source);
+    TEST_ASSERT(source.requested && loaded.resolve(@name "state")!?);
+  }
+
+  DOC <$ A packed address and its bitmap relocate the last file word and
+    the first zero-initialized word. The optional import can stay unresolved. $>
+  ::packed_relative_pointers INCLUDE_IF(supports_loading) UNIT_TEST
+  {
+    VAR file io::byte_writer;
+    shared_object(@file file);
+    VAR data := file.writable().data;
+    data[18] := native_elf::machine AS CHECKED U8 AS BYTE;
+    data[272] := 36;
+    data[288] := 35;
+    data[296] := 16;
+    data[304] := 37;
+    data[312] := 8;
+    data[428] := 33;
+    data[480] := 3;
+    data[484] := 0;
+    data[504] := 248;
+    data[505] := 1;
+    VAR image elf_image :(@bytes file.bytes());
+    VAR source provider;
+    VAR loaded library :(@image image, @provider source);
+    VAR location := loaded.resolve(@name "state");
+    TEST_ASSERT(location?? && IBC_LOAD#ADDRESS(@ADDR location) == location);
+    TEST_ASSERT(IBC_LOAD#ADDRESS(@ADDR location + (8 AS SZ)) == location - (504 AS SZ));
+  }
+}

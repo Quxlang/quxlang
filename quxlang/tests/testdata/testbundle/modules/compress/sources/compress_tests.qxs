@@ -1,0 +1,44 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::compress_tests NAMESPACE
+{
+  DOC <$ The CRC-32 check value covers only the bytes in the borrowed range. $>
+  ::crc32_range DUAL_TEST
+  {
+    VAR bytes io::buffer_const_ref := "abc123456789xyz";
+    TEST_ASSERT(crc32(bytes.subrange(@offset 3, @size 9)) == 3421780262);
+    TEST_ASSERT(crc32(io::buffer_const_ref()) == 0);
+  }
+
+  DOC <$ A fixed Huffman gzip member includes the CRC-32 check value for the ASCII
+    digits from one through nine, followed by the uncompressed size, both little endian. $>
+  ::gzip_member DUAL_TEST
+  {
+    VAR expected [29]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 51, 52, 50, 54, 49,
+      53, 51, 183, 176, 4, 0, 38, 57, 244, 203, 9, 0, 0, 0];
+    VAR output io::byte_writer;
+    output.write("prefix");
+    write_gzip(@input "123456789", @output output);
+    TEST_ASSERT(output.bytes().subrange(@offset 0, @size 6).content_equals("prefix"));
+    TEST_ASSERT(output.bytes().subrange(@offset 6).content_equals(io::buffer_const_ref(@data expected[&0], @size 29)));
+  }
+
+  DOC <$ The zlib checksum crosses the Adler-32 reduction boundary with maximum input bytes. $>
+  ::zlib_checksum UNIT_TEST
+  {
+    VAR input [5553]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.SIZE()) DO {
+      input[index] := 255;
+    }
+    VAR output io::byte_writer;
+    output.write("prefix");
+    write_zlib(@input io::buffer_const_ref(@data input[&0], @size input.SIZE()), @output output);
+    VAR reader io::byte_reader :(@input output.bytes());
+    TEST_ASSERT(reader.take(6).content_equals("prefix"));
+    TEST_ASSERT(reader.number(1) == 120 && reader.number(1) == 1);
+    reader.take(reader.remaining() - 4);
+    TEST_ASSERT(reader.number(4) == 2385091723);
+  }
+}

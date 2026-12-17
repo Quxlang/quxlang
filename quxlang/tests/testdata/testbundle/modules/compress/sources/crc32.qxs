@@ -1,0 +1,56 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Row zero advances the reflected CRC-32 in RFC 1952 by one byte. Each
+    successive row accounts for one more byte following the input byte. $>
+  ::generate_crc32_tables FUNCTION(): [8][256]U32
+  {
+    VAR table [8][256]U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(256) DO {
+      VAR remainder := index AS CHECKED U32;
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
+        VAR low := remainder #&& 1;
+        remainder #--= 1;
+        IF (low != 0) {
+          remainder #^^= 3988292384;
+        }
+      }
+      table[0][index] := remainder;
+    }
+    LOOP VALUE(row SZ) FROM(1) UNTIL(8) DO {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(256) DO {
+        VAR previous := table[row - 1][index];
+        table[row][index] := (previous #-- 8) #^^ table[0][previous AS PARTIAL U8 AS SZ];
+      }
+    }
+    RETURN table;
+  }
+
+  ::crc32_tables STATIC [8][256]U32 := generate_crc32_tables();
+}
+
+DOC <$ Computes the reflected CRC-32 checksum used by gzip and PNG. $>
+::crc32 FUNCTION(@ARG:input io::buffer_const_ref): U32
+{
+  VAR crc := (0 AS U32) #!!;
+  VAR position SZ;
+  LOOP WHILE (input.size - position >= 8) DO {
+    crc := crc32_tables[7][((input.data[position] AS U8) #^^ (crc AS PARTIAL U8)) AS SZ] #^^
+      crc32_tables[6][((input.data[position + 1] AS U8) #^^ ((crc #-- 8) AS PARTIAL U8)) AS SZ] #^^
+      crc32_tables[5][((input.data[position + 2] AS U8) #^^ ((crc #-- 16) AS PARTIAL U8)) AS SZ] #^^
+      crc32_tables[4][((input.data[position + 3] AS U8) #^^ ((crc #-- 24) AS PARTIAL U8)) AS SZ] #^^
+      crc32_tables[3][input.data[position + 4] AS U8 AS SZ] #^^
+      crc32_tables[2][input.data[position + 5] AS U8 AS SZ] #^^
+      crc32_tables[1][input.data[position + 6] AS U8 AS SZ] #^^
+      crc32_tables[0][input.data[position + 7] AS U8 AS SZ];
+    position += 8;
+  }
+  LOOP VALUE(index SZ) FROM(position) UNTIL(input.size) DO {
+    VAR slot := (crc AS PARTIAL U8) #^^ (input.data[index] AS U8);
+    crc := crc32_tables[0][slot AS SZ] #^^ (crc #-- 8);
+  }
+  RETURN crc #!!;
+}

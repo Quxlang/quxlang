@@ -1,0 +1,67 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The index refers to a single entry in the dynamic symbol table. $>
+  ::symbol STRUCT
+  {
+    .name VAR io::buffer_const_ref;
+    .binding VAR SZ;
+    .type VAR SZ;
+    .visibility VAR SZ;
+    .section VAR SZ;
+    .value VAR SZ;
+    .size VAR SZ;
+    .version VAR SZ;
+
+    .CONSTRUCTOR FUNCTION(@image CONST& elf_image, @index SZ)
+    {
+      VAR entry := image.symbols.part(@offset index *? 24, @size 24);
+      .name := image.strings.text(entry.word(0));
+      VAR information := entry.integer(@offset 4, @width 1) AS CHECKED SZ;
+      .binding := information #-- 4;
+      .type := information #&& 15;
+      .visibility := (entry.integer(@offset 5, @width 1) AS CHECKED SZ) #&& 3;
+      .section := entry.integer(@offset 6, @width 2) AS CHECKED SZ;
+      .value := entry.size_at(8);
+      .size := entry.size_at(16);
+      IF (image.versions.bytes.size != 0) {
+        .version := image.versions.integer(@offset index * 2, @width 2) AS CHECKED SZ;
+      }
+    }
+
+    .exported FUNCTION() CONST: BOOL
+    {
+      RETURN .section != 0 && (.binding == 1 || .binding == 2 || .binding == 10) &&
+        (.visibility == 0 || .visibility == 3);
+    }
+
+    .kind FUNCTION() CONST: symbol_kind
+    {
+      IF (.type == symbol_type::function || .type == symbol_type::indirect_function) {
+        RETURN symbol_kind::function;
+      }
+      IF (.type == symbol_type::object) {
+        RETURN symbol_kind::object;
+      }
+      IF (.type == symbol_type::thread_local) {
+        RETURN symbol_kind::thread_local;
+      }
+      RETURN symbol_kind::unspecified;
+    }
+
+    .request FUNCTION(@image CONST& elf_image) CONST: import_symbol
+    {
+      VAR result import_symbol;
+      result.name := .name;
+      result.weak := .binding == 2;
+      result.kind := .kind();
+      VAR version := image.version_names.lookup(.version #&& 32767);
+      result.library := version.library;
+      result.version := version.name;
+      RETURN result;
+    }
+  }
+}

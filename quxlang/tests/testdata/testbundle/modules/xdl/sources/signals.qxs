@@ -1,0 +1,49 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ The Linux kernel consumes the first 64 bits of glibc's sigset_t.
+    The glibc threading ABI reserves signals 32 and 33. $>
+  ::application_signals STATIC U64 := ((3 AS U64) #++ 31) #!!;
+
+  ::fill_signal_set FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    IF (address!?) {
+      error_number := linux_error::invalid_argument;
+      RETURN -1;
+    }
+    VAR bits := IBC_PUN#(IBC MUT->U64)(@ADDR address);
+    bits-> := application_signals;
+    RETURN 0;
+  }
+
+  ::remove_signal FUNCTION(%address ADDRESS, %number I32) NOEXCEPT: I32
+  {
+    IF (number <= 0 || number > 64) {
+      error_number := linux_error::invalid_argument;
+      RETURN -1;
+    }
+    VAR bits := IBC_PUN#(IBC MUT->U64)(@ADDR address);
+    bits-> #&&= ((1 AS U64) #++ ((number - 1) AS CHECKED SZ)) #!!;
+    RETURN 0;
+  }
+
+  ::thread_signal_mask FUNCTION(%operation I32, %requested ADDRESS, %previous ADDRESS) NOEXCEPT: I32
+  {
+    VAR bits U64;
+    IF (requested??) {
+      bits := IBC_LOAD#U64(@ADDR requested) #&& application_signals;
+      requested := IBC_GETADDR(@PTR bits<-);
+    }
+    RETURN 0 - syscall::linux::signal_mask(@operation operation, @requested requested,
+      @previous previous, @size SIZEOF(U64));
+  }
+
+  ::process_signal_mask FUNCTION(%operation I32, %requested ADDRESS, %previous ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(0 - thread_signal_mask(% [operation, requested, previous]));
+  }
+}

@@ -1,0 +1,280 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT io;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ Converts a kernel status into the libc return convention. $>
+  ::status FUNCTION(@ARG:result I32) NOEXCEPT: I32
+  {
+    IF (result < 0) {
+      error_number := 0 - result;
+      RETURN -1;
+    }
+    RETURN result;
+  }
+
+  ::read_auxiliary FUNCTION(%type SZ) NOEXCEPT: SZ
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(RUNTIME_MODULE::linux_auxiliary_vector_count) DO {
+      VAR entry := IBC_GETADDR(@PTR RUNTIME_MODULE::linux_auxiliary_vector) +
+        (index * SIZEOF(RUNTIME_MODULE::linux_auxiliary_vector_entry));
+      IF (IBC_LOAD#SZ(@ADDR entry) == type) {
+        RETURN IBC_LOAD#SZ(@ADDR entry + SIZEOF(SZ));
+      }
+    }
+    error_number := linux_error::not_found;
+    RETURN 0;
+  }
+
+  ::environment_value FUNCTION(%name ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR size := string_length#BYTE(% [name]);
+    IF (size == 0) {
+      RETURN NULL;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(RUNTIME_MODULE::linux_environment_count) DO {
+      VAR entry := RUNTIME_MODULE::linux_environment[index];
+      IF (compare#(@terminated TRUE)(% [entry, name, size]) == 0 && IBC_LOAD#BYTE(@ADDR entry + size) == '=') {
+        RETURN entry + size + (1 AS SZ);
+      }
+    }
+    RETURN NULL;
+  }
+
+  ::secure_environment_value FUNCTION(%name ADDRESS) NOEXCEPT: ADDRESS
+  {
+    IF (read_auxiliary(% [23]) != 0) {
+      RETURN NULL;
+    }
+    RETURN environment_value(% [name]);
+  }
+
+  ::configuration FUNCTION(%key I32) NOEXCEPT: I64
+  {
+    IF (key == 30) { // _SC_PAGESIZE
+      RETURN RUNTIME_MODULE::linux_auxiliary_page_size AS CHECKED I64;
+    }
+    IF (key == 83 || key == 84) { // Processor count visible to the caller.
+      VAR mask [128]BYTE;
+      VAR address := IBC_GETADDR(@PTR mask[&0]);
+      VAR size := status(syscall::linux::sched_getaffinity(@thread 0, @size mask.SIZE(), @mask address));
+      IF (size < 0) {
+        RETURN -1;
+      }
+      RETURN processor_count(% [(size AS CHECKED SZ), address]) AS I64;
+    }
+    error_number := linux_error::invalid_argument;
+    RETURN -1;
+  }
+
+  DOC <$ The native system call ABI reserves the final 4095 word values
+    for errors. Other return values pass through unchanged. $>
+  ::system_call FUNCTION(%number SZ, %first SZ, %second SZ, %third SZ, %fourth SZ,
+    %fifth SZ, %sixth SZ) NOEXCEPT: I64
+  {
+    VAR result := syscall::linux::invoke(@number number, @first first, @second second,
+      @third third, @fourth fourth, @fifth fifth, @sixth sixth);
+    IF (result < 0 && result >= -4095) {
+      error_number := (0 - result) AS CHECKED I32;
+      RETURN -1;
+    }
+    RETURN result;
+  }
+
+  ::yield_thread FUNCTION() NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::sched_yield());
+  }
+
+  ::process_id FUNCTION() NOEXCEPT: I32
+  {
+    RETURN syscall::linux::getpid();
+  }
+
+  ::page_size FUNCTION() NOEXCEPT: I32
+  {
+    RETURN RUNTIME_MODULE::linux_auxiliary_page_size AS CHECKED I32;
+  }
+
+  DOC <$ Linux represents a failed mapping by a negative error number.
+    The C interface returns MAP_FAILED and stores the number in errno. $>
+  ::map_pages FUNCTION(%address ADDRESS, %length SZ, %protection syscall::linux::prot_flags,
+    %flags syscall::linux::mmap_flags, %descriptor I32, %offset SZ) NOEXCEPT: ADDRESS
+  {
+    VAR result := syscall::linux::mmap(@addr address, @len length, @prot protection, @flags flags,
+      @fd descriptor, @off offset);
+    VAR zero ADDRESS;
+    VAR error := zero - result;
+    IF (error != 0 && error <= 4095) {
+      error_number := error AS CHECKED I32;
+      RETURN zero - (1 AS SZ);
+    }
+    RETURN result;
+  }
+
+  ::protect_pages FUNCTION(%address ADDRESS, %length SZ, %protection syscall::linux::prot_flags) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::mprotect(@addr address, @len length, @prot protection));
+  }
+
+  ::unmap_pages FUNCTION(%address ADDRESS, %length SZ) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::munmap(@addr address, @len length));
+  }
+
+  DOC <$ POSIX_MADV_DONTNEED preserves page contents. glibc accepts the hint
+    without issuing the Linux operation that discards anonymous pages. $>
+  ::advise_pages FUNCTION(%address ADDRESS, %length SZ, %advice syscall::linux::memory_advice) NOEXCEPT: I32
+  {
+    IF (advice == syscall::linux::memory_advice::discard_immediately) {
+      RETURN 0;
+    }
+    IF (advice != syscall::linux::memory_advice::normal && advice != syscall::linux::memory_advice::random &&
+        advice != syscall::linux::memory_advice::sequential && advice != syscall::linux::memory_advice::needed_soon) {
+      RETURN linux_error::invalid_argument;
+    }
+    RETURN 0 - syscall::linux::madvise(@addr address, @len length, @advice advice);
+  }
+
+  ::time FUNCTION(%clock I32, %output MUT->syscall::timespec64) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::clock_gettime(@clock clock, @output output));
+  }
+
+  ::file_status FUNCTION(%descriptor I32, %output ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::fstat(@descriptor descriptor, @status output));
+  }
+
+  ::seek FUNCTION(%descriptor I32, %offset SZ, %whence syscall::linux::seek_whence) NOEXCEPT: I64
+  {
+    VAR result := syscall::linux::lseek(@fd descriptor, @offset offset, @whence whence) AS PARTIAL I64;
+    IF (result < 0) {
+      error_number := (0 - result) AS CHECKED I32;
+      RETURN -1;
+    }
+    RETURN result;
+  }
+
+  ::string_bytes FUNCTION(@ARG:address ADDRESS) NOEXCEPT: io::buffer_const_ref
+  {
+    RETURN io::buffer_const_ref(@data IBC_PUN#(CONST=>>BYTE)(@ADDR address), @size string_length#BYTE(% [address]));
+  }
+
+  DOC <$ XDL supplies the Linux ABI under the SONAMEs used by ELF
+    dependencies. A handle identifies an entry in this immutable table.
+    Looking up one of these names never opens a file. $>
+  ::system_libraries STATIC [6]STRING_CONSTANT := [6]STRING_CONSTANT(% [
+    "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", native_abi::interpreter
+  ]);
+
+  ::system_handle FUNCTION(@library io::buffer_const_ref): ADDRESS
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(system_libraries.SIZE()) DO {
+      IF (library.content_equals(system_libraries[index])) {
+        RETURN IBC_GETADDR(@PTR system_libraries[&index]);
+      }
+    }
+    RETURN NULL;
+  }
+
+  ::system_name FUNCTION(@handle ADDRESS): io::buffer_const_ref
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(system_libraries.SIZE()) DO {
+      IF (handle == IBC_GETADDR(@PTR system_libraries[&index])) {
+        RETURN io::buffer_const_ref(@OTHER system_libraries[index]);
+      }
+    }
+    RETURN io::buffer_const_ref();
+  }
+
+  ::link_error VAR PER_THREAD ADDRESS;
+
+  ::open_library FUNCTION(%name ADDRESS, %flags I32) NOEXCEPT: ADDRESS
+  {
+    link_error := NULL;
+    IF (name!?) {
+      RETURN IBC_GETADDR(@PTR current);
+    }
+    {
+      VAR requested := string_bytes(name);
+      VAR supplied := system_handle(@library requested);
+      IF (supplied??) { RETURN supplied; }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+        VAR library := current->.libraries[index].mapping.get();
+        IF (requested.content_equals(library->.name_bytes()) || requested.content_equals(library->.source_path())) {
+          RETURN IBC_GETADDR(@PTR library);
+        }
+      }
+    }
+    VAR message STRING_CONSTANT := "Library outside XDL dependency set\0";
+    link_error := IBC_GETADDR(@PTR message.BEGIN());
+    RETURN NULL;
+  }
+
+  ::find_symbol FUNCTION(%handle ADDRESS, %name ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR requested := string_bytes(name);
+    link_error := NULL;
+    VAR global := handle!? || handle == IBC_GETADDR(@PTR current);
+    VAR library_name := system_name(@handle handle);
+    VAR include_abi := global || library_name.size != 0;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+      VAR library := current->.libraries[index].mapping.get();
+      IF (global || handle == IBC_GETADDR(@PTR library)) {
+        VAR address := library->.resolve(@name requested);
+        IF (address??) {
+          RETURN address;
+        }
+        IF (global == FALSE) {
+          VAR object CONST& loaded_object := current->.libraries[index];
+          LOOP VALUE(position SZ) FROM(0) UNTIL(object.scope.size()) DO {
+            VAR dependency := current->.libraries[object.scope[position]].mapping.get();
+            address := dependency->.resolve(@name requested);
+            IF (address??) {
+              RETURN address;
+            }
+          }
+          include_abi := object.imports_abi;
+          BREAK;
+        }
+      }
+    }
+    IF (include_abi) {
+      VAR provider glibc;
+      VAR request dynamic::import_symbol;
+      request.library := library_name;
+      request.name := requested;
+      VAR address := provider.lookup(@request request);
+      IF (address??) {
+        RETURN address;
+      }
+    }
+    VAR message STRING_CONSTANT := "Symbol outside XDL dependency set\0";
+    link_error := IBC_GETADDR(@PTR message.BEGIN());
+    RETURN NULL;
+  }
+
+  ::last_link_error FUNCTION() NOEXCEPT: ADDRESS
+  {
+    VAR result := link_error;
+    link_error := NULL;
+    RETURN result;
+  }
+
+  ::close_library FUNCTION(%handle ADDRESS) NOEXCEPT: I32
+  {
+    IF (handle == IBC_GETADDR(@PTR current) || system_name(@handle handle).size != 0) {
+      RETURN 0;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+      IF (handle == IBC_GETADDR(@PTR current->.libraries[index].mapping.get())) {
+        RETURN 0;
+      }
+    }
+    RETURN -1;
+  }
+}

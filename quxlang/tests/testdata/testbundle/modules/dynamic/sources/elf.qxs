@@ -1,0 +1,418 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A bounded view reads little-endian ELF fields, including unaligned file offsets. $>
+  ::elf_bytes STRUCT
+  {
+    .bytes VAR io::buffer_const_ref;
+
+    .CONSTRUCTOR FUNCTION() {}
+    .CONSTRUCTOR FUNCTION(@ARG:bytes io::buffer_const_ref) { .bytes := bytes; }
+
+    .part FUNCTION(@offset SZ, @size SZ) CONST: elf_bytes
+    {
+      IF (offset > .bytes.size || size > .bytes.size - offset) {
+        THROW load_error("Truncated ELF range");
+      }
+      RETURN elf_bytes(.bytes.subrange(@offset offset, @size size));
+    }
+
+    .integer FUNCTION(@offset SZ, @width SZ) CONST: U64
+    {
+      VAR field := .part(@offset offset, @size width);
+      VAR value U64;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        value #||= (field.bytes.data[index] AS U8 AS U64) #++ (index * 8);
+      }
+      RETURN value;
+    }
+
+    .word FUNCTION(@ARG:offset SZ) CONST: SZ
+    {
+      RETURN .integer(@offset offset, @width 4) AS CHECKED SZ;
+    }
+
+    .size_at FUNCTION(@ARG:offset SZ) CONST: SZ
+    {
+      VAR value := .integer(@offset offset, @width 8);
+      IF (value > ((0 AS SZ) #!!) AS U64) {
+        THROW load_error("ELF offset exceeds the address width");
+      }
+      RETURN value AS CHECKED SZ;
+    }
+
+    .text FUNCTION(@ARG:offset SZ) CONST: io::buffer_const_ref
+    {
+      IF (offset >= .bytes.size) {
+        THROW load_error("ELF string offset outside string table");
+      }
+      LOOP VALUE(index SZ) FROM(offset) UNTIL(.bytes.size) DO {
+        IF (.bytes.data[index] == 0) {
+          RETURN .bytes.subrange(@offset offset, @size index - offset);
+        }
+      }
+      THROW load_error("Unterminated ELF string");
+    }
+  }
+
+  DOC <$ The file and memory extents differ when a segment has a zero-filled suffix. $>
+  ::segment STRUCT
+  {
+    .type VAR SZ;
+    .flags VAR SZ;
+    .offset VAR SZ;
+    .address VAR SZ;
+    .file_size VAR SZ;
+    .size VAR SZ;
+    .alignment VAR SZ;
+
+    .CONSTRUCTOR FUNCTION() {}
+    .CONSTRUCTOR FUNCTION(@header elf_bytes)
+    {
+      .type := header.word(0);
+      .flags := header.word(4);
+      .offset := header.size_at(8);
+      .address := header.size_at(16);
+      .file_size := header.size_at(32);
+      .size := header.size_at(40);
+      .alignment := header.size_at(48);
+      IF (.alignment == 0) {
+        .alignment := 1;
+      }
+      IF ((.alignment #&& (.alignment - 1)) != 0 || .size > ((0 AS SZ) #!!) - .address) {
+        THROW load_error("Invalid ELF segment alignment or extent");
+      }
+    }
+
+    .contains FUNCTION(@address SZ, @size SZ) CONST: BOOL
+    {
+      RETURN address >= .address && size <= .size && address - .address <= .size - size;
+    }
+  }
+
+  DOC <$ A table has a virtual address until the loader translates it to a file range. $>
+  ::table STRUCT
+  {
+    .address VAR SZ;
+    .size VAR SZ;
+  }
+
+  DOC <$ The dynamic table supplies the locations of the run-time tables independently of section headers. $>
+  ::elf_tables STRUCT
+  {
+    .strings VAR table;
+    .symbols VAR SZ;
+    .hash VAR SZ;
+    .gnu_hash VAR SZ;
+    .versions VAR SZ;
+    .name VAR SZ;
+    .definitions VAR SZ;
+    .definition_count VAR SZ;
+    .requirements VAR SZ;
+    .requirement_count VAR SZ;
+    .relocations VAR table;
+    .packed_relocations VAR table;
+    .procedure_relocations VAR table;
+    .initialize VAR SZ;
+    .finalize VAR SZ;
+    .initializers VAR table;
+    .finalizers VAR table;
+    .dependencies VAR std::dynarr#SZ;
+
+    .parse FUNCTION(@entries elf_bytes) MUT
+    {
+      VAR seen U64;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(entries.bytes.size / 16) DO {
+        VAR kind := entries.size_at(index * 16);
+        IF (kind == tag::end) {
+          IF (.symbols == 0 || .strings.address == 0 || .strings.size == 0 ||
+              (.relocations.size != 0 && .relocations.address == 0) ||
+              (.packed_relocations.size != 0 && .packed_relocations.address == 0) ||
+              (.procedure_relocations.size != 0 && .procedure_relocations.address == 0) ||
+              (.initializers.size != 0 && .initializers.address == 0) ||
+              (.finalizers.size != 0 && .finalizers.address == 0) ||
+              (.definition_count != 0 && .definitions == 0) ||
+              (.requirement_count != 0 && .requirements == 0)) {
+            THROW load_error("Incomplete ELF dynamic table");
+          }
+          RETURN;
+        }
+        IF (kind < 64 && kind != tag::needed) {
+          VAR bit := (1 AS U64) #++ kind;
+          IF ((seen #&& bit) != 0) {
+            THROW load_error("Duplicate ELF dynamic tag");
+          }
+          seen #||= bit;
+        }
+        VAR value := entries.size_at(index * 16 + 8);
+        IF (kind == tag::needed) {
+          .dependencies.push_back(value);
+        } ELSE IF (kind == tag::procedure_relocation_size) {
+          .procedure_relocations.size := value;
+        } ELSE IF (kind == tag::hash) {
+          .hash := value;
+        } ELSE IF (kind == tag::strings) {
+          .strings.address := value;
+        } ELSE IF (kind == tag::symbols) {
+          .symbols := value;
+        } ELSE IF (kind == tag::rela) {
+          .relocations.address := value;
+        } ELSE IF (kind == tag::rela_size) {
+          .relocations.size := value;
+        } ELSE IF (kind == tag::string_size) {
+          .strings.size := value;
+        } ELSE IF (kind == tag::initialize) {
+          .initialize := value;
+        } ELSE IF (kind == tag::finalize) {
+          .finalize := value;
+        } ELSE IF (kind == tag::shared_object_name) {
+          .name := value;
+        } ELSE IF (kind == tag::procedure_relocations) {
+          .procedure_relocations.address := value;
+        } ELSE IF (kind == tag::initializers) {
+          .initializers.address := value;
+        } ELSE IF (kind == tag::finalizers) {
+          .finalizers.address := value;
+        } ELSE IF (kind == tag::initializer_size) {
+          .initializers.size := value;
+        } ELSE IF (kind == tag::finalizer_size) {
+          .finalizers.size := value;
+        } ELSE IF (kind == tag::relr) {
+          .packed_relocations.address := value;
+        } ELSE IF (kind == tag::relr_size) {
+          .packed_relocations.size := value;
+        } ELSE IF (kind == tag::relr_entry_size && value != 8) {
+          THROW load_error("Invalid ELF64 RELR entry size");
+        } ELSE IF (kind == tag::gnu_hash) {
+          .gnu_hash := value;
+        } ELSE IF (kind == tag::versions) {
+          .versions := value;
+        } ELSE IF (kind == tag::definitions) {
+          .definitions := value;
+        } ELSE IF (kind == tag::definition_count) {
+          .definition_count := value;
+        } ELSE IF (kind == tag::requirements) {
+          .requirements := value;
+        } ELSE IF (kind == tag::requirement_count) {
+          .requirement_count := value;
+        } ELSE IF ((kind == tag::rela_entry_size || kind == tag::symbol_size) && value != 24) {
+          THROW load_error("Invalid ELF64 entry size");
+        } ELSE IF (kind == tag::flags_1 && (value #&& 134217728) != 0) {
+          THROW load_error("ELF position-independent executable");
+        } ELSE IF (kind == tag::rel || kind == tag::text_relocations ||
+            (kind == tag::procedure_relocation_type && value != tag::rela) ||
+            (kind == tag::flags && (value #&& 4) != 0)) {
+          THROW load_error("Unsupported ELF relocation format or text relocation");
+        }
+      }
+      THROW load_error("Missing ELF dynamic terminator");
+    }
+  }
+}
+
+DOC <$ A borrowed little-endian ELF64 shared object. The file storage must outlive
+  inspection and loading. Program headers describe every file-backed table. $>
+::elf_image STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(MODULE)
+  {
+    .file VAR elf_bytes;
+    .programs VAR elf_bytes;
+    .loads VAR std::dynarr#segment;
+    .tls VAR segment;
+    .read_only VAR segment;
+    .tables VAR elf_tables;
+    .strings VAR elf_bytes;
+    .symbols VAR elf_bytes;
+    .versions VAR elf_bytes;
+    .version_names VAR version_table;
+    .alignment VAR SZ;
+    .extent VAR SZ;
+    .machine VAR SZ;
+
+    DOC <$ Returns the remaining file-backed part of a load segment. $>
+    .file_range FUNCTION(@ARG:address SZ) CONST: elf_bytes
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.loads.size()) DO {
+        VAR load CONST& segment := .loads[index];
+        IF (address >= load.address && address - load.address < load.file_size) {
+          VAR offset := address - load.address;
+          RETURN .file.part(@offset load.offset + offset, @size load.file_size - offset);
+        }
+      }
+      THROW load_error("ELF table outside file-backed segments");
+    }
+
+    DOC <$ PT_DYNAMIC and the initialization bytes of PT_TLS must describe
+      the same bytes in the file and in the loadable image. $>
+    .segment_data FUNCTION(@ARG:entry segment) CONST: elf_bytes
+    {
+      VAR range := .file_range(entry.address).part(@offset 0, @size entry.file_size);
+      IF (range.bytes.data != .file.bytes.data[&entry.offset]) {
+        THROW load_error("Inconsistent ELF segment offset");
+      }
+      RETURN range;
+    }
+
+    DOC <$ With no hashed definitions the GNU hash header can omit undefined
+      symbols. Relocations bound the prefix of the symbol table needed for binding. $>
+    .referenced_symbols FUNCTION(@entries table, @minimum SZ) CONST: SZ
+    {
+      IF (entries.size == 0) {
+        RETURN minimum;
+      }
+      IF (entries.size % 24 != 0) {
+        THROW load_error("Invalid ELF64 RELA table");
+      }
+      VAR records := .file_range(entries.address).part(@offset 0, @size entries.size);
+      LOOP VALUE(offset SZ) FROM(0) UNTIL(entries.size) BY(24) DO {
+        VAR index := records.word(offset + 12);
+        IF (index >= minimum) {
+          minimum := index +? 1;
+        }
+      }
+      RETURN minimum;
+    }
+
+    DOC <$ GNU hash chains end at the symbol whose low hash bit is set. Only
+      the last bucket's chain is needed to determine the dynamic symbol count. $>
+    .symbol_count FUNCTION() CONST: SZ
+    {
+      IF (.tables.hash != 0) {
+        RETURN .file_range(.tables.hash).word(4);
+      }
+      IF (.tables.gnu_hash == 0) {
+        THROW load_error("Missing ELF symbol hash table");
+      }
+      VAR hashes := .file_range(.tables.gnu_hash);
+      VAR buckets := hashes.word(0);
+      VAR first := hashes.word(4);
+      VAR start := 16 +? (hashes.word(8) *? 8);
+      VAR indices := hashes.part(@offset start, @size buckets *? 4);
+      VAR last SZ;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(buckets) DO {
+        VAR symbol := indices.word(index * 4);
+        IF (symbol > last) {
+          last := symbol;
+        }
+      }
+      IF (last == 0) {
+        VAR count := .referenced_symbols(@entries .tables.relocations, @minimum first);
+        RETURN .referenced_symbols(@entries .tables.procedure_relocations, @minimum count);
+      }
+      IF (last < first) {
+        THROW load_error("Invalid GNU symbol bucket");
+      }
+      VAR chain := (start + indices.bytes.size) +? ((last - first) *? 4);
+      LOOP DO {
+        IF ((hashes.word(chain) #&& 1) != 0) {
+          RETURN last +? 1;
+        }
+        chain += 4;
+        last := last +? 1;
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@bytes io::buffer_const_ref)
+  {
+    .file := elf_bytes(bytes);
+    VAR header := .file.part(@offset 0, @size 64);
+    IF (bytes.data[0] != 127 || bytes.subrange(@offset 1, @size 3).content_equals("ELF") == FALSE ||
+        bytes.data[4] != 2 || bytes.data[5] != 1 || bytes.data[6] != 1 ||
+        header.integer(@offset 16, @width 2) != 3 || header.word(20) != 1 ||
+        header.integer(@offset 52, @width 2) != 64 || header.integer(@offset 54, @width 2) != 56) {
+      THROW load_error("Expected a little-endian ELF64 shared object");
+    }
+    .machine := header.integer(@offset 18, @width 2) AS CHECKED SZ;
+    VAR count := header.integer(@offset 56, @width 2) AS CHECKED SZ;
+    .programs := .file.part(@offset header.size_at(32), @size count * 56);
+    VAR dynamic_segment segment;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR entry segment :(@header .programs.part(@offset index * 56, @size 56));
+      IF (entry.type == program::load || entry.type == program::dynamic || entry.type == program::thread_local) {
+        .file.part(@offset entry.offset, @size entry.file_size);
+        IF (entry.file_size > entry.size) {
+          THROW load_error("ELF segment file size exceeds memory size");
+        }
+      }
+      IF (entry.type == program::load && entry.size != 0) {
+        IF (entry.address < .extent || entry.offset % entry.alignment != entry.address % entry.alignment ||
+            (entry.flags #&& (program::write #|| program::execute)) == (program::write #|| program::execute) ||
+            (entry.flags #&& program::read) == 0) {
+          THROW load_error("Unsupported ELF load segment layout or permissions");
+        }
+        .extent := entry.address + entry.size;
+        IF (.alignment < entry.alignment) {
+          .alignment := entry.alignment;
+        }
+        .loads.push_back(entry);
+      } ELSE IF (entry.type == program::dynamic) {
+        IF (dynamic_segment.type != 0 || entry.file_size % 16 != 0) {
+          THROW load_error("Invalid ELF dynamic segment");
+        }
+        dynamic_segment := entry;
+      } ELSE IF (entry.type == program::thread_local) {
+        IF (.tls.type != 0) {
+          THROW load_error("Duplicate ELF thread-local segment");
+        }
+        .tls := entry;
+      } ELSE IF (entry.type == program::gnu_read_only) {
+        IF (.read_only.type != 0) {
+          THROW load_error("Duplicate ELF read-only segment");
+        }
+        .read_only := entry;
+      } ELSE IF (entry.type == program::interpreter ||
+          (entry.type == program::gnu_stack && (entry.flags #&& program::execute) != 0)) {
+        THROW load_error("ELF interpreter or executable stack requested");
+      }
+    }
+    IF (.extent == 0 || dynamic_segment.file_size == 0) {
+      THROW load_error("Missing ELF load or dynamic segment");
+    }
+    .tables.parse(@entries .segment_data(dynamic_segment));
+    IF (.tls.file_size != 0) {
+      .segment_data(.tls);
+    }
+    .strings := .file_range(.tables.strings.address).part(@offset 0, @size .tables.strings.size);
+    .symbols := .file_range(.tables.symbols).part(@offset 0, @size .symbol_count() *? 24);
+    IF (.strings.bytes.data[0] != 0 || .strings.bytes.data[.strings.bytes.size - 1] != 0 ||
+        .symbols.bytes.size == 0) {
+      THROW load_error("Invalid ELF symbol or string table");
+    }
+    IF (.tables.definition_count != 0) {
+      .version_names.definitions(@records .file_range(.tables.definitions),
+        @count .tables.definition_count, @strings .strings);
+    }
+    IF (.tables.requirement_count != 0) {
+      .version_names.requirements(@records .file_range(.tables.requirements),
+        @count .tables.requirement_count, @strings .strings);
+    }
+    IF (.tables.versions != 0) {
+      .versions := .file_range(.tables.versions).part(@offset 0, @size (.symbols.bytes.size / 24) * 2);
+    }
+  }
+
+  DOC <$ Returns the shared object's DT_SONAME or an empty range. $>
+  .name FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN .strings.text(.tables.name);
+  }
+
+  .thread_size FUNCTION() CONST: SZ { RETURN .tls.size; }
+
+  .dependency_count FUNCTION() CONST: SZ { RETURN .tables.dependencies.size(); }
+
+  DOC <$ Returns the DT_NEEDED library name in declaration order. $>
+  .dependency FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
+  {
+    IF (index >= .dependency_count()) {
+      THROW load_error("Invalid ELF dependency index");
+    }
+    RETURN .strings.text(.tables.dependencies[index]);
+  }
+}

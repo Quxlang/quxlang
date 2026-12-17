@@ -22,7 +22,8 @@ LANGUAGE QUXLANG EN 0.0;
     append = 1024,
     nonblock = 2048,
     directory = 65536,
-    cloexec = 524288
+    cloexec = 524288,
+    path_only = 2097152
   ];
   ::rdonly STATIC open_flags := (0 AS U32) AS open_flags;
 
@@ -42,6 +43,10 @@ LANGUAGE QUXLANG EN 0.0;
 
   DOC <$ Selects the treatment that the madvise system call requests for a page range. $>
   ::memory_advice IBC_ENUM BITS(32) [
+    normal = 0,
+    random = 1,
+    sequential = 2,
+    needed_soon = 3,
     discard_immediately = 4,
     release_lazily = 8
   ];

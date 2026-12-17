@@ -1,0 +1,129 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+
+DOC <$ Pixels contain eight bits per channel in the order named by the format.
+  Alpha is unassociated. $>
+::pixel_format ENUM [rgb8, rgba8 DEFAULT];
+
+DOC <$ The dimensions, row stride or pixel range cannot describe a PNG image. $>
+::invalid_image STRUCT {}
+
+PRIVATE(MODULE)
+{
+  DOC <$ The chunk checksum covers the four type bytes and the entire payload. $>
+  ::chunk FUNCTION(@output MUT& io::byte_writer, @type STRING_CONSTANT, @data io::buffer_const_ref)
+  {
+    output.number(@value data.size AS U64, @width 4);
+    VAR start := output.size();
+    output.write(type);
+    output.write(data);
+    VAR checksum := compress::crc32(output.bytes().subrange(@offset start));
+    output.number(@value checksum AS U64, @width 4);
+  }
+}
+
+DOC <$ A view borrows top-to-bottom scanlines. A zero stride selects tightly packed rows.
+  The last row requires only the bytes occupied by its pixels. $>
+::image_view STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(CLASS)
+  {
+    .width VAR SZ;
+    .height VAR SZ;
+    .channels VAR SZ;
+    .stride VAR SZ;
+    .pixels VAR io::buffer_const_ref;
+
+    DOC <$ The Sub filter stores channel differences modulo 256 and omits row padding. $>
+    .scanlines FUNCTION() CONST: io::buffer
+    {
+      VAR row_size := .width * .channels;
+      VAR rows io::buffer;
+      rows.resize((row_size +? 1) *? .height);
+      LOOP VALUE(row SZ) FROM(0) UNTIL(.height) DO {
+        VAR source := .pixels.data[& (row * .stride)];
+        VAR destination := rows[& (row * (row_size + 1))];
+        destination[0] := 1;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.channels) DO {
+          destination[1 + index] := source[index];
+        }
+        LOOP VALUE(index SZ) FROM(.channels) UNTIL(row_size) DO {
+          destination[1 + index] := ((source[index] AS U8) - (source[index - .channels] AS U8)) AS BYTE;
+        }
+      }
+      RETURN MOVE(rows);
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@width SZ, @height SZ, @pixels io::buffer_const_ref,
+    @format pixel_format DEFAULT(pixel_format::rgba8), @stride SZ DEFAULT(0))
+  {
+    .channels := 4;
+    IF (format == pixel_format::rgb8) {
+      .channels := 3;
+    }
+    IF (width == 0 || height == 0 || width > 2147483647 || height > 2147483647 ||
+        width > pixels.size / .channels) {
+      THROW invalid_image();
+    }
+    VAR row_size := width * .channels;
+    IF (stride == 0) {
+      stride := row_size;
+    }
+    IF (stride < row_size || height - 1 > (pixels.size - row_size) / stride) {
+      THROW invalid_image();
+    }
+    .width := width;
+    .height := height;
+    .pixels := pixels;
+    .stride := stride;
+  }
+
+  DOC <$ Appends a non-interlaced PNG to independent output storage. $>
+  .encode FUNCTION(@output MUT& io::byte_writer) CONST
+  {
+    VAR compressed io::byte_writer;
+    {
+      VAR rows := .scanlines();
+      compress::write_zlib(@input io::buffer_const_ref(@buffer rows), @output compressed);
+    }
+    VAR signature [8]BYTE :[137, 80, 78, 71, 13, 10, 26, 10];
+    output.write(io::buffer_const_ref(@data signature[&0], @size signature.SIZE()));
+    VAR header io::byte_writer;
+    header.number(@value .width AS U64, @width 4);
+    header.number(@value .height AS U64, @width 4);
+    header.write_byte(8);
+    IF (.channels == 3) {
+      header.write_byte(2);
+    } ELSE {
+      header.write_byte(6);
+    }
+    header.extend(3);
+    chunk(@output output, @type "IHDR", @data header.bytes());
+    VAR bytes := compressed.bytes();
+    LOOP WHILE (bytes.size != 0) DO {
+      VAR count := bytes.size;
+      IF (count > 2147483647) {
+        count := 2147483647;
+      }
+      chunk(@output output, @type "IDAT", @data bytes.subrange(@offset 0, @size count));
+      bytes := bytes.subrange(@offset count);
+    }
+    chunk(@output output, @type "IEND", @data io::buffer_const_ref());
+  }
+
+  DOC <$ Replaces a file with the encoded image and reports write and close failures. $>
+  .save FUNCTION(@path CONST& std::string) CONST
+  {
+    VAR encoded io::byte_writer;
+    .encode(@output encoded);
+    VAR file := io::open_replace(@path path);
+    file.write_bytes(@buffer_ref encoded.bytes());
+    IF (file.close() == FALSE) {
+      THROW io::incomplete_write();
+    }
+  }
+}

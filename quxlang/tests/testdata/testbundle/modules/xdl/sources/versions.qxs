@@ -1,0 +1,122 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::native_abi INCLUDE_IF(ARCH_IS_ARM64) NAMESPACE
+{
+  ::external_stack_guard STATIC BOOL := TRUE;
+  ::interpreter STATIC STRING_CONSTANT := "ld-linux-aarch64.so.1";
+  ::tls_version STATIC STRING_CONSTANT := "GLIBC_2.17";
+
+  DOC <$ AAPCS64 uses a signed displacement from the end of the saved
+    integer registers. A nonnegative displacement selects the stack. $>
+  ::variadic_arguments IBC_STRUCT
+  {
+    .stack VAR ADDRESS;
+    .general_end VAR ADDRESS;
+    .vector_end VAR ADDRESS;
+    .general_offset VAR I32;
+    .vector_offset VAR I32;
+  }
+
+  ::capture_arguments FUNCTION(@list ADDRESS, @target MUT& abi::argument_list)
+  {
+    VAR saved := IBC_PUN#(IBC CONST->variadic_arguments)(@ADDR list);
+    target.stack := saved->.stack;
+    IF (saved->.general_offset < 0) {
+      VAR bytes := (0 - saved->.general_offset) AS CHECKED SZ;
+      target.registers := saved->.general_end - bytes;
+      target.count := bytes / SIZEOF(SZ);
+    }
+  }
+
+  ::supports_version FUNCTION(@request CONST& dynamic::import_symbol): BOOL
+  {
+    RETURN request.version.content_equals("GLIBC_2.17");
+  }
+}
+
+PRIVATE(MODULE) ::native_abi INCLUDE_IF(ARCH_IS_X64) NAMESPACE
+{
+  ::external_stack_guard STATIC BOOL := FALSE;
+  ::interpreter STATIC STRING_CONSTANT := "ld-linux-x86-64.so.2";
+  ::tls_version STATIC STRING_CONSTANT := "GLIBC_2.3";
+
+  DOC <$ System V AMD64 reserves six words for integer argument registers
+    at the start of the register save area. $>
+  ::variadic_arguments IBC_STRUCT
+  {
+    .general_offset VAR U32;
+    .vector_offset VAR U32;
+    .stack VAR ADDRESS;
+    .registers VAR ADDRESS;
+  }
+
+  ::capture_arguments FUNCTION(@list ADDRESS, @target MUT& abi::argument_list)
+  {
+    VAR saved := IBC_PUN#(IBC CONST->variadic_arguments)(@ADDR list);
+    target.stack := saved->.stack;
+    VAR offset := saved->.general_offset AS SZ;
+    VAR size := 6 * SIZEOF(SZ);
+    IF (offset < size) {
+      target.registers := saved->.registers + offset;
+      target.count := (size - offset) / SIZEOF(SZ);
+    }
+  }
+
+  DOC <$ The original AMD64 ABI predates several interfaces and the current
+    condition variable layout. Each later symbol has its own version. $>
+  ::supports_version FUNCTION(@request CONST& dynamic::import_symbol): BOOL
+  {
+    VAR name := request.name;
+    VAR version := request.version;
+    IF (name.content_equals("__longjmp_chk")) {
+      RETURN version.content_equals("GLIBC_2.11");
+    }
+    IF (name.content_equals("qsort_r") || name.content_equals("__asprintf_chk") ||
+        name.content_equals("__vasprintf_chk")) {
+      RETURN version.content_equals("GLIBC_2.8");
+    }
+    IF (name.content_equals("__isoc99_sscanf") || name.content_equals("eventfd") || name.content_equals("__open_2") ||
+        name.content_equals("__sched_cpualloc") || name.content_equals("__sched_cpufree") || name.content_equals("__fread_chk")) {
+      RETURN version.content_equals("GLIBC_2.7");
+    }
+    IF (name.content_equals("pthread_cond_wait") || name.content_equals("pthread_cond_init") ||
+        name.content_equals("pthread_cond_destroy") || name.content_equals("pthread_cond_broadcast") ||
+        name.content_equals("pthread_cond_signal") || name.content_equals("pthread_cond_timedwait")) {
+      RETURN version.content_equals("GLIBC_2.3.2");
+    }
+    IF (name.content_equals("__ctype_tolower_loc") || name.content_equals("__ctype_toupper_loc") ||
+        name.content_equals("realpath") || name.content_equals("__ctype_b_loc") || name.content_equals("newlocale") ||
+        name.content_equals("__uselocale") || name.content_equals("uselocale") || name.content_equals("freelocale")) {
+      RETURN version.content_equals("GLIBC_2.3");
+    }
+    IF (name.content_equals("__fprintf_chk") || name.content_equals("__vfprintf_chk") ||
+        name.content_equals("__printf_chk") || name.content_equals("__vsnprintf_chk") || name.content_equals("__memcpy_chk") ||
+        name.content_equals("regexec") || name.content_equals("__memset_chk") || name.content_equals("__memmove_chk") ||
+        name.content_equals("__strcpy_chk") || name.content_equals("__strncpy_chk") ||
+        name.content_equals("__strcat_chk") || name.content_equals("__strncat_chk") ||
+        name.content_equals("__sprintf_chk") || name.content_equals("__snprintf_chk") || name.content_equals("sched_getaffinity")) {
+      RETURN version.content_equals("GLIBC_2.3.4");
+    }
+    IF (name.content_equals("__mbsrtowcs_chk") || name.content_equals("__mbstowcs_chk") ||
+        name.content_equals("__wcsncpy_chk") || name.content_equals("__stack_chk_fail") || name.content_equals("__read_chk")) {
+      RETURN version.content_equals("GLIBC_2.4");
+    }
+    IF (name.content_equals("__sched_cpucount")) {
+      RETURN version.content_equals("GLIBC_2.6");
+    }
+    IF (name.content_equals("aligned_alloc") || name.content_equals("getauxval") || name.content_equals("__getauxval")) {
+      RETURN version.content_equals("GLIBC_2.16");
+    }
+    IF (name.content_equals("memcpy") && version.content_equals("GLIBC_2.14")) {
+      RETURN TRUE;
+    }
+    IF ((name.content_equals("clock_gettime") || name.content_equals("clock_nanosleep") ||
+        name.content_equals("secure_getenv")) && version.content_equals("GLIBC_2.17")) {
+      RETURN TRUE;
+    }
+    RETURN version.content_equals("GLIBC_2.2.5");
+  }
+}

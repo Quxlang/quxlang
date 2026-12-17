@@ -22,6 +22,10 @@ statements in the module sources.
 | --- | --- | --- | --- |
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
 | `io` | `io` | Files, descriptors, asynchronous I/O | Target-restricted |
+| [`compress`](../standard-modules/compress/index.md) | `compress` | gzip and zlib encoding, CRC-32 checksums | Fixed Huffman DEFLATE on all test bundle targets |
+| [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
+| [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
+| [`xdl`](../standard-modules/xdl/index.md) | `xdl` | External driver loading and glibc ABI subset | Experimental on static Linux ARM64 and x86-64 |
 | `net` | `net` | IP addresses, TCP and UDP sockets | Target-restricted to Linux, macOS, and Windows |
 | [`crypto`](../standard-modules/crypto/index.md) | `crypto` | Cryptographic primitives and credentials | Experimental. Randomness uses Linux, macOS and Windows system interfaces. |
 | [`tls`](../standard-modules/tls/index.md) | `tls` | TLS 1.3 server | Experimental on native socket targets |

@@ -11,7 +11,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 REPOSITORY = ROOT.parents[2]
 STANDARD = REPOSITORY / "quxlang/tests/testdata/testbundle/modules"
-MODULES = ("syscall", "posix", "runtime", "std", "io", "net", "crypto", "tls", "quic", "http", "protobuf", "grpc", "json", "xml")
+MODULES = (
+    "syscall", "posix", "runtime", "std", "io", "compress", "net", "crypto",
+    "tls", "quic", "http", "protobuf", "grpc", "json", "xml",
+)
 
 
 def target(value):
@@ -27,7 +30,7 @@ def configuration(targets, tests):
         outputs += """  tests:
     target: native
     type: unit_test_suite
-    test_modules: [RUNTIME, std, io, net, crypto, tls, quic, http, protobuf, grpc, json, xml]
+    test_modules: [RUNTIME, std, io, compress, net, crypto, tls, quic, http, protobuf, grpc, json, xml]
     backend_llvm_options:
       build_type: Release
 """

@@ -1,0 +1,423 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+{
+  DOC <$ The Linux syscall entry accepts six native words. The C ABI
+    supplies the system call number before those words. $>
+  ::invoke ASM_PROCEDURE ARM64 CALLABLE CALLCONV CCALL(@number SZ, @first SZ, @second SZ,
+    @third SZ, @fourth SZ, @fifth SZ, @sixth SZ; RETURN I64)
+  {
+    MOV X8, X0
+    MOV X0, X1
+    MOV X1, X2
+    MOV X2, X3
+    MOV X3, X4
+    MOV X4, X5
+    MOV X5, X6
+    SVC 0
+    RET
+  }
+
+  ::invoke ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@number SZ, @first SZ, @second SZ,
+    @third SZ, @fourth SZ, @fifth SZ, @sixth SZ; RETURN I64)
+  {
+    MOV RAX, RDI
+    MOV RDI, RSI
+    MOV RSI, RDX
+    MOV RDX, RCX
+    MOV R10, R8
+    MOV R8, R9
+    MOV R9, [RSP+8]
+    SYSCALL
+    RET
+  }
+
+  ::user_id ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV X8, 174
+    SVC 0
+    RET
+  }
+
+  ::user_id ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV RAX, 102
+    SYSCALL
+    RET
+  }
+
+  ::effective_user_id ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV X8, 175
+    SVC 0
+    RET
+  }
+
+  ::effective_user_id ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV RAX, 107
+    SYSCALL
+    RET
+  }
+
+  ::group_id ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV X8, 176
+    SVC 0
+    RET
+  }
+
+  ::group_id ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV RAX, 104
+    SYSCALL
+    RET
+  }
+
+  ::effective_group_id ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV X8, 177
+    SVC 0
+    RET
+  }
+
+  ::effective_group_id ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(; RETURN U32)
+  {
+    MOV RAX, 108
+    SYSCALL
+    RET
+  }
+
+  ::device_control ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @request SZ, @argument SZ; RETURN I32)
+  {
+    MOV X8, 29
+    SVC 0
+    RET
+  }
+
+  ::device_control ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @request SZ, @argument SZ; RETURN I32)
+  {
+    MOV RAX, 16
+    SYSCALL
+    RET
+  }
+
+  ::system_information ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@output ADDRESS; RETURN I32)
+  {
+    MOV X8, 179
+    SVC 0
+    RET
+  }
+
+  ::system_information ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@output ADDRESS; RETURN I32)
+  {
+    MOV RAX, 99
+    SYSCALL
+    RET
+  }
+
+  ::truncate_file ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @length I64; RETURN I32)
+  {
+    MOV X8, 46
+    SVC 0
+    RET
+  }
+
+  ::truncate_file ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @length I64; RETURN I32)
+  {
+    MOV RAX, 77
+    SYSCALL
+    RET
+  }
+
+  ::read_link_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @output ADDRESS, @limit SZ; RETURN I64)
+  {
+    MOV X8, 78
+    SVC 0
+    RET
+  }
+
+  ::read_link_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @output ADDRESS, @limit SZ; RETURN I64)
+  {
+    MOV R10, RCX
+    MOV RAX, 267
+    SYSCALL
+    RET
+  }
+
+  ::access_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@directory I32, @path ADDRESS, @mode I32; RETURN I32)
+  {
+    MOV X8, 48
+    SVC 0
+    RET
+  }
+
+  ::access_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@directory I32, @path ADDRESS, @mode I32; RETURN I32)
+  {
+    MOV RAX, 269
+    SYSCALL
+    RET
+  }
+
+  ::file_status_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@directory I32, @path ADDRESS, @output ADDRESS, @flags I32; RETURN I32)
+  {
+    MOV X8, 79
+    SVC 0
+    RET
+  }
+
+  ::file_status_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@directory I32, @path ADDRESS, @output ADDRESS, @flags I32; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 262
+    SYSCALL
+    RET
+  }
+
+  ::descriptor_control ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @command I32, @argument SZ; RETURN I32)
+  {
+    MOV X8, 25
+    SVC 0
+    RET
+  }
+
+  ::descriptor_control ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @command I32, @argument SZ; RETURN I32)
+  {
+    MOV RAX, 72
+    SYSCALL
+    RET
+  }
+
+  ::clock_nanosleep ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@clock I32, @flags I32, @request ADDRESS, @remaining ADDRESS; RETURN I32)
+  {
+    MOV X8, 115
+    SVC 0
+    RET
+  }
+
+  ::clock_nanosleep ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@clock I32, @flags I32, @request ADDRESS, @remaining ADDRESS; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 230
+    SYSCALL
+    RET
+  }
+
+  ::machine_information ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@output ADDRESS; RETURN I32)
+  {
+    MOV X8, 160
+    SVC 0
+    RET
+  }
+
+  ::machine_information ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@output ADDRESS; RETURN I32)
+  {
+    MOV RAX, 63
+    SYSCALL
+    RET
+  }
+
+  ::file_lock ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation I32; RETURN I32)
+  {
+    MOV X8, 32
+    SVC 0
+    RET
+  }
+
+  ::file_lock ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation I32; RETURN I32)
+  {
+    MOV RAX, 73
+    SYSCALL
+    RET
+  }
+
+  ::current_directory ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@output ADDRESS, @limit SZ; RETURN I64)
+  {
+    MOV X8, 17
+    SVC 0
+    RET
+  }
+
+  ::current_directory ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@output ADDRESS, @limit SZ; RETURN I64)
+  {
+    MOV RAX, 79
+    SYSCALL
+    RET
+  }
+
+  ::directory_entries ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @output ADDRESS, @size U32; RETURN I32)
+  {
+    MOV X8, 61
+    SVC 0
+    RET
+  }
+
+  ::directory_entries ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @output ADDRESS, @size U32; RETURN I32)
+  {
+    MOV RAX, 217
+    SYSCALL
+    RET
+  }
+
+  ::thread_priority ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@thread I32, @parameters ADDRESS; RETURN I32)
+  {
+    MOV X8, 118
+    SVC 0
+    RET
+  }
+
+  ::thread_priority ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@thread I32, @parameters ADDRESS; RETURN I32)
+  {
+    MOV RAX, 142
+    SYSCALL
+    RET
+  }
+
+  ::create_directory_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @mode U32; RETURN I32)
+  {
+    MOV X8, 34
+    SVC 0
+    RET
+  }
+
+  ::create_directory_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @mode U32; RETURN I32)
+  {
+    MOV RAX, 258
+    SYSCALL
+    RET
+  }
+
+  ::unlink_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @flags I32; RETURN I32)
+  {
+    MOV X8, 35
+    SVC 0
+    RET
+  }
+
+  ::unlink_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@directory I32, @name ADDRESS, @flags I32; RETURN I32)
+  {
+    MOV RAX, 263
+    SYSCALL
+    RET
+  }
+
+  ::rename_at ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@from_directory I32, @source ADDRESS, @to_directory I32, @destination ADDRESS; RETURN I32)
+  {
+    MOV X8, 38
+    SVC 0
+    RET
+  }
+
+  ::rename_at ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@from_directory I32, @source ADDRESS, @to_directory I32, @destination ADDRESS; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 264
+    SYSCALL
+    RET
+  }
+
+  ::synchronize_file ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32; RETURN I32)
+  {
+    MOV X8, 82
+    SVC 0
+    RET
+  }
+
+  ::synchronize_file ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32; RETURN I32)
+  {
+    MOV RAX, 74
+    SYSCALL
+    RET
+  }
+
+  ::allocate_file_range ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @mode I32, @offset I64, @length I64; RETURN I32)
+  {
+    MOV X8, 47
+    SVC 0
+    RET
+  }
+
+  ::allocate_file_range ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @mode I32, @offset I64, @length I64; RETURN I32)
+  {
+    MOV R10, RCX
+    MOV RAX, 285
+    SYSCALL
+    RET
+  }
+
+  ::thread_scheduler ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@thread I32, @policy I32, @parameters ADDRESS; RETURN I32)
+  {
+    MOV X8, 119
+    SVC 0
+    RET
+  }
+
+  ::thread_scheduler ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@thread I32, @policy I32, @parameters ADDRESS; RETURN I32)
+  {
+    MOV RAX, 144
+    SYSCALL
+    RET
+  }
+
+  ::set_priority ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@which I32, @identifier U32, @priority I32; RETURN I32)
+  {
+    MOV X8, 140
+    SVC 0
+    RET
+  }
+
+  ::set_priority ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@which I32, @identifier U32, @priority I32; RETURN I32)
+  {
+    MOV RAX, 141
+    SYSCALL
+    RET
+  }
+}

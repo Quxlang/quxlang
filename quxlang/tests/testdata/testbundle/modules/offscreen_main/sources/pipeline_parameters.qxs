@@ -1,0 +1,325 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ These LP64 parameter blocks describe the example's vertex format,
+  graphics pipeline and sampled images. $>
+::shader_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .size VAR SZ;
+  .code VAR ADDRESS;
+}
+
+::shader_stage IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .stage VAR U32;
+  .module VAR ADDRESS;
+  .name VAR ADDRESS;
+  .specialization VAR ADDRESS;
+}
+
+::vertex_binding IBC_STRUCT
+{
+  .binding VAR U32;
+  .stride VAR U32;
+  .input_rate VAR U32;
+}
+
+::vertex_attribute IBC_STRUCT
+{
+  .location VAR U32;
+  .binding VAR U32;
+  .format VAR U32;
+  .offset VAR U32;
+}
+
+::vertex_input IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .binding_count VAR U32;
+  .bindings VAR ADDRESS;
+  .attribute_count VAR U32;
+  .attributes VAR ADDRESS;
+}
+
+::input_assembly IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .topology VAR U32;
+  .restart VAR U32;
+}
+
+::viewport IBC_STRUCT
+{
+  .x VAR F32;
+  .y VAR F32;
+  .width VAR F32;
+  .height VAR F32;
+  .minimum_depth VAR F32;
+  .maximum_depth VAR F32;
+}
+
+::scissor IBC_STRUCT
+{
+  .x VAR I32;
+  .y VAR I32;
+  .width VAR U32;
+  .height VAR U32;
+}
+
+::viewport_state IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .viewport_count VAR U32;
+  .viewports VAR ADDRESS;
+  .scissor_count VAR U32;
+  .scissors VAR ADDRESS;
+}
+
+::rasterization IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .depth_clamp VAR U32;
+  .discard VAR U32;
+  .polygon_mode VAR U32;
+  .culling VAR U32;
+  .front_face VAR U32;
+  .depth_bias VAR U32;
+  .constant_factor VAR F32;
+  .clamp VAR F32;
+  .slope_factor VAR F32;
+  .line_width VAR F32;
+}
+
+::multisampling IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .samples VAR U32;
+  .sample_shading VAR U32;
+  .minimum_shading VAR F32;
+  .mask VAR ADDRESS;
+  .alpha_to_coverage VAR U32;
+  .alpha_to_one VAR U32;
+}
+
+::stencil_operations IBC_STRUCT
+{
+  .fail VAR U32;
+  .pass VAR U32;
+  .depth_fail VAR U32;
+  .comparison VAR U32;
+  .compare_mask VAR U32;
+  .write_mask VAR U32;
+  .reference VAR U32;
+}
+
+::depth_stencil IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .depth_test VAR U32;
+  .depth_write VAR U32;
+  .comparison VAR U32;
+  .bounds_test VAR U32;
+  .stencil_test VAR U32;
+  .front VAR stencil_operations;
+  .back VAR stencil_operations;
+  .minimum_bound VAR F32;
+  .maximum_bound VAR F32;
+}
+
+::color_blend IBC_STRUCT
+{
+  .enabled VAR U32;
+  .source_color VAR U32;
+  .destination_color VAR U32;
+  .color_operation VAR U32;
+  .source_alpha VAR U32;
+  .destination_alpha VAR U32;
+  .alpha_operation VAR U32;
+  .write_mask VAR U32;
+}
+
+::blend_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .logic_enabled VAR U32;
+  .logic_operation VAR U32;
+  .count VAR U32;
+  .attachments VAR ADDRESS;
+  .constants VAR [4]F32;
+}
+
+::pipeline_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .stage_count VAR U32;
+  .stages VAR ADDRESS;
+  .vertex_input VAR ADDRESS;
+  .assembly VAR ADDRESS;
+  .tessellation VAR ADDRESS;
+  .viewport VAR ADDRESS;
+  .rasterization VAR ADDRESS;
+  .sampling VAR ADDRESS;
+  .depth_stencil VAR ADDRESS;
+  .blending VAR ADDRESS;
+  .dynamic_state VAR ADDRESS;
+  .layout VAR ADDRESS;
+  .pass VAR ADDRESS;
+  .subpass VAR U32;
+  .base_pipeline VAR ADDRESS;
+  .base_index VAR I32;
+}
+
+::push_range IBC_STRUCT
+{
+  .stages VAR U32;
+  .offset VAR U32;
+  .size VAR U32;
+}
+
+::layout_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .set_count VAR U32;
+  .sets VAR ADDRESS;
+  .range_count VAR U32;
+  .ranges VAR ADDRESS;
+}
+
+::sampler_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .magnification VAR U32;
+  .minification VAR U32;
+  .mipmap VAR U32;
+  .address_u VAR U32;
+  .address_v VAR U32;
+  .address_w VAR U32;
+  .bias VAR F32;
+  .anisotropy VAR U32;
+  .maximum_anisotropy VAR F32;
+  .compare VAR U32;
+  .comparison VAR U32;
+  .minimum_level VAR F32;
+  .maximum_level VAR F32;
+  .border VAR U32;
+  .unnormalized VAR U32;
+}
+
+::descriptor_binding IBC_STRUCT
+{
+  .binding VAR U32;
+  .descriptor_type VAR U32;
+  .count VAR U32;
+  .stages VAR U32;
+  .immutable_samplers VAR ADDRESS;
+}
+
+::set_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .count VAR U32;
+  .bindings VAR ADDRESS;
+}
+
+::pool_size IBC_STRUCT
+{
+  .descriptor_type VAR U32;
+  .count VAR U32;
+}
+
+::descriptor_pool_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .maximum_sets VAR U32;
+  .count VAR U32;
+  .sizes VAR ADDRESS;
+}
+
+::descriptor_allocation IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .pool VAR ADDRESS;
+  .count VAR U32;
+  .layouts VAR ADDRESS;
+}
+
+::image_descriptor IBC_STRUCT
+{
+  .sampler VAR ADDRESS;
+  .view VAR ADDRESS;
+  .layout VAR U32;
+}
+
+::descriptor_write IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .set VAR ADDRESS;
+  .binding VAR U32;
+  .element VAR U32;
+  .count VAR U32;
+  .descriptor_type VAR U32;
+  .images VAR ADDRESS;
+  .buffers VAR ADDRESS;
+  .views VAR ADDRESS;
+}
+
+::graphics_layout STATIC_TEST
+{
+  TEST_ASSERT(SIZEOF(shader_parameters) == 40 && ALIGNOF(shader_parameters) == 8);
+  TEST_ASSERT(SIZEOF(shader_stage) == 48 && ALIGNOF(shader_stage) == 8);
+  TEST_ASSERT(SIZEOF(vertex_binding) == 12 && ALIGNOF(vertex_binding) == 4);
+  TEST_ASSERT(SIZEOF(vertex_attribute) == 16 && ALIGNOF(vertex_attribute) == 4);
+  TEST_ASSERT(SIZEOF(vertex_input) == 48 && ALIGNOF(vertex_input) == 8);
+  TEST_ASSERT(SIZEOF(input_assembly) == 32 && ALIGNOF(input_assembly) == 8);
+  TEST_ASSERT(SIZEOF(viewport) == 24 && ALIGNOF(viewport) == 4);
+  TEST_ASSERT(SIZEOF(scissor) == 16 && ALIGNOF(scissor) == 4);
+  TEST_ASSERT(SIZEOF(viewport_state) == 48 && ALIGNOF(viewport_state) == 8);
+  TEST_ASSERT(SIZEOF(rasterization) == 64 && ALIGNOF(rasterization) == 8);
+  TEST_ASSERT(SIZEOF(multisampling) == 48 && ALIGNOF(multisampling) == 8);
+  TEST_ASSERT(SIZEOF(stencil_operations) == 28 && ALIGNOF(stencil_operations) == 4);
+  TEST_ASSERT(SIZEOF(depth_stencil) == 104 && ALIGNOF(depth_stencil) == 8);
+  TEST_ASSERT(SIZEOF(color_blend) == 32 && ALIGNOF(color_blend) == 4);
+  TEST_ASSERT(SIZEOF(blend_parameters) == 56 && ALIGNOF(blend_parameters) == 8);
+  TEST_ASSERT(SIZEOF(pipeline_parameters) == 144 && ALIGNOF(pipeline_parameters) == 8);
+  TEST_ASSERT(SIZEOF(push_range) == 12 && ALIGNOF(push_range) == 4);
+  TEST_ASSERT(SIZEOF(layout_parameters) == 48 && ALIGNOF(layout_parameters) == 8);
+  TEST_ASSERT(SIZEOF(sampler_parameters) == 80 && ALIGNOF(sampler_parameters) == 8);
+  TEST_ASSERT(SIZEOF(descriptor_binding) == 24 && ALIGNOF(descriptor_binding) == 8);
+  TEST_ASSERT(SIZEOF(set_parameters) == 32 && ALIGNOF(set_parameters) == 8);
+  TEST_ASSERT(SIZEOF(pool_size) == 8 && ALIGNOF(pool_size) == 4);
+  TEST_ASSERT(SIZEOF(descriptor_pool_parameters) == 40 && ALIGNOF(descriptor_pool_parameters) == 8);
+  TEST_ASSERT(SIZEOF(descriptor_allocation) == 40 && ALIGNOF(descriptor_allocation) == 8);
+  TEST_ASSERT(SIZEOF(image_descriptor) == 24 && ALIGNOF(image_descriptor) == 8);
+  TEST_ASSERT(SIZEOF(descriptor_write) == 64 && ALIGNOF(descriptor_write) == 8);
+}

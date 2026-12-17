@@ -1,0 +1,197 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ XDL supports the stateless, single-byte C locale. The table includes
+    negative signed-char indices and the end-of-file entry at index -1. $>
+  ::case_table TEMPLATE(@upper VALUE BOOL) FUNCTION(): [384]I32
+  {
+    VAR table [384]I32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(384) DO {
+      VAR value := ((index + 128) % 256) AS CHECKED I32;
+      STATIC_IF(upper) {
+        IF (value >= 97 && value <= 122) {
+          value -= 32;
+        }
+      } STATIC_ELSE {
+        IF (value >= 65 && value <= 90) {
+          value += 32;
+        }
+      }
+      table[index] := value;
+    }
+    table[127] := -1;
+    RETURN table;
+  }
+
+  DOC <$ The glibc classification table stores the twelve character class
+    bits in network byte order. The C locale classifies ASCII only. $>
+  ::class_table FUNCTION(): [384]U16
+  {
+    VAR table [384]U16;
+    LOOP VALUE(value SZ) FROM(0) UNTIL(128) DO {
+      VAR mask U16;
+      IF (value >= 65 && value <= 90) { mask #||= 256; }
+      IF (value >= 97 && value <= 122) { mask #||= 512; }
+      IF (mask != 0) { mask #||= 1024; }
+      IF (value >= 48 && value <= 57) { mask #||= 2048; }
+      VAR alphanumeric := mask != 0;
+      IF ((value >= 48 && value <= 57) || (value >= 65 && value <= 70) ||
+          (value >= 97 && value <= 102)) { mask #||= 4096; }
+      IF (value == 32 || (value >= 9 && value <= 13)) { mask #||= 8192; }
+      IF (value >= 32 && value <= 126) { mask #||= 16384; }
+      IF (value >= 33 && value <= 126) {
+        mask #||= 32768;
+        IF (alphanumeric == FALSE) { mask #||= 4; }
+      }
+      IF (value == 9 || value == 32) { mask #||= 1; }
+      IF (value < 32 || value == 127) { mask #||= 2; }
+      IF (alphanumeric) { mask #||= 8; }
+      table[value + 128] := mask;
+    }
+    RETURN table;
+  }
+
+  ::lowercase STATIC [384]I32 := case_table#(@upper FALSE)();
+  ::uppercase STATIC [384]I32 := case_table#(@upper TRUE)();
+  ::classes STATIC [384]U16 := class_table();
+
+  DOC <$ Inline glibc character conversions dereference the three table
+    pointers at fixed offsets in the public locale structure. $>
+  ::locale_data STRUCT
+  {
+    .categories VAR [13]ADDRESS;
+    .classification VAR ADDRESS;
+    .lower VAR ADDRESS;
+    .upper VAR ADDRESS;
+    .names VAR [13]ADDRESS;
+
+    .CONSTRUCTOR FUNCTION()
+    {
+      .classification := IBC_GETADDR(@PTR classes[&128]);
+      .lower := IBC_GETADDR(@PTR lowercase[&128]);
+      .upper := IBC_GETADDR(@PTR uppercase[&128]);
+      VAR name STRING_CONSTANT := "C\0";
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.names.SIZE()) DO {
+        .names[index] := IBC_GETADDR(@PTR name.BEGIN());
+      }
+    }
+  }
+
+  ::lowercase_location FUNCTION() NOEXCEPT: ADDRESS
+  {
+    RETURN IBC_GETADDR(@PTR current->.locale.lower<-);
+  }
+
+  ::uppercase_location FUNCTION() NOEXCEPT: ADDRESS
+  {
+    RETURN IBC_GETADDR(@PTR current->.locale.upper<-);
+  }
+
+  ::class_location FUNCTION() NOEXCEPT: ADDRESS
+  {
+    RETURN IBC_GETADDR(@PTR current->.locale.classification<-);
+  }
+
+  ::ascii_character FUNCTION(%value I32) NOEXCEPT: I32
+  {
+    IF (value < 0 || value > 127) {
+      RETURN -1;
+    }
+    RETURN value;
+  }
+
+  DOC <$ Wide character descriptors identify the same classes as the
+    single-byte C locale. A zero descriptor denotes an unknown name. $>
+  ::wide_class FUNCTION(%name ADDRESS, %locale ADDRESS) NOEXCEPT: SZ
+  {
+    VAR names [12]STRING_CONSTANT :["upper", "lower", "alpha", "digit", "xdigit", "space",
+      "print", "graph", "blank", "cntrl", "punct", "alnum"];
+    VAR requested := string_bytes(name);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(names.SIZE()) DO {
+      IF (requested.content_equals(names[index])) {
+        RETURN (1 AS SZ) #++ ((index + 8) % 16);
+      }
+    }
+    RETURN 0;
+  }
+
+  ::is_wide_class FUNCTION(%value U32, %category SZ, %locale ADDRESS) NOEXCEPT: I32
+  {
+    IF (value >= 128) {
+      RETURN 0;
+    }
+    RETURN (classes[(value AS SZ) + 128] #&& (category AS PARTIAL U16)) AS I32;
+  }
+
+  ::active_locale VAR PER_THREAD ADDRESS;
+
+  ::new_locale FUNCTION(%mask I32, %name ADDRESS, %base ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR requested := string_bytes(name);
+    IF (requested.content_equals("C") || requested.content_equals("POSIX")) {
+      RETURN IBC_GETADDR(@PTR current->.locale<-);
+    }
+    error_number := linux_error::not_found;
+    RETURN NULL;
+  }
+
+  ::use_locale FUNCTION(%locale ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR previous := active_locale;
+    IF (previous!?) {
+      VAR global := (0 AS SZ) #!!;
+      previous := IBC_LOAD#ADDRESS(@ADDR IBC_GETADDR(@PTR global<-));
+    }
+    IF (locale??) {
+      active_locale := locale;
+    }
+    RETURN previous;
+  }
+
+  ::free_locale FUNCTION(%locale ADDRESS) NOEXCEPT
+  {
+  }
+
+  ::character_size FUNCTION() NOEXCEPT: SZ { RETURN 1; }
+
+  ::to_wide FUNCTION(%output ADDRESS, %source ADDRESS, %size SZ) NOEXCEPT: I32
+  {
+    IF (source!?) {
+      RETURN 0;
+    }
+    IF (size == 0 || IBC_LOAD#BYTE(@ADDR source) AS U8 > 127) {
+      error_number := linux_error::invalid_character;
+      RETURN -1;
+    }
+    VAR value := IBC_LOAD#BYTE(@ADDR source) AS U8;
+    IF (output??) {
+      VAR result := IBC_PUN#(IBC MUT->U32)(@ADDR output);
+      result-> := value AS U32;
+    }
+    IF (value == 0) {
+      RETURN 0;
+    }
+    RETURN 1;
+  }
+
+  ::from_character16 FUNCTION(%output ADDRESS, %value U16, %state ADDRESS) NOEXCEPT: SZ
+  {
+    RETURN from_wide(% [output, (value AS U32), state]);
+  }
+
+  ::from_wide FUNCTION(%output ADDRESS, %value U32, %state ADDRESS) NOEXCEPT: SZ
+  {
+    IF (output??) {
+      IF (value > 127) {
+        error_number := linux_error::invalid_character;
+        RETURN (0 AS SZ) #!!;
+      }
+      VAR result := IBC_PUN#(IBC MUT->BYTE)(@ADDR output);
+      result-> := value AS CHECKED U8 AS BYTE;
+    }
+    RETURN 1;
+  }
+}

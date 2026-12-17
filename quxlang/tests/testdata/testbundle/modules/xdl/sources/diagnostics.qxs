@@ -1,0 +1,76 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::messages STATIC [41]STRING_CONSTANT := [41]STRING_CONSTANT(% [
+    "Success\0",
+    "Operation not permitted\0",
+    "No such file or directory\0",
+    "No such process\0",
+    "Interrupted system call\0",
+    "Input/output error\0",
+    "No such device or address\0",
+    "Argument list too long\0",
+    "Exec format error\0",
+    "Bad file descriptor\0",
+    "No child processes\0",
+    "Resource temporarily unavailable\0",
+    "Cannot allocate memory\0",
+    "Permission denied\0",
+    "Bad address\0",
+    "Block device required\0",
+    "Device or resource busy\0",
+    "File exists\0",
+    "Invalid cross-device link\0",
+    "No such device\0",
+    "Not a directory\0",
+    "Is a directory\0",
+    "Invalid argument\0",
+    "Too many open files in system\0",
+    "Too many open files\0",
+    "Inappropriate ioctl for device\0",
+    "Text file busy\0",
+    "File too large\0",
+    "No space left on device\0",
+    "Illegal seek\0",
+    "Read-only file system\0",
+    "Too many links\0",
+    "Broken pipe\0",
+    "Numerical argument out of domain\0",
+    "Numerical result out of range\0",
+    "Resource deadlock avoided\0",
+    "File name too long\0",
+    "No locks available\0",
+    "Function not implemented\0",
+    "Directory not empty\0",
+    "Too many levels of symbolic links\0"
+  ]);
+
+  ::unknown_message VAR PER_THREAD [64]BYTE;
+
+  ::error_message FUNCTION(%number I32) NOEXCEPT: ADDRESS
+  {
+    IF (number >= 0 && (number AS CHECKED SZ) < messages.SIZE()) {
+      RETURN IBC_GETADDR(@PTR messages[number AS CHECKED SZ].BEGIN());
+    }
+    VAR pattern STRING_CONSTANT := "Unknown error %d\0";
+    VAR output := IBC_GETADDR(@PTR unknown_message[&0]);
+    format_integer(@output output, @size unknown_message.SIZE(), @format pattern, @value number AS PARTIAL U32 AS SZ);
+    RETURN output;
+  }
+
+  ::error_message_buffer FUNCTION(%number I32, %destination ADDRESS, %size SZ) NOEXCEPT: ADDRESS
+  {
+    VAR text := error_message(% [number]);
+    IF (text != IBC_GETADDR(@PTR unknown_message[&0]) || size == 0) {
+      RETURN text;
+    }
+    VAR count := bounded_length(% [text, (size - 1)]);
+    copy(% [destination, text, count]);
+    VAR end := IBC_PUN#(IBC MUT->BYTE)(@ADDR destination + count);
+    end-> := 0;
+    RETURN destination;
+  }
+}

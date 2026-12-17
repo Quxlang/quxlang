@@ -1,0 +1,149 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ Linux getdents64 supplies the LP64 dirent layout. Each record
+    holds its byte length at offset 16 and its name at offset 19. $>
+  ::directory STRUCT
+  {
+    .descriptor VAR I32;
+    .size VAR SZ;
+    .offset VAR SZ;
+    .entries VAR [8192]BYTE ALIGN(8);
+  }
+
+  ::open_directory FUNCTION(%path CONST=>>BYTE) NOEXCEPT: MUT->directory
+  {
+    VAR flags := syscall::linux::open_flags::directory #|| syscall::linux::open_flags::cloexec #||
+      syscall::linux::open_flags::nonblock;
+    VAR descriptor := open_file(% [path, flags, syscall::linux::file_mode::rusr]);
+    IF (descriptor < 0) {
+      RETURN NULL;
+    }
+    VAR result MUT->directory;
+    TRY {
+      NEW TO(result);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      syscall::linux::close(@fd descriptor);
+      error_number := linux_error::out_of_memory;
+      RETURN NULL;
+    }
+    result->.descriptor := descriptor;
+    RETURN result;
+  }
+
+  ::close_directory FUNCTION(%handle MUT->directory) NOEXCEPT: I32
+  {
+    VAR descriptor := handle->.descriptor;
+    DELETE handle;
+    RETURN close_file(% [descriptor]);
+  }
+
+  ::directory_descriptor FUNCTION(%handle MUT->directory) NOEXCEPT: I32
+  {
+    RETURN handle->.descriptor;
+  }
+
+  ::rewind_directory FUNCTION(%handle MUT->directory) NOEXCEPT
+  {
+    IF (seek(% [(handle->.descriptor), 0, syscall::linux::seek_whence::set]) == 0) {
+      handle->.offset := 0;
+      handle->.size := 0;
+    }
+  }
+
+  ::read_directory FUNCTION(%handle MUT->directory) NOEXCEPT: ADDRESS
+  {
+    VAR start := IBC_GETADDR(@PTR handle->.entries[&0]);
+    IF (handle->.offset == handle->.size) {
+      VAR count := status(syscall::linux::directory_entries(@descriptor handle->.descriptor,
+        @output start, @size handle->.entries.SIZE() AS CHECKED U32));
+      IF (count <= 0) {
+        RETURN NULL;
+      }
+      handle->.size := count AS CHECKED SZ;
+      handle->.offset := 0;
+    }
+    VAR record := start + handle->.offset;
+    handle->.offset += IBC_LOAD#U16(@ADDR record + (16 AS SZ)) AS SZ;
+    RETURN record;
+  }
+
+  ::directory_filter ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: I32);
+
+  ::alphabetical_order FUNCTION(%left ADDRESS, %right ADDRESS) NOEXCEPT: I32
+  {
+    RETURN compare_strings(% [(IBC_LOAD#ADDRESS(@ADDR left) + (19 AS SZ)),
+      (IBC_LOAD#ADDRESS(@ADDR right) + (19 AS SZ))]);
+  }
+
+  DOC <$ The result array and all selected records transfer to the caller.
+    A filter may change errno even when it accepts a record. $>
+  ::scan_directory FUNCTION(%path CONST=>>BYTE, %output ADDRESS, %filter directory_filter,
+    %compare record_comparison) NOEXCEPT: I32
+  {
+    VAR saved := error_number;
+    VAR handle := open_directory(% [path]);
+    IF (handle!?) {
+      RETURN -1;
+    }
+    DEFER { close_directory(% [handle]); }
+    VAR array ADDRESS;
+    VAR capacity SZ;
+    VAR count SZ;
+    VAR transferred BOOL;
+    DEFER {
+      IF (transferred == FALSE) {
+        VAR entries := IBC_PUN#(IBC CONST=>>ADDRESS)(@ADDR array);
+        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+          release(% [(entries[index])]);
+        }
+        release(% [array]);
+      }
+    }
+    LOOP DO {
+      error_number := 0;
+      VAR record := read_directory(% [handle]);
+      IF (record!?) {
+        IF (error_number != 0) {
+          RETURN -1;
+        }
+        BREAK;
+      }
+      IF (filter?? && filter(% [record]) == 0) {
+        CONTINUE;
+      }
+      IF (count == 2147483647) {
+        error_number := linux_error::overflow;
+        RETURN -1;
+      }
+      IF (count == capacity) {
+        capacity := capacity * 2 + 16;
+        VAR next := resize_array(% [array, capacity, SIZEOF(ADDRESS)]);
+        IF (next!?) {
+          RETURN -1;
+        }
+        array := next;
+      }
+      VAR size := IBC_LOAD#U16(@ADDR record + (16 AS SZ)) AS SZ;
+      VAR entry := allocate(% [size]);
+      IF (entry!?) {
+        RETURN -1;
+      }
+      VAR entries := IBC_PUN#(IBC MUT=>>ADDRESS)(@ADDR array);
+      entries[count] := copy(% [entry, record, size]);
+      count++;
+    }
+    IF (compare?? && count > 1) {
+      sort_records(% [array, count, SIZEOF(ADDRESS), compare]);
+    }
+    VAR destination := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+    destination-> := array;
+    transferred := TRUE;
+    error_number := saved;
+    RETURN count AS CHECKED I32;
+  }
+}

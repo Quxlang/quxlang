@@ -1,0 +1,337 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ Serialization exposes the IEEE fields without aliasing a floating
+    object through an integer pointer. $>
+  ::representation TEMPLATE(@T TYPE AUTO) FUNCTION(@ARG:value AUTO(source))
+    ENABLE_IF(SIZEOF(T) == SIZEOF(source)): T
+  {
+    VAR bytes [SIZEOF(T)]BYTE;
+    value.SERIALIZE(@OUTPUT_ITERATOR bytes[&0]);
+    VAR result T;
+    result.DESERIALIZE(@INPUT_ITERATOR bytes[&0]);
+    RETURN result;
+  }
+
+  ::infinity_bits STATIC U64 := 9218868437227405312;
+  ::magnitude_mask STATIC U64 := 9223372036854775807;
+  ::quiet_nan STATIC U64 := 9221120237041090560;
+
+  DOC <$ frexp splits an IEEE binary value into a fraction in [0.5, 1)
+    in magnitude and a power of two. Shifting the stored significand also
+    normalizes subnormal inputs when hardware flushes denormals to zero. $>
+  ::separate_exponent TEMPLATE(@real TYPE AUTO, @word TYPE AUTO, @precision VALUE SZ, @bias VALUE I32)
+    FUNCTION(%value real, %output ADDRESS) NOEXCEPT: real
+  {
+    VAR exponent := IBC_PUN#(IBC MUT->I32)(@ADDR output);
+    exponent-> := 0;
+    VAR encoding := representation#word(value);
+    VAR sign := (1 AS word) #++ (SIZEOF(word) * 8 - 1);
+    VAR magnitude := encoding #&& (sign - 1);
+    VAR field := (magnitude #-- precision) AS CHECKED I32;
+    IF (magnitude == 0 || field == 2 * bias + 1) {
+      RETURN value;
+    }
+    VAR leading := (1 AS word) #++ precision;
+    VAR fraction := magnitude #&& (leading - 1);
+    IF (field == 0) {
+      field := 1;
+      LOOP WHILE (fraction < leading) DO {
+        fraction #++= 1;
+        field--;
+      }
+      fraction -= leading;
+    }
+    exponent-> := field - bias + 1;
+    encoding := (encoding #&& sign) #|| (((bias - 1) AS CHECKED word) #++ precision) #|| fraction;
+    RETURN representation#real(encoding);
+  }
+
+  ::extreme TEMPLATE(@real TYPE AUTO, @minimum VALUE BOOL) FUNCTION(%left real, %right real) NOEXCEPT: real
+  {
+    IF (IEEE_NOTEQUALS(left, left)) {
+      RETURN right;
+    }
+    IF (IEEE_NOTEQUALS(right, right)) {
+      RETURN left;
+    }
+    IF (IEEE_EQUALS(left, right)) {
+      VAR bytes [SIZEOF(real)]BYTE;
+      left.SERIALIZE(@OUTPUT_ITERATOR bytes[&0]);
+      VAR negative := (bytes[SIZEOF(real) - 1] AS U8) >= 128;
+      IF (negative == minimum) {
+        RETURN left;
+      }
+      RETURN right;
+    }
+    IF ((left < right) == minimum) {
+      RETURN left;
+    }
+    RETURN right;
+  }
+
+  DOC <$ Integral rounding acts on the IEEE fraction bits and preserves the
+    sign of zero. Large integers, infinities and NaNs pass through unchanged. $>
+  ::round_integral TEMPLATE(@real TYPE AUTO, @word TYPE AUTO, @precision VALUE SZ,
+    @bias VALUE SZ, @up VALUE BOOL) FUNCTION(%input real) NOEXCEPT: real
+  {
+    VAR encoding := representation#word(input);
+    VAR sign := (1 AS word) #++ (SIZEOF(word) * 8 - 1);
+    VAR magnitude := encoding #&& (sign - 1);
+    VAR field := (magnitude #-- precision) AS CHECKED SZ;
+    IF (field >= bias + precision || magnitude == 0) {
+      RETURN input;
+    }
+    VAR away := ((encoding #&& sign) == 0) == up;
+    IF (field < bias) {
+      encoding #&&= sign;
+      IF (away) {
+        encoding #||= (bias AS CHECKED word) #++ precision;
+      }
+    } ELSE {
+      VAR unit := (1 AS word) #++ (bias + precision - field);
+      VAR mask := unit - 1;
+      IF ((encoding #&& mask) == 0) {
+        RETURN input;
+      }
+      encoding #&&= mask #!!;
+      IF (away) {
+        encoding += unit;
+      }
+    }
+    RETURN representation#real(encoding);
+  }
+
+  DOC <$ A binary exponent reduces the logarithm to a significand between
+    sqrt(0.5) and sqrt(2). In that interval the odd series for twice
+    atanh((x-1)/(x+1)) has a ratio below 0.03 between successive powers. $>
+  ::natural_logarithm FUNCTION(%value F64) NOEXCEPT: F64
+  {
+    VAR encoding := representation#U64(value);
+    VAR magnitude := encoding #&& magnitude_mask;
+    IF (magnitude == 0) {
+      error_number := linux_error::out_of_range;
+      RETURN representation#F64(infinity_bits #|| (1 AS U64 #++ 63));
+    }
+    IF (magnitude > infinity_bits) {
+      RETURN value;
+    }
+    IF (value < 0) {
+      error_number := linux_error::domain;
+      RETURN representation#F64(quiet_nan);
+    }
+    IF (magnitude == infinity_bits) {
+      RETURN value;
+    }
+    VAR exponent I32;
+    VAR fraction := separate_exponent#(@real F64, @word U64, @precision 52, @bias 1023)(
+      % [value, IBC_GETADDR(@PTR exponent<-)]);
+    IF (fraction < (0.7071067811865475244 AS APPROXIMATE F64)) {
+      fraction *= 2;
+      exponent--;
+    }
+    VAR t := (fraction - 1) / (fraction + 1);
+    VAR square := t * t;
+    VAR sum F64;
+    VAR denominator I32 := 23;
+    LOOP WHILE (denominator > 0) DO {
+      sum := sum * square + ((1 AS F64) / (denominator AS APPROXIMATE F64));
+      denominator -= 2;
+    }
+    VAR log_two := 0.6931471805599453094 AS APPROXIMATE F64;
+    RETURN (exponent AS APPROXIMATE F64) * log_two + t * 2 * sum;
+  }
+
+  DOC <$ Splitting ln(2) keeps the high product exact during range
+    reduction. The two power-of-two factors cover subnormal results. $>
+  ::exponential FUNCTION(%value F64) NOEXCEPT: F64
+  {
+    VAR bits := representation#U64(value) #&& magnitude_mask;
+    IF (bits > infinity_bits) {
+      RETURN value;
+    }
+    IF (value > 710 || value < -746) {
+      IF (bits != infinity_bits) {
+        error_number := linux_error::out_of_range;
+      }
+      IF (value < 0) { RETURN 0; }
+      RETURN representation#F64(infinity_bits);
+    }
+    VAR inverse := 1.4426950408889634074 AS APPROXIMATE F64;
+    VAR high := 0.69314718036912381649 AS APPROXIMATE F64;
+    VAR low := 0.00000000019082149292705877 AS APPROXIMATE F64;
+    // At this scale the distance between consecutive binary64 values is one.
+    VAR offset F64 := 6755399441055744;
+    VAR rounded := value * inverse + offset;
+    VAR exponent := representation#U64(rounded) AS PARTIAL I32;
+    VAR multiple := rounded - offset;
+    VAR remainder := (value - multiple * high) - multiple * low;
+    VAR term F64 := 1;
+    VAR divisor I32 := 14;
+    LOOP WHILE (divisor != 0) DO {
+      term := 1 + ((remainder * term) / (divisor AS F64));
+      divisor--;
+    }
+    VAR first := exponent / 2;
+    VAR second := exponent - first;
+    term *= representation#F64(((1023 + first) AS CHECKED U64) #++ 52);
+    term *= representation#F64(((1023 + second) AS CHECKED U64) #++ 52);
+    IF (term == 0 || representation#U64(term) == infinity_bits) {
+      error_number := linux_error::out_of_range;
+    }
+    RETURN term;
+  }
+
+  DOC <$ The sign of a negative base survives only for odd integer powers.
+    Small integral exponents use repeated squaring, including exact powers
+    of two used for texture dimensions. $>
+  ::power FUNCTION(%base F64, %exponent F64) NOEXCEPT: F64
+  {
+    VAR encoding := representation#U64(base);
+    VAR magnitude := encoding #&& magnitude_mask;
+    VAR power_bits := representation#U64(exponent) #&& magnitude_mask;
+    IF (power_bits == 0 || base == 1) { RETURN 1; }
+    IF (magnitude > infinity_bits || power_bits > infinity_bits) {
+      RETURN representation#F64(quiet_nan);
+    }
+    VAR positive := representation#F64(magnitude);
+    IF (power_bits == infinity_bits) {
+      IF (positive == 1) { RETURN 1; }
+      IF ((positive > 1) == (exponent > 0)) { RETURN representation#F64(infinity_bits); }
+      RETURN 0;
+    }
+    VAR field := power_bits #-- 52;
+    VAR integer := field > 1075;
+    VAR odd BOOL;
+    IF (field >= 1023 && field <= 1075) {
+      VAR unit := (1 AS U64) #++ ((1075 - field) AS CHECKED SZ);
+      integer := (power_bits #&& (unit - 1)) == 0;
+      odd := integer && ((power_bits #|| (1 AS U64 #++ 52)) #&& unit) != 0;
+    }
+    VAR negative := encoding != magnitude && odd;
+    IF (magnitude == 0 || magnitude == infinity_bits) {
+      IF (magnitude == 0 && exponent < 0) {
+        error_number := linux_error::out_of_range;
+      }
+      IF ((magnitude == 0) == (exponent < 0)) {
+        positive := representation#F64(infinity_bits);
+      } ELSE {
+        positive := 0;
+      }
+    } ELSE IF (base < 0 && integer == FALSE) {
+      error_number := linux_error::domain;
+      RETURN representation#F64(quiet_nan);
+    } ELSE IF (integer && field <= 1029) {
+      VAR count := ((power_bits #&& 4503599627370495) #|| 4503599627370496) #-- ((1075 - field) AS CHECKED SZ);
+      VAR factor := positive;
+      IF (exponent < 0) { factor := 1 / factor; }
+      positive := 1;
+      LOOP WHILE (count != 0) DO {
+        IF ((count #&& 1) != 0) { positive *= factor; }
+        count #--= 1;
+        IF (count != 0) { factor *= factor; }
+      }
+      IF (positive == 0 || representation#U64(positive) == infinity_bits) {
+        error_number := linux_error::out_of_range;
+      }
+    } ELSE IF (exponent == 0.5) {
+      positive := std::sqrt(positive);
+    } ELSE {
+      positive := exponential(% [(exponent * natural_logarithm(% [positive]))]);
+    }
+    IF (negative) { RETURN positive * -1; }
+    RETURN positive;
+  }
+
+  DOC <$ Widening rebiases normal values and scales the significand of
+    a subnormal value by the weight of its least significant bit. $>
+  ::widen FUNCTION(@ARG:value F32): F64
+  {
+    VAR bits := representation#U32(value);
+    VAR sign := ((bits #-- 31) AS U64) #++ 63;
+    VAR field := ((bits #-- 23) #&& 255) AS U64;
+    VAR fraction := bits #&& 8388607;
+    IF (field == 0) {
+      VAR small := (fraction AS F64) * representation#F64((874 AS U64) #++ 52);
+      RETURN representation#F64(sign #|| representation#U64(small));
+    }
+    IF (field == 255) {
+      field := 2047;
+    } ELSE {
+      field += 896;
+    }
+    RETURN representation#F64(sign #|| (field #++ 52) #|| ((fraction AS U64) #++ 29));
+  }
+
+  DOC <$ Rounding to binary32 uses the low retained bit to resolve ties
+    to even. Subnormals round at a constant spacing of 2^-149. $>
+  ::narrow FUNCTION(@ARG:value F64): F32
+  {
+    VAR bits := representation#U64(value);
+    VAR sign := ((bits #-- 63) AS CHECKED U32) #++ 31;
+    VAR magnitude := bits #&& magnitude_mask;
+    IF (magnitude > infinity_bits) {
+      RETURN representation#F32(sign #|| 2143289344);
+    }
+    IF (magnitude >= ((1151 AS U64) #++ 52)) {
+      IF (magnitude != infinity_bits) { error_number := linux_error::out_of_range; }
+      RETURN representation#F32(sign #|| 2139095040);
+    }
+    VAR result U32;
+    IF (magnitude < ((897 AS U64) #++ 52)) {
+      VAR offset := representation#F64((926 AS U64) #++ 52);
+      result := representation#U64(representation#F64(magnitude) + offset) AS PARTIAL U32;
+      IF (result == 0 && magnitude != 0) { error_number := linux_error::out_of_range; }
+    } ELSE {
+      VAR rounded := magnitude + 268435455 + ((magnitude #-- 29) #&& 1);
+      result := ((rounded #-- 29) - (896 AS U64 #++ 23)) AS CHECKED U32;
+      IF (result == 2139095040) { error_number := linux_error::out_of_range; }
+    }
+    RETURN representation#F32(sign #|| result);
+  }
+
+  ::single_power FUNCTION(%base F32, %exponent F32) NOEXCEPT: F32
+  {
+    RETURN narrow(power(% [(widen(base)), (widen(exponent))]));
+  }
+
+  ::math_symbol FUNCTION(@name io::buffer_const_ref): ADDRESS
+  {
+    IF (name.content_equals("fminf")) {
+      RETURN IBC_GETADDR(@PTR extreme#(@real F32, @minimum TRUE)<-);
+    }
+    IF (name.content_equals("fmaxf")) {
+      RETURN IBC_GETADDR(@PTR extreme#(@real F32, @minimum FALSE)<-);
+    }
+    IF (name.content_equals("ceilf")) {
+      RETURN IBC_GETADDR(@PTR round_integral#(@real F32, @word U32, @precision 23, @bias 127, @up TRUE)<-);
+    }
+    IF (name.content_equals("floorf")) {
+      RETURN IBC_GETADDR(@PTR round_integral#(@real F32, @word U32, @precision 23, @bias 127, @up FALSE)<-);
+    }
+    IF (name.content_equals("fmin")) {
+      RETURN IBC_GETADDR(@PTR extreme#(@real F64, @minimum TRUE)<-);
+    }
+    IF (name.content_equals("fmax")) {
+      RETURN IBC_GETADDR(@PTR extreme#(@real F64, @minimum FALSE)<-);
+    }
+    IF (name.content_equals("ceil")) {
+      RETURN IBC_GETADDR(@PTR round_integral#(@real F64, @word U64, @precision 52, @bias 1023, @up TRUE)<-);
+    }
+    IF (name.content_equals("floor")) {
+      RETURN IBC_GETADDR(@PTR round_integral#(@real F64, @word U64, @precision 52, @bias 1023, @up FALSE)<-);
+    }
+    IF (name.content_equals("frexpf")) {
+      RETURN IBC_GETADDR(@PTR separate_exponent#(@real F32, @word U32, @precision 23, @bias 127)<-);
+    }
+    IF (name.content_equals("frexp")) {
+      RETURN IBC_GETADDR(@PTR separate_exponent#(@real F64, @word U64, @precision 52, @bias 1023)<-);
+    }
+    RETURN NULL;
+  }
+}

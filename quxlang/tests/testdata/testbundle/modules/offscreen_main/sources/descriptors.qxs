@@ -1,0 +1,138 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::vertex_stage STATIC U32 := 1;
+::fragment_stage STATIC U32 := 16;
+::combined_image_sampler STATIC U32 := 1;
+::allocate_sets ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, ADDRESS, ADDRESS: I32);
+::update_sets ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, U32, ADDRESS, U32, ADDRESS);
+
+DOC <$ The fragment shader reads the shadow map in both color passes.
+  The main pass also reads the image rendered by the reflected camera.
+  Separate descriptor sets keep the active framebuffer out of its own inputs. $>
+::scene_bindings STRUCT ROOTED
+{
+  .device VAR ADDRESS;
+  .set_layout VAR ADDRESS;
+  .layout VAR ADDRESS;
+  .pool VAR ADDRESS;
+  .nearest VAR ADDRESS;
+  .linear VAR ADDRESS;
+  .sets VAR [2]ADDRESS;
+  .destroy_layout VAR destroy_resource;
+  .destroy_set_layout VAR destroy_resource;
+  .destroy_pool VAR destroy_resource;
+  .destroy_sampler VAR destroy_resource;
+
+  .prepare FUNCTION(@context CONST& renderer, @shadow ADDRESS, @reflection ADDRESS) MUT
+  {
+    VAR api CONST& dispatch := context.api;
+    VAR device := context.device;
+    .device := device;
+    .destroy_set_layout := api.entry#destroy_resource("vkDestroyDescriptorSetLayout\0");
+    .destroy_layout := api.entry#destroy_resource("vkDestroyPipelineLayout\0");
+    .destroy_pool := api.entry#destroy_resource("vkDestroyDescriptorPool\0");
+    .destroy_sampler := api.entry#destroy_resource("vkDestroySampler\0");
+
+    VAR bindings [2]descriptor_binding;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bindings.SIZE()) DO {
+      bindings[index].binding := index AS CHECKED U32;
+      bindings[index].descriptor_type := combined_image_sampler;
+      bindings[index].count := 1;
+      bindings[index].stages := fragment_stage;
+    }
+    VAR description set_parameters;
+    description.type := structure_type::set;
+    description.count := 2;
+    description.bindings := IBC_GETADDR(@PTR bindings[&0]);
+
+    .set_layout := api.create(@ARG "vkCreateDescriptorSetLayout\0", @owner device, @parameters description);
+
+    VAR range push_range;
+    range.stages := vertex_stage #|| fragment_stage;
+    range.size := 4;
+    VAR pipeline layout_parameters;
+    pipeline.type := structure_type::layout;
+    pipeline.set_count := 1;
+    pipeline.sets := IBC_GETADDR(@PTR .set_layout<-);
+    pipeline.range_count := 1;
+    pipeline.ranges := IBC_GETADDR(@PTR range<-);
+
+    .layout := api.create(@ARG "vkCreatePipelineLayout\0", @owner device, @parameters pipeline);
+
+    VAR capacity pool_size;
+    capacity.descriptor_type := combined_image_sampler;
+    capacity.count := 4;
+    VAR pool_info descriptor_pool_parameters;
+    pool_info.type := structure_type::descriptor_pool;
+    pool_info.maximum_sets := 2;
+    pool_info.count := 1;
+    pool_info.sizes := IBC_GETADDR(@PTR capacity<-);
+
+    .pool := api.create(@ARG "vkCreateDescriptorPool\0", @owner device, @parameters pool_info);
+
+    VAR layouts [2]ADDRESS;
+    layouts[0] := .set_layout;
+    layouts[1] := .set_layout;
+    VAR allocation descriptor_allocation;
+    allocation.type := structure_type::descriptor_allocation;
+    allocation.pool := .pool;
+    allocation.count := 2;
+    allocation.layouts := IBC_GETADDR(@PTR layouts[&0]);
+    VAR allocate := api.entry#allocate_sets("vkAllocateDescriptorSets\0");
+    check(@ARG allocate(% [device, IBC_GETADDR(@PTR allocation<-), IBC_GETADDR(@PTR .sets[&0])]),
+      @operation "vkAllocateDescriptorSets");
+
+    VAR sampler sampler_parameters;
+    sampler.type := structure_type::sampler;
+    sampler.address_u := 2; // CLAMP_TO_EDGE
+    sampler.address_v := 2;
+    sampler.address_w := 2;
+    .nearest := api.create(@ARG "vkCreateSampler\0", @owner device, @parameters sampler);
+    sampler.magnification := 1;
+    sampler.minification := 1;
+    .linear := api.create(@ARG "vkCreateSampler\0", @owner device, @parameters sampler);
+
+    VAR images [4]image_descriptor;
+    VAR writes [4]descriptor_write;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(images.SIZE()) DO {
+      images[index].sampler := .nearest;
+      images[index].view := shadow;
+      images[index].layout := shader_read_layout;
+      writes[index].type := structure_type::descriptor_write;
+      writes[index].set := .sets[index / 2];
+      writes[index].binding := (index % 2) AS CHECKED U32;
+      writes[index].count := 1;
+      writes[index].descriptor_type := combined_image_sampler;
+      writes[index].images := IBC_GETADDR(@PTR images[&index]);
+    }
+    images[3].sampler := .linear;
+    images[3].view := reflection;
+    VAR update := api.entry#update_sets("vkUpdateDescriptorSets\0");
+    update(% [device, 4, IBC_GETADDR(@PTR writes[&0]), 0, NULL]);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    VAR device := .device;
+    IF (.pool??) {
+      VAR pool := .pool;
+      .destroy_pool(% [device, pool, NULL]);
+    }
+    IF (.nearest??) {
+      VAR nearest := .nearest;
+      .destroy_sampler(% [device, nearest, NULL]);
+    }
+    IF (.linear??) {
+      VAR linear := .linear;
+      .destroy_sampler(% [device, linear, NULL]);
+    }
+    IF (.layout??) {
+      VAR layout := .layout;
+      .destroy_layout(% [device, layout, NULL]);
+    }
+    IF (.set_layout??) {
+      VAR set_layout := .set_layout;
+      .destroy_set_layout(% [device, set_layout, NULL]);
+    }
+  }
+}

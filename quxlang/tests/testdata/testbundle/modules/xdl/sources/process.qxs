@@ -1,0 +1,272 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::working_directory STATIC I32 := -100;
+
+  DOC <$ Linux resolves every path component when opening an O_PATH
+    descriptor. The procfs descriptor link supplies the canonical name. $>
+  ::canonical_path FUNCTION(%path CONST=>>BYTE, %destination ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR descriptor := open_file(% [path, (syscall::linux::open_flags::path_only #||
+      syscall::linux::open_flags::cloexec), syscall::linux::file_mode::rusr]);
+    IF (descriptor < 0) {
+      RETURN NULL;
+    }
+    DEFER { syscall::linux::close(@fd descriptor); }
+    VAR pattern STRING_CONSTANT := "/proc/self/fd/%d\0";
+    VAR link [32]BYTE;
+    VAR name := IBC_GETADDR(@PTR link[&0]);
+    format_integer(@output name, @size link.SIZE(), @format pattern, @value descriptor AS CHECKED SZ);
+    VAR storage [4096]BYTE;
+    VAR bytes := IBC_GETADDR(@PTR storage[&0]);
+    VAR length := read_link(% [name, bytes, storage.SIZE()]);
+    IF (length < 0) {
+      RETURN NULL;
+    }
+    VAR size := length AS CHECKED SZ;
+    IF (size == storage.SIZE()) {
+      error_number := linux_error::name_too_long;
+      RETURN NULL;
+    }
+    storage[size] := 0;
+    IF (destination!?) {
+      destination := allocate(% [(size + 1)]);
+      IF (destination!?) {
+        RETURN NULL;
+      }
+    }
+    RETURN copy(% [destination, bytes, (size + 1)]);
+  }
+
+  ::create_directory FUNCTION(%name ADDRESS, %mode U32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::create_directory_at(@directory working_directory, @name name, @mode mode));
+  }
+
+  ::unlink_path TEMPLATE(@flags VALUE I32) FUNCTION(%name ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::unlink_at(@directory working_directory, @name name, @flags flags));
+  }
+
+  DOC <$ remove accepts both files and directories. Linux reserves the
+    AT_REMOVEDIR flag for the second case. $>
+  ::remove_path FUNCTION(%name ADDRESS) NOEXCEPT: I32
+  {
+    VAR result := syscall::linux::unlink_at(@directory working_directory, @name name, @flags 0);
+    IF (result == 0 - linux_error::is_directory) {
+      RETURN unlink_path#(@flags 512)(% [name]);
+    }
+    RETURN status(result);
+  }
+
+  ::rename_path FUNCTION(%source ADDRESS, %destination ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::rename_at(@from_directory working_directory, @source source,
+      @to_directory working_directory, @destination destination));
+  }
+
+  ::synchronize_file FUNCTION(%descriptor I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::synchronize_file(@descriptor descriptor));
+  }
+
+  ::access_path FUNCTION(%path ADDRESS, %mode I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::access_at(@directory working_directory, @path path, @mode mode));
+  }
+
+  ::path_status TEMPLATE(@flags VALUE I32) FUNCTION(%path ADDRESS, %output ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::file_status_at(@directory working_directory, @path path,
+      @output output, @flags flags));
+  }
+
+  ::relative_status FUNCTION(%directory I32, %path ADDRESS, %output ADDRESS, %flags I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::file_status_at(@directory directory, @path path, @output output, @flags flags));
+  }
+
+  ::read_link FUNCTION(%name ADDRESS, %output ADDRESS, %limit SZ) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::read_link_at(@directory working_directory, @name name,
+      @output output, @limit limit));
+  }
+
+  ::descriptor_control FUNCTION(%descriptor I32, %command I32, %argument SZ) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::descriptor_control(@descriptor descriptor, @command command, @argument argument));
+  }
+
+  ::open_socket FUNCTION(%family I32, %kind I32, %protocol I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::socket(@family family, @kind kind, @protocol protocol));
+  }
+
+  ::bind_socket FUNCTION(%socket I32, %address CONST->syscall::socket_address_storage, %length U32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::bind(@socket socket, @address address, @length length));
+  }
+
+  ::connect_socket FUNCTION(%socket I32, %address CONST->syscall::socket_address_storage, %length U32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::connect(@socket socket, @address address, @length length));
+  }
+
+  ::shutdown_socket FUNCTION(%socket I32, %direction I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::shutdown(@socket socket, @direction direction));
+  }
+
+  ::control_device FUNCTION(%descriptor I32, %request SZ, %argument SZ) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::device_control(@descriptor descriptor, @request request, @argument argument));
+  }
+
+  ::event_descriptor FUNCTION(%initial U32, %flags I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::eventfd2(@initial initial, @flags flags));
+  }
+
+  ::memory_file FUNCTION(%name CONST=>>BYTE, %flags U32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::memfd_create(@name name, @flags flags));
+  }
+
+  DOC <$ posix_fallocate returns the error code directly. Mode zero
+    reserves the range and extends the file as needed. $>
+  ::allocate_file_range FUNCTION(%descriptor I32, %offset I64, %length I64) NOEXCEPT: I32
+  {
+    RETURN 0 - syscall::linux::allocate_file_range(@descriptor descriptor, @mode 0, @offset offset, @length length);
+  }
+
+  ::truncate_file FUNCTION(%descriptor I32, %length I64) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::truncate_file(@descriptor descriptor, @length length));
+  }
+
+  ::lock_file FUNCTION(%descriptor I32, %operation I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::file_lock(@descriptor descriptor, @operation operation));
+  }
+
+  ::system_information FUNCTION(%output ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::system_information(@output output));
+  }
+
+  ::machine_information FUNCTION(%output ADDRESS) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::machine_information(@output output));
+  }
+
+  ::memory_advice FUNCTION(%address ADDRESS, %length SZ, %advice syscall::linux::memory_advice) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::madvise(@addr address, @len length, @advice advice));
+  }
+
+  ::random_bytes FUNCTION(%output MUT=>>BYTE, %length SZ, %flags U32) NOEXCEPT: I64
+  {
+    RETURN transfer_count(syscall::linux::getrandom(@output output, @length length, @flags flags) AS PARTIAL I64);
+  }
+
+  DOC <$ arc4random_buf cannot report partial output. A permanent entropy
+    source failure terminates the process before it consumes uninitialized bytes. $>
+  ::fill_random FUNCTION(%output ADDRESS, %length SZ) NOEXCEPT
+  {
+    VAR offset SZ;
+    LOOP WHILE (offset < length) DO {
+      VAR count := syscall::linux::getrandom(@output IBC_PUN#(MUT=>>BYTE)(@ADDR output + offset),
+        @length length - offset, @flags 0) AS PARTIAL I64;
+      IF (count == -4) {
+        CONTINUE;
+      }
+      IF (count <= 0) {
+        RUNTIME_MODULE::write(@fd 2, @msg "XDL could not read the system random source.\n");
+        RUNTIME_MODULE::exit(@code 134);
+        RETURN;
+      }
+      offset += count AS CHECKED SZ;
+    }
+  }
+
+  ::wall_seconds FUNCTION(%output ADDRESS) NOEXCEPT: I64
+  {
+    VAR now syscall::timespec64;
+    IF (time(% [0, (now<-)]) != 0) {
+      RETURN -1;
+    }
+    IF (output??) {
+      VAR seconds := IBC_PUN#(IBC MUT->I64)(@ADDR output);
+      seconds-> := now.seconds;
+    }
+    RETURN now.seconds;
+  }
+
+  ::process_clock FUNCTION() NOEXCEPT: I64
+  {
+    VAR now syscall::timespec64;
+    IF (time(% [2, (now<-)]) != 0) {
+      RETURN -1;
+    }
+    RETURN now.seconds * 1000000 + (now.nanoseconds / 1000);
+  }
+
+  ::sleep_interval FUNCTION(%request CONST=>>BYTE, %remaining MUT=>>BYTE) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::nanosleep(@req request, @rem remaining));
+  }
+
+  ::sleep_on_clock FUNCTION(%clock I32, %flags I32, %request ADDRESS, %remaining ADDRESS) NOEXCEPT: I32
+  {
+    RETURN 0 - syscall::linux::clock_nanosleep(@clock clock, @flags flags, @request request, @remaining remaining);
+  }
+
+  ::wait_descriptors FUNCTION(%descriptors MUT->syscall::poll_descriptor, %count SZ, %milliseconds I32) NOEXCEPT: I32
+  {
+    VAR interval syscall::timespec64;
+    VAR timeout ADDRESS;
+    IF (milliseconds >= 0) {
+      interval.seconds := (milliseconds / 1000) AS I64;
+      interval.nanoseconds := ((milliseconds % 1000) * 1000000) AS I64;
+      timeout := IBC_GETADDR(@PTR interval<-);
+    }
+    RETURN status(syscall::linux::ppoll(@descriptors descriptors, @count count, @timeout timeout,
+      @signal_mask NULL, @signal_size SIZEOF(U64)));
+  }
+
+  ::set_process_priority FUNCTION(%which I32, %identifier U32, %priority I32) NOEXCEPT: I32
+  {
+    RETURN status(syscall::linux::set_priority(@which which, @identifier identifier, @priority priority));
+  }
+
+  ::available_processors FUNCTION() NOEXCEPT: I32
+  {
+    RETURN configuration(% [84]) AS CHECKED I32;
+  }
+
+  DOC <$ Linux returns the initialized prefix length. The libc interface
+    clears the remaining bytes before returning a zero status. $>
+  ::get_processor_mask FUNCTION(%thread I32, %size SZ, %mask ADDRESS) NOEXCEPT: I32
+  {
+    VAR count := status(syscall::linux::sched_getaffinity(@thread thread, @size size, @mask mask));
+    IF (count < 0) {
+      RETURN -1;
+    }
+    VAR bytes := count AS CHECKED SZ;
+    fill(% [(mask + bytes), 0, (size - bytes)]);
+    RETURN 0;
+  }
+
+  ::checked_read FUNCTION(%descriptor I32, %data MUT=>>BYTE, %count SZ, %capacity SZ) NOEXCEPT: I64
+  {
+    IF (count > capacity) {
+      error_number := linux_error::overflow;
+      RETURN -1;
+    }
+    RETURN read_file(% [descriptor, data, count]);
+  }
+}

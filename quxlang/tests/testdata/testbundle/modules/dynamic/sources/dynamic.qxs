@@ -1,0 +1,58 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ A loading failure owns the offending library or symbol name when one is available. $>
+::load_error STRUCT
+{
+  .reason VAR STRING_CONSTANT;
+  .name VAR std::string;
+  .CONSTRUCTOR FUNCTION(@ARG:reason STRING_CONSTANT, @name io::buffer_const_ref DEFAULT(io::buffer_const_ref()))
+  {
+    .reason := reason;
+    .name.reserve(name.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
+      .name.push_back(name.data[index]);
+    }
+  }
+}
+
+DOC <$ The unspecified kind represents an import without type information. $>
+::symbol_kind ENUM [unspecified DEFAULT, function, object, thread_local];
+
+DOC <$ A provider receives borrowed names for one import during relocation.
+  An unversioned reference has empty library and version fields. $>
+::import_symbol STRUCT
+{
+  .library VAR io::buffer_const_ref;
+  .version VAR io::buffer_const_ref;
+  .name VAR io::buffer_const_ref;
+  .weak VAR BOOL;
+  .kind VAR symbol_kind;
+}
+
+DOC <$ Reads a shared object into independent storage for inspection or loading. $>
+::read_file FUNCTION(@path CONST& std::string): io::buffer
+{
+  VAR input := io::open_read(@path path);
+  RETURN read_file(@input input);
+}
+
+DOC <$ Reads the remainder of an open file. The caller retains ownership of the file. $>
+::read_file FUNCTION(@input CONST& io::file): io::buffer
+{
+  VAR result io::buffer;
+  VAR size SZ;
+  LOOP DO {
+    VAR block SZ := 65536;
+    result.resize(size +? block);
+    VAR count SZ;
+    input.read_bytes(@buffer_ref io::buffer_ref(@buffer result).subrange(@offset size), @read_count count);
+    size += count;
+    IF (count != block) {
+      result.resize(size);
+      RETURN MOVE(result);
+    }
+  }
+}

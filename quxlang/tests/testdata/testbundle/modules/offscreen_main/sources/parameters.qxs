@@ -1,0 +1,384 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Vulkan identifies each parameter block by the tag in its first word. $>
+::structure_type NAMESPACE
+{
+  ::instance STATIC U32 := 1;
+  ::device_queue STATIC U32 := 2;
+  ::device STATIC U32 := 3;
+  ::submit STATIC U32 := 4;
+  ::memory_allocation STATIC U32 := 5;
+  ::buffer STATIC U32 := 12;
+  ::image STATIC U32 := 14;
+  ::image_view STATIC U32 := 15;
+  ::shader STATIC U32 := 16;
+  ::shader_stage STATIC U32 := 18;
+  ::vertex_input STATIC U32 := 19;
+  ::input_assembly STATIC U32 := 20;
+  ::viewport_state STATIC U32 := 22;
+  ::rasterization STATIC U32 := 23;
+  ::multisampling STATIC U32 := 24;
+  ::depth_stencil STATIC U32 := 25;
+  ::blend STATIC U32 := 26;
+  ::pipeline STATIC U32 := 28;
+  ::layout STATIC U32 := 30;
+  ::sampler STATIC U32 := 31;
+  ::set STATIC U32 := 32;
+  ::descriptor_pool STATIC U32 := 33;
+  ::descriptor_allocation STATIC U32 := 34;
+  ::descriptor_write STATIC U32 := 35;
+  ::framebuffer STATIC U32 := 37;
+  ::render_pass STATIC U32 := 38;
+  ::command_pool STATIC U32 := 39;
+  ::command_buffer_allocation STATIC U32 := 40;
+  ::command_buffer_begin STATIC U32 := 42;
+  ::render_pass_begin STATIC U32 := 43;
+  ::memory_barrier STATIC U32 := 46;
+}
+
+DOC <$ The example uses the Vulkan 1.0 LP64 layout for each parameter block. $>
+::instance_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .application VAR ADDRESS;
+  .layer_count VAR U32;
+  .layers VAR ADDRESS;
+  .extension_count VAR U32;
+  .extensions VAR ADDRESS;
+}
+
+DOC <$ The LP64 physical device descriptor has an eight-byte aligned
+  limits block after the cache identifier. The example only reads the name. $>
+::physical_device_properties IBC_STRUCT
+{
+  .api_version VAR U32;
+  .driver_version VAR U32;
+  .vendor VAR U32;
+  .device VAR U32;
+  .type VAR U32;
+  .name VAR [256]BYTE;
+  .pipeline_cache_identifier VAR [16]BYTE;
+  .limits VAR [63]U64;
+  .sparse_properties VAR [5]U32;
+}
+
+::queue_family IBC_STRUCT
+{
+  .flags VAR U32;
+  .count VAR U32;
+  .timestamp_bits VAR U32;
+  .granularity VAR [3]U32;
+}
+
+::queue_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .family VAR U32;
+  .count VAR U32;
+  .priorities VAR ADDRESS;
+}
+
+::device_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .queue_count VAR U32;
+  .queues VAR ADDRESS;
+  .layer_count VAR U32;
+  .layers VAR ADDRESS;
+  .extension_count VAR U32;
+  .extensions VAR ADDRESS;
+  .features VAR ADDRESS;
+}
+
+::image_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .dimension VAR U32;
+  .format VAR U32;
+  .width VAR U32;
+  .height VAR U32;
+  .depth VAR U32;
+  .levels VAR U32;
+  .layers VAR U32;
+  .samples VAR U32;
+  .tiling VAR U32;
+  .usage VAR U32;
+  .sharing VAR U32;
+  .family_count VAR U32;
+  .families VAR ADDRESS;
+  .layout VAR U32;
+}
+
+::buffer_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .size VAR U64;
+  .usage VAR U32;
+  .sharing VAR U32;
+  .family_count VAR U32;
+  .families VAR ADDRESS;
+}
+
+::memory_type IBC_STRUCT
+{
+  .flags VAR U32;
+  .heap VAR U32;
+}
+
+::memory_heap IBC_STRUCT
+{
+  .size VAR U64;
+  .flags VAR U32;
+}
+
+::memory_properties IBC_STRUCT
+{
+  .type_count VAR U32;
+  .types VAR [32]memory_type;
+  .heap_count VAR U32;
+  .heaps VAR [16]memory_heap;
+}
+
+::memory_requirements IBC_STRUCT
+{
+  .size VAR U64;
+  .alignment VAR U64;
+  .types VAR U32;
+}
+
+::allocation_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .size VAR U64;
+  .index VAR U32;
+}
+
+::image_range IBC_STRUCT
+{
+  .aspect VAR U32;
+  .level VAR U32;
+  .levels VAR U32;
+  .layer VAR U32;
+  .layers VAR U32;
+}
+
+::view_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .image VAR ADDRESS;
+  .dimension VAR U32;
+  .format VAR U32;
+  .components VAR [4]U32;
+  .range VAR image_range;
+}
+
+::attachment IBC_STRUCT
+{
+  .flags VAR U32;
+  .format VAR U32;
+  .samples VAR U32;
+  .load VAR U32;
+  .store VAR U32;
+  .stencil_load VAR U32;
+  .stencil_store VAR U32;
+  .initial_layout VAR U32;
+  .final_layout VAR U32;
+}
+
+::attachment_reference IBC_STRUCT
+{
+  .index VAR U32;
+  .layout VAR U32;
+}
+
+::subpass IBC_STRUCT
+{
+  .flags VAR U32;
+  .binding VAR U32;
+  .input_count VAR U32;
+  .inputs VAR ADDRESS;
+  .color_count VAR U32;
+  .colors VAR ADDRESS;
+  .resolve VAR ADDRESS;
+  .depth VAR ADDRESS;
+  .preserve_count VAR U32;
+  .preserved VAR ADDRESS;
+}
+
+::pass_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .attachment_count VAR U32;
+  .attachments VAR ADDRESS;
+  .subpass_count VAR U32;
+  .subpasses VAR ADDRESS;
+  .dependency_count VAR U32;
+  .dependencies VAR ADDRESS;
+}
+
+::framebuffer_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .pass VAR ADDRESS;
+  .attachment_count VAR U32;
+  .attachments VAR ADDRESS;
+  .width VAR U32;
+  .height VAR U32;
+  .layers VAR U32;
+}
+
+::pool_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .family VAR U32;
+}
+
+::command_parameters IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .pool VAR ADDRESS;
+  .level VAR U32;
+  .count VAR U32;
+}
+
+::command_begin IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .flags VAR U32;
+  .inheritance VAR ADDRESS;
+}
+
+::pass_begin IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .pass VAR ADDRESS;
+  .framebuffer VAR ADDRESS;
+  .x VAR I32;
+  .y VAR I32;
+  .width VAR U32;
+  .height VAR U32;
+  .clear_count VAR U32;
+  .clear_values VAR ADDRESS;
+}
+
+::clear_attachment IBC_STRUCT
+{
+  .aspect VAR U32;
+  .index VAR U32;
+  .red VAR F32;
+  .green VAR F32;
+  .blue VAR F32;
+  .alpha VAR F32;
+}
+
+::clear_rectangle IBC_STRUCT
+{
+  .x VAR I32;
+  .y VAR I32;
+  .width VAR U32;
+  .height VAR U32;
+  .layer VAR U32;
+  .layers VAR U32;
+}
+
+::memory_barrier IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .source VAR U32;
+  .destination VAR U32;
+}
+
+::image_copy IBC_STRUCT
+{
+  .offset VAR U64;
+  .row_length VAR U32;
+  .image_height VAR U32;
+  .aspect VAR U32;
+  .level VAR U32;
+  .layer VAR U32;
+  .layers VAR U32;
+  .origin VAR [3]I32;
+  .width VAR U32;
+  .height VAR U32;
+  .depth VAR U32;
+}
+
+::submission IBC_STRUCT
+{
+  .type VAR U32;
+  .next VAR ADDRESS;
+  .wait_count VAR U32;
+  .waits VAR ADDRESS;
+  .stages VAR ADDRESS;
+  .command_count VAR U32;
+  .commands VAR ADDRESS;
+  .signal_count VAR U32;
+  .signals VAR ADDRESS;
+}
+
+::subpass_dependency IBC_STRUCT
+{
+  .source VAR U32;
+  .destination VAR U32;
+  .source_stage VAR U32;
+  .destination_stage VAR U32;
+  .source_access VAR U32;
+  .destination_access VAR U32;
+  .flags VAR U32;
+}
+
+DOC <$ The Vulkan LP64 parameter types match the sizes and alignments in vulkan_core.h. $>
+::parameter_layout STATIC_TEST
+{
+  TEST_ASSERT(SIZEOF(instance_parameters) == 64 && ALIGNOF(instance_parameters) == 8);
+  TEST_ASSERT(SIZEOF(queue_family) == 24 && ALIGNOF(queue_family) == 4);
+  TEST_ASSERT(SIZEOF(queue_parameters) == 40 && ALIGNOF(queue_parameters) == 8);
+  TEST_ASSERT(SIZEOF(device_parameters) == 72 && ALIGNOF(device_parameters) == 8);
+  TEST_ASSERT(SIZEOF(image_parameters) == 88 && ALIGNOF(image_parameters) == 8);
+  TEST_ASSERT(SIZEOF(buffer_parameters) == 56 && ALIGNOF(buffer_parameters) == 8);
+  TEST_ASSERT(SIZEOF(memory_type) == 8 && ALIGNOF(memory_type) == 4);
+  TEST_ASSERT(SIZEOF(memory_heap) == 16 && ALIGNOF(memory_heap) == 8);
+  TEST_ASSERT(SIZEOF(memory_properties) == 520 && ALIGNOF(memory_properties) == 8);
+  TEST_ASSERT(SIZEOF(memory_requirements) == 24 && ALIGNOF(memory_requirements) == 8);
+  TEST_ASSERT(SIZEOF(allocation_parameters) == 32 && ALIGNOF(allocation_parameters) == 8);
+  TEST_ASSERT(SIZEOF(image_range) == 20 && ALIGNOF(image_range) == 4);
+  TEST_ASSERT(SIZEOF(view_parameters) == 80 && ALIGNOF(view_parameters) == 8);
+  TEST_ASSERT(SIZEOF(attachment) == 36 && ALIGNOF(attachment) == 4);
+  TEST_ASSERT(SIZEOF(attachment_reference) == 8 && ALIGNOF(attachment_reference) == 4);
+  TEST_ASSERT(SIZEOF(subpass) == 72 && ALIGNOF(subpass) == 8);
+  TEST_ASSERT(SIZEOF(pass_parameters) == 64 && ALIGNOF(pass_parameters) == 8);
+  TEST_ASSERT(SIZEOF(framebuffer_parameters) == 64 && ALIGNOF(framebuffer_parameters) == 8);
+  TEST_ASSERT(SIZEOF(pool_parameters) == 24 && ALIGNOF(pool_parameters) == 8);
+  TEST_ASSERT(SIZEOF(command_parameters) == 32 && ALIGNOF(command_parameters) == 8);
+  TEST_ASSERT(SIZEOF(command_begin) == 32 && ALIGNOF(command_begin) == 8);
+  TEST_ASSERT(SIZEOF(pass_begin) == 64 && ALIGNOF(pass_begin) == 8);
+  TEST_ASSERT(SIZEOF(clear_attachment) == 24 && ALIGNOF(clear_attachment) == 4);
+  TEST_ASSERT(SIZEOF(clear_rectangle) == 24 && ALIGNOF(clear_rectangle) == 4);
+  TEST_ASSERT(SIZEOF(memory_barrier) == 24 && ALIGNOF(memory_barrier) == 8);
+  TEST_ASSERT(SIZEOF(image_copy) == 56 && ALIGNOF(image_copy) == 8);
+  TEST_ASSERT(SIZEOF(submission) == 72 && ALIGNOF(submission) == 8);
+  TEST_ASSERT(SIZEOF(subpass_dependency) == 28 && ALIGNOF(subpass_dependency) == 4);
+}

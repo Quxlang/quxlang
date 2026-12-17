@@ -1,0 +1,79 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT io;
+IMPORT std;
+IMPORT xdl;
+
+::storage VAR PER_THREAD [256]BYTE ALIGN(64);
+
+::thread_bytes FUNCTION(): io::buffer_ref
+{
+  RETURN io::buffer_ref(@data storage[&0], @size storage.SIZE());
+}
+
+::run_test ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: I32);
+::revision_number ALIAS CONST->PROCEDURE CCALL NOEXCEPT(: I32);
+
+DOC <$ The two objects exercise dependent TLS, versioned imports, C constructors
+  and finalizers, and the glibc pthread entry points from a static executable. $>
+::main FUNCTION(): I32
+{
+  IF (std::args::count() != 3) {
+    RETURN 1;
+  }
+  VAR finalized U32;
+  TRY {
+    {
+      VAR no_storage xdl::loader;
+      TRY {
+        no_storage.load(@path std::args::at(@index 1));
+        RETURN 8;
+      } CATCH reason CONST& dynamic::load_error {
+      }
+    }
+    VAR loader xdl::loader :(@thread_storage thread_bytes<-);
+    TRY {
+      loader.load(@path std::args::at(@index 2));
+      RETURN 2;
+    } CATCH reason CONST& dynamic::load_error {
+      IF (reason.name != std::string("libstate.so")) {
+        std::println(reason.name);
+        RETURN 3;
+      }
+    }
+    VAR state CONST& dynamic::library := loader.load(@path std::args::at(@index 1));
+    VAR address := state.resolve(@name "marker", @version "STATE_1.0", @kind dynamic::symbol_kind::thread_local);
+    IF (address!? || address % (32 AS SZ) != 0 || IBC_LOAD#I32(@ADDR address) != 23 ||
+        state.resolve(@name "marker", @version "STATE_2.0")??) {
+      RETURN 4;
+    }
+    VAR revision := state.procedure#(@signature revision_number)(@name "revision");
+    IF (revision() != 2 || state.resolve(@name "revision", @kind dynamic::symbol_kind::object)?? ||
+        state.resolve(@name "revision", @version "STATE_3.0")??) {
+      RETURN 7;
+    }
+    TRY {
+      loader.load(@path std::args::at(@index 1));
+      RETURN 9;
+    } CATCH reason CONST& dynamic::load_error {
+      IF (reason.name != std::string("libstate.so")) {
+        RETURN 9;
+      }
+    }
+    VAR client CONST& dynamic::library := loader.load(@path std::args::at(@index 2));
+    VAR run := client.procedure#(@signature run_test)(@name "exercise");
+    VAR status := run(% [IBC_GETADDR(@PTR finalized<-)]);
+    IF (status != 0) {
+      RETURN status;
+    }
+  } CATCH reason CONST& dynamic::load_error {
+    std::println(reason.reason);
+    std::println(reason.name);
+    RETURN 5;
+  }
+  IF (finalized != 1) {
+    RETURN 6;
+  }
+  RETURN 0;
+}

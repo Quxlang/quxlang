@@ -1,0 +1,444 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ The variadic integer and pointer arguments occupy native words.
+    Both supported Linux ABIs spill to the stack after the register area. $>
+  ::argument_list STRUCT
+  {
+    .registers VAR ADDRESS;
+    .count VAR SZ;
+    .stack VAR ADDRESS;
+
+    .CONSTRUCTOR FUNCTION() {}
+
+    .CONSTRUCTOR FUNCTION(@list ADDRESS)
+    {
+      native_abi::capture_arguments(@list list, @target THIS);
+    }
+
+    .slot FUNCTION() MUT: ADDRESS
+    {
+      IF (.count != 0) {
+        VAR address := .registers;
+        .registers := .registers + SIZEOF(SZ);
+        .count--;
+        RETURN address;
+      }
+      VAR address := .stack;
+      .stack := .stack + SIZEOF(SZ);
+      RETURN address;
+    }
+
+    .pointer FUNCTION() MUT: ADDRESS
+    {
+      RETURN IBC_LOAD#ADDRESS(@ADDR .slot());
+    }
+
+    .word FUNCTION() MUT: SZ
+    {
+      RETURN IBC_LOAD#SZ(@ADDR .slot());
+    }
+  }
+
+  ::format_field STRUCT
+  {
+    .left VAR BOOL;
+    .zero VAR BOOL;
+    .sign VAR BYTE;
+    .prefix VAR BOOL;
+    .width VAR SZ;
+    .precision VAR SZ;
+    .limited VAR BOOL;
+    .bits VAR SZ;
+    .kind VAR BYTE;
+
+    .read FUNCTION(@pattern IBC CONST=>>BYTE, @position MUT& SZ, @arguments MUT& argument_list) MUT: BOOL
+    {
+      LOOP DO {
+        VAR flag := pattern[position];
+        IF (flag == '-') {
+          .left := TRUE;
+        } ELSE IF (flag == '0') {
+          .zero := TRUE;
+        } ELSE IF (flag == '#') {
+          .prefix := TRUE;
+        } ELSE IF (flag == '+' || flag == ' ') {
+          IF (.sign != '+') { .sign := flag; }
+        } ELSE {
+          BREAK;
+        }
+        position++;
+      }
+      IF (pattern[position] == '*') {
+        VAR width := arguments.word() AS PARTIAL I32 AS I64;
+        IF (width < 0) {
+          .left := TRUE;
+          width := 0 - width;
+        }
+        .width := width AS CHECKED SZ;
+        position++;
+      } ELSE {
+        LOOP WHILE (pattern[position] >= '0' && pattern[position] <= '9') DO {
+          .width := .width * 10 + digit_value(pattern[position]);
+          IF (.width > 2147483647) { RETURN FALSE; }
+          position++;
+        }
+      }
+      IF (pattern[position] == '.') {
+        position++;
+        .limited := TRUE;
+        IF (pattern[position] == '*') {
+          VAR precision := arguments.word() AS PARTIAL I32;
+          IF (precision < 0) {
+            .limited := FALSE;
+          } ELSE {
+            .precision := precision AS CHECKED SZ;
+          }
+          position++;
+        } ELSE {
+          LOOP WHILE (pattern[position] >= '0' && pattern[position] <= '9') DO {
+            .precision := .precision * 10 + digit_value(pattern[position]);
+            IF (.precision > 2147483647) { RETURN FALSE; }
+            position++;
+          }
+        }
+      }
+      .bits := 32;
+      IF (pattern[position] == 'l' || pattern[position] == 'z' || pattern[position] == 'j' || pattern[position] == 't') {
+        .bits := 64;
+        position++;
+        IF (pattern[position] == 'l') { position++; }
+      } ELSE IF (pattern[position] == 'h') {
+        .bits := 16;
+        position++;
+        IF (pattern[position] == 'h') {
+          .bits := 8;
+          position++;
+        }
+      }
+      .kind := pattern[position];
+      position++;
+      RETURN TRUE;
+    }
+  }
+
+  DOC <$ A bounded output counts the bytes that would have been written including
+    any suffix beyond the available space. The final terminator is excluded. $>
+  ::text_output STRUCT
+  {
+    .bytes VAR IBC MUT=>>BYTE;
+    .capacity VAR SZ;
+    .size VAR SZ;
+
+    .put FUNCTION(@ARG:value BYTE) MUT
+    {
+      IF (.size + 1 < .capacity) {
+        .bytes[.size] := value;
+      }
+      .size++;
+    }
+
+    .repeat FUNCTION(@character BYTE, @count SZ) MUT
+    {
+      VAR written SZ;
+      LOOP WHILE (written < count && .size + written + 1 < .capacity) DO {
+        .bytes[.size + written] := character;
+        written++;
+      }
+      .size += count;
+    }
+
+    .text FUNCTION(@field CONST& format_field, @value ADDRESS) MUT
+    {
+      VAR missing STRING_CONSTANT := "(null)\0";
+      IF (value!?) {
+        value := IBC_GETADDR(@PTR missing.BEGIN());
+      }
+      VAR limit := (0 AS SZ) #!!;
+      IF (field.limited) { limit := field.precision; }
+      VAR length := bounded_length(% [value, limit]);
+      VAR padding SZ;
+      IF (field.width > length) { padding := field.width - length; }
+      IF (field.left == FALSE) { .repeat(@character ' ', @count padding); }
+      VAR text := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR value);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+        .put(text[index]);
+      }
+      IF (field.left) { .repeat(@character ' ', @count padding); }
+    }
+
+    .number FUNCTION(@field CONST& format_field, @value SZ) MUT
+    {
+      VAR decimal := field.kind == 'd' || field.kind == 'i';
+      VAR base SZ := 10;
+      IF (field.kind == 'x' || field.kind == 'X' || field.kind == 'p') { base := 16; }
+      IF (field.kind == 'o') { base := 8; }
+      VAR sign BYTE;
+      IF (field.kind != 'p') {
+        VAR high := (1 AS SZ) #++ (field.bits - 1);
+        VAR mask := high + (high - 1);
+        value #&&= mask;
+        IF (decimal) {
+          sign := field.sign;
+          IF ((value #&& high) != 0) {
+            sign := '-';
+            value := (0 - value) #&& mask;
+          }
+        }
+      }
+      VAR prefix := field.kind == 'p' || (field.prefix && base == 16 && value != 0);
+      VAR digits [22]BYTE;
+      VAR count SZ;
+      IF (value != 0 || field.limited == FALSE || field.precision != 0) {
+        LOOP DO {
+          VAR digit := value % base;
+          IF (digit < 10) {
+            digits[count] := (48 + digit) AS CHECKED U8 AS BYTE;
+          } ELSE IF (field.kind == 'X') {
+            digits[count] := (55 + digit) AS CHECKED U8 AS BYTE;
+          } ELSE {
+            digits[count] := (87 + digit) AS CHECKED U8 AS BYTE;
+          }
+          count++;
+          value /= base;
+          IF (value == 0) { BREAK; }
+        }
+      }
+      VAR zeros SZ;
+      IF (field.precision > count) { zeros := field.precision - count; }
+      IF (base == 8 && field.prefix && zeros == 0 && (count == 0 || digits[count - 1] != '0')) { zeros++; }
+      VAR length := zeros + count;
+      IF (prefix) { length += 2; }
+      IF (sign != 0) { length++; }
+      VAR padding SZ;
+      IF (field.width > length) { padding := field.width - length; }
+      IF (field.left == FALSE) {
+        IF (field.zero && field.limited == FALSE) {
+          zeros += padding;
+        } ELSE {
+          .repeat(@character ' ', @count padding);
+        }
+      }
+      IF (sign != 0) { .put(sign); }
+      IF (prefix) {
+        .put('0');
+        IF (field.kind == 'X') { .put('X'); } ELSE { .put('x'); }
+      }
+      .repeat(@character '0', @count zeros);
+      LOOP WHILE (count != 0) DO {
+        count--;
+        .put(digits[count]);
+      }
+      IF (field.left) { .repeat(@character ' ', @count padding); }
+    }
+
+    .finish FUNCTION() MUT
+    {
+      IF (.capacity != 0) {
+        VAR end := .size;
+        IF (end >= .capacity) {
+          end := .capacity - 1;
+        }
+        .bytes[end] := 0;
+      }
+    }
+  }
+
+  DOC <$ The supported driver diagnostics use strings, pointers and integers
+    in general-purpose argument slots. Other conversions report EINVAL. $>
+  ::format_text FUNCTION(@destination ADDRESS, @size SZ, @format ADDRESS, @arguments argument_list): I32
+  {
+    VAR output text_output;
+    output.bytes := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR destination);
+    output.capacity := size;
+    DEFER { output.finish(); }
+    VAR pattern := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR format);
+    VAR position SZ;
+    LOOP WHILE (pattern[position] != 0) DO {
+      VAR token := pattern[position];
+      position++;
+      IF (token != '%') {
+        output.put(token);
+        CONTINUE;
+      }
+      IF (pattern[position] == '%') {
+        output.put('%');
+        position++;
+        CONTINUE;
+      }
+      VAR field format_field;
+      IF (field.read(@pattern pattern, @position position, @arguments arguments) == FALSE) {
+        error_number := linux_error::overflow;
+        RETURN -1;
+      }
+      VAR kind := field.kind;
+      IF (kind == 's' && field.bits == 32) {
+        output.text(@field field, @value arguments.pointer());
+      } ELSE IF (kind == 'c' && field.bits == 32) {
+        VAR count SZ;
+        IF (field.width > 1) { count := field.width - 1; }
+        IF (field.left == FALSE) { output.repeat(@character ' ', @count count); }
+        output.put(arguments.word() AS PARTIAL U8 AS BYTE);
+        IF (field.left) { output.repeat(@character ' ', @count count); }
+      } ELSE IF (kind == 'd' || kind == 'i' || kind == 'u' || kind == 'x' ||
+          kind == 'X' || kind == 'p' || kind == 'o') {
+        output.number(@field field, @value arguments.word());
+      } ELSE {
+        error_number := linux_error::invalid_argument;
+        RETURN -1;
+      }
+    }
+    IF (output.size > 2147483647) {
+      error_number := linux_error::overflow;
+      RETURN -1;
+    }
+    RETURN output.size AS CHECKED I32;
+  }
+
+  ::format_integer FUNCTION(@output ADDRESS, @size SZ, @format STRING_CONSTANT, @value SZ): I32
+  {
+    VAR words argument_list;
+    words.stack := IBC_GETADDR(@PTR value<-);
+    RETURN format_text(@destination output, @size size, @format IBC_GETADDR(@PTR format.BEGIN()), @arguments words);
+  }
+
+  ::stream_format FUNCTION(@file ADDRESS, @format ADDRESS, @arguments argument_list): I32
+  {
+    VAR local [1024]BYTE;
+    VAR output := IBC_GETADDR(@PTR local[&0]);
+    VAR size := format_text(@destination output, @size local.SIZE(), @format format, @arguments arguments);
+    IF (size < 0) {
+      RETURN -1;
+    }
+    VAR count := size AS CHECKED SZ;
+    VAR allocated := count >= local.SIZE();
+    IF (allocated) {
+      output := allocate(% [(count + 1)]);
+      IF (output!?) {
+        RETURN -1;
+      }
+    }
+    DEFER {
+      IF (allocated) { release(% [output]); }
+    }
+    IF (allocated && format_text(@destination output, @size count + 1, @format format, @arguments arguments) != size) {
+      RETURN -1;
+    }
+    IF (stream_transfer#(@writing TRUE)(% [output, 1, count, file]) != count) {
+      RETURN -1;
+    }
+    RETURN size;
+  }
+
+  DOC <$ asprintf transfers a NUL-terminated allocation to the caller.
+    The sizing pass reads a copy of the argument cursor. $>
+  ::allocate_formatted FUNCTION(@output ADDRESS, @format ADDRESS, @arguments argument_list): I32
+  {
+    VAR slot := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+    slot-> := NULL;
+    VAR size := format_text(@destination NULL, @size 0, @format format, @arguments arguments);
+    IF (size < 0) { RETURN -1; }
+    VAR capacity := (size AS CHECKED SZ) + 1;
+    VAR buffer := allocate(% [capacity]);
+    IF (buffer!?) { RETURN -1; }
+    IF (format_text(@destination buffer, @size capacity, @format format, @arguments arguments) != size) {
+      release(% [buffer]);
+      RETURN -1;
+    }
+    slot-> := buffer;
+    RETURN size;
+  }
+
+  DOC <$ The fixed arguments select the destination and establish the
+    object bound before any variadic conversion reads a slot. $>
+  ::dispatch_format FUNCTION(%operation format_operation, %registers ADDRESS, %stack ADDRESS, %count SZ) NOEXCEPT: I32
+  {
+    VAR words argument_list;
+    words.registers := registers;
+    words.count := count;
+    words.stack := stack;
+    VAR output ADDRESS;
+    VAR capacity := (0 AS SZ) #!!;
+    VAR limit := capacity;
+    VAR stream_output BOOL;
+    VAR check_length BOOL;
+    IF (operation == format_operation::print_standard || operation == format_operation::checked_print_standard) {
+      output := current->.output.pointer;
+      stream_output := TRUE;
+    } ELSE {
+      output := words.pointer();
+      stream_output := operation == format_operation::print_stream || operation == format_operation::checked_print_stream;
+    }
+    IF (operation == format_operation::print_buffer || operation == format_operation::checked_print_buffer) {
+      capacity := words.word();
+    }
+    IF (operation == format_operation::checked_print_stream || operation == format_operation::checked_print_standard ||
+        operation == format_operation::checked_print_buffer || operation == format_operation::checked_sprint ||
+        operation == format_operation::checked_print_allocated) {
+      words.slot(); // The fortification flag precedes the object size or format.
+    }
+    IF (operation == format_operation::checked_print_buffer || operation == format_operation::checked_sprint) {
+      limit := words.word();
+      IF (operation == format_operation::checked_sprint) {
+        capacity := limit;
+        check_length := TRUE;
+      } ELSE IF (capacity > limit) {
+        buffer_failure();
+        RETURN -1;
+      }
+    }
+    VAR format := words.pointer();
+    IF (operation == format_operation::scan_string) {
+      RETURN scan_integers(@source output, @format format, @arguments words);
+    }
+    IF (operation == format_operation::print_allocated || operation == format_operation::checked_print_allocated) {
+      RETURN allocate_formatted(@output output, @format format, @arguments words);
+    }
+    IF (stream_output) {
+      RETURN stream_format(@file output, @format format, @arguments words);
+    }
+    VAR size := format_text(@destination output, @size capacity, @format format, @arguments words);
+    IF (check_length && size >= 0 && size AS CHECKED SZ >= limit) {
+      buffer_failure();
+      RETURN -1;
+    }
+    RETURN size;
+  }
+
+  ::print_list FUNCTION(%output ADDRESS, %size SZ, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    RETURN format_text(@destination output, @size size, @format format, @arguments argument_list(@list list));
+  }
+
+  ::checked_print_list FUNCTION(%output ADDRESS, %size SZ, %flags I32, %limit SZ, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    IF (size > limit) {
+      buffer_failure();
+      RETURN -1;
+    }
+    RETURN print_list(% [output, size, format, list]);
+  }
+
+  ::print_allocated_list FUNCTION(%output ADDRESS, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    RETURN allocate_formatted(@output output, @format format, @arguments argument_list(@list list));
+  }
+
+  ::checked_allocated_list FUNCTION(%output ADDRESS, %flags I32, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    RETURN print_allocated_list(% [output, format, list]);
+  }
+
+  ::print_stream_list FUNCTION(%file ADDRESS, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    RETURN stream_format(@file file, @format format, @arguments argument_list(@list list));
+  }
+
+  ::checked_stream_list FUNCTION(%file ADDRESS, %flags I32, %format ADDRESS, %list ADDRESS) NOEXCEPT: I32
+  {
+    RETURN print_stream_list(% [file, format, list]);
+  }
+}

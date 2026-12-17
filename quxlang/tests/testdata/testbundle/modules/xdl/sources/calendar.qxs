@@ -1,0 +1,119 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ tzname and timezone expose the fixed UTC timezone through the
+    public glibc data symbols. Both names are valid throughout the load. $>
+  ::time_zone STRUCT
+  {
+    .names VAR [2]ADDRESS;
+    .seconds_west VAR I64;
+
+    .reset FUNCTION() MUT
+    {
+      VAR utc STRING_CONSTANT := "UTC\0";
+      .names[0] := IBC_GETADDR(@PTR utc.BEGIN());
+      .names[1] := .names[0];
+      .seconds_west := 0;
+    }
+  }
+
+  ::initialize_zone FUNCTION() NOEXCEPT
+  {
+    current->.zone.reset();
+  }
+
+  DOC <$ The driver environment uses the Gregorian calendar and UTC.
+    The final two LP64 tm fields carry the offset in seconds and zone name. $>
+  ::calendar_time IBC_STRUCT
+  {
+    .second VAR I32;
+    .minute VAR I32;
+    .hour VAR I32;
+    .day VAR I32;
+    .month VAR I32;
+    .year VAR I32;
+    .weekday VAR I32;
+    .day_of_year VAR I32;
+    .daylight VAR I32;
+    .offset VAR I64;
+    .zone VAR ADDRESS;
+  }
+
+  ::floor_quotient FUNCTION(@value I64, @divisor I64): I64
+  {
+    VAR quotient := value / divisor;
+    IF (value % divisor < 0) { quotient--; }
+    RETURN quotient;
+  }
+
+  ::year_start FUNCTION(@ARG:year I64): I64
+  {
+    VAR previous := year - 1;
+    RETURN previous * 365 + floor_quotient(@value previous, @divisor 4) -
+      floor_quotient(@value previous, @divisor 100) + floor_quotient(@value previous, @divisor 400) - 719162;
+  }
+
+  ::month_length FUNCTION(@year I64, @month SZ): I64
+  {
+    VAR lengths [12]I64 :[31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    IF (month == 1 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) {
+      RETURN 29;
+    }
+    RETURN lengths[month];
+  }
+
+  ::split_time FUNCTION(%time ADDRESS, %output MUT->calendar_time) NOEXCEPT: MUT->calendar_time
+  {
+    VAR seconds := IBC_LOAD#I64(@ADDR time);
+    VAR days := floor_quotient(@value seconds, @divisor 86400);
+    VAR within := seconds % 86400;
+    IF (within < 0) { within += 86400; }
+    VAR year := 1970 + floor_quotient(@value days * 400, @divisor 146097);
+    LOOP WHILE (year_start(year) > days) DO { year--; }
+    LOOP WHILE (year_start(year + 1) <= days) DO { year++; }
+    IF (year - 1900 < -2147483648 || year - 1900 > 2147483647) {
+      error_number := linux_error::overflow;
+      RETURN NULL;
+    }
+    VAR day := days - year_start(year);
+    output->.day_of_year := day AS CHECKED I32;
+    VAR month SZ;
+    LOOP WHILE (day >= month_length(@year year, @month month)) DO {
+      day -= month_length(@year year, @month month);
+      month++;
+    }
+    VAR zone STRING_CONSTANT := "UTC\0";
+    output->.year := (year - 1900) AS CHECKED I32;
+    output->.month := month AS CHECKED I32;
+    output->.day := (day + 1) AS CHECKED I32;
+    output->.weekday := (((days % 7) + 11) % 7) AS CHECKED I32;
+    output->.hour := (within / 3600) AS CHECKED I32;
+    output->.minute := ((within / 60) % 60) AS CHECKED I32;
+    output->.second := (within % 60) AS CHECKED I32;
+    output->.daylight := 0;
+    output->.offset := 0;
+    output->.zone := IBC_GETADDR(@PTR zone.BEGIN());
+    RETURN output;
+  }
+
+  ::calendar_seconds FUNCTION(%input MUT->calendar_time) NOEXCEPT: I64
+  {
+    VAR month := input->.month AS I64;
+    VAR years := floor_quotient(@value month, @divisor 12);
+    VAR year := (input->.year AS I64) + 1900 + years;
+    month -= years * 12;
+    VAR days := year_start(year) + (input->.day AS I64) - 1;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(month AS CHECKED SZ) DO {
+      days += month_length(@year year, @month index);
+    }
+    VAR result := days * 86400 + (input->.hour AS I64) * 3600 +
+      (input->.minute AS I64) * 60 + (input->.second AS I64);
+    IF (split_time(% [IBC_GETADDR(@PTR result<-), input])!?) {
+      RETURN -1;
+    }
+    RETURN result;
+  }
+}

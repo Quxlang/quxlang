@@ -4,7 +4,8 @@ Module `io` · source files `byte_stream.qxs` and `utf8.qxs`
 
 The byte reader consumes a borrowed [byte range](buffer-ref.md). The byte
 writer owns its output and reuses storage across calls to `clear()`.
-All sizes and offsets count bytes.
+All sizes and offsets count bytes. The [`compress` module](../compress/index.md)
+appends gzip members and zlib streams to a byte writer.
 
 ## `io::byte_reader`
 
@@ -61,27 +62,6 @@ Both types accept integer widths from one through eight bytes.
 `io::invalid_transfer_size` reports invalid widths, output integers that
 exceed their width, truncation beyond the current size or a copy outside
 the current output.
-
-## `io::write_gzip`
-
-```quxlang
-::write_gzip FUNCTION(@input buffer_const_ref, @output MUT& byte_writer)
-```
-
-The function appends one [gzip member](https://www.rfc-editor.org/rfc/rfc1952)
-with a [fixed Huffman DEFLATE block](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6).
-Input storage must be independent of the destination. An empty input
-produces a complete member. The trailer contains the CRC-32 of the input
-and its byte count modulo 2³², both in little-endian order.
-Eight precomputed CRC tables advance the checksum by eight input
-bytes per iteration.
-
-The encoder considers one previous position for each four-byte sequence
-using an 8 KiB table. It verifies matches within the 32 KiB window before
-emitting a length and distance. The encoder reserves space for the
-longest literal encoding and trims the output to the encoded length.
-Encoding takes linear time in the input
-size and constant working storage in addition to the output.
 
 ## Unicode scalars
 

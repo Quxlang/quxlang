@@ -1,0 +1,53 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT dynamic;
+IMPORT io;
+
+::vertex_stride STATIC U32 := 48;
+::sky_vertices STATIC U32 := 3;
+::water_vertices STATIC U32 := 6;
+
+DOC <$ A scene contains independent triangles in world space. Three four-float
+  attributes hold the position and material, normal and ambient visibility,
+  and surface color and emission. The sky triangle and water quad follow
+  the solid geometry. $>
+::scene_assets STRUCT
+{
+  .vertices VAR io::buffer;
+  .count VAR U32;
+  .vertex VAR io::buffer;
+  .fragment VAR io::buffer;
+  .shadow VAR io::buffer;
+
+  .load FUNCTION(@directory CONST& std::string) MUT
+  {
+    .vertices := read_asset(@directory directory, @name "coast.bin");
+    VAR stride := vertex_stride AS SZ;
+    IF (.vertices.size() % (stride * 3) != 0 ||
+        .vertices.size() / stride <= (sky_vertices + water_vertices) AS SZ) {
+      THROW failure("Invalid triangle buffer");
+    }
+    .count := (.vertices.size() / stride) AS CHECKED U32;
+    .vertex := read_asset(@directory directory, @name "coast.vert.spv");
+    .fragment := read_asset(@directory directory, @name "coast.frag.spv");
+    .shadow := read_asset(@directory directory, @name "shadow.vert.spv");
+  }
+}
+
+::read_asset FUNCTION(@directory CONST& std::string, @name STRING_CONSTANT): io::buffer
+{
+  VAR path std::string := directory;
+  path.push_back('/');
+  VAR cursor := name.BEGIN();
+  LOOP WHILE (cursor != name.END()) DO {
+    path.push_back(cursor->);
+    cursor++;
+  }
+  TRY {
+    RETURN dynamic::read_file(@path path);
+  } CATCH code CONST& I32 {
+    std::println(path);
+    THROW code;
+  }
+}

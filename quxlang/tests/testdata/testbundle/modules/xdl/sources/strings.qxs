@@ -1,0 +1,173 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::bounded_length FUNCTION(%string ADDRESS, %limit SZ) NOEXCEPT: SZ
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR string);
+    VAR length SZ;
+    LOOP WHILE (length < limit && text[length] != 0) DO {
+      length++;
+    }
+    RETURN length;
+  }
+
+  ::duplicate_prefix FUNCTION(%string ADDRESS, %limit SZ) NOEXCEPT: ADDRESS
+  {
+    VAR length := bounded_length(% [string, limit]);
+    VAR result := allocate(% [(length + 1)]);
+    IF (result??) {
+      copy(% [result, string, length]);
+      VAR end := IBC_PUN#(IBC MUT->BYTE)(@ADDR result + length);
+      end-> := 0;
+    }
+    RETURN result;
+  }
+
+  ::duplicate_string FUNCTION(%string ADDRESS) NOEXCEPT: ADDRESS
+  {
+    RETURN duplicate_prefix(% [string, ((0 AS SZ) #!!)]);
+  }
+
+  ::copy_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ) NOEXCEPT: ADDRESS
+  {
+    VAR length := bounded_length(% [source, limit]);
+    copy(% [destination, source, length]);
+    fill(% [(destination + length), 0, (limit - length)]);
+    RETURN destination;
+  }
+
+  ::last_character FUNCTION(%string ADDRESS, %value I32) NOEXCEPT: ADDRESS
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR string);
+    VAR wanted := value AS PARTIAL U8 AS BYTE;
+    VAR index SZ;
+    VAR result ADDRESS;
+    LOOP DO {
+      IF (text[index] == wanted) {
+        result := string + index;
+      }
+      IF (text[index] == 0) {
+        RETURN result;
+      }
+      index++;
+    }
+  }
+
+  ::span TEMPLATE(@accept VALUE BOOL) FUNCTION(%string ADDRESS, %set ADDRESS) NOEXCEPT: SZ
+  {
+    VAR input := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR string);
+    VAR index SZ;
+    LOOP WHILE (input[index] != 0) DO {
+      VAR found := find_in_string(% [set, (input[index] AS U8 AS I32)]);
+      IF ((found??) != accept) {
+        BREAK;
+      }
+      index++;
+    }
+    RETURN index;
+  }
+
+  ::first_of FUNCTION(%string ADDRESS, %set ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR match := string + span#(@accept FALSE)(% [string, set]);
+    IF (IBC_LOAD#BYTE(@ADDR match) == 0) {
+      RETURN NULL;
+    }
+    RETURN match;
+  }
+
+  ::next_token FUNCTION(%string ADDRESS, %delimiters ADDRESS, %state ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR saved := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR state);
+    IF (string!?) {
+      string := saved->;
+    }
+    VAR start := string + span#(@accept TRUE)(% [string, delimiters]);
+    IF (IBC_LOAD#BYTE(@ADDR start) == 0) {
+      saved-> := start;
+      RETURN NULL;
+    }
+    VAR end := start + span#(@accept FALSE)(% [start, delimiters]);
+    VAR last := IBC_PUN#(IBC MUT->BYTE)(@ADDR end);
+    IF (last-> != 0) {
+      last-> := 0;
+      end := end + (1 AS SZ);
+    }
+    saved-> := end;
+    RETURN start;
+  }
+
+  ::lower_character FUNCTION(%input I32) NOEXCEPT: I32
+  {
+    IF (input < -128 || input > 255) {
+      RETURN input;
+    }
+    RETURN lowercase[(128 + input) AS CHECKED SZ];
+  }
+
+  ::case_compare_prefix FUNCTION(%left ADDRESS, %right ADDRESS, %limit SZ) NOEXCEPT: I32
+  {
+    VAR first := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR left);
+    VAR second := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR right);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(limit) DO {
+      VAR a := lowercase[128 + (first[index] AS U8 AS SZ)];
+      VAR b := lowercase[128 + (second[index] AS U8 AS SZ)];
+      IF (a != b || a == 0) {
+        RETURN a - b;
+      }
+    }
+    RETURN 0;
+  }
+
+  ::case_compare FUNCTION(%left ADDRESS, %right ADDRESS) NOEXCEPT: I32
+  {
+    RETURN case_compare_prefix(% [left, right, ((0 AS SZ) #!!)]);
+  }
+
+  ::checked_copy_string FUNCTION(%destination ADDRESS, %source ADDRESS, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    VAR length := string_length#BYTE(% [source]);
+    RETURN checked_copy(% [destination, source, (length + 1), capacity]);
+  }
+
+  ::checked_copy_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    IF (limit > capacity) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    RETURN copy_prefix(% [destination, source, limit]);
+  }
+
+  ::checked_append_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    VAR length := bounded_length(% [destination, capacity]);
+    VAR count := bounded_length(% [source, limit]);
+    IF (count >= capacity - length) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    copy(% [(destination + length), source, count]);
+    VAR end := IBC_PUN#(IBC MUT->BYTE)(@ADDR destination + length + count);
+    end-> := 0;
+    RETURN destination;
+  }
+
+  ::checked_append FUNCTION(%destination ADDRESS, %source ADDRESS, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    RETURN checked_append_prefix(% [destination, source, ((0 AS SZ) #!!), capacity]);
+  }
+
+  ::append_string FUNCTION(%destination ADDRESS, %source ADDRESS) NOEXCEPT: ADDRESS
+  {
+    RETURN checked_append(% [destination, source, ((0 AS SZ) #!!)]);
+  }
+
+  ::append_prefix FUNCTION(%destination ADDRESS, %source ADDRESS, %limit SZ) NOEXCEPT: ADDRESS
+  {
+    RETURN checked_append_prefix(% [destination, source, limit, ((0 AS SZ) #!!)]);
+  }
+}

@@ -1,0 +1,116 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT std;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ A zero-initialized private read-write lock counts shared owners in
+    its first word. The exclusive owner reserves the maximum word value. $>
+  ::exclusive STATIC U32 := (0 AS U32) #!!;
+
+  ::read_write_init FUNCTION(%address ADDRESS, %attributes ADDRESS) NOEXCEPT: I32
+  {
+    IF (attributes??) {
+      RETURN linux_error::unsupported;
+    }
+    VAR state := IBC_PUN#(MUT->ATOMIC#U32)(@ADDR address);
+    state->.STORE#ATOMIC_RELAXED(0);
+    RETURN 0;
+  }
+
+  ::read_write_lock TEMPLATE(@writing VALUE BOOL, @blocking VALUE BOOL)
+    FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(MUT->ATOMIC#U32)(@ADDR address);
+    VAR observed := state->.LOAD#ATOMIC_RELAXED();
+    LOOP DO {
+      IF (observed == exclusive || (writing && observed != 0)) {
+        STATIC_IF(blocking) {
+          RUNTIME_MODULE::wait_at_u32_address(@address address, @expected observed);
+          observed := state->.LOAD#ATOMIC_RELAXED();
+          CONTINUE;
+        } STATIC_ELSE {
+          RETURN linux_error::busy;
+        }
+      }
+      VAR desired := exclusive;
+      STATIC_IF(writing == FALSE) {
+        desired := observed + 1;
+        IF (desired == exclusive) {
+          RETURN linux_error::try_again;
+        }
+      }
+      IF (state->.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQUIRE, @FAILURE ATOMIC_RELAXED)(
+          @EXPECTED observed, @DESIRED desired)) {
+        RETURN 0;
+      }
+    }
+  }
+
+  ::read_write_unlock FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR state := IBC_PUN#(MUT->ATOMIC#U32)(@ADDR address);
+    VAR observed := state->.LOAD#ATOMIC_RELAXED();
+    LOOP DO {
+      IF (observed == 0) {
+        RETURN linux_error::permission_denied;
+      }
+      VAR desired := observed - 1;
+      IF (observed == exclusive) {
+        desired := 0;
+      }
+      IF (state->.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_RELEASE, @FAILURE ATOMIC_RELAXED)(
+          @EXPECTED observed, @DESIRED desired)) {
+        IF (desired == 0) {
+          RUNTIME_MODULE::notify_all_at_address(@address address, @size SIZEOF(U32));
+        }
+        RETURN 0;
+      }
+    }
+  }
+
+  DOC <$ Each generation of the private pthread barrier releases its last
+    arrival with PTHREAD_BARRIER_SERIAL_THREAD and the other arrivals with zero. $>
+  ::barrier STRUCT ROOTED
+  {
+    .lock VAR std::thin_mutex;
+    .condition VAR std::condition_variable;
+    .participants VAR U32;
+    .arrivals VAR U32;
+    .generation VAR U32;
+  }
+
+  ::barrier_init FUNCTION(%address ADDRESS, %attributes ADDRESS, %count U32) NOEXCEPT: I32
+  {
+    IF (count == 0 || count > 2147483647) {
+      RETURN linux_error::invalid_argument;
+    }
+    IF (attributes??) {
+      RETURN linux_error::unsupported;
+    }
+    fill(% [address, 0, SIZEOF(barrier)]);
+    VAR group := IBC_PUN#(MUT->barrier)(@ADDR address);
+    group->.participants := count;
+    RETURN 0;
+  }
+
+  ::barrier_wait FUNCTION(%address ADDRESS) NOEXCEPT: I32
+  {
+    VAR group := IBC_PUN#(MUT->barrier)(@ADDR address);
+    group->.lock.lock();
+    DEFER { group->.lock.unlock(); }
+    group->.arrivals++;
+    IF (group->.arrivals == group->.participants) {
+      group->.arrivals := 0;
+      group->.generation++;
+      group->.condition.notify_all();
+      RETURN -1;
+    }
+    VAR generation := group->.generation;
+    LOOP WHILE (group->.generation == generation) DO {
+      group->.condition.wait(@locked_mutex group->.lock);
+    }
+    RETURN 0;
+  }
+}

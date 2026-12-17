@@ -15,6 +15,10 @@ complexity and target restrictions.
 | --- | --- |
 | [`std`](std/index.md) | Containers, strings, ownership types, formatting, numerics, algorithms, threads, synchronization, futures, and coroutine support |
 | [`io`](io/index.md) | Native files, buffers, the asynchronous completion queue, and the asynchronous runtime |
+| [`compress`](compress/index.md) | gzip and zlib encoding, CRC-32 checksums |
+| [`png`](png/index.md) | Encoding of RGB and RGBA pixel buffers to PNG files and byte streams |
+| [`dynamic`](dynamic/index.md) | ELF64 inspection, native mapping, relocation and versioned symbol resolution |
+| [`xdl`](xdl/index.md) | External driver loading with a subset of the glibc ABI on static Linux targets |
 | [`net`](net/index.md) | IP addresses, endpoints, and TCP and UDP sockets with synchronous, future, and coroutine operations |
 | [`crypto`](crypto/index.md) | Random bytes, SHA-256, HMAC, HKDF, authenticated encryption, X25519 and RSA-PSS signing |
 | [`tls`](tls/index.md) | TLS 1.3 server credentials, handshakes, traffic keys and TCP streams |
@@ -44,6 +48,10 @@ modules:
   posix: {source: posix}
   std: {source: std}
   io: {source: io}
+  compress: {source: compress}
+  png: {source: png}
+  dynamic: {source: dynamic}
+  xdl: {source: xdl}
   net: {source: net}
   crypto: {source: crypto}
   tls: {source: tls}

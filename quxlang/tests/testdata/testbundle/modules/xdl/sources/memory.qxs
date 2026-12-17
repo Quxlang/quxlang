@@ -1,0 +1,292 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT std;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::error_number VAR PER_THREAD I32;
+
+  ::error_location FUNCTION() NOEXCEPT: ADDRESS
+  {
+    RETURN IBC_GETADDR(@PTR error_number<-);
+  }
+
+  ::fill FUNCTION(%destination ADDRESS, %value I32, %count SZ) NOEXCEPT: ADDRESS
+  {
+    VAR bytes := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR destination);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      bytes[index] := value AS PARTIAL U8 AS BYTE;
+    }
+    RETURN destination;
+  }
+
+  ::copy FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ) NOEXCEPT: ADDRESS
+  {
+    VAR output := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR destination);
+    VAR input := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR source);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      output[index] := input[index];
+    }
+    RETURN destination;
+  }
+
+  ::wide_copy FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ) NOEXCEPT: ADDRESS
+  {
+    RETURN copy(% [destination, source, (count * SIZEOF(I32))]);
+  }
+
+  ::wide_move FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ) NOEXCEPT: ADDRESS
+  {
+    RETURN move_bytes(% [destination, source, (count * SIZEOF(I32))]);
+  }
+
+  ::stack_failure FUNCTION() NOEXCEPT
+  {
+    RUNTIME_MODULE::write(@fd 2, @msg "XDL stack protector check failed.\n");
+    RUNTIME_MODULE::exit(@code 134);
+  }
+
+  ::buffer_failure FUNCTION() NOEXCEPT
+  {
+    RUNTIME_MODULE::write(@fd 2, @msg "XDL destination buffer is too small.\n");
+    RUNTIME_MODULE::exit(@code 134);
+  }
+
+  ::resize_array FUNCTION(%address ADDRESS, %count SZ, %size SZ) NOEXCEPT: ADDRESS
+  {
+    IF (size != 0 && count > ((0 AS SZ) #!!) / size) {
+      error_number := linux_error::out_of_memory;
+      RETURN NULL;
+    }
+    RETURN resize(% [address, (count * size)]);
+  }
+
+  ::checked_copy FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    IF (count > capacity) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    RETURN copy(% [destination, source, count]);
+  }
+
+  ::checked_move FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    IF (count > capacity) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    RETURN move_bytes(% [destination, source, count]);
+  }
+
+  ::checked_fill FUNCTION(%destination ADDRESS, %value I32, %count SZ, %capacity SZ) NOEXCEPT: ADDRESS
+  {
+    IF (count > capacity) {
+      buffer_failure();
+      RETURN NULL;
+    }
+    RETURN fill(% [destination, value, count]);
+  }
+
+  ::move_bytes FUNCTION(%destination ADDRESS, %source ADDRESS, %count SZ) NOEXCEPT: ADDRESS
+  {
+    VAR left SZ := destination - NULL;
+    VAR right SZ := source - NULL;
+    IF (left <= right || left - right >= count) {
+      RETURN copy(% [destination, source, count]);
+    }
+    VAR output := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR destination);
+    VAR input := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR source);
+    LOOP WHILE (count != 0) DO {
+      count--;
+      output[count] := input[count];
+    }
+    RETURN destination;
+  }
+
+  DOC <$ The prefix records the information required by the sized Quxlang allocator.
+    Its extent is a multiple of the allocation alignment. $>
+  ::allocation_header IBC_STRUCT
+  {
+    .size VAR SZ;
+    .alignment VAR SZ;
+  }
+
+  ::aligned_allocate FUNCTION(%alignment SZ, %size SZ) NOEXCEPT: ADDRESS
+  {
+    IF (alignment == 0 || (alignment #&& (alignment - 1)) != 0) {
+      error_number := linux_error::invalid_argument;
+      RETURN NULL;
+    }
+    IF (alignment < SIZEOF(allocation_header)) {
+      alignment := SIZEOF(allocation_header);
+    }
+    IF (alignment > 9223372036854775807 || size > 9223372036854775807 - alignment) {
+      error_number := linux_error::out_of_memory;
+      RETURN NULL;
+    }
+    TRY {
+      VAR allocation := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_ALLOC(@SIZE size + alignment, @ALIGN alignment);
+      VAR result := IBC_GETADDR(@PTR allocation) + alignment;
+      VAR header := IBC_PUN#(IBC MUT->allocation_header)(@ADDR result - SIZEOF(allocation_header));
+      header->.size := size;
+      header->.alignment := alignment;
+      RETURN result;
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      error_number := linux_error::out_of_memory;
+      RETURN NULL;
+    }
+  }
+
+  DOC <$ POSIX returns the error code directly, preserves errno and leaves
+    the output pointer unchanged on failure. $>
+  ::allocate_aligned_output FUNCTION(%output ADDRESS, %alignment SZ, %size SZ) NOEXCEPT: I32
+  {
+    IF (alignment < SIZEOF(ADDRESS) || (alignment #&& (alignment - 1)) != 0) {
+      RETURN linux_error::invalid_argument;
+    }
+    VAR saved := error_number;
+    VAR result := aligned_allocate(% [alignment, size]);
+    error_number := saved;
+    IF (result!?) {
+      RETURN linux_error::out_of_memory;
+    }
+    VAR destination := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+    destination-> := result;
+    RETURN 0;
+  }
+
+  ::allocate FUNCTION(%size SZ) NOEXCEPT: ADDRESS
+  {
+    RETURN aligned_allocate(% [16, size]);
+  }
+
+  ::allocate_zeroed FUNCTION(%count SZ, %size SZ) NOEXCEPT: ADDRESS
+  {
+    IF (size != 0 && count > ((0 AS SZ) #!!) / size) {
+      error_number := linux_error::out_of_memory;
+      RETURN NULL;
+    }
+    VAR bytes := size * count;
+    VAR result := allocate(% [bytes]);
+    IF (result??) {
+      fill(% [result, 0, bytes]);
+    }
+    RETURN result;
+  }
+
+  ::release FUNCTION(%address ADDRESS) NOEXCEPT
+  {
+    IF (address??) {
+      VAR header := IBC_PUN#(IBC CONST->allocation_header)(@ADDR address - SIZEOF(allocation_header));
+      VAR alignment := header->.alignment;
+      VAR owner := ADDRESS_LAUNDER_DISCOVER_EXISTING (address - alignment) TO MUT->VIRTUAL_STORAGE;
+      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(VOID)::VIRTUAL_DEALLOC(@PTR owner, @SIZE header->.size + alignment, @ALIGN alignment);
+    }
+  }
+
+  ::resize FUNCTION(%address ADDRESS, %size SZ) NOEXCEPT: ADDRESS
+  {
+    IF (address!?) {
+      RETURN allocate(% [size]);
+    }
+    IF (size == 0) {
+      release(% [address]);
+      RETURN NULL;
+    }
+    VAR result := allocate(% [size]);
+    IF (result??) {
+      VAR header := IBC_PUN#(IBC CONST->allocation_header)(@ADDR address - SIZEOF(allocation_header));
+      VAR count := header->.size;
+      IF (count > size) {
+        count := size;
+      }
+      copy(% [result, address, count]);
+      release(% [address]);
+    }
+    RETURN result;
+  }
+
+  ::string_length TEMPLATE(@T:character TYPE AUTO) FUNCTION(%string ADDRESS) NOEXCEPT: SZ
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>character)(@ADDR string);
+    VAR count SZ;
+    LOOP WHILE (text[count] != 0) DO {
+      count++;
+    }
+    RETURN count;
+  }
+
+  ::find_character TEMPLATE(@T:character TYPE AUTO) FUNCTION(%string ADDRESS, %value I32, %count SZ) NOEXCEPT: ADDRESS
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>character)(@ADDR string);
+    STATIC_IF(SIZEOF(character) == 1) {
+      value := value AS PARTIAL U8 AS I32;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      IF (text[index] AS I32 == value) {
+        RETURN string + (index * SIZEOF(character));
+      }
+    }
+    RETURN NULL;
+  }
+
+  ::find_in_string FUNCTION(%string ADDRESS, %value I32) NOEXCEPT: ADDRESS
+  {
+    VAR text := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR string);
+    VAR wanted := value AS PARTIAL U8 AS BYTE;
+    VAR index SZ;
+    LOOP WHILE (text[index] != wanted) DO {
+      IF (text[index] == 0) {
+        RETURN NULL;
+      }
+      index++;
+    }
+    RETURN string + index;
+  }
+
+  ::find_substring FUNCTION(%string ADDRESS, %pattern ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR needle := string_bytes(pattern);
+    IF (needle.size == 0) {
+      RETURN string;
+    }
+    VAR text := string_bytes(string);
+    VAR end := text.data[&text.size];
+    VAR match := std::search(@first1 text.data, @last1 end,
+      @first2 needle.data, @last2 needle.data[&needle.size]);
+    IF (match.BEGIN() == end) {
+      RETURN NULL;
+    }
+    RETURN IBC_GETADDR(@PTR match.BEGIN());
+  }
+
+  ::copy_string FUNCTION(%destination ADDRESS, %source ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR size := string_length#BYTE(% [source]) + 1;
+    RETURN copy(% [destination, source, size]);
+  }
+
+  ::compare TEMPLATE(@terminated VALUE BOOL) FUNCTION(%left ADDRESS, %right ADDRESS, %count SZ) NOEXCEPT: I32
+  {
+    VAR first := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR left);
+    VAR second := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR right);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      IF (first[index] != second[index]) {
+        RETURN (first[index] AS U8 AS I32) - (second[index] AS U8 AS I32);
+      }
+      STATIC_IF(terminated) {
+        IF (first[index] == 0) {
+          BREAK;
+        }
+      }
+    }
+    RETURN 0;
+  }
+
+  ::compare_strings FUNCTION(%left ADDRESS, %right ADDRESS) NOEXCEPT: I32
+  {
+    RETURN compare#(@terminated TRUE)(% [left, right, ((0 AS SZ) #!!)]);
+  }
+}

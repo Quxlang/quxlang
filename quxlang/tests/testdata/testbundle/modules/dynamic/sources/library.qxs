@@ -1,0 +1,534 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ An ELF object without a SONAME uses the final component of its file path. $>
+::filename FUNCTION(@ARG:path io::buffer_const_ref): io::buffer_const_ref
+{
+  VAR offset := path.size;
+  LOOP WHILE (offset != 0 && path.data[offset - 1] != '/') DO {
+    offset--;
+  }
+  RETURN path.subrange(@offset offset);
+}
+
+PRIVATE(MODULE)
+{
+  ::initializer ALIAS CONST->PROCEDURE CCALL NOEXCEPT(I32, ADDRESS, ADDRESS);
+  ::finalizer ALIAS CONST->PROCEDURE CCALL NOEXCEPT();
+
+  DOC <$ Validates an in-memory range against one segment with all requested permissions. $>
+  ::require_segment FUNCTION(@image CONST& elf_image, @offset SZ, @size SZ, @flags SZ)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(image.loads.size()) DO {
+      VAR load CONST& segment := image.loads[index];
+      IF ((load.flags #&& flags) == flags && load.contains(@address offset, @size size)) {
+        RETURN;
+      }
+    }
+    THROW load_error("Invalid ELF memory range or segment permissions");
+  }
+
+  DOC <$ A RELA target can be a pointer in a packed record. A byte-wise
+    store preserves the adjacent fields without forming a misaligned pointer. $>
+  ::write_relocation FUNCTION(@slot ADDRESS, @value ADDRESS)
+  {
+    IF (slot % SIZEOF(ADDRESS) == 0) {
+      VAR output := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR slot);
+      output-> := value;
+      RETURN;
+    }
+    VAR bytes := IBC_PUN#(IBC MUT=>>BYTE)(@ADDR slot);
+    VAR bits := value - NULL;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(SIZEOF(ADDRESS)) DO {
+      bytes[index] := bits AS PARTIAL U8 AS BYTE;
+      bits #--= 8;
+    }
+  }
+
+  ::indirect_resolver ALIAS CONST->PROCEDURE CCALL NOEXCEPT(: ADDRESS);
+
+  ::binding STRUCT
+  {
+    .address VAR ADDRESS;
+    .kind VAR symbol_kind;
+    .indirect VAR BOOL;
+    .thread_offset VAR SZ;
+  }
+
+  ::exported_symbol STRUCT
+  {
+    .name VAR io::buffer_const_ref;
+    .version VAR io::buffer_const_ref;
+    .hidden VAR BOOL;
+    .value VAR binding;
+  }
+
+  DOC <$ Sorting by length and then by bytes groups all versions of the same name. $>
+  ::export_name_order STRUCT
+  {
+    .OPERATOR() FUNCTION(@left CONST& exported_symbol, @right CONST& exported_symbol) CONST: ORDER
+    {
+      IF (left.name.size != right.name.size) {
+        RETURN left.name.size <=> right.name.size;
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(left.name.size) DO {
+        IF (left.name.data[index] != right.name.data[index]) {
+          RETURN (left.name.data[index] AS U8) <=> (right.name.data[index] AS U8);
+        }
+      }
+      RETURN ORDER::EQUAL;
+    }
+  }
+
+  DOC <$ An indirect relocation runs after the resolver's own dependencies are bound. $>
+  ::indirect_relocation STRUCT
+  {
+    .slot VAR ADDRESS;
+    .resolver VAR indirect_resolver;
+    .addend VAR SZ;
+  }
+}
+
+DOC <$ A library owns the mapped segments and borrowed procedure addresses become
+  invalid on destruction. All calls and worker threads must finish before that point. $>
+::library INCLUDE_IF(supports_loading) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(CLASS)
+  {
+    .memory VAR mapping;
+    .source VAR io::buffer;
+    .headers VAR io::buffer;
+    .name VAR io::buffer_const_ref;
+    .exports VAR std::dynarr#exported_symbol;
+    .initializers VAR std::dynarr#ADDRESS;
+    .initialized VAR BOOL;
+    .finalizers VAR std::dynarr#ADDRESS;
+    .thread_data VAR io::buffer;
+    .thread_offset VAR SZ;
+    .thread_padding VAR SZ;
+
+    DOC <$ Exported names refer to the mapped string table and outlive the input file. $>
+    .name_view FUNCTION(@image CONST& elf_image, @name io::buffer_const_ref) CONST: io::buffer_const_ref
+    {
+      IF (name.size == 0) {
+        RETURN io::buffer_const_ref();
+      }
+      VAR offset := IBC_GETADDR(@PTR name.data) - IBC_GETADDR(@PTR image.strings.bytes.data);
+      VAR start := .memory.base + image.tables.strings.address + offset;
+      RETURN io::buffer_const_ref(@data IBC_PUN#(CONST=>>BYTE)(@ADDR start), @size name.size);
+    }
+
+    .bind FUNCTION(@image CONST& elf_image, @provider MUT& AUTO(provider_type)) MUT: std::dynarr#binding
+    {
+      VAR bindings std::dynarr#binding;
+      VAR count := image.symbols.bytes.size / 24;
+      bindings.resize(count);
+      LOOP VALUE(index SZ) FROM(1) UNTIL(count) DO {
+        VAR entry symbol :(@image image, @index index);
+        VAR value MUT& binding := bindings[index];
+        value.kind := entry.kind();
+        value.indirect := entry.type == symbol_type::indirect_function && native_elf::supports_indirect_functions;
+        IF (entry.type > symbol_type::function && value.indirect == FALSE &&
+            (entry.binding == 0 && entry.type == symbol_type::section) == FALSE &&
+            entry.type != symbol_type::thread_local) {
+          THROW load_error(@ARG "Unsupported ELF symbol type", @name entry.name);
+        }
+        IF (entry.section == 0) {
+          VAR request := entry.request(@image image);
+          value.address := provider.resolve(@request request);
+          IF (value.address!? && request.weak == FALSE) {
+            THROW load_error(@ARG "Unresolved ELF import", @name entry.name);
+          }
+          IF (value.kind == symbol_kind::thread_local) {
+            IF (value.address!?) {
+              THROW load_error(@ARG "Unbound weak TLS reference", @name entry.name);
+            }
+            value.thread_offset := value.address - native_elf::thread_pointer();
+          }
+          CONTINUE;
+        }
+        IF (value.kind == symbol_kind::thread_local) {
+          IF (entry.value >= image.tls.size || entry.size > image.tls.size - entry.value) {
+            THROW load_error(@ARG "Invalid ELF thread-local definition", @name entry.name);
+          }
+          value.thread_offset := .thread_offset + entry.value;
+        } ELSE IF (entry.section == 65521 && value.kind != symbol_kind::function) { // SHN_ABS
+          value.address := IBC_LOAD#ADDRESS(@ADDR IBC_GETADDR(@PTR entry.value<-));
+        } ELSE {
+          IF (value.kind == symbol_kind::function) {
+            require_segment(@image image, @offset entry.value, @size 1, @flags program::execute);
+          }
+          require_segment(@image image, @offset entry.value, @size entry.size, @flags program::read);
+          value.address := .memory.base + entry.value;
+        }
+        IF (entry.exported()) {
+          VAR item exported_symbol;
+          item.value := value;
+          item.hidden := (entry.version #&& 32768) != 0;
+          VAR version := image.version_names.lookup(entry.version #&& 32767);
+          item.version := .name_view(@image image, @name version.name);
+          item.name := .name_view(@image image, @name entry.name);
+          .exports.push_back(item);
+        }
+      }
+      RETURN MOVE(bindings);
+    }
+
+    .relocation_slot FUNCTION(@image CONST& elf_image, @offset SZ) CONST: ADDRESS
+    {
+      require_segment(@image image, @offset offset, @size 8, @flags program::write);
+      RETURN .memory.base + offset;
+    }
+
+    DOC <$ A RELR address selects one word. Each following bitmap selects a
+      subset of the next 63 words. The addend resides in the target word. $>
+    .relocate_packed FUNCTION(@image CONST& elf_image, @entries table) CONST
+    {
+      IF (entries.size == 0) {
+        RETURN;
+      }
+      IF (entries.size % 8 != 0) {
+        THROW load_error("Invalid ELF64 RELR table");
+      }
+      VAR records := image.file_range(entries.address).part(@offset 0, @size entries.size);
+      VAR cursor SZ;
+      LOOP VALUE(offset SZ) FROM(0) UNTIL(entries.size) BY(8) DO {
+        VAR entry := records.size_at(offset);
+        VAR bits SZ;
+        VAR count SZ;
+        IF ((entry #&& 1) == 0) {
+          cursor := entry;
+          bits := 1;
+          count := 1;
+        } ELSE {
+          IF (offset == 0) {
+            THROW load_error("ELF RELR bitmap precedes its base");
+          }
+          bits := entry #-- 1;
+          count := 63;
+        }
+        LOOP VALUE(bit SZ) FROM(0) UNTIL(count) DO {
+          IF ((bits #&& 1) != 0) {
+            VAR slot := .relocation_slot(@image image, @offset cursor);
+            IF (cursor % 8 != 0) {
+              THROW load_error("Misaligned ELF RELR address");
+            }
+            write_relocation(@slot slot, @value .memory.base + IBC_LOAD#SZ(@ADDR slot));
+          }
+          bits #--= 1;
+          cursor := cursor +? 8;
+        }
+      }
+    }
+
+    DOC <$ RELA stores the addend separately. The resolver writes only to
+      writable load segments and completes every fixup before initialization. $>
+    .relocate FUNCTION(@image CONST& elf_image, @entries table, @bindings CONST& std::dynarr#binding,
+      @indirect MUT& std::dynarr#indirect_relocation) CONST
+    {
+      IF (entries.size == 0) {
+        RETURN;
+      }
+      IF (entries.size % 24 != 0) {
+        THROW load_error("Invalid ELF64 RELA table");
+      }
+      VAR records := image.file_range(entries.address).part(@offset 0, @size entries.size);
+      LOOP VALUE(offset SZ) FROM(0) UNTIL(entries.size) BY(24) DO {
+        VAR location := records.size_at(offset);
+        VAR type := records.word(offset + 8);
+        VAR index := records.word(offset + 12);
+        VAR addend := records.size_at(offset + 16);
+        IF (type == 0) {
+          CONTINUE;
+        }
+        VAR slot := .relocation_slot(@image image, @offset location);
+        IF (type == native_elf::relative && index == 0) {
+          write_relocation(@slot slot, @value .memory.base + addend);
+        } ELSE IF (type == native_elf::absolute || type == native_elf::global_data || type == native_elf::jump_slot) {
+          IF (index >= bindings.size() || bindings[index].kind == symbol_kind::thread_local) {
+            THROW load_error("Invalid ELF relocation symbol");
+          }
+          VAR value := bindings[index];
+          IF (value.indirect) {
+            VAR pending indirect_relocation;
+            pending.slot := slot;
+            pending.resolver := IBC_PUN#indirect_resolver(@ADDR value.address);
+            pending.addend := addend;
+            indirect.push_back(pending);
+          } ELSE {
+            write_relocation(@slot slot, @value value.address + addend);
+          }
+        } ELSE IF (type == native_elf::indirect_relative && native_elf::supports_indirect_functions && index == 0) {
+          require_segment(@image image, @offset addend, @size 1, @flags program::execute);
+          VAR pending indirect_relocation;
+          pending.slot := slot;
+          pending.resolver := IBC_PUN#indirect_resolver(@ADDR .memory.base + addend);
+          indirect.push_back(pending);
+        } ELSE IF (type == native_elf::thread_module || type == native_elf::thread_dynamic_offset ||
+            type == native_elf::thread_offset_relocation || type == native_elf::thread_descriptor) {
+          VAR thread_base := .thread_offset;
+          IF (index == 0) {
+            IF (.thread_data.size() == 0 || (type != native_elf::thread_module && addend >= .thread_data.size())) {
+              THROW load_error("Invalid local TLS offset");
+            }
+          } ELSE {
+            IF (index >= bindings.size() || bindings[index].kind != symbol_kind::thread_local) {
+              THROW load_error("Invalid TLS relocation symbol");
+            }
+            thread_base := bindings[index].thread_offset;
+          }
+          .relocate_thread(@image image, @location location, @type type, @offset thread_base, @addend addend);
+        } ELSE {
+          THROW load_error("Unsupported ELF relocation");
+        }
+      }
+    }
+
+    DOC <$ Named dynamic TLS indices identify the symbol itself as a base.
+      Local-dynamic indices use the start of the object's TLS image. $>
+    .relocate_thread FUNCTION(@image CONST& elf_image, @location SZ, @type SZ, @offset SZ, @addend SZ) CONST
+    {
+      IF (location % 8 != 0) {
+        THROW load_error("Misaligned ELF TLS relocation");
+      }
+      VAR word := IBC_PUN#(IBC MUT->SZ)(@ADDR .memory.base + location);
+      IF (type == native_elf::thread_module) {
+        word-> := offset;
+      } ELSE IF (type == native_elf::thread_dynamic_offset) {
+        word-> := addend;
+      } ELSE IF (type == native_elf::thread_descriptor) {
+        require_segment(@image image, @offset location, @size 16, @flags program::write);
+        VAR slot := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR .memory.base + location);
+        slot-> := IBC_GETADDR(@PTR native_elf::thread_offset<-);
+        VAR argument := IBC_PUN#(IBC MUT->SZ)(@ADDR .memory.base + location + (8 AS SZ));
+        argument-> := offset + addend;
+      } ELSE {
+        word-> := offset + addend;
+      }
+    }
+
+    .resolve_indirect FUNCTION(@relocations CONST& std::dynarr#indirect_relocation) MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(relocations.size()) DO {
+        VAR entry := relocations[index];
+        write_relocation(@slot entry.slot, @value entry.resolver() + entry.addend);
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.exports.size()) DO {
+        VAR value MUT& binding := .exports[index].value;
+        IF (value.indirect) {
+          VAR resolver := IBC_PUN#indirect_resolver(@ADDR value.address);
+          value.address := resolver();
+        }
+      }
+    }
+
+    .callbacks FUNCTION(@image CONST& elf_image, @single SZ, @entries table,
+      @output MUT& std::dynarr#ADDRESS) CONST
+    {
+      IF (single != 0) {
+        require_segment(@image image, @offset single, @size 1, @flags program::execute);
+        output.push_back(.memory.base + single);
+      }
+      IF (entries.size == 0) {
+        RETURN;
+      }
+      IF (entries.size % 8 != 0 || entries.address % 8 != 0) {
+        THROW load_error("Invalid ELF callback table");
+      }
+      require_segment(@image image, @offset entries.address, @size entries.size, @flags program::read);
+      LOOP VALUE(offset SZ) FROM(0) UNTIL(entries.size) BY(8) DO {
+        VAR callback := IBC_LOAD#ADDRESS(@ADDR .memory.base + entries.address + offset);
+        require_segment(@image image, @offset callback - .memory.base, @size 1, @flags program::execute);
+        output.push_back(callback);
+      }
+    }
+  }
+
+  DOC <$ The provider accepts required libraries and supplies imported addresses.
+    Static TLS storage must occupy the same thread-relative offset in every calling thread. $>
+  .CONSTRUCTOR FUNCTION(@image CONST& elf_image, @provider MUT& AUTO(provider_type),
+    @thread_storage io::buffer_ref DEFAULT(io::buffer_ref(@data NULL, @size 0)),
+    @source CONST& std::string DEFAULT(std::string()))
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(image.dependency_count()) DO {
+      VAR dependency := image.dependency(index);
+      IF (provider.supports(@library dependency) == FALSE) {
+        THROW load_error(@ARG "Unsupported ELF dependency", @name dependency);
+      }
+    }
+    .memory.map(@image image);
+    .headers.resize(image.programs.bytes.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.headers.size()) DO {
+      .headers[index] := image.programs.bytes.data[index];
+    }
+    .name := .name_view(@image image, @name image.name());
+    IF (source.size() != 0) {
+      .source.resize(source.size() +? 1);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(source.size()) DO {
+        .source[index] := source[index];
+      }
+      .source[source.size()] := 0;
+      IF (.name.size == 0) {
+        .name := filename(THIS.source_path());
+      }
+    }
+    IF (image.tls.size != 0) {
+      VAR address := IBC_GETADDR(@PTR thread_storage.data);
+      VAR alignment := image.tls.alignment;
+      .thread_padding := ((alignment - (address % alignment)) + (image.tls.address % alignment)) % alignment;
+      IF (address!? || .thread_padding > thread_storage.size || image.tls.size > thread_storage.size - .thread_padding) {
+        THROW load_error("Insufficient static TLS storage");
+      }
+      .thread_offset := (address + .thread_padding) - native_elf::thread_pointer();
+      .thread_data.resize(image.tls.size);
+    }
+    VAR bindings := .bind(@image image, @provider provider);
+    VAR indirect std::dynarr#indirect_relocation;
+    .relocate_packed(@image image, @entries image.tables.packed_relocations);
+    .relocate(@image image, @entries image.tables.relocations, @bindings bindings, @indirect indirect);
+    .relocate(@image image, @entries image.tables.procedure_relocations, @bindings bindings, @indirect indirect);
+    .memory.activate(@image image);
+    .resolve_indirect(@relocations indirect);
+    .memory.seal(@image image);
+    std::sort(@range .exports, @compare export_name_order());
+    IF (image.tls.size != 0) {
+      VAR data := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR .memory.base + image.tls.address);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(image.tls.file_size) DO {
+        .thread_data[index] := data[index];
+      }
+      .initialize_thread(@storage thread_storage);
+    }
+    .callbacks(@image image, @single image.tables.initialize, @entries image.tables.initializers, @output .initializers);
+    .callbacks(@image image, @single image.tables.finalize, @entries image.tables.finalizers, @output .finalizers);
+  }
+
+  DOC <$ Runs DT_INIT and DT_INIT_ARRAY once, after the provider has registered the mapping.
+    Constructors can resolve this object and launch workers that use its TLS. $>
+  .initialize FUNCTION() MUT
+  {
+    IF (.initialized) {
+      RETURN;
+    }
+    .initialized := TRUE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.initializers.size()) DO {
+      VAR call := IBC_PUN#initializer(@ADDR .initializers[index]);
+      call(% [(RUNTIME_MODULE::linux_argument_count AS CHECKED I32),
+        IBC_GETADDR(@PTR RUNTIME_MODULE::linux_arguments), IBC_GETADDR(@PTR RUNTIME_MODULE::linux_environment)]);
+    }
+    .initializers.clear();
+  }
+
+  DOC <$ The occupied prefix includes the padding required by the PT_TLS alignment. $>
+  .thread_storage_size FUNCTION() CONST: SZ
+  {
+    RETURN .thread_padding + .thread_data.size();
+  }
+
+  DOC <$ Initializes the current thread before its first entry into the shared object. $>
+  .initialize_thread FUNCTION(@storage io::buffer_ref) CONST
+  {
+    IF (.thread_data.size() != 0 && (storage.size < .thread_storage_size() ||
+        IBC_GETADDR(@PTR storage.data) + .thread_padding != native_elf::thread_pointer() + .thread_offset)) {
+      THROW load_error("Inconsistent static TLS location");
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.thread_data.size()) DO {
+      storage.data[.thread_padding + index] := .thread_data[index];
+    }
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    IF (.initialized == FALSE) {
+      RETURN;
+    }
+    VAR index := .finalizers.size();
+    LOOP WHILE (index != 0) DO {
+      index--;
+      VAR call := IBC_PUN#finalizer(@ADDR .finalizers[index]);
+      call();
+    }
+  }
+
+  DOC <$ Adding the load bias to an ELF virtual address yields its native address. $>
+  .load_bias FUNCTION() CONST: ADDRESS
+  {
+    RETURN .memory.base;
+  }
+
+  DOC <$ The original ELF64 program header table is valid throughout the mapping lifetime. $>
+  .program_headers FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN io::buffer_const_ref(@buffer .headers);
+  }
+
+  DOC <$ Returns whether an address lies in a loadable segment of this object. $>
+  .contains_address FUNCTION(@ARG:address ADDRESS) CONST: BOOL
+  {
+    IF (address - .memory.storage >= .memory.size) {
+      RETURN FALSE;
+    }
+    VAR headers elf_bytes :(.program_headers());
+    LOOP VALUE(offset SZ) FROM(0) UNTIL(headers.bytes.size) BY(56) DO {
+      VAR load segment :(@header headers.part(@offset offset, @size 56));
+      IF (load.type == program::load && load.contains(@address address - .memory.base, @size 1)) {
+        RETURN TRUE;
+      }
+    }
+    RETURN FALSE;
+  }
+
+  DOC <$ The returned path is zero-terminated when a file supplied the image.
+    An anonymous image reports its shared object name. $>
+  .source_path FUNCTION() CONST: io::buffer_const_ref
+  {
+    IF (.source.size() == 0) {
+      RETURN .name;
+    }
+    RETURN io::buffer_const_ref(@data .source[&0], @size .source.size() - 1);
+  }
+
+  .name_bytes FUNCTION() CONST: io::buffer_const_ref
+  {
+    RETURN .name;
+  }
+
+  DOC <$ A lookup with no version selects the default definition. $>
+  .resolve FUNCTION(@name io::buffer_const_ref, @version io::buffer_const_ref DEFAULT(io::buffer_const_ref()),
+    @kind symbol_kind DEFAULT(symbol_kind::unspecified)) CONST: ADDRESS
+  {
+    VAR key exported_symbol;
+    key.name := name;
+    VAR position := std::lower_bound(@range .exports, @value key, @compare export_name_order());
+    LOOP WHILE (position != .exports.END()) DO {
+      VAR item CONST& exported_symbol := position->;
+      IF (name.content_equals(item.name) == FALSE) {
+        BREAK;
+      }
+      position++;
+      IF (kind != symbol_kind::unspecified && item.value.kind != kind) {
+        CONTINUE;
+      }
+      IF ((version.size == 0 && item.hidden) ||
+          (version.size != 0 && version.content_equals(item.version) == FALSE)) {
+        CONTINUE;
+      }
+      IF (item.value.kind == symbol_kind::thread_local) {
+        RETURN native_elf::thread_pointer() + item.value.thread_offset;
+      }
+      RETURN item.value.address;
+    }
+    RETURN NULL;
+  }
+
+  DOC <$ Resolves a required entry point with the caller-supplied ABI signature. $>
+  .procedure TEMPLATE(@signature TYPE AUTO) FUNCTION(@name io::buffer_const_ref) CONST: signature
+  {
+    VAR address := .resolve(@name name, @kind symbol_kind::function);
+    IF (address!?) {
+      THROW load_error(@ARG "Missing library export", @name name);
+    }
+    RETURN IBC_PUN#signature(@ADDR address);
+  }
+}

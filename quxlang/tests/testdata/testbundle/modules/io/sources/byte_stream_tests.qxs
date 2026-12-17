@@ -151,19 +151,6 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     TEST_ASSERT(rejected && output.bytes().content_equals("!ab"));
   }
 
-  DOC <$ A fixed Huffman gzip member includes the CRC-32 check value for the ASCII
-    digits from one through nine, followed by the uncompressed size, both little endian. $>
-  ::gzip_member DUAL_TEST
-  {
-    VAR expected [29]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 51, 52, 50, 54, 49,
-      53, 51, 183, 176, 4, 0, 38, 57, 244, 203, 9, 0, 0, 0];
-    VAR output byte_writer;
-    output.write("prefix");
-    write_gzip(@input "123456789", @output output);
-    TEST_ASSERT(output.bytes().subrange(@offset 0, @size 6).content_equals("prefix"));
-    TEST_ASSERT(output.bytes().subrange(@offset 6).content_equals(buffer_const_ref(@data expected[&0], @size 29)));
-  }
-
   DOC <$ An incomplete read or an integer too large for a field leaves the cursor at the last valid boundary. $>
   ::network_fields UNIT_TEST
   {

@@ -1,0 +1,198 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::abi_tests INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  DOC <$ Static pthread initializers contain zeroes in the native lock and
+    condition variable fields. Both replacements must fit those fields. $>
+  ::inline_layout STATIC_TEST
+  {
+    TEST_ASSERT(SIZEOF(std::thin_mutex) == 4 && ALIGNOF(std::thin_mutex) <= 4);
+    TEST_ASSERT(SIZEOF(ATOMIC#I32) == 4 && ALIGNOF(ATOMIC#I32) <= 4);
+    TEST_ASSERT(SIZEOF(std::condition_variable) <= abi::clock_offset && ALIGNOF(std::condition_variable) <= 8);
+    TEST_ASSERT(SIZEOF(abi::barrier) <= 32 && ALIGNOF(abi::barrier) <= 8);
+  }
+
+  ::versioned_imports UNIT_TEST
+  {
+    VAR owner loader;
+    VAR provider glibc;
+    VAR request dynamic::import_symbol;
+    request.name := io::buffer_const_ref(@OTHER "pthread_create");
+    request.library := io::buffer_const_ref(@OTHER "libc.so.6");
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_2.34");
+    request.kind := dynamic::symbol_kind::function;
+    TEST_ASSERT(provider.resolve(@request request)??);
+    request.kind := dynamic::symbol_kind::object;
+    TEST_ASSERT(provider.resolve(@request request)!?);
+    request.kind := dynamic::symbol_kind::function;
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_9.0");
+    TEST_ASSERT(provider.resolve(@request request)!?);
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_2.34");
+    request.library := io::buffer_const_ref(@OTHER "unrelated.so");
+    TEST_ASSERT(provider.resolve(@request request)!?);
+    request.name := io::buffer_const_ref(@OTHER "pow");
+    request.library := io::buffer_const_ref(@OTHER "libm.so.6");
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_2.29");
+    TEST_ASSERT(provider.supports(@library request.library));
+    TEST_ASSERT(provider.resolve(@request request) == IBC_GETADDR(@PTR abi::power<-));
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_9.0");
+    TEST_ASSERT(provider.resolve(@request request)!?);
+    request.library := io::buffer_const_ref(@OTHER "libc.so.6");
+    request.name := io::buffer_const_ref(@OTHER "__libc_single_threaded");
+    request.kind := dynamic::symbol_kind::object;
+    TEST_ASSERT(provider.resolve(@request request)!?);
+    request.version := io::buffer_const_ref(@OTHER "GLIBC_2.32");
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR provider.resolve(@request request)) == 0);
+    TRY {
+      VAR nested loader;
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& dynamic::load_error {
+    }
+  }
+
+  DOC <$ A pre-epoch timestamp and a leap day exercise signed division
+    and normalization of out-of-range month and day fields. $>
+  ::utc_calendar UNIT_TEST
+  {
+    VAR seconds I64 := -1;
+    VAR date abi::calendar_time;
+    VAR item := date<-;
+    TEST_ASSERT(abi::split_time(% [IBC_GETADDR(@PTR seconds<-), item]) == item);
+    TEST_ASSERT(date.year == 69 && date.month == 11 && date.day == 31 && date.weekday == 3);
+    TEST_ASSERT(date.hour == 23 && date.minute == 59 && date.second == 59 && date.offset == 0);
+    date.year := 99;
+    date.month := 14;
+    date.day := 0;
+    TEST_ASSERT(abi::calendar_seconds(% [item]) == 951868799);
+    TEST_ASSERT(date.year == 100 && date.month == 1 && date.day == 29 && date.day_of_year == 59);
+  }
+
+  ::seeded_sequence UNIT_TEST
+  {
+    VAR owner loader;
+    TEST_ASSERT(abi::random_integer() == 1804289383);
+    TEST_ASSERT(abi::random_integer() == 846930886);
+    abi::seed_random(% [0]);
+    TEST_ASSERT(abi::random_integer() == 1804289383);
+  }
+
+  DOC <$ C math entry points distinguish negative zero and NaNs, preserve
+    subnormal values, and record domain and range errors in thread-local errno. $>
+  ::math_boundaries UNIT_TEST
+  {
+    VAR zero F64;
+    VAR negative := zero * -1;
+    VAR nan := zero / zero;
+    TEST_ASSERT(abi::extreme#(@real F64, @minimum TRUE)(% [zero, negative]) == negative);
+    TEST_ASSERT(abi::extreme#(@real F64, @minimum FALSE)(% [nan, negative]) == negative);
+    TEST_ASSERT(abi::power(% [negative, 3]) == negative);
+    TEST_ASSERT(abi::power(% [negative, 2]) == zero);
+    VAR invalid := abi::power(% [(-2), 0.5]);
+    TEST_ASSERT(IEEE_NOTEQUALS(invalid, invalid) && abi::error_number == 33);
+    TEST_ASSERT(abi::natural_logarithm(% [zero]) < 0 && abi::error_number == 34);
+    TEST_ASSERT(abi::single_power(% [0.25, 1.5]) == 0.125);
+    VAR e := abi::exponential(% [1]);
+    TEST_ASSERT(e > (2.718281828459 AS APPROXIMATE F64) && e < (2.718281828460 AS APPROXIMATE F64));
+    VAR smallest := abi::representation#F32(1 AS U32);
+    TEST_ASSERT(abi::narrow(abi::widen(smallest)) == smallest);
+    TEST_ASSERT(abi::single_power(% [2, (-149)]) == smallest);
+  }
+
+  ::aligned_storage UNIT_TEST
+  {
+    VAR bytes := abi::aligned_allocate(% [64, 128]);
+    TEST_ASSERT(bytes?? && bytes % (64 AS SZ) == 0);
+    abi::fill(% [bytes, 245, 128]);
+    VAR expanded := abi::resize(% [bytes, 192]);
+    TEST_ASSERT(expanded??);
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR expanded + (127 AS SZ)) == 245);
+    abi::release(% [expanded]);
+    TEST_ASSERT(abi::allocate_zeroed(% [((0 AS SZ) #!!), 2])!?);
+    TEST_ASSERT(abi::error_number == 12);
+    TEST_ASSERT(abi::aligned_allocate(% [3, 32])!?);
+    TEST_ASSERT(abi::error_number == 22);
+  }
+
+  ::worker_state STRUCT
+  {
+    .key VAR U32;
+    .rounds VAR U32;
+    .worker_errno VAR ADDRESS;
+  }
+
+  ::destroy_value FUNCTION(%argument ADDRESS) NOEXCEPT
+  {
+    VAR state := IBC_PUN#(MUT->worker_state)(@ADDR argument);
+    state->.rounds += 1;
+    IF (state->.rounds == 1) {
+      abi::set_specific(% [state->.key, argument]);
+    }
+  }
+
+  ::worker FUNCTION(%argument ADDRESS) NOEXCEPT: ADDRESS
+  {
+    VAR state := IBC_PUN#(MUT->worker_state)(@ADDR argument);
+    state->.worker_errno := abi::error_location();
+    IF (abi::get_specific(% [state->.key])?? || abi::set_specific(% [state->.key, argument]) != 0) {
+      RETURN NULL;
+    }
+    RETURN abi::get_specific(% [state->.key]);
+  }
+
+  DOC <$ This call uses the C parameter order from pthread.h. The key destructor
+    installs its value again so the worker must run a second cleanup pass. $>
+  ::worker_lifetime UNIT_TEST
+  {
+    VAR owner loader;
+    VAR state worker_state;
+    VAR argument := IBC_GETADDR(@PTR state<-);
+    VAR destructor := IBC_PUN#abi::cleanup(@ADDR IBC_GETADDR(@PTR destroy_value<-));
+    VAR entry := IBC_PUN#abi::entry_point(@ADDR IBC_GETADDR(@PTR worker<-));
+    TEST_ASSERT(abi::key_create(% [IBC_GETADDR(@PTR state.key<-), destructor]) == 0);
+    TEST_ASSERT(abi::set_specific(% [state.key, argument]) == 0);
+    VAR handle MUT->abi::thread_handle;
+    VAR result ADDRESS;
+    TEST_ASSERT(abi::thread_create(% [IBC_GETADDR(@PTR handle<-), NULL, entry, argument]) == 0);
+    TEST_ASSERT(abi::thread_join(% [handle, IBC_GETADDR(@PTR result<-)]) == 0);
+    TEST_ASSERT(result == argument && state.rounds == 2);
+    TEST_ASSERT(state.worker_errno != abi::error_location());
+    TEST_ASSERT(abi::get_specific(% [state.key]) == argument);
+    TEST_ASSERT(abi::key_delete(% [state.key]) == 0);
+    TEST_ASSERT(abi::set_specific(% [state.key, NULL]) == 22);
+  }
+
+  ::recursive_mutex UNIT_TEST
+  {
+    VAR bytes [48]BYTE ALIGN(8);
+    bytes[16] := 1;
+    VAR mutex := IBC_GETADDR(@PTR bytes[&0]);
+    TEST_ASSERT(abi::mutex_lock(% [mutex]) == 0);
+    TEST_ASSERT(abi::mutex_try_lock(% [mutex]) == 0);
+    TEST_ASSERT(abi::mutex_unlock(% [mutex]) == 0);
+    TEST_ASSERT(abi::mutex_unlock(% [mutex]) == 0);
+    TEST_ASSERT(abi::mutex_unlock(% [mutex]) == 1);
+    TEST_ASSERT(abi::mutex_init(% [mutex, NULL]) == 0);
+    TEST_ASSERT(abi::mutex_lock(% [mutex]) == 0);
+    TEST_ASSERT(abi::mutex_try_lock(% [mutex]) == 16);
+    TEST_ASSERT(abi::mutex_unlock(% [mutex]) == 0);
+  }
+
+  DOC <$ snprintf returns the full length even for truncated output. A
+    bounded string argument can occupy exactly the specified precision. $>
+  ::diagnostic_format UNIT_TEST
+  {
+    VAR pattern STRING_CONSTANT := "%.3s:%.2d%%\0";
+    VAR input [3]BYTE :['A', 'B', 'C'];
+    VAR text [6]BYTE;
+    VAR source SZ := IBC_GETADDR(@PTR input[&0]) - NULL;
+    VAR print := IBC_PUN#(CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS, SZ, ADDRESS, SZ, I32: I32))(
+      @ADDR IBC_GETADDR(@PTR abi::print_buffer<-));
+    VAR size := print(% [IBC_GETADDR(@PTR text[&0]), text.SIZE(), IBC_GETADDR(@PTR pattern.BEGIN()), source, 7]);
+    VAR bytes io::buffer_const_ref :(@data text[&0], @size text.SIZE());
+    TEST_ASSERT(size == 7 && bytes.content_equals("ABC:0\0"));
+  }
+}

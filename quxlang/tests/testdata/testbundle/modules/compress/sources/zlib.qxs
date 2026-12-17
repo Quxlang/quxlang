@@ -1,0 +1,31 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ Appends an RFC 1950 stream with a 32 KiB window and no preset dictionary.
+  The input and output occupy independent storage. $>
+::write_zlib FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  output.write_byte(120);
+  output.write_byte(1);
+  deflate_block(@input input, @output output);
+  VAR first U32 := 1;
+  VAR second U32;
+  VAR position SZ;
+  LOOP WHILE (position < input.size) DO {
+    // The two Adler-32 sums fit in 32 bits for at most 5552 bytes between reductions.
+    VAR count := input.size - position;
+    IF (count > 5552) {
+      count := 5552;
+    }
+    LOOP VALUE(index SZ) FROM(position) UNTIL(position + count) DO {
+      first += input.data[index] AS U8 AS U32;
+      second += first;
+    }
+    first %= 65521;
+    second %= 65521;
+    position += count;
+  }
+  output.number(@value second AS U64, @width 2);
+  output.number(@value first AS U64, @width 2);
+}

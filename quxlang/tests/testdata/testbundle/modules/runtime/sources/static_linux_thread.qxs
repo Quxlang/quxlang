@@ -316,12 +316,23 @@ LABEL static_linux_x86_set_thread_area_done;
     BR %r14
   }
 
+  DOC <$ The glibc AMD64 thread control block exposes the thread pointer at
+    FS:0, the self pointer at FS:16 and the stack protector guard at FS:40.
+    Linux supplies the guard material in AT_RANDOM on the initial stack. $>
+  ::static_linux_variant_two_tcb_words INCLUDE_IF(ARCH_IS_X64) STATIC SZ := 6;
+  ::static_linux_variant_two_tcb_words INCLUDE_IF(ARCH_IS_X64 == FALSE) STATIC SZ := 2;
+
   ::static_linux_variant_two_tcb_initialize_x64 ASM_PROCEDURE X64
-    CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE))
+    CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE), @random ADDRESS)
   {
     MOV [RDI], RDI
-    XOR RAX, RAX
-    MOV [RDI+8], RAX
+    MOV [RDI+16], RDI
+    TEST RSI, RSI
+    JZ static_linux_tcb_ready
+    MOV RAX, [RSI]
+    XOR AL, AL
+    MOV [RDI+40], RAX
+  LABEL static_linux_tcb_ready;
     RET
   }
 
@@ -367,7 +378,7 @@ DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if 
   {
     VAR thread_control_block_end SZ := static_linux_checked_size_add(
       @left thread_pointer_offset,
-      @right SIZEOF(UINTPTR) * 2
+      @right SIZEOF(UINTPTR) * static_linux_variant_two_tcb_words
     );
     IF (thread_control_block_end > layout_size)
     {
@@ -402,7 +413,8 @@ DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if 
   STATIC_IF(ARCH_IS_X64)
   {
     static_linux_variant_two_tcb_initialize_x64(
-      @thread_pointer result.thread_pointer
+      @thread_pointer result.thread_pointer,
+      @random linux_auxiliary_random
     );
   }
   STATIC_ELSE STATIC_IF(ARCH_IS_X86)

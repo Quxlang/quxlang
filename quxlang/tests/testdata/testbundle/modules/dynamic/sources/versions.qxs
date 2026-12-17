@@ -1,0 +1,91 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ An ELF version index identifies either a definition in this object or
+    a requirement attached to one of the DT_NEEDED libraries. $>
+  ::version_name STRUCT
+  {
+    .library VAR io::buffer_const_ref;
+    .name VAR io::buffer_const_ref;
+  }
+
+  ::version_table STRUCT
+  {
+    .entries VAR std::dynarr#version_name;
+
+    .add FUNCTION(@index SZ, @library io::buffer_const_ref, @name io::buffer_const_ref) MUT
+    {
+      IF (index <= 1) {
+        RETURN;
+      }
+      IF (index >= .entries.size()) {
+        .entries.resize(index + 1);
+      }
+      IF (.entries[index].name.size != 0 || name.size == 0) {
+        THROW load_error("Invalid or duplicate ELF version");
+      }
+      .entries[index].library := library;
+      .entries[index].name := name;
+    }
+
+    .lookup FUNCTION(@ARG:index SZ) CONST: version_name
+    {
+      IF (index <= 1) {
+        RETURN version_name();
+      }
+      IF (index >= .entries.size() || .entries[index].name.size == 0) {
+        THROW load_error("Undefined ELF symbol version index");
+      }
+      RETURN .entries[index];
+    }
+
+    DOC <$ Each Verneed record names a library and a chain of Vernaux version requirements. $>
+    .requirements FUNCTION(@records elf_bytes, @count SZ, @strings elf_bytes) MUT
+    {
+      VAR offset SZ;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        VAR need := records.part(@offset offset, @size 16);
+        VAR names := need.integer(@offset 2, @width 2) AS CHECKED SZ;
+        VAR library := strings.text(need.word(4));
+        VAR cursor := offset +? need.word(8);
+        IF (need.integer(@offset 0, @width 2) != 1 || library.size == 0) {
+          THROW load_error("Invalid ELF version requirement");
+        }
+        LOOP VALUE(version SZ) FROM(0) UNTIL(names) DO {
+          VAR entry := records.part(@offset cursor, @size 16);
+          VAR other := entry.integer(@offset 6, @width 2) AS CHECKED SZ;
+          .add(@index other #&& 32767, @library library, @name strings.text(entry.word(8)));
+          IF (version + 1 < names && entry.word(12) < 16) {
+            THROW load_error("Invalid ELF version name chain");
+          }
+          cursor := cursor +? entry.word(12);
+        }
+        IF (index + 1 < count && need.word(12) < 16) {
+          THROW load_error("Invalid ELF version requirement chain");
+        }
+        offset := offset +? need.word(12);
+      }
+    }
+
+    DOC <$ The first Verdaux record supplies the version's own name. $>
+    .definitions FUNCTION(@records elf_bytes, @count SZ, @strings elf_bytes) MUT
+    {
+      VAR offset SZ;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        VAR entry := records.part(@offset offset, @size 20);
+        VAR number := entry.integer(@offset 4, @width 2) AS CHECKED SZ;
+        IF (entry.integer(@offset 0, @width 2) != 1 || entry.integer(@offset 6, @width 2) == 0 ||
+            (index + 1 < count && entry.word(16) < 20)) {
+          THROW load_error("Invalid ELF version definition");
+        }
+        VAR name := records.word(offset +? entry.word(12));
+        .add(@index number #&& 32767, @library io::buffer_const_ref(), @name strings.text(name));
+        offset := offset +? entry.word(16);
+      }
+    }
+  }
+}

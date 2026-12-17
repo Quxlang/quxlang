@@ -1,0 +1,202 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT std;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::operation ENUM [character DEFAULT, alternative, beginning, ending];
+
+  DOC <$ The C locale matcher accepts extended expressions without captures.
+    Character terms consume a byte from their set, with an optional repeat
+    or skip. Anchors test the current position without consuming input. $>
+  ::term STRUCT
+  {
+    .members VAR [4]U64;
+    .optional VAR BOOL;
+    .repeat VAR BOOL;
+    .action VAR operation;
+
+    .include FUNCTION(@ARG:value BYTE) MUT
+    {
+      VAR index := value AS U8 AS SZ;
+      .members[index / 64] #||= (1 AS U64) #++ (index % 64);
+    }
+
+    .matches FUNCTION(@ARG:value BYTE) CONST: BOOL
+    {
+      VAR index := value AS U8 AS SZ;
+      RETURN (.members[index / 64] #&& ((1 AS U64) #++ (index % 64))) != 0;
+    }
+  }
+
+  ::expression STRUCT
+  {
+    .terms VAR std::dynarr#term;
+
+    .compile FUNCTION(@source IBC CONST=>>BYTE) MUT: I32
+    {
+      VAR index SZ;
+      LOOP WHILE (source[index] != 0) DO {
+        VAR item term;
+        VAR token := source[index];
+        index++;
+        IF (token == '|' || token == '^' || token == '$') {
+          IF (token == '|') {
+            item.action := operation::alternative;
+          } ELSE IF (token == '^') {
+            item.action := operation::beginning;
+          } ELSE {
+            item.action := operation::ending;
+          }
+          .terms.push_back(item);
+          CONTINUE;
+        }
+        IF (token == '.') {
+          LOOP VALUE(word SZ) FROM(0) UNTIL(item.members.SIZE()) DO {
+            item.members[word] := (0 AS U64) #!!;
+          }
+        } ELSE IF (token == '[') {
+          VAR inverted := source[index] == '^';
+          IF (inverted) {
+            index++;
+          }
+          LOOP DO {
+            VAR first := source[index];
+            IF (first == 0 || first == '[') {
+              RETURN 2;
+            }
+            index++;
+            IF (source[index] == '-' && source[index + 1] != ']') {
+              VAR last := source[index + 1];
+              IF (last < first) {
+                RETURN 11;
+              }
+              index += 2;
+              LOOP VALUE(value SZ) FROM(first AS U8 AS SZ) UNTIL((last AS U8 AS SZ) + 1) DO {
+                item.include(value AS CHECKED U8 AS BYTE);
+              }
+            } ELSE {
+              item.include(first);
+            }
+            IF (source[index] == ']') {
+              index++;
+              BREAK;
+            }
+          }
+          IF (inverted) {
+            LOOP VALUE(word SZ) FROM(0) UNTIL(item.members.SIZE()) DO {
+              item.members[word] := item.members[word] #!!;
+            }
+          }
+        } ELSE IF (token == '\\') {
+          IF (source[index] == 0) {
+            RETURN 5;
+          }
+          item.include(source[index]);
+          index++;
+        } ELSE IF (token == '(' || token == ')' || token == '{' ||
+            token == '*' || token == '?' || token == '+') {
+          RETURN 2;
+        } ELSE {
+          item.include(token);
+        }
+        VAR suffix := source[index];
+        item.optional := suffix == '*' || suffix == '?';
+        item.repeat := suffix == '*' || suffix == '+';
+        IF (item.optional || item.repeat) {
+          index++;
+        }
+        .terms.push_back(item);
+      }
+      RETURN 0;
+    }
+
+    DOC <$ After each byte, matched[i] indicates that a suffix satisfies
+      the current alternative through term i. The update uses linear storage. $>
+    .search FUNCTION(@text IBC CONST=>>BYTE, @flags I32) CONST: BOOL
+    {
+      VAR matched std::dynarr#BOOL;
+      matched.resize(.terms.size());
+      VAR position SZ;
+      LOOP DO {
+        VAR preceding := TRUE;
+        VAR prefix := TRUE;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.terms.size()) DO {
+          VAR item CONST& term := .terms[index];
+          IF (item.action == operation::alternative) {
+            IF (prefix) {
+              RETURN TRUE;
+            }
+            preceding := TRUE;
+            prefix := TRUE;
+            CONTINUE;
+          }
+          VAR previous := matched[index];
+          IF (item.action == operation::beginning) {
+            prefix := prefix && position == 0 && (flags #&& 1) == 0;
+          } ELSE IF (item.action == operation::ending) {
+            prefix := prefix && text[position] == 0 && (flags #&& 2) == 0;
+          } ELSE {
+            VAR consumed := position != 0 && (preceding || (previous && item.repeat)) &&
+              item.matches(text[position - 1]);
+            prefix := consumed || (prefix && item.optional);
+          }
+          matched[index] := prefix;
+          preceding := previous;
+        }
+        IF (prefix || text[position] == 0) {
+          RETURN prefix;
+        }
+        position++;
+      }
+    }
+  }
+
+  ::compile_expression FUNCTION(%output ADDRESS, %pattern ADDRESS, %flags I32) NOEXCEPT: I32
+  {
+    IF (flags != 9) { // REG_EXTENDED | REG_NOSUB
+      RETURN 2;
+    }
+    VAR compiled MUT->expression;
+    TRY {
+      NEW TO(compiled);
+      VAR status := compiled->.compile(@source IBC_PUN#(IBC CONST=>>BYTE)(@ADDR pattern));
+      IF (status != 0) {
+        DELETE compiled;
+        RETURN status;
+      }
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      IF (compiled??) {
+        DELETE compiled;
+      }
+      RETURN 12;
+    }
+    VAR slot := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+    slot-> := IBC_GETADDR(@PTR compiled);
+    RETURN 0;
+  }
+
+  ::search_expression FUNCTION(%expression_address ADDRESS, %text ADDRESS, %count SZ,
+    %matches ADDRESS, %flags I32) NOEXCEPT: I32
+  {
+    IF (flags < 0 || flags > 3) {
+      RETURN 2;
+    }
+    VAR compiled := IBC_PUN#(CONST->expression)(@ADDR IBC_LOAD#ADDRESS(@ADDR expression_address));
+    TRY {
+      IF (compiled->.search(@text IBC_PUN#(IBC CONST=>>BYTE)(@ADDR text), @flags flags)) {
+        RETURN 0;
+      }
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      RETURN 12;
+    }
+    RETURN 1;
+  }
+
+  ::release_expression FUNCTION(%address ADDRESS) NOEXCEPT
+  {
+    VAR compiled := IBC_PUN#(MUT->expression)(@ADDR IBC_LOAD#ADDRESS(@ADDR address));
+    DELETE compiled;
+  }
+}

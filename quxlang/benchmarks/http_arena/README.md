@@ -40,8 +40,8 @@ python3 "$arena/build.py" --qxc misc/build/buildspaces/system-clang/quxlang/Rele
 
 The compiler writes `server` and the optional `tests` executable under
 `$work/output/<platform>-<cpu>`. Directory names use lowercase letters.
-The test executables cover `std`, `io`, `net` and the six protocol and
-data modules. Linux outputs run in a matching Linux environment.
+The test executables cover the runtime, `std`, `io`, `compress`, `net` and
+the protocol and data modules. Linux outputs run in a matching Linux environment.
 
 ## Local inputs
 
@@ -231,7 +231,7 @@ flow-control stalls.
 
 ```sh
 "$work/output/macos-arm64/tests" "--test-filter=MODULE(RUNTIME)::unwind_"
-for module in std crypto http grpc protobuf json quic tls xml; do
+for module in std compress crypto http grpc protobuf json quic tls xml; do
   "$work/output/macos-arm64/tests" "--test-filter=MODULE($module)::" || exit 1
 done
 "$work/verify" -server "$server" -dataset "$work/dataset.json"

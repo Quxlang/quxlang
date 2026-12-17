@@ -1,0 +1,372 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT dynamic;
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
+{
+  ::entry_point ALIAS CONST->PROCEDURE CCALL NOEXCEPT(ADDRESS: ADDRESS);
+
+  ::thread_handle STRUCT
+  {
+    .worker VAR std::optional#std::thread;
+    .id VAR ATOMIC#I32;
+    .published VAR ATOMIC#BOOL;
+    .detached VAR BOOL;
+    .next VAR MUT->thread_handle;
+    .result VAR ADDRESS;
+
+    DOC <$ An affinity query can race the worker's first instruction. A negative
+      waiting state requests notification only for that race. A finished worker
+      reports ESRCH even if the kernel has already reused its thread ID. $>
+    .native_id FUNCTION() MUT: I32
+    {
+      LOOP DO {
+        VAR observed := .id.LOAD#ATOMIC_ACQUIRE();
+        IF (observed > 0 || observed == -2) {
+          RETURN observed;
+        }
+        IF (observed == 0) {
+          .id.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+            @EXPECTED observed, @DESIRED -1);
+        }
+        RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .id<-), @expected (0 AS U32) #!!);
+      }
+    }
+  }
+
+  ::main_handle VAR PER_THREAD thread_handle;
+  ::self VAR PER_THREAD MUT->thread_handle;
+  ::values VAR PER_THREAD std::dynarr#ADDRESS;
+  ::thread_destructors VAR PER_THREAD std::dynarr#registration;
+
+  DOC <$ The loader retains every DSO until the last worker exits. A thread
+    can therefore register callbacks without a separate reference count. $>
+  ::register_thread_cleanup FUNCTION(%callback cleanup, %argument ADDRESS, %object ADDRESS) NOEXCEPT: I32
+  {
+    VAR entry registration;
+    entry.callback := callback;
+    entry.argument := argument;
+    entry.object := object;
+    TRY {
+      thread_destructors.push_back(entry);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      RETURN -1;
+    }
+    RETURN 0;
+  }
+
+  DOC <$ C++ thread-local destructors run in reverse registration order
+    before POSIX key destructors. Each entry is removed before invocation
+    because a destructor can initialize another thread-local object. $>
+  ::release_thread FUNCTION()
+  {
+    LOOP WHILE (thread_destructors.size() != 0) DO {
+      VAR entry := thread_destructors[thread_destructors.size() - 1];
+      thread_destructors.pop_back();
+      entry.callback(% [(entry.argument)]);
+    }
+    release_values();
+  }
+
+  ::thread_self FUNCTION() NOEXCEPT: MUT->thread_handle
+  {
+    IF (self!?) {
+      self := main_handle<-;
+      self->.id.STORE#ATOMIC_RELEASE(syscall::linux::gettid());
+    }
+    RETURN self;
+  }
+
+  ::key_create FUNCTION(%output ADDRESS, %destructor cleanup) NOEXCEPT: I32
+  {
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    VAR item key;
+    item.active := TRUE;
+    item.destructor := destructor;
+    VAR index := current->.keys.size();
+    IF (index >= 4294967295) {
+      RETURN linux_error::try_again;
+    }
+    TRY {
+      current->.keys.push_back(item);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      RETURN linux_error::out_of_memory;
+    }
+    VAR value := IBC_PUN#(IBC MUT->U32)(@ADDR output);
+    value-> := index AS CHECKED U32;
+    RETURN 0;
+  }
+
+  ::key_delete FUNCTION(%index U32) NOEXCEPT: I32
+  {
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    IF (index AS SZ >= current->.keys.size() || current->.keys[index AS SZ].active == FALSE) {
+      RETURN linux_error::invalid_argument;
+    }
+    current->.keys[index AS SZ].active := FALSE;
+    RETURN 0;
+  }
+
+  ::set_specific FUNCTION(%key U32, %value ADDRESS) NOEXCEPT: I32
+  {
+    VAR index := key AS SZ;
+    {
+      current->.lock.lock();
+      DEFER { current->.lock.unlock(); }
+      IF (index >= current->.keys.size() || current->.keys[index].active == FALSE) {
+        RETURN linux_error::invalid_argument;
+      }
+    }
+    TRY {
+      IF (index >= values.size()) {
+        values.resize(index + 1);
+      }
+      values[index] := value;
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      RETURN linux_error::out_of_memory;
+    }
+    RETURN 0;
+  }
+
+  ::get_specific FUNCTION(%key U32) NOEXCEPT: ADDRESS
+  {
+    IF (key AS SZ >= values.size()) {
+      RETURN NULL;
+    }
+    RETURN values[key AS SZ];
+  }
+
+  DOC <$ POSIX permits a key destructor to install another value during thread exit. $>
+  ::release_values FUNCTION()
+  {
+    LOOP VALUE(pass SZ) FROM(0) UNTIL(4) DO {
+      VAR invoked BOOL;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(values.size()) DO {
+        VAR value := values[index];
+        IF (value!?) {
+          CONTINUE;
+        }
+        VAR item key;
+        {
+          current->.lock.lock();
+          DEFER { current->.lock.unlock(); }
+          item := current->.keys[index];
+        }
+        values[index] := NULL;
+        IF (item.active && item.destructor??) {
+          item.destructor(% [value]);
+          invoked := TRUE;
+        }
+      }
+      IF (invoked == FALSE) {
+        BREAK;
+      }
+    }
+    values.clear();
+  }
+
+  ::invocation STRUCT
+  {
+    .parent VAR MUT->context;
+    .handle VAR MUT->thread_handle;
+    .entry VAR entry_point;
+    .argument VAR ADDRESS;
+
+    .OPERATOR() FUNCTION()
+    {
+      current := .parent;
+      self := .handle;
+      IF (self->.id.EXCHANGE#ATOMIC_ACQREL(syscall::linux::gettid()) == -1) {
+        RUNTIME_MODULE::notify_all_at_address(@address IBC_GETADDR(@PTR self->.id<-), @size SIZEOF(I32));
+      }
+      VAR storage := current->.thread_bytes();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(current->.libraries.size()) DO {
+        VAR library := current->.libraries[index].mapping.get();
+        VAR size := library->.thread_storage_size();
+        IF (size != 0) {
+          library->.initialize_thread(@storage storage);
+          storage := storage.subrange(@offset size);
+        }
+      }
+      VAR argument := .argument;
+      self->.result := .entry(% [argument]);
+      release_thread();
+      self->.id.STORE#ATOMIC_RELEASE(-2);
+      current := NULL;
+      self := NULL;
+    }
+  }
+
+  DOC <$ A detached worker transfers ownership of its guarded stack and
+    TLS to the loader. Completed workers are collected on the next launch.
+    Teardown joins the remaining workers before unmapping their code. $>
+  ::thread_detach FUNCTION(%handle MUT->thread_handle) NOEXCEPT: I32
+  {
+    current->.lock.lock();
+    DEFER { current->.lock.unlock(); }
+    IF (handle == current->.owner || handle->.detached) {
+      RETURN linux_error::invalid_argument;
+    }
+    handle->.detached := TRUE;
+    handle->.next := current->.detached;
+    current->.detached := handle;
+    RETURN 0;
+  }
+
+  ::collect_detached FUNCTION(@wait BOOL)
+  {
+    LOOP DO {
+      VAR selected MUT->thread_handle;
+      {
+        current->.lock.lock();
+        DEFER { current->.lock.unlock(); }
+        VAR previous MUT->thread_handle;
+        VAR candidate := current->.detached;
+        LOOP WHILE (candidate??) DO {
+          IF (candidate->.published.LOAD#ATOMIC_ACQUIRE() &&
+              (wait || candidate->.id.LOAD#ATOMIC_ACQUIRE() == -2)) {
+            selected := candidate;
+            IF (previous??) {
+              previous->.next := candidate->.next;
+            } ELSE {
+              current->.detached := candidate->.next;
+            }
+            BREAK;
+          }
+          previous := candidate;
+          candidate := candidate->.next;
+        }
+      }
+      IF (selected!?) { RETURN; }
+      selected->.worker.value().join();
+      DELETE selected;
+    }
+  }
+
+  ::thread_create FUNCTION(%output ADDRESS, %attributes ADDRESS, %entry entry_point, %argument ADDRESS) NOEXCEPT: I32
+  {
+    IF (attributes??) {
+      RETURN linux_error::unsupported;
+    }
+    collect_detached(@wait FALSE);
+    VAR call invocation;
+    call.parent := current;
+    call.entry := entry;
+    call.argument := argument;
+    TRY {
+      NEW TO(call.handle);
+      VAR slot := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+      slot-> := IBC_GETADDR(@PTR call.handle);
+      call.handle->.worker.emplace(@ARG call);
+      call.handle->.published.STORE#ATOMIC_RELEASE(TRUE);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      IF (call.handle??) {
+        DELETE FROM(call.handle);
+      }
+      RETURN linux_error::try_again;
+    }
+    RETURN 0;
+  }
+
+  ::thread_join FUNCTION(%handle MUT->thread_handle, %output ADDRESS) NOEXCEPT: I32
+  {
+    IF (handle == thread_self()) {
+      RETURN linux_error::deadlock;
+    }
+    handle->.worker.value().join();
+    IF (output??) {
+      VAR slot := IBC_PUN#(IBC MUT->ADDRESS)(@ADDR output);
+      slot-> := handle->.result;
+    }
+    DELETE handle;
+    RETURN 0;
+  }
+
+  ::same_thread FUNCTION(%left MUT->thread_handle, %right MUT->thread_handle) NOEXCEPT: I32
+  {
+    IF (left == right) {
+      RETURN 1;
+    }
+    RETURN 0;
+  }
+
+  ::set_priority FUNCTION(%handle MUT->thread_handle, %priority I32) NOEXCEPT: I32
+  {
+    VAR id := handle->.native_id();
+    IF (id < 0) {
+      RETURN linux_error::no_such_thread;
+    }
+    RETURN 0 - syscall::linux::thread_priority(@thread id, @parameters IBC_GETADDR(@PTR priority<-));
+  }
+
+  ::set_scheduler FUNCTION(%handle MUT->thread_handle, %policy I32, %parameters ADDRESS) NOEXCEPT: I32
+  {
+    VAR id := handle->.native_id();
+    IF (id < 0) {
+      RETURN linux_error::no_such_thread;
+    }
+    RETURN 0 - syscall::linux::thread_scheduler(@thread id, @policy policy, @parameters parameters);
+  }
+
+  ::thread_name FUNCTION(%handle MUT->thread_handle, %name ADDRESS) NOEXCEPT: I32
+  {
+    IF (handle != thread_self()) {
+      RETURN linux_error::unsupported;
+    }
+    IF (string_length#BYTE(% [name]) >= 16) {
+      RETURN linux_error::out_of_range;
+    }
+    RETURN 0 - syscall::linux::set_thread_name(@name name);
+  }
+
+  ::get_affinity FUNCTION(%handle MUT->thread_handle, %size SZ, %mask ADDRESS) NOEXCEPT: I32
+  {
+    VAR id := handle->.native_id();
+    IF (id < 0) {
+      RETURN linux_error::no_such_thread;
+    }
+    VAR result := syscall::linux::sched_getaffinity(@thread id, @size size, @mask mask);
+    IF (result < 0) {
+      RETURN 0 - result;
+    }
+    VAR bytes := result AS CHECKED SZ;
+    fill(% [(mask + bytes), 0, (size - bytes)]);
+    RETURN 0;
+  }
+
+  ::set_affinity FUNCTION(%handle MUT->thread_handle, %size SZ, %mask ADDRESS) NOEXCEPT: I32
+  {
+    VAR id := handle->.native_id();
+    IF (id < 0) {
+      RETURN linux_error::no_such_thread;
+    }
+    RETURN 0 - syscall::linux::sched_setaffinity(@thread id, @size size, @mask mask);
+  }
+
+  DOC <$ CPU_ALLOC rounds the mask up to a whole number of native words. $>
+  ::allocate_cpu_mask FUNCTION(%count SZ) NOEXCEPT: ADDRESS
+  {
+    VAR width := SIZEOF(SZ) * 8;
+    VAR words := count / width;
+    IF (count % width != 0) { words++; }
+    RETURN allocate(% [(words * SIZEOF(SZ))]);
+  }
+
+  ::processor_count FUNCTION(%size SZ, %mask ADDRESS) NOEXCEPT: I32
+  {
+    VAR bytes := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR mask);
+    VAR count I32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+      VAR value := bytes[index] AS U8;
+      LOOP WHILE (value != 0) DO {
+        value #&&= value - 1;
+        count++;
+      }
+    }
+    RETURN count;
+  }
+}
