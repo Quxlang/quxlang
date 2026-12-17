@@ -4,7 +4,7 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::async_files INCLUDE_IF(OS_MACOS || OS_LINUX) NAMESPACE
+::async_files INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX) NAMESPACE
 {
   PRIVATE(MODULE)
   {
@@ -15,7 +15,7 @@ IMPORT syscall;
     ::cached_file FUNCTION(): io::file
     {
       VAR native I32;
-      STATIC_IF(OS_MACOS)
+      STATIC_IF(OS_IS_MACOS)
       {
         VAR name STRING_CONSTANT := "/tmp/quxlang-bench-XXXXXX";
         VAR path [32]BYTE;
@@ -82,7 +82,7 @@ IMPORT syscall;
   }
 
   DOC <$ Reads sixteen cached pages through the runtime-selected future or a concrete native operation in the coroutine frame. $>
-  ::serial_pages INCLUDE_IF(OS_LINUX) TEMPLATE(@T:request_type TYPE) FUNCTION(@runtime MUT& io::async_runtime, @descriptor io::io_descriptor_ref) ASYNC: SZ
+  ::serial_pages INCLUDE_IF(OS_IS_LINUX) TEMPLATE(@T:request_type TYPE) FUNCTION(@runtime MUT& io::async_runtime, @descriptor io::io_descriptor_ref) ASYNC: SZ
   {
     VAR page [page_size]BYTE;
     VAR buffer io::buffer_ref :(@data page[&0], @size page.SIZE());
@@ -105,7 +105,7 @@ IMPORT syscall;
   }
 
   DOC <$ Measures the cost of a runtime-selected operation and its future against the same positioned read constructed in the awaiting frame. $>
-  ::linux_positioned_reads INCLUDE_IF(OS_LINUX) BENCHMARK(@concrete BOOL)
+  ::linux_positioned_reads INCLUDE_IF(OS_IS_LINUX) BENCHMARK(@concrete BOOL)
     CASE("selected", @concrete FALSE) CASE("concrete", @concrete TRUE) BODY
   {
     VAR file := cached_file();

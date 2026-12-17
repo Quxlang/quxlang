@@ -47,7 +47,7 @@ scope. They can appear among declarations and inside namespaces. Repeating the
 same import is permitted. An explicit name and a condition can be written as:
 
 ```quxlang
-::platform IMPORT_IF(OS_LINUX) linux_support;
+::platform IMPORT_IF(OS_IS_LINUX) linux_support;
 ```
 
 A public `ALIAS` exposes an imported owner through the importing module. The

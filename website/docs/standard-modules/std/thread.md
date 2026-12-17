@@ -132,10 +132,10 @@ holds selects the row.
 
 | Condition | Thread creation | Creation failure | Join | Join failure |
 | --- | --- | --- | --- | --- |
-| `OS_MACOS` | `pthread_create` from `/usr/lib/libSystem.B.dylib` with default attributes | `PANIC "pthread_create failed."` | `pthread_join` | `PANIC "pthread_join failed."` |
+| `OS_IS_MACOS` | `pthread_create` from `/usr/lib/libSystem.B.dylib` with default attributes | `PANIC "pthread_create failed."` | `pthread_join` | `PANIC "pthread_join failed."` |
 | `ENVIRONMENT_IS_GLIBC` | `pthread_create` with symbol version `GLIBC_2.34` and default attributes | `PANIC "pthread_create failed."` | `pthread_join` with symbol version `GLIBC_2.34` | `PANIC "pthread_join failed."` |
-| `OS_WINDOWS` | `CreateThread` from `kernel32` with a stack size of zero and creation flags of zero | `PANIC "CreateThread failed."` | `WaitForSingleObject` with an infinite timeout, followed by `CloseHandle` | `PANIC "WaitForSingleObject failed while joining a thread."` or `PANIC "CloseHandle failed after joining a thread."` |
-| `OS_LINUX && ENVIRONMENT_IS_STATIC` | The runtime module allocates a stack mapping and a thread-local storage block, and `RUNTIME_MODULE::static_linux_clone` starts the thread. | `PANIC "clone failed while creating a thread."` after the storage block and the stack mapping are released | `RUNTIME_MODULE::static_linux_thread_wait`, followed by release of the storage block and the stack mapping | None |
+| `OS_IS_WINDOWS` | `CreateThread` from `kernel32` with a stack size of zero and creation flags of zero | `PANIC "CreateThread failed."` | `WaitForSingleObject` with an infinite timeout, followed by `CloseHandle` | `PANIC "WaitForSingleObject failed while joining a thread."` or `PANIC "CloseHandle failed after joining a thread."` |
+| `OS_IS_LINUX && ENVIRONMENT_IS_STATIC` | The runtime module allocates a stack mapping and a thread-local storage block, and `RUNTIME_MODULE::static_linux_clone` starts the thread. | `PANIC "clone failed while creating a thread."` after the storage block and the stack mapping are released | `RUNTIME_MODULE::static_linux_thread_wait`, followed by release of the storage block and the stack mapping | None |
 | Any other target | `COMPILATION_ERROR ON_LOWER "std::thread is not supported on this target."` | — | — | — |
 
 The last row applies to every target for which none of the preceding

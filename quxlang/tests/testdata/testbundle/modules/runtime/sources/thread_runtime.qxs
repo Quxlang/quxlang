@@ -34,10 +34,10 @@ PRIVATE(MODULE)
 
   ::glibc_thread_exit_key INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR U32;
   ::pthread_thread_exit_key_initialized INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR BOOL;
-  ::thread_exit_slot INCLUDE_IF(OS_WINDOWS) VAR U32;
-  ::thread_exit_slot_initialized INCLUDE_IF(OS_WINDOWS) VAR BOOL;
+  ::thread_exit_slot INCLUDE_IF(OS_IS_WINDOWS) VAR U32;
+  ::thread_exit_slot_initialized INCLUDE_IF(OS_IS_WINDOWS) VAR BOOL;
 
-  ::macos_tlv_atexit INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"_tlv_atexit"]
+  ::macos_tlv_atexit INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"_tlv_atexit"]
     CALLABLE CALLCONV CCALL(
       @destructor CONST->PROCEDURE(@state MUT->thread_runtime_state),
       @state MUT->thread_runtime_state
@@ -58,12 +58,12 @@ PRIVATE(MODULE)
     RETURN result;
   }
 
-  ::thread_exit_callback INCLUDE_IF(OS_WINDOWS == FALSE) FUNCTION(@state MUT->thread_runtime_state)
+  ::thread_exit_callback INCLUDE_IF(OS_IS_WINDOWS == FALSE) FUNCTION(@state MUT->thread_runtime_state)
   {
     thread_finish_state(@state state->);
   }
 
-  ::thread_exit_callback INCLUDE_IF(OS_WINDOWS) FUNCTION(@state ADDRESS)
+  ::thread_exit_callback INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@state ADDRESS)
   {
     VAR value MUT->thread_runtime_state := ADDRESS_LAUNDER_DISCOVER_EXISTING state TO MUT->thread_runtime_state;
     thread_finish_state(@state value->);
@@ -76,7 +76,7 @@ PRIVATE(MODULE)
       RETURN;
     }
 
-    STATIC_IF(OS_MACOS)
+    STATIC_IF(OS_IS_MACOS)
     {
       // Darwin pthread-key destructors run after Mach-O TLV destruction, so the
       // registry must be drained through the native TLV destructor mechanism.
@@ -95,7 +95,7 @@ PRIVATE(MODULE)
       }
       state.exit_hook_armed := TRUE;
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       ASSERT(thread_exit_slot_initialized, "Thread exit slot is not initialized.");
       IF (syscall::windows::fls_set_value(
@@ -123,7 +123,7 @@ PRIVATE(MODULE)
         PANIC "pthread_setspecific failed while disarming Quxlang TLS teardown.";
       }
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       IF (syscall::windows::fls_set_value(@index thread_exit_slot, @state NULL) == 0)
       {
@@ -136,7 +136,7 @@ PRIVATE(MODULE)
 
 ::thread_process_start FUNCTION()
 {
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     RETURN;
   }
@@ -148,7 +148,7 @@ PRIVATE(MODULE)
     }
     pthread_thread_exit_key_initialized := TRUE;
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     thread_exit_slot := syscall::windows::fls_alloc(@callback thread_exit_callback<-);
     IF (thread_exit_slot == 4294967295)

@@ -105,7 +105,7 @@ contain the platform library's absolute install path where the platform
 requires that path:
 
 ```quxlang
-::native_malloc INCLUDE_IF(OS_MACOS)
+::native_malloc INCLUDE_IF(OS_IS_MACOS)
   EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"malloc"]
   CALLABLE CALLCONV CCALL(@bytes SZ; RETURN ADDRESS);
 ```

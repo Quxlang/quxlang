@@ -3,10 +3,10 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT syscall;
 IMPORT posix;
 
-PRIVATE(MODULE) ::virtual_alloc INCLUDE_IF(OS_WINDOWS) EXTERN_PROCEDURE["kernel32":"VirtualAlloc"]
+PRIVATE(MODULE) ::virtual_alloc INCLUDE_IF(OS_IS_WINDOWS) EXTERN_PROCEDURE["kernel32":"VirtualAlloc"]
   CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @allocation_type U32, @protect U32; RETURN ADDRESS);
 
-PRIVATE(MODULE) ::virtual_free INCLUDE_IF(OS_WINDOWS) EXTERN_PROCEDURE["kernel32":"VirtualFree"]
+PRIVATE(MODULE) ::virtual_free INCLUDE_IF(OS_IS_WINDOWS) EXTERN_PROCEDURE["kernel32":"VirtualFree"]
   CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @free_type U32; RETURN BOOL);
 
 DOC <$

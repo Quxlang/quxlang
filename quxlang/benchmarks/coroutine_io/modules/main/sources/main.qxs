@@ -244,7 +244,7 @@ DOC <$ Runs one sample and prints its backend, worker count, and measured durati
   }
   ELSE IF (workload == "tcp-echo-persistent")
   {
-    STATIC_IF(OS_MACOS) { elapsed := measure_tcp#(@persistent TRUE)(@runtime runtime, @concurrency concurrency, @iterations iterations); }
+    STATIC_IF(OS_IS_MACOS) { elapsed := measure_tcp#(@persistent TRUE)(@runtime runtime, @concurrency concurrency, @iterations iterations); }
     STATIC_ELSE { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Persistent kqueue reads require macOS."); }
   }
   ELSE
@@ -265,7 +265,7 @@ DOC <$ Runs one sample and prints its backend, worker count, and measured durati
          std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED()]);
   }
   VAR backend STRING_CONSTANT := "kqueue";
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     IF (runtime.uses_io_uring()) { backend := "io_uring"; }
     ELSE { backend := "epoll"; }

@@ -102,7 +102,7 @@ PRIVATE(MODULE) ::layer4_pool_collect
 DOC <$ Suspends the collector thread for one collector period. An early return caused by a signal only advances the next collection pass. $>
 PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
 {
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     VAR none MUT =>>BYTE;
     STATIC_IF(SIZEOF(UINTPTR) == 8 || ARCH_IS_RISCV32)
@@ -123,7 +123,7 @@ PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
       syscall::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request[0]<-)), @rem none);
     }
   }
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     VAR milliseconds I64 := allocator_collector_period_milliseconds;
     VAR request syscall::timespec64;
@@ -132,7 +132,7 @@ PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
     VAR none MUT->syscall::timespec64;
     syscall::macos::nanosleep(@request request<-, @remaining none);
   }
-  STATIC_IF(OS_WINDOWS)
+  STATIC_IF(OS_IS_WINDOWS)
   {
     syscall::windows::sleep(@milliseconds allocator_collector_period_milliseconds);
   }
@@ -164,7 +164,7 @@ PRIVATE(MODULE) ::layer4_collector_run FUNCTION()
   }
 }
 
-PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
+PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
   CALLABLE CALLCONV CCALL(
     @thread MUT->UINTPTR,
     @attributes CONST->VOID,
@@ -182,27 +182,27 @@ PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIB
     RETURN I32
   );
 
-PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@ARG:argument MUT->VOID): MUT->VOID
+PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@ARG:argument MUT->VOID): MUT->VOID
 {
   layer4_collector_run();
   RETURN argument;
 }
 
-PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_WINDOWS) FUNCTION(@argument ADDRESS): U32
+PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@argument ADDRESS): U32
 {
   layer4_collector_run();
   RETURN 0;
 }
 
-PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) FUNCTION(@ARG:argument ADDRESS)
+PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) FUNCTION(@ARG:argument ADDRESS)
 {
   layer4_collector_run();
 }
 
-PRIVATE(MODULE) ::layer4_collector_stack INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_mapping;
-PRIVATE(MODULE) ::layer4_collector_tls INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_tls_block;
-PRIVATE(MODULE) ::layer4_collector_launch INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_thread_launch;
-PRIVATE(MODULE) ::layer4_collector_thread_identifier INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR ATOMIC#I32;
+PRIVATE(MODULE) ::layer4_collector_stack INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_mapping;
+PRIVATE(MODULE) ::layer4_collector_tls INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_tls_block;
+PRIVATE(MODULE) ::layer4_collector_launch INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR static_linux_thread_launch;
+PRIVATE(MODULE) ::layer4_collector_thread_identifier INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR ATOMIC#I32;
 
 DOC <$
   The start function creates the collector thread and returns false when the
@@ -211,7 +211,7 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer4_collector_start FUNCTION(): BOOL
 {
-  STATIC_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC)
+  STATIC_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC)
   {
     VAR thread UINTPTR;
     VAR attributes CONST->VOID;
@@ -219,7 +219,7 @@ PRIVATE(MODULE) ::layer4_collector_start FUNCTION(): BOOL
     RETURN layer4_collector_pthread_create(@thread thread<-, @attributes attributes,
       @start layer4_collector_entry<-, @argument argument) == 0;
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     VAR identifier U32;
     VAR handle ADDRESS := syscall::windows::create_thread(@attributes NULL, @stack_size 0,
@@ -228,7 +228,7 @@ PRIVATE(MODULE) ::layer4_collector_start FUNCTION(): BOOL
     syscall::windows::close_handle(@handle handle);
     RETURN TRUE;
   }
-  STATIC_ELSE STATIC_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   {
     IF (static_linux_try_allocate_stack(@result layer4_collector_stack) == FALSE) { RETURN FALSE; }
     IF (static_linux_try_allocate_tls(@result layer4_collector_tls) == FALSE)

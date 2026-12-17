@@ -47,11 +47,11 @@ Concurrent access to one observation requires external synchronization.
 ### `open_read`
 
 ```quxlang
-::open_read INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file    // (1)
 ::open_read INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
-::open_read INCLUDE_IF(OS_WINDOWS)
+::open_read INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file    // (3)
 ```
 
@@ -79,11 +79,11 @@ The failure conditions depend on the [POSIX](#posix-failure-conditions),
 ### `open_read_write`
 
 ```quxlang
-::open_read_write INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_read_write INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
-::open_read_write INCLUDE_IF(OS_WINDOWS)
+::open_read_write INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string): file    // (3)
 ```
 
@@ -103,11 +103,11 @@ The failure conditions depend on the [POSIX](#posix-failure-conditions),
 ### `open_replace`
 
 ```quxlang
-::open_replace INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_replace INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
-::open_replace INCLUDE_IF(OS_WINDOWS)
+::open_replace INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string): file    // (3)
 ```
 

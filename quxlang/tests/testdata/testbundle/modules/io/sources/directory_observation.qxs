@@ -10,13 +10,13 @@ DOC <$ An observation covers one directory and the normal filesystem operations 
 {
   PRIVATE(CLASS)
   {
-    .queue INCLUDE_IF(OS_LINUX) VAR file;
+    .queue INCLUDE_IF(OS_IS_LINUX) VAR file;
   }
 
   DOC <$ Starts a fresh observation. FALSE indicates that the caller needs direct file access. $>
   .begin FUNCTION(@directory CONST& std::string) MUT: BOOL
   {
-    STATIC_IF(OS_LINUX) {
+    STATIC_IF(OS_IS_LINUX) {
       .queue.close();
       VAR path := posix_path(directory);
       // IN_CLOEXEC | IN_NONBLOCK
@@ -47,7 +47,7 @@ DOC <$ An observation covers one directory and the normal filesystem operations 
   DOC <$ Returns TRUE only while the current observation has no pending event. $>
   .unchanged FUNCTION() MUT: BOOL
   {
-    STATIC_IF(OS_LINUX) {
+    STATIC_IF(OS_IS_LINUX) {
       IF (.queue.is_open() == FALSE) {
         RETURN FALSE;
       }

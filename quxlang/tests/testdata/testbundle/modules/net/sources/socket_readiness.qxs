@@ -5,7 +5,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Waits for a synchronous socket operation's readiness without consuming data. $>
-  ::wait_socket INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@handle native_socket_ref, @writing BOOL)
+  ::wait_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@handle native_socket_ref, @writing BOOL)
   {
     VAR descriptor syscall::poll_descriptor;
     descriptor.descriptor := handle;
@@ -14,7 +14,7 @@ PRIVATE(MODULE)
     LOOP DO
     {
       VAR status I32;
-      STATIC_IF(OS_LINUX)
+      STATIC_IF(OS_IS_LINUX)
       {
         status := syscall::linux::ppoll(@descriptors descriptor<-, @count 1,
           @timeout NULL, @signal_mask NULL, @signal_size 0);
@@ -27,16 +27,16 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Reports a synchronous Winsock call that returned WSAEWOULDBLOCK. $>
-  ::wait_socket INCLUDE_IF(OS_WINDOWS) FUNCTION(@handle native_socket_ref, @writing BOOL)
+  ::wait_socket INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref, @writing BOOL)
   { THROW error::would_block; }
 
   DOC <$ Reports the final status of a nonblocking connection after writable readiness. $>
-  ::finish_socket_connect INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@handle native_socket_ref)
+  ::finish_socket_connect INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@handle native_socket_ref)
   {
     VAR code I32;
     VAR length U32 := 4;
     VAR status I32;
-    STATIC_IF(OS_LINUX)
+    STATIC_IF(OS_IS_LINUX)
     {
       status := syscall::linux::get_socket_option(@socket handle, @level 1, @option 4, @value code<-, @length length<-);
     }

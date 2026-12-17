@@ -7,7 +7,7 @@ PRIVATE(MODULE)
 {
   DOC <$ Opens a synchronous Windows file. Handles share access for readers, writers and file replacement.
     Native paths consist of null-terminated UTF-16 code units. $>
-  ::open_windows INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32,
+  ::open_windows INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32,
     @disposition U32, @allow_missing BOOL DEFAULT(FALSE)): file
   {
     VAR encoded buffer;
@@ -48,19 +48,19 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Opens a UTF-8 path for reading. When allow_missing is true, an absent path produces a closed file. $>
-::open_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
+::open_read INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
   RETURN open_windows(@path path, @access 2147483648, @disposition 3, @allow_missing allow_missing);
 }
 
 DOC <$ Opens a UTF-8 path for reading and writing and creates an absent file. $>
-::open_read_write INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+::open_read_write INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): file
 {
   RETURN open_windows(@path path, @access 3221225472, @disposition 4);
 }
 
 DOC <$ Opens a UTF-8 path for reading and writing and truncates the file to zero bytes. $>
-::open_replace INCLUDE_IF(OS_WINDOWS) FUNCTION(@path CONST& std::string): file
+::open_replace INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): file
 {
   RETURN open_windows(@path path, @access 3221225472, @disposition 2);
 }

@@ -7,7 +7,7 @@ DOC <$
   that waits for it. The runtime counts the operation as outstanding from begin
   until finish or abandon. An operation embeds its completion at a stable address.
   $>
-::operation_completion INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::operation_completion INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -70,7 +70,7 @@ PRIVATE(MODULE)
     the result or the exception that result throws, and releases this object.
     The rooted operation keeps the owner at its allocated address.
     $>
-  ::future_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT MOVE_ONLY
+  ::future_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT MOVE_ONLY
   {
     .operation VAR operation_type;
     .producer VAR std::promise#(operation_type::value_type);
@@ -112,7 +112,7 @@ DOC <$
   and returns the future of its result. The runtime owns the operation until its
   result is published. A failure to start is delivered through the future.
   $>
-::submit_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO)
+::submit_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO)
   FUNCTION(%...values TT, @KWARGS ...): std::future#(operation_type::value_type)
 {
   VAR owner MUT->future_operation#operation_type := NEW future_operation#operation_type :(

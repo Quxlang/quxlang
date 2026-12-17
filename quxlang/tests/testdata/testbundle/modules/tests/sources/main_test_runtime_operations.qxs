@@ -4,10 +4,10 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::runtime_operation_tests INCLUDE_IF(OS_LINUX || OS_MACOS) NAMESPACE
+::runtime_operation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) NAMESPACE
 {
   DOC <$ Creates an anonymous temporary file that supports positioned and cursor transfers. $>
-  ::temporary_file INCLUDE_IF(OS_MACOS) FUNCTION(): io::file
+  ::temporary_file INCLUDE_IF(OS_IS_MACOS) FUNCTION(): io::file
   {
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
@@ -19,7 +19,7 @@ IMPORT syscall;
   }
 
   DOC <$ Creates an anonymous temporary file that supports positioned and cursor transfers. $>
-  ::temporary_file INCLUDE_IF(OS_LINUX) FUNCTION(): io::file
+  ::temporary_file INCLUDE_IF(OS_IS_LINUX) FUNCTION(): io::file
   {
     VAR name STRING_CONSTANT := "quxlang-runtime\0";
     VAR native I32 := syscall::linux::memfd_create(@name name.BEGIN(), @flags 1);
@@ -156,7 +156,7 @@ IMPORT syscall;
 
 
   DOC <$ Positioned I/O completes through the runtime while a separate AIO caller holds the process's available request slots. $>
-  ::external_aio_saturation INCLUDE_IF(OS_MACOS) UNIT_TEST
+  ::external_aio_saturation INCLUDE_IF(OS_IS_MACOS) UNIT_TEST
   {
     IF (io::kqueue_native_aio_available() == FALSE) { RETURN; }
     VAR file := temporary_file();
@@ -306,7 +306,7 @@ IMPORT syscall;
   }
 }
 
-::runtime_operation_tests INCLUDE_IF(OS_LINUX) NAMESPACE
+::runtime_operation_tests INCLUDE_IF(OS_IS_LINUX) NAMESPACE
 {
   DOC <$ The io_uring runtime performs typed cursor operations and positioned byte submissions with zero file workers. $>
   ::ring_file_transfers INCLUDE_IF(io::linux_use_io_uring) UNIT_TEST

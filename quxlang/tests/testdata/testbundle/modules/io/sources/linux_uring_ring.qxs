@@ -5,7 +5,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Encodes a registration address in the complete eight-byte kernel key used for completion and cancellation. $>
-  ::uring_submission_key INCLUDE_IF(OS_LINUX) FUNCTION(@identity ADDRESS): syscall::linux::io_uring_address
+  ::uring_submission_key INCLUDE_IF(OS_IS_LINUX) FUNCTION(@identity ADDRESS): syscall::linux::io_uring_address
   {
     VAR key syscall::linux::io_uring_address;
     key.value := identity;
@@ -13,7 +13,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Maps one shared ring region and reports native mapping failures. The 32-bit mmap2 ABI receives page offsets. $>
-  ::map_uring_region INCLUDE_IF(OS_LINUX) FUNCTION(@descriptor I32, @size SZ, @offset SZ): ADDRESS
+  ::map_uring_region INCLUDE_IF(OS_IS_LINUX) FUNCTION(@descriptor I32, @size SZ, @offset SZ): ADDRESS
   {
     STATIC_IF(SIZEOF(UINTPTR) == 4) { offset := offset / 4096; }
     VAR address ADDRESS := syscall::linux::mmap(@addr NULL, @len size,
@@ -25,7 +25,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Resolves a typed ABI field at a kernel-provided offset in the shared ring mapping. $>
-  ::uring_field INCLUDE_IF(OS_LINUX) TEMPLATE(@T TYPE AUTO)
+  ::uring_field INCLUDE_IF(OS_IS_LINUX) TEMPLATE(@T TYPE AUTO)
     FUNCTION(@ring ADDRESS, @offset U32): T
   {
     RETURN IBC_PUN#T(@ADDR ring + (offset AS SZ));
@@ -42,7 +42,7 @@ PRIVATE(MODULE)
   ::uring_cooperative_flags STATIC U32 := 768;
 
   DOC <$ Owns the native Linux submission and completion queues. Each client selects its completion identity and dispatch policy. $>
-  ::linux_uring_ring INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::linux_uring_ring INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     PRIVATE(MODULE)
     {

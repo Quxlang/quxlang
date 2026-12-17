@@ -21,7 +21,7 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT io;
 IMPORT syscall;
 
-::write_result INCLUDE_IF(OS_WINDOWS) STRUCT
+::write_result INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
   .completion VAR io::overlapped_completion_result;
 
@@ -29,7 +29,7 @@ IMPORT syscall;
   { .completion := completion; }
 }
 
-::write_at INCLUDE_IF(OS_WINDOWS) FUNCTION(
+::write_at INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(
   @file io::overlapped_handle_ref, @request MUT& io::overlapped_request,
   @data CONST=>>BYTE, @size U32, @offset U64)
 {

@@ -366,8 +366,8 @@ coroutine remains suspended until the cleanup completes.
 The source file declares no target-conditional code. The runtime requires
 [`std::thread`](thread.md), `std::unfair_mutex`, and
 `std::condition_variable`. It is therefore implemented on the targets that
-`std::thread` supports: `OS_MACOS`, `ENVIRONMENT_IS_GLIBC`, `OS_WINDOWS`, and
-`OS_LINUX && ENVIRONMENT_IS_STATIC`. On every other target, including JVM
+`std::thread` supports: `OS_IS_MACOS`, `ENVIRONMENT_IS_GLIBC`, `OS_IS_WINDOWS`, and
+`OS_IS_LINUX && ENVIRONMENT_IS_STATIC`. On every other target, including JVM
 targets, the construction of a worker thread is a compilation error. The pool
 operations are native runtime operations and are not available during constant
 evaluation.

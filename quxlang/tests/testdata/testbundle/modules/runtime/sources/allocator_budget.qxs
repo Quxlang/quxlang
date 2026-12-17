@@ -60,7 +60,7 @@ PRIVATE(MODULE) ::allocator_memtotal_bytes FUNCTION(@text CONST=>>BYTE, @size SZ
 }
 
 DOC <$ The detector queries physical memory once during allocator initialization. $>
-PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_LINUX) FUNCTION(): U64
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_LINUX) FUNCTION(): U64
 {
   VAR path [32]BYTE;
   VAR name STRING_CONSTANT := "/proc/meminfo";
@@ -71,7 +71,7 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_LINUX) FUNCTION():
   RETURN allocator_memtotal_bytes(@text buffer[& 0], @size size);
 }
 
-PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_MACOS) FUNCTION(): U64
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_MACOS) FUNCTION(): U64
 {
   VAR name [32]BYTE;
   VAR text STRING_CONSTANT := "hw.memsize";
@@ -86,7 +86,7 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_MACOS) FUNCTION():
   RETURN 0;
 }
 
-PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_WINDOWS) FUNCTION(): U64
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
   VAR status syscall::windows::memory_status_ex;
   status.length := CELLSIZEOF(syscall::windows::memory_status_ex) AS PARTIAL U32;
@@ -94,7 +94,7 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_WINDOWS) FUNCTION(
   RETURN 0;
 }
 
-PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): U64
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): U64
 {
   RETURN 0;
 }

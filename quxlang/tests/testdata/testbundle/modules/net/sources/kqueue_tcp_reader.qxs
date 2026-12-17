@@ -5,7 +5,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one persistent kqueue registration. The reader permits one outstanding read. The socket and runtime outlive the reader. $>
-::kqueue_tcp_reader INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_tcp_reader INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -73,7 +73,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
 }
 
 DOC <$ The complete borrowed read resumes with VOID after applying the optional output-count contract. $>
-::kqueue_complete_read_operation INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_complete_read_operation INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -96,7 +96,7 @@ DOC <$ The complete borrowed read resumes with VOID after applying the optional 
 }
 
 DOC <$ Retains the destination and the completion of one read on a scoped TCP reader. $>
-::kqueue_reader_operation INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_reader_operation INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -173,7 +173,7 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
   .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
 }
 
-PRIVATE(MODULE) ::readiness_before_publication INCLUDE_IF(OS_MACOS) UNIT_TEST
+PRIVATE(MODULE) ::readiness_before_publication INCLUDE_IF(OS_IS_MACOS) UNIT_TEST
 {
   VAR runtime io::async_runtime;
   VAR address ipv4_address;

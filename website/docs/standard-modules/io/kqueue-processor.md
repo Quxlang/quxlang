@@ -176,4 +176,4 @@ processor.raise(@target signal.target);
 VAR delivered SZ := processor.process_events(@maximum 8, @timeout_milliseconds 1000);
 ```
 
-The declarations are available on `OS_MACOS`.
+The declarations are available on `OS_IS_MACOS`.

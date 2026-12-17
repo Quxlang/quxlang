@@ -9,7 +9,7 @@ PRIVATE(MODULE)
   ::uring_current_file_position STATIC U64 := (0 AS U64) #!!;
 
   DOC <$ A cursor request that completes with EAGAIN waits for readiness on the same ring. A successful poll retries the original range. $>
-  ::uring_stream_poll INCLUDE_IF(OS_LINUX) STRUCT
+  ::uring_stream_poll INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .waiting VAR BOOL;
 
@@ -22,7 +22,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Encodes one file transfer or its one-shot readiness wait. $>
-  ::prepare_uring_file_transfer INCLUDE_IF(OS_LINUX) TEMPLATE(@writing VALUE BOOL)
+  ::prepare_uring_file_transfer INCLUDE_IF(OS_IS_LINUX) TEMPLATE(@writing VALUE BOOL)
     FUNCTION(@entry MUT& io_uring_submission_entry, @descriptor io_descriptor_ref, @buffer CONST& AUTO,
       @offset U64, @polling BOOL DEFAULT(FALSE))
   {
@@ -43,7 +43,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Decodes the kernel's byte count or negative errno. $>
-  ::uring_file_result INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result): transfer_result
+  ::uring_file_result INCLUDE_IF(OS_IS_LINUX) FUNCTION(@completion io_uring_completion_result): transfer_result
   {
     VAR outcome transfer_result;
     IF (completion.result >= 0)
@@ -62,7 +62,7 @@ DOC <$
   coroutine awaits the operation in its own frame, and the operation occupies a
   stable address until its result has been taken.
   $>
-::io_uring_file_read INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::io_uring_file_read INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS transfer_result;
@@ -138,7 +138,7 @@ DOC <$
   coroutine awaits the operation in its own frame, and the operation occupies a
   stable address until its result has been taken.
   $>
-::io_uring_file_write INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::io_uring_file_write INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS transfer_result;

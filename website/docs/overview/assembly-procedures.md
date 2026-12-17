@@ -6,7 +6,7 @@ instructions emitted by the program. System-call wrappers and early runtime
 startup are typical applications:
 
 ```quxlang
-::exit_process INCLUDE_IF(OS_LINUX) ASM_PROCEDURE X64
+::exit_process INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE X64
   CALLABLE(@code I32)
 {
   MOV RAX, 60
@@ -24,7 +24,7 @@ assembly body follows the platform ABI, which determines the register containing
 The same procedure can have a separate definition for each architecture:
 
 ```quxlang
-::exit_process INCLUDE_IF(OS_LINUX) ASM_PROCEDURE ARM64
+::exit_process INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE ARM64
   CALLABLE(@code I32)
 {
   MOV X8, 93

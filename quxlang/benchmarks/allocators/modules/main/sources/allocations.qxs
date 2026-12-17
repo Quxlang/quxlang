@@ -10,14 +10,14 @@ IMPORT std;
     STR X1, [X0]
     RET
   }
-  ::write_word INCLUDE_IF(OS_LINUX)
+  ::write_word INCLUDE_IF(OS_IS_LINUX)
     ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@address ADDRESS, @value U64)
   {
     MOV QWORD PTR [RDI], RSI
     RET
   }
   DOC <$ The Windows x64 procedure writes one payload word using the Windows calling convention. $>
-  ::write_word INCLUDE_IF(OS_WINDOWS)
+  ::write_word INCLUDE_IF(OS_IS_WINDOWS)
     ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@address ADDRESS, @value U64)
   {
     MOV QWORD PTR [RCX], RDX
@@ -56,7 +56,7 @@ IMPORT std;
   }
 
   DOC <$ The Linux x64 procedure writes one byte at the allocation address. $>
-  ::write_byte INCLUDE_IF(OS_LINUX)
+  ::write_byte INCLUDE_IF(OS_IS_LINUX)
     ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@ARG ADDRESS)
   {
     MOV BYTE PTR [RDI], 1
@@ -64,7 +64,7 @@ IMPORT std;
   }
 
   DOC <$ The Windows x64 procedure writes one byte at the allocation address. $>
-  ::write_byte INCLUDE_IF(OS_WINDOWS)
+  ::write_byte INCLUDE_IF(OS_IS_WINDOWS)
     ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@ARG ADDRESS)
   {
     MOV BYTE PTR [RCX], 1
@@ -72,13 +72,13 @@ IMPORT std;
   }
 
   DOC <$ The x64 timer returns a monotonic timestamp in nanoseconds on Linux and Windows. $>
-  ::ticks INCLUDE_IF(ARCH_IS_X64 && (OS_LINUX || OS_WINDOWS)) FUNCTION(): U64
+  ::ticks INCLUDE_IF(ARCH_IS_X64 && (OS_IS_LINUX || OS_IS_WINDOWS)) FUNCTION(): U64
   {
     RETURN RUNTIME_MODULE::BENCHMARK_CLOCK();
   }
 
   DOC <$ The x64 timer frequency is one billion ticks per second on Linux and Windows. $>
-  ::frequency INCLUDE_IF(ARCH_IS_X64 && (OS_LINUX || OS_WINDOWS)) FUNCTION(): U64
+  ::frequency INCLUDE_IF(ARCH_IS_X64 && (OS_IS_LINUX || OS_IS_WINDOWS)) FUNCTION(): U64
   {
     RETURN 1000000000;
   }

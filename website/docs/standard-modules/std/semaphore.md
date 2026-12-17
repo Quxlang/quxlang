@@ -101,8 +101,8 @@ policy is disabled, both conditions are preconditions.
 
 The type declares no target-conditional code of its own. Its member functions
 are implemented on the targets on which both `std::ordering_mutex` and
-`std::condition_variable` are implemented: `OS_LINUX && ENVIRONMENT_IS_STATIC`,
-`ENVIRONMENT_IS_GLIBC`, `OS_WINDOWS`, and `OS_MACOS`, subject to the
+`std::condition_variable` are implemented: `OS_IS_LINUX && ENVIRONMENT_IS_STATIC`,
+`ENVIRONMENT_IS_GLIBC`, `OS_IS_WINDOWS`, and `OS_IS_MACOS`, subject to the
 architecture restrictions of the native `ordering_mutex` bindings. On every
 other target, including JVM targets, construction reaches
 [`UNIMPLEMENTED`](../../reference/diagnostics-and-failure.md#unimplemented)

@@ -5,7 +5,7 @@ specific configured targets. The following system-call wrapper is present on
 Linux targets and absent from other targets:
 
 ```quxlang
-::process_identifier INCLUDE_IF(OS_LINUX) FUNCTION(): I32
+::process_identifier INCLUDE_IF(OS_IS_LINUX) FUNCTION(): I32
 {
   RETURN linux_getpid();
 }

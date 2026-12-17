@@ -2,20 +2,20 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT syscall;
 
-::a_getpid_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::a_getpid_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR pid I32 := syscall::linux::getpid();
     TEST_ASSERT(pid > 0);
 }
 
-::b_kill_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::b_kill_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR pid I32 := syscall::linux::getpid();
     VAR res I32 := syscall::linux::kill(@pid pid, @sig 0);
     TEST_ASSERT(res == 0);
 }
 
-::c_nanosleep_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::c_nanosleep_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     // timespec is 16 bytes on 64-bit Linux.
     VAR req [16]BYTE;
@@ -49,7 +49,7 @@ IMPORT syscall;
     TEST_ASSERT(res == 0);
 }
 
-::d_mmap_anon_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::d_mmap_anon_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR size SZ := 4096;
     VAR address ADDRESS := syscall::linux::mmap_anonymous_private(@size size);
@@ -65,7 +65,7 @@ IMPORT syscall;
     TEST_ASSERT(res == 0);
 }
 
-::e_file_ops_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::e_file_ops_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR path [2]BYTE;
     path[0] := 46; // .
@@ -81,7 +81,7 @@ IMPORT syscall;
     TEST_ASSERT(res == 0);
 }
 
-::f_write_dev_null_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::f_write_dev_null_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR path [10]BYTE;
     // /dev/null\0
@@ -98,7 +98,7 @@ IMPORT syscall;
     TEST_ASSERT(res == 0);
 }
 
-::g_read_dev_null_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::g_read_dev_null_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR path [10]BYTE;
     // /dev/null\0
@@ -120,7 +120,7 @@ IMPORT syscall;
     TEST_ASSERT(res == 0);
 }
 
-::h_lseek_test INCLUDE_IF(OS_LINUX) UNIT_TEST
+::h_lseek_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR path [2]BYTE;
     path[0] := 46; // .
@@ -140,7 +140,7 @@ IMPORT syscall;
 }
 
 DOC <$ The test verifies the native storage size required by the Windows memory-status API. $>
-::windows_memory_status_abi_layout_test INCLUDE_IF(OS_WINDOWS) DUAL_TEST
+::windows_memory_status_abi_layout_test INCLUDE_IF(OS_IS_WINDOWS) DUAL_TEST
 {
   TEST_ASSERT(CELLSIZEOF(syscall::windows::memory_status_ex) == 64);
 }

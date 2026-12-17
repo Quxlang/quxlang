@@ -31,7 +31,7 @@ The runtime module supplies three reserved declarations as needed:
 A native start declaration is selected by platform and architecture:
 
 ```quxlang
-::PROGRAM_START INCLUDE_IF(OS_LINUX) ASM_PROCEDURE X64
+::PROGRAM_START INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE X64
 {
   CALL DETECT_CPU_ARCHINFO
   CALL PICK_STEPPING

@@ -5,7 +5,7 @@ IMPORT std;
 PRIVATE(MODULE)
 {
   DOC <$ Supplies a continuation for the individual transfers of one byte operation. $>
-  ::file_byte_continuation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
+  ::file_byte_continuation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED
   {
     .target VAR std::async_continuation;
 
@@ -17,7 +17,7 @@ PRIVATE(MODULE)
     The operation borrows the descriptor and retains either its owned buffer
     or a view of caller-owned storage until the result is retrieved.
     $>
-  ::file_byte_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+  ::file_byte_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
     TEMPLATE(@writing VALUE BOOL, @storage_type TYPE, @return_count VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type INCLUDE_IF(writing || (return_count && SAME_TYPES(storage_type, buffer_ref))) ALIAS SZ;
@@ -33,7 +33,7 @@ PRIVATE(MODULE)
       .storage VAR storage_type;
       .remaining INCLUDE_IF(writing) VAR buffer_const_ref;
       .remaining INCLUDE_IF(writing == FALSE) VAR buffer_ref;
-      .poll INCLUDE_IF(OS_LINUX) VAR uring_stream_poll;
+      .poll INCLUDE_IF(OS_IS_LINUX) VAR uring_stream_poll;
       .pending VAR std::future#transfer_result;
       .transferred VAR SZ;
       .error VAR EXCEPTION_PTR;
@@ -60,7 +60,7 @@ PRIVATE(MODULE)
       }
 
       DOC <$ Submits a single ring request. Its completion can continue the transfer on the same ring. $>
-      .submit_uring INCLUDE_IF(OS_LINUX) FUNCTION() MUT
+      .submit_uring INCLUDE_IF(OS_IS_LINUX) FUNCTION() MUT
       {
         TRY { .completion.runtime().submit_uring(@operation THIS); }
         CATCH failure CONST& io_uring_error { THROW transfer_failure(@code 11); } // EAGAIN
@@ -107,7 +107,7 @@ PRIVATE(MODULE)
       }
     }
 
-    .prepare INCLUDE_IF(OS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
     {
       VAR offset U64 := uring_current_file_position;
       IF (.request.position.has_value()) { offset := .request.offset_after(@transferred .transferred); }
@@ -115,7 +115,7 @@ PRIVATE(MODULE)
         @buffer .remaining, @offset offset, @polling .poll.waiting);
     }
 
-    .on_notify INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    .on_notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
     {
       TRY
       {
@@ -150,7 +150,7 @@ PRIVATE(MODULE)
       .completion.begin();
       TRY
       {
-        STATIC_IF(OS_LINUX)
+        STATIC_IF(OS_IS_LINUX)
         {
           IF (.completion.runtime().uses_io_uring())
           {

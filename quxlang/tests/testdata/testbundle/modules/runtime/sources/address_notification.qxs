@@ -14,15 +14,15 @@ DOC <$
   $>
 ::notify_all_at_address FUNCTION(@address ADDRESS, @size SZ): BOOL
 {
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     IF (size != 4) { RETURN FALSE; }
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     IF (size != 4 && size != 8) { RETURN FALSE; }
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     IF (size != 1 && size != 2 && size != 4 && size != 8) { RETURN FALSE; }
   }
@@ -34,17 +34,17 @@ DOC <$
   IF ((address??) == FALSE) { RETURN FALSE; }
   IF (address % size != 0) { RETURN FALSE; }
 
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     RETURN syscall::linux::futex_wake(@address address, @count 2147483647) >= 0;
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR status I32 := syscall::macos::wake_by_address_all(@address address, @size size, @flags 0);
     // Darwin reports ENOENT when no thread is waiting at this address.
     RETURN status == 0 || syscall::macos::error_number()-> == 2;
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     // The Windows wake API has no failure result.
     syscall::windows::wake_by_address_all(@address address);
@@ -67,15 +67,15 @@ DOC <$
   $>
 ::notify_one_at_address FUNCTION(@address ADDRESS, @size SZ): BOOL
 {
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     IF (size != 4) { RETURN FALSE; }
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     IF (size != 4 && size != 8) { RETURN FALSE; }
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     IF (size != 1 && size != 2 && size != 4 && size != 8) { RETURN FALSE; }
   }
@@ -90,17 +90,17 @@ DOC <$
   }
   IF (address % size != 0) { RETURN FALSE; }
 
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     RETURN syscall::linux::futex_wake(@address address, @count 1) >= 0;
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR status I32 := syscall::macos::wake_by_address_any(@address address, @size size, @flags 0);
     // Darwin reports ENOENT when no thread is waiting at this address.
     RETURN status == 0 || syscall::macos::error_number()-> == 2;
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     // The Windows wake API has no failure result.
     syscall::windows::wake_by_address_single(@address address);
@@ -123,7 +123,7 @@ DOC <$
   IF (milliseconds == 0) {
     RETURN;
   }
-  STATIC_IF(OS_LINUX) {
+  STATIC_IF(OS_IS_LINUX) {
     VAR duration syscall::linux::futex_timeout;
     VAR timeout CONST->syscall::linux::futex_timeout;
     IF (milliseconds != 4294967295) {
@@ -133,7 +133,7 @@ DOC <$
     }
     syscall::linux::futex_wait(@address address, @expected expected AS PARTIAL I32, @timeout timeout);
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS) {
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS) {
     IF (milliseconds == 4294967295) {
       syscall::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
     } ELSE {
@@ -141,7 +141,7 @@ DOC <$
         @flags 0, @clock 32, @nanoseconds (milliseconds AS U64) * 1000000);
     }
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS) {
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) {
     VAR compared I32 := expected AS PARTIAL I32;
     syscall::windows::wait_on_address(@address address, @compare_address compared<-,
       @address_size SIZEOF(U32), @milliseconds milliseconds);
@@ -152,8 +152,8 @@ DOC <$
 DOC <$ Gives runnable threads an opportunity to complete contended operations. $>
 ::yield_thread_execution FUNCTION()
 {
-  STATIC_IF(OS_LINUX) { syscall::linux::sched_yield(); }
-  STATIC_ELSE STATIC_IF(OS_MACOS) { posix::sched_yield(); }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS) { syscall::windows::switch_to_thread(); }
+  STATIC_IF(OS_IS_LINUX) { syscall::linux::sched_yield(); }
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS) { posix::sched_yield(); }
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { syscall::windows::switch_to_thread(); }
   STATIC_ELSE { UNIMPLEMENTED; }
 }

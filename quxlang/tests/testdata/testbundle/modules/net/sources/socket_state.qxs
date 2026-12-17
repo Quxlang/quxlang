@@ -7,18 +7,18 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ The native_socket_ref type matches the native socket handle representation on Windows. $>
-  ::native_socket_ref INCLUDE_IF(OS_WINDOWS) ALIAS UINTPTR;
+  ::native_socket_ref INCLUDE_IF(OS_IS_WINDOWS) ALIAS UINTPTR;
   DOC <$ The native_socket_ref type matches the native socket descriptor representation on POSIX targets. $>
-  ::native_socket_ref INCLUDE_IF(OS_LINUX || OS_MACOS) ALIAS I32;
+  ::native_socket_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) ALIAS I32;
 
   DOC <$ Retains the open-handle identity while a Windows socket operation can access it. $>
-  ::socket_operation_handle INCLUDE_IF(OS_WINDOWS) ALIAS io::io_descriptor_ref;
-  ::socket_operation_handle INCLUDE_IF(OS_LINUX || OS_MACOS) ALIAS native_socket_ref;
+  ::socket_operation_handle INCLUDE_IF(OS_IS_WINDOWS) ALIAS io::io_descriptor_ref;
+  ::socket_operation_handle INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) ALIAS native_socket_ref;
 
   DOC <$ Returns the socket value accepted by the platform transport ABI. $>
   ::native_socket_value FUNCTION(@source CONST& socket_operation_handle): native_socket_ref
   {
-    STATIC_IF(OS_WINDOWS)
+    STATIC_IF(OS_IS_WINDOWS)
     {
       VAR handle ADDRESS := source.native_handle();
       IF (handle == NULL) { RETURN invalid_socket_handle(); }
@@ -30,11 +30,11 @@ PRIVATE(MODULE)
   DOC <$ The native_ipv6_family function returns the native IPv6 address-family identifier. $>
   ::native_ipv6_family FUNCTION(): I32
   {
-    STATIC_IF(OS_LINUX)
+    STATIC_IF(OS_IS_LINUX)
     {
       RETURN 10;
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       RETURN 23;
     }
@@ -68,7 +68,7 @@ PRIVATE(MODULE)
     {
       TYPE ipv4_address
       {
-        STATIC_IF(OS_MACOS)
+        STATIC_IF(OS_IS_MACOS)
         {
           bytes[0] := 16; bytes[1] := 2;
         }
@@ -84,7 +84,7 @@ PRIVATE(MODULE)
       }
       TYPE ipv6_address
       {
-        STATIC_IF(OS_MACOS)
+        STATIC_IF(OS_IS_MACOS)
         {
           bytes[0] := 28; bytes[1] := 30;
         }
@@ -123,7 +123,7 @@ PRIVATE(MODULE)
     }
     VAR bytes IBC CONST=>>BYTE := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR storage<-));
     VAR family I32;
-    STATIC_IF(OS_MACOS)
+    STATIC_IF(OS_IS_MACOS)
     {
       family := bytes[1] AS U8 AS I32;
     }
@@ -164,14 +164,14 @@ PRIVATE(MODULE)
   DOC <$ The close_native_socket function closes a native socket and returns its native error code. $>
   ::close_native_socket FUNCTION(@handle native_socket_ref): I64
   {
-    STATIC_IF(OS_WINDOWS)
+    STATIC_IF(OS_IS_WINDOWS)
     {
       IF (syscall::windows::socket_close(@socket handle) != 0)
       { RETURN syscall::windows::socket_last_error() AS I64; }
       syscall::windows::socket_cleanup();
       RETURN 0;
     }
-    STATIC_ELSE STATIC_IF(OS_LINUX)
+    STATIC_ELSE STATIC_IF(OS_IS_LINUX)
     {
       VAR status I32 := syscall::linux::close(@fd handle);
       RETURN 0 - (status AS I64);

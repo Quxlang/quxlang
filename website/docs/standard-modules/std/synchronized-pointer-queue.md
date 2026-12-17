@@ -80,7 +80,7 @@ blocked.
 
 The type declares no target-conditional code of its own. The member functions
 require `std::unfair_mutex` and `std::condition_variable` and are therefore
-implemented when `OS_LINUX || OS_WINDOWS || OS_MACOS` holds (see
+implemented when `OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds (see
 [Synchronization primitives](synchronization.md#target-restrictions)). The
 tests of the type in the standard test bundle are declared only when
 `ARCH_IS_LAYOUTLESS` is `FALSE`.

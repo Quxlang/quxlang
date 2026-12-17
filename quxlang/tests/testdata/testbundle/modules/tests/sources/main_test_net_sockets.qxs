@@ -159,11 +159,11 @@ IMPORT std;
     runtime.drain();
   }
 
-  ::read_scoped INCLUDE_IF(OS_MACOS) FUNCTION(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref) ASYNC: SZ
+  ::read_scoped INCLUDE_IF(OS_IS_MACOS) FUNCTION(@reader MUT& net::kqueue_tcp_reader, @buffer io::buffer_ref) ASYNC: SZ
   { VAR count SZ; AWAIT(reader.read_bytes(@buffer_ref buffer, @read_count count)); RETURN count; }
 
   DOC <$ A completed read loop can move to another runtime. The destination receives buffered bytes, bytes sent in the handoff interval, and then EOF. $>
-  ::persistent_reader_handoff INCLUDE_IF(OS_MACOS) UNIT_TEST
+  ::persistent_reader_handoff INCLUDE_IF(OS_IS_MACOS) UNIT_TEST
   {
     VAR source io::async_runtime;
     VAR destination io::async_runtime;

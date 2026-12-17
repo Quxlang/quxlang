@@ -10,8 +10,8 @@ the last reference does not close it. [File references](file-ref.md) ·
 ## Declaration
 
 ```quxlang
-::io_descriptor_ref INCLUDE_IF(OS_LINUX || OS_MACOS) STRUCT
-::io_descriptor_ref INCLUDE_IF(OS_WINDOWS) STRUCT
+::io_descriptor_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STRUCT
+::io_descriptor_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 ```
 
 On Linux and macOS, the reference contains an `I32` file descriptor.

@@ -4,7 +4,7 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::io_runtime_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
+::io_runtime_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$ Reads through the controller-selected file interface in a nested invocation. $>
   ::read FUNCTION(@file io::file_ref, @buffer io::buffer_ref) ASYNC: VOID
@@ -38,7 +38,7 @@ IMPORT syscall;
   {
     VAR empty io::io_descriptor_ref;
     TEST_ASSERT(empty.is_valid() == FALSE);
-    STATIC_IF(OS_WINDOWS)
+    STATIC_IF(OS_IS_WINDOWS)
     {
       TEST_ASSERT(SIZEOF(io::io_descriptor_ref) == SIZEOF(ADDRESS));
 
@@ -54,7 +54,7 @@ IMPORT syscall;
   }
 
   DOC <$ Windows descriptor references reject INVALID_HANDLE_VALUE. $>
-  ::windows_invalid_descriptor INCLUDE_IF(OS_WINDOWS) UNIT_TEST
+  ::windows_invalid_descriptor INCLUDE_IF(OS_IS_WINDOWS) UNIT_TEST
   {
     VAR zero ADDRESS;
     VAR invalid io::io_descriptor_ref :(@native_handle zero - (1 AS SZ));
@@ -96,17 +96,17 @@ IMPORT syscall;
   }
 
   DOC <$ Positioned writes and nested reads complete on a single scheduler worker, preserving file ownership and byte contents. $>
-  ::positioned_round_trip INCLUDE_IF(OS_MACOS || OS_LINUX) UNIT_TEST
+  ::positioned_round_trip INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX) UNIT_TEST
   {
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
     VAR native I32;
-    STATIC_IF(OS_MACOS) { native := syscall::macos::create_temporary_file(@path path[&0]); }
+    STATIC_IF(OS_IS_MACOS) { native := syscall::macos::create_temporary_file(@path path[&0]); }
     STATIC_ELSE { native := syscall::linux::memfd_create(@name path[&0], @flags 1); }
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
-    STATIC_IF(OS_MACOS) { TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0); }
+    STATIC_IF(OS_IS_MACOS) { TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0); }
     VAR bytes [4]BYTE;
     bytes[0] := 17;
     bytes[1] := 29;

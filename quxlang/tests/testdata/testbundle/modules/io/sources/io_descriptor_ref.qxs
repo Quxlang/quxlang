@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$ A borrowed native I/O descriptor. Copies refer to the same resource. Destruction does not release the resource. $>
-::io_descriptor_ref INCLUDE_IF(OS_LINUX || OS_MACOS) STRUCT
+::io_descriptor_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STRUCT
 {
   PRIVATE(CLASS) { .value VAR I32; }
   DOC <$ Constructs an invalid descriptor. $>
@@ -15,7 +15,7 @@ DOC <$ A borrowed native I/O descriptor. Copies refer to the same resource. Dest
 }
 
 DOC <$ Borrows a Windows handle. The owner keeps the handle open through every use of a copy. $>
-::io_descriptor_ref INCLUDE_IF(OS_WINDOWS) STRUCT
+::io_descriptor_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
   PRIVATE(CLASS) { .value VAR ADDRESS; }
   DOC <$ Constructs a null handle reference. $>

@@ -318,20 +318,20 @@ PRIVATE(MODULE)
     RETURN result;
   }
 
-  ::thread_hosted_use_tls INCLUDE_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC || OS_WINDOWS)
+  ::thread_hosted_use_tls INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC || OS_IS_WINDOWS)
     FUNCTION(@context MUT->thread_hosted_context)
   {
     thread_hosted_tls.destination := context->.destination;
   }
 
-  ::thread_hosted_pthread_entry INCLUDE_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC)
+  ::thread_hosted_pthread_entry INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC)
     FUNCTION(@context MUT->thread_hosted_context): MUT->VOID
   {
     thread_hosted_use_tls(@context context);
     RETURN thread_test_null_void_pointer();
   }
 
-  ::thread_hosted_windows_entry INCLUDE_IF(OS_WINDOWS)
+  ::thread_hosted_windows_entry INCLUDE_IF(OS_IS_WINDOWS)
     FUNCTION(@argument:context ADDRESS): U32
   {
     VAR value MUT->thread_hosted_context := ADDRESS_LAUNDER_DISCOVER_EXISTING context TO MUT->thread_hosted_context;
@@ -339,7 +339,7 @@ PRIVATE(MODULE)
     RETURN 0;
   }
 
-  ::thread_test_macos_pthread_create INCLUDE_IF(OS_MACOS)
+  ::thread_test_macos_pthread_create INCLUDE_IF(OS_IS_MACOS)
     EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
     CALLABLE CALLCONV CCALL(
       @thread MUT->UINTPTR,
@@ -350,7 +350,7 @@ PRIVATE(MODULE)
       @context MUT->thread_hosted_context;
       RETURN I32
     );
-  ::thread_test_macos_pthread_join INCLUDE_IF(OS_MACOS)
+  ::thread_test_macos_pthread_join INCLUDE_IF(OS_IS_MACOS)
     EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_join"]
     CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
 
@@ -370,7 +370,7 @@ PRIVATE(MODULE)
     CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
 }
 
-::thread_lvalue_entry_is_independent UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_lvalue_entry_is_independent UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR result I32 := 0;
   VAR source thread_store_entry;
@@ -384,7 +384,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 41);
 }
 
-::thread_const_lvalue_entry_is_copied UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_const_lvalue_entry_is_copied UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR result I32 := 0;
   VAR mutable_source thread_store_entry;
@@ -396,7 +396,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 52);
 }
 
-::thread_move_only_temporary_entry UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_move_only_temporary_entry UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR result I32 := 0;
   VAR worker std::thread := std::thread(thread_move_only_entry(@destination result<-));
@@ -404,7 +404,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 73);
 }
 
-::thread_move_transfers_join_ownership UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_move_transfers_join_ownership UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR result I32 := 0;
   TEST_ASSERT(thread_move_transfer_probe(
@@ -413,7 +413,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 73);
 }
 
-::thread_destructor_joins UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_destructor_joins UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR result I32 := 0;
   {
@@ -423,12 +423,12 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 73);
 }
 
-::thread_reference_capturing_closure UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_reference_capturing_closure UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   TEST_ASSERT(thread_reference_capturing_closure_run());
 }
 
-::thread_tls_values_are_independent UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_tls_values_are_independent UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   thread_tls_initialized := 101;
   thread_tls_zero_filled := 202;
@@ -442,7 +442,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(thread_tls_zero_filled == 202);
 }
 
-::thread_tls_destructors_are_lifo UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_tls_destructors_are_lifo UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR events [2]I32;
   VAR next SZ := 0;
@@ -456,7 +456,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(events[1] == 11);
 }
 
-::thread_entry_destruction_precedes_tls_drain UNIT_TEST KNOWN_BROKEN_IF((OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE)
+::thread_entry_destruction_precedes_tls_drain UNIT_TEST KNOWN_BROKEN_IF((OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE)
 {
   VAR stage I32 := 0;
   VAR worker std::thread := std::thread(
@@ -466,12 +466,12 @@ PRIVATE(MODULE)
   TEST_ASSERT(stage == 2);
 }
 
-::thread_foreign_hosted_tls_cleanup INCLUDE_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC || OS_WINDOWS) UNIT_TEST
+::thread_foreign_hosted_tls_cleanup INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC || OS_IS_WINDOWS) UNIT_TEST
 {
   VAR result I32 := 0;
   VAR context thread_hosted_context;
   context.destination := result<-;
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     VAR native_thread UINTPTR;
     TEST_ASSERT(thread_test_macos_pthread_create(
@@ -499,7 +499,7 @@ PRIVATE(MODULE)
       @result thread_test_null_void_pointer()
     ) == 0);
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS)
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     VAR thread_id U32;
     VAR handle ADDRESS := syscall::windows::create_thread(
@@ -517,7 +517,7 @@ PRIVATE(MODULE)
   TEST_ASSERT(result == 97);
 }
 
-::thread_allocator_shutdown_bypasses_refills INCLUDE_IF(OS_WINDOWS || OS_MACOS || OS_LINUX) UNIT_TEST
+::thread_allocator_shutdown_bypasses_refills INCLUDE_IF(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) UNIT_TEST
 {
   VAR completed BOOL := FALSE;
   VAR entry thread_allocator_shutdown_entry;

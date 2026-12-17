@@ -4,11 +4,11 @@ IMPORT syscall;
 
 DOC <$ The system clock reports whole seconds since 1970-01-01 UTC. The clock can move
   backwards. A failed query or a time before the epoch raises clock_failure. $>
-::unix_seconds INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(): U64
+::unix_seconds INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(): U64
 {
   VAR stamp syscall::timespec64;
   VAR result I32;
-  STATIC_IF (OS_LINUX) {
+  STATIC_IF (OS_IS_LINUX) {
     result := linux_time(@clock 0, @output stamp<-);
   } STATIC_ELSE {
     result := syscall::macos::clock_gettime(@clock 0, @output stamp<-);
@@ -19,7 +19,7 @@ DOC <$ The system clock reports whole seconds since 1970-01-01 UTC. The clock ca
   RETURN stamp.seconds AS CHECKED U64;
 }
 
-::unix_seconds INCLUDE_IF(OS_WINDOWS) FUNCTION(): U64
+::unix_seconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
   VAR time syscall::windows::file_time;
   syscall::windows::get_system_time_as_file_time(@output time<-);

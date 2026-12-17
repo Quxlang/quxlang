@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$ Saves the calling frame register state for native stack walking. $>
-PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_WINDOWS == FALSE)
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_WINDOWS == FALSE)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
 {
@@ -28,7 +28,7 @@ ASM_PROCEDURE X64
 }
 
 DOC <$ Restores preserved registers and transfers execution to a landing pad. $>
-PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_WINDOWS == FALSE)
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_WINDOWS == FALSE)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
 {
@@ -198,7 +198,7 @@ PRIVATE(MODULE) ::unwind_restore ASM_PROCEDURE Z_ARCH
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -207,7 +207,7 @@ ASM_PROCEDURE X64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_MACOS)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_MACOS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -216,7 +216,7 @@ ASM_PROCEDURE X64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE X86
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -225,7 +225,7 @@ ASM_PROCEDURE X86
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE ARM64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -235,7 +235,7 @@ ASM_PROCEDURE ARM64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_MACOS)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_MACOS)
 ASM_PROCEDURE ARM64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -245,7 +245,7 @@ ASM_PROCEDURE ARM64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE Z_ARCH
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -254,7 +254,7 @@ ASM_PROCEDURE Z_ARCH
 }
 
 DOC <$ Saves the Windows x64 nonvolatile register state, including full XMM values. $>
-PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_WINDOWS)
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_WINDOWS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
 {
@@ -311,7 +311,7 @@ ASM_PROCEDURE X64
 }
 
 DOC <$ Restores the Windows x64 register state and enters a landing pad. $>
-PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_WINDOWS)
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_WINDOWS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
 {
@@ -362,7 +362,7 @@ ASM_PROCEDURE X64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_WINDOWS)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_WINDOWS)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -462,7 +462,7 @@ PRIVATE(MODULE) ::unwind_restore ASM_PROCEDURE ARM32
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE ARM32
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -472,7 +472,7 @@ ASM_PROCEDURE ARM32
 }
 
 DOC <$ Saves RISC-V preserved integer and floating-point registers for stack walking. $>
-PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV32
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
 {
@@ -556,7 +556,7 @@ ASM_PROCEDURE RISCV32
 }
 
 DOC <$ Restores RISC-V preserved registers and enters an exception landing pad. $>
-PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV32
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
 {
@@ -644,7 +644,7 @@ ASM_PROCEDURE RISCV32
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV32
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -653,7 +653,7 @@ ASM_PROCEDURE RISCV32
 }
 
 DOC <$ Saves RISC-V preserved integer and floating-point registers for stack walking. $>
-PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
 {
@@ -687,7 +687,7 @@ ASM_PROCEDURE RISCV64
 }
 
 DOC <$ Restores RISC-V preserved registers and enters an exception landing pad. $>
-PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV64
   CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
 {
@@ -725,7 +725,7 @@ ASM_PROCEDURE RISCV64
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
 ASM_PROCEDURE RISCV64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {

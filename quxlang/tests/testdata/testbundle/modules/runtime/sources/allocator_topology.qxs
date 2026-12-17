@@ -58,7 +58,7 @@ PRIVATE(MODULE) ::allocator_cpu_list_contains FUNCTION(@text CONST=>>BYTE, @size
 }
 
 DOC <$ The topology reader reads one Linux attribute without allocating temporary storage. $>
-PRIVATE(MODULE) ::allocator_read_system_file INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::allocator_read_system_file INCLUDE_IF(OS_IS_LINUX)
   FUNCTION(@path CONST=>>BYTE, @buffer MUT=>>BYTE, @capacity SZ): SZ
 {
   VAR descriptor I32 := syscall::linux::open(@path path, @flags syscall::linux::rdonly,
@@ -71,7 +71,7 @@ PRIVATE(MODULE) ::allocator_read_system_file INCLUDE_IF(OS_LINUX)
 }
 
 DOC <$ The path builder writes a zero-terminated core-topology path into a buffer of at least 64 bytes. $>
-PRIVATE(MODULE) ::allocator_core_path INCLUDE_IF(OS_LINUX)
+PRIVATE(MODULE) ::allocator_core_path INCLUDE_IF(OS_IS_LINUX)
   FUNCTION(@cpu SZ, @path MUT=>>BYTE): SZ
 {
   VAR prefix STRING_CONSTANT := "/sys/devices/system/cpu/cpu";
@@ -97,7 +97,7 @@ PRIVATE(MODULE) ::allocator_core_path INCLUDE_IF(OS_LINUX)
   RETURN position;
 }
 
-PRIVATE(MODULE) ::read_online_cpu_list INCLUDE_IF(OS_LINUX) FUNCTION(@buffer MUT=>>BYTE, @capacity SZ): SZ
+PRIVATE(MODULE) ::read_online_cpu_list INCLUDE_IF(OS_IS_LINUX) FUNCTION(@buffer MUT=>>BYTE, @capacity SZ): SZ
 {
   VAR online_path [64]BYTE;
   VAR online_name STRING_CONSTANT := "/sys/devices/system/cpu/online";
@@ -107,7 +107,7 @@ PRIVATE(MODULE) ::read_online_cpu_list INCLUDE_IF(OS_LINUX) FUNCTION(@buffer MUT
 }
 
 DOC <$ Returns the number of online logical processors. A failed topology query returns one. $>
-::native_thread_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
+::native_thread_count INCLUDE_IF(OS_IS_LINUX) FUNCTION(): SZ
 {
   VAR online [4096]BYTE;
   VAR size := read_online_cpu_list(@buffer online[&0], @capacity 4096);
@@ -126,7 +126,7 @@ DOC <$
   siblings once. A CPU without readable sibling topology counts as one core.
   A failed online CPU query returns one.
   $>
-::native_core_count INCLUDE_IF(OS_LINUX) FUNCTION(): SZ
+::native_core_count INCLUDE_IF(OS_IS_LINUX) FUNCTION(): SZ
 {
   VAR online [4096]BYTE;
   VAR online_size := read_online_cpu_list(@buffer online[&0], @capacity 4096);
@@ -165,7 +165,7 @@ DOC <$
 }
 
 DOC <$ Queries the named macOS processor count and returns one when detection fails. $>
-PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_MACOS) FUNCTION(@text STRING_CONSTANT): SZ
+PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_IS_MACOS) FUNCTION(@text STRING_CONSTANT): SZ
 {
   VAR name [32]BYTE;
   VAR length SZ := (text.END() - text.BEGIN()) AS ASSUME SZ;
@@ -183,25 +183,25 @@ PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_MACOS) FUNCTION(@text STRI
 }
 
 DOC <$ Returns the physical core count reported by macOS, or one when the query fails. $>
-::native_core_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+::native_core_count INCLUDE_IF(OS_IS_MACOS) FUNCTION(): SZ
 { RETURN macos_processor_count(@text "hw.physicalcpu"); }
 
 DOC <$ Returns the logical processor count reported by the operating system, or one when the query fails. $>
-::native_thread_count INCLUDE_IF(OS_MACOS) FUNCTION(): SZ
+::native_thread_count INCLUDE_IF(OS_IS_MACOS) FUNCTION(): SZ
 { RETURN macos_processor_count(@text "hw.logicalcpu"); }
 
 DOC <$ Returns the number of active logical processors across Windows processor groups. $>
-::native_thread_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
+::native_thread_count INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): SZ
 {
   VAR count := syscall::windows::get_active_processor_count(@group 65535);
   IF (count == 0) { RETURN 1; }
   RETURN count AS SZ;
 }
 
-::native_thread_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
+::native_thread_count INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
 
 DOC <$ Returns the physical core count reported by Windows, or one when the query fails. $>
-::native_core_count INCLUDE_IF(OS_WINDOWS) FUNCTION(): SZ
+::native_core_count INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): SZ
 {
   VAR size U32 := 0;
   syscall::windows::get_logical_processor_information_ex(@relationship 0, @buffer NULL, @length size<-);
@@ -232,7 +232,7 @@ DOC <$ Returns the physical core count reported by Windows, or one when the quer
 }
 
 DOC <$ Returns the fallback physical core count on targets without a topology query. $>
-::native_core_count INCLUDE_IF(OS_LINUX == FALSE && OS_MACOS == FALSE && OS_WINDOWS == FALSE) FUNCTION(): SZ
+::native_core_count INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): SZ
 {
   RETURN 1;
 }
@@ -275,7 +275,7 @@ PRIVATE(MODULE) ::allocator_cpu_list_test DUAL_TEST
 }
 
 DOC <$ The test verifies decimal CPU path construction without filesystem access. $>
-PRIVATE(MODULE) ::allocator_cpu_path_test INCLUDE_IF(OS_LINUX) DUAL_TEST
+PRIVATE(MODULE) ::allocator_cpu_path_test INCLUDE_IF(OS_IS_LINUX) DUAL_TEST
 {
   VAR path [128]BYTE;
   VAR expected STRING_CONSTANT := "/sys/devices/system/cpu/cpu64/topology/core_cpus_list";

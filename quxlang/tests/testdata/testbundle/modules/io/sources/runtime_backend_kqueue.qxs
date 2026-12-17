@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
-::kqueue_read_watch INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_read_watch INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -41,7 +41,7 @@ PRIVATE(MODULE)
     transfers that the kernel does not accept. An elected idle worker dequeues
     events while the remaining workers run invocations or wait for work.
     $>
-  ::runtime_backend INCLUDE_IF(OS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::runtime_backend INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .processor VAR kqueue_processor;
     .wake_target VAR kqueue_target;

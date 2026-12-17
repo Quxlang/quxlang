@@ -5,15 +5,15 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Performs a positioned transfer without associating the resource with a runtime. $>
-  ::positioned_file_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
+  ::positioned_file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
     FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& AUTO, @offset U64): transfer_result
   {
-    STATIC_IF(OS_LINUX)
+    STATIC_IF(OS_IS_LINUX)
     {
       STATIC_IF(writing) { RETURN linux_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
       STATIC_ELSE { RETURN linux_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
     }
-    STATIC_ELSE STATIC_IF(OS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
       STATIC_IF(writing) { RETURN darwin_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
       STATIC_ELSE { RETURN darwin_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
@@ -65,7 +65,7 @@ PRIVATE(MODULE)
 PRIVATE(MODULE)
 {
   DOC <$ Performs one positioned Linux read, repeating it across signal interruption. $>
-  ::linux_positioned_read INCLUDE_IF(OS_LINUX)
+  ::linux_positioned_read INCLUDE_IF(OS_IS_LINUX)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
@@ -89,7 +89,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Performs one positioned Linux write, repeating it across signal interruption. $>
-  ::linux_positioned_write INCLUDE_IF(OS_LINUX)
+  ::linux_positioned_write INCLUDE_IF(OS_IS_LINUX)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
@@ -116,7 +116,7 @@ PRIVATE(MODULE)
 PRIVATE(MODULE)
 {
   DOC <$ Performs one positioned Darwin read, repeating it across signal interruption. $>
-  ::darwin_positioned_read INCLUDE_IF(OS_MACOS)
+  ::darwin_positioned_read INCLUDE_IF(OS_IS_MACOS)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
@@ -141,7 +141,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Performs one positioned Darwin write, repeating it across signal interruption. $>
-  ::darwin_positioned_write INCLUDE_IF(OS_MACOS)
+  ::darwin_positioned_write INCLUDE_IF(OS_IS_MACOS)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;

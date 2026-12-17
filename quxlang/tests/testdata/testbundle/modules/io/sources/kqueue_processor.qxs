@@ -4,14 +4,14 @@ IMPORT syscall;
 IMPORT std;
 
 DOC <$ Carries the Darwin errno reported by a queue operation. $>
-::kqueue_error INCLUDE_IF(OS_MACOS) STRUCT
+::kqueue_error INCLUDE_IF(OS_IS_MACOS) STRUCT
 {
   .code VAR I32;
   .CONSTRUCTOR FUNCTION(@code I32) { .code := code; }
 }
 
 DOC <$ Reports whether the running Darwin kernel supports file completions delivered by SIGEV_KEVENT. The notification mode is available from Darwin 25. $>
-::kqueue_native_aio_available INCLUDE_IF(OS_MACOS) FUNCTION(): BOOL
+::kqueue_native_aio_available INCLUDE_IF(OS_IS_MACOS) FUNCTION(): BOOL
 {
   VAR release [256]BYTE; // Darwin SYS_NMLN
   VAR length SZ := release.SIZE();
@@ -35,14 +35,14 @@ DOC <$
   delivered. The processor calls deliver with context and the event on the thread
   that dequeued the event. The receiver may release the target during that call.
   $>
-::kqueue_target INCLUDE_IF(OS_MACOS) STRUCT ROOTED
+::kqueue_target INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED
 {
   .context VAR MUT->VOID;
   .deliver VAR CONST->PROCEDURE(@context MUT->VOID, @event CONST->syscall::macos::kernel_event);
 }
 
 DOC <$ Returns the errno that a readiness event reports, or zero for an event without EV_ERROR. $>
-::kqueue_readiness_error INCLUDE_IF(OS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): U32
+::kqueue_readiness_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): U32
 {
   IF ((event.flags #&& 16384) == 0) { RETURN 0; } // EV_ERROR carries errno in data.
   VAR number I64 := event.data;
@@ -50,15 +50,15 @@ DOC <$ Returns the errno that a readiness event reports, or zero for an event wi
 }
 
 DOC <$ Returns the errno of a completed file transfer, or zero on success. $>
-::kqueue_transfer_error INCLUDE_IF(OS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): U32
+::kqueue_transfer_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): U32
 { RETURN event.extensions[0] AS PARTIAL U32; }
 
 DOC <$ Returns the byte count of a successful file transfer. $>
-::kqueue_transfer_size INCLUDE_IF(OS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): SZ
+::kqueue_transfer_size INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& syscall::macos::kernel_event): SZ
 { RETURN event.extensions[1]; }
 
 DOC <$ Holds a reusable Darwin aiocb at a stable address. Each simultaneously pending transfer requires a separate request. $>
-::kqueue_transfer_request INCLUDE_IF(OS_MACOS) STRUCT ROOTED
+::kqueue_transfer_request INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED
 {
   PRIVATE(MODULE) { .control VAR syscall::macos::async_control_block; }
 }
@@ -66,7 +66,7 @@ DOC <$ Holds a reusable Darwin aiocb at a stable address. Each simultaneously pe
 PRIVATE(MODULE)
 {
   DOC <$ Bounds the number of events that one dequeue transfers from the kernel. $>
-  ::kqueue_batch_capacity INCLUDE_IF(OS_MACOS) STATIC SZ := 32;
+  ::kqueue_batch_capacity INCLUDE_IF(OS_IS_MACOS) STATIC SZ := 32;
 }
 
 DOC <$
@@ -76,7 +76,7 @@ DOC <$
   Destruction requires exclusive access after every registered target has
   received its final event.
   $>
-::kqueue_processor INCLUDE_IF(OS_MACOS) STRUCT ROOTED
+::kqueue_processor INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED
 {
   PRIVATE(CLASS)
   {

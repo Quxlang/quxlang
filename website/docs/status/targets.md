@@ -183,7 +183,7 @@ implementation of any item in this table.
 
 | Item | Kind | Status |
 | --- | --- | --- |
-| BSD operating systems | Platform | Planned. The `OS_BSD` predicate is a keyword without an implementation, and the configuration loader rejects BSD platform names. |
+| BSD operating systems | Platform | Planned. The `OS_IS_BSD` predicate is a keyword without an implementation, and the configuration loader rejects BSD platform names. |
 | GNU Hurd and other open-source operating systems | Platform | Planned |
 | POWER | CPU | Planned |
 | SPARC | CPU | Planned |

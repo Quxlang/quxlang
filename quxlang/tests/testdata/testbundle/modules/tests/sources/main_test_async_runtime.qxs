@@ -4,7 +4,7 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::runtime_future_tests INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) NAMESPACE
+::runtime_future_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) NAMESPACE
 {
   ::await_signal FUNCTION(@signal std::future#VOID, @entered MUT& std::semaphore) ASYNC
   {
@@ -40,13 +40,13 @@ IMPORT syscall;
   }
 }
 
-::async_runtime_tests INCLUDE_IF(OS_WINDOWS) NAMESPACE
+::async_runtime_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$ Creates a temporary file with native access appropriate to the transfer interface under test. $>
   ::temporary_file FUNCTION(@positioned BOOL): io::file
   {
     VAR descriptor io::io_descriptor_ref;
-    STATIC_IF(OS_WINDOWS)
+    STATIC_IF(OS_IS_WINDOWS)
     {
       VAR flags U32 := 67108864; // FILE_FLAG_DELETE_ON_CLOSE
       IF (positioned) { flags := flags #|| 1073741824; } // FILE_FLAG_OVERLAPPED
@@ -66,7 +66,7 @@ IMPORT syscall;
       VAR path [23]BYTE;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
       VAR native I32;
-      STATIC_IF(OS_MACOS)
+      STATIC_IF(OS_IS_MACOS)
       {
         native := syscall::macos::create_temporary_file(@path path[&0]);
         TEST_ASSERT(native >= 0);
@@ -80,7 +80,7 @@ IMPORT syscall;
   }
 
   DOC <$ A copied or reimported handle can submit I/O to the same port after its first association. $>
-  ::windows_handle_association INCLUDE_IF(OS_WINDOWS) UNIT_TEST
+  ::windows_handle_association INCLUDE_IF(OS_IS_WINDOWS) UNIT_TEST
   {
     TEST_ASSERT(SIZEOF(io::io_descriptor_ref) == SIZEOF(ADDRESS));
     VAR file io::file := temporary_file(@positioned TRUE);

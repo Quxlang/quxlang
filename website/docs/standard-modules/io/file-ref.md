@@ -7,7 +7,7 @@ Module `io` · source file `filesystem.qxs`
 ## Declaration
 
 ```quxlang
-::file_ref INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT
+::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT
 ::file_ref INCLUDE_IF(ARCH_IS_JVM) STRUCT
 ```
 

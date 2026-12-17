@@ -8,7 +8,7 @@ DOC <$ Indicates that a native clock could not supply the requested timestamp. $
 }
 
 DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
-::monotonic_nanoseconds INCLUDE_IF(OS_LINUX) FUNCTION(): U64
+::monotonic_nanoseconds INCLUDE_IF(OS_IS_LINUX) FUNCTION(): U64
 {
   VAR stamp syscall::timespec64;
   IF (linux_time(@clock 1, @output stamp<-) != 0) {
@@ -17,7 +17,7 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
 }
 
-::monotonic_nanoseconds INCLUDE_IF(OS_MACOS) FUNCTION(): U64
+::monotonic_nanoseconds INCLUDE_IF(OS_IS_MACOS) FUNCTION(): U64
 {
   VAR stamp syscall::timespec64;
   IF (syscall::macos::clock_gettime(@clock 6, @output stamp<-) != 0) {
@@ -26,7 +26,7 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
 }
 
-::monotonic_nanoseconds INCLUDE_IF(OS_WINDOWS) FUNCTION(): U64
+::monotonic_nanoseconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
   VAR counter I64;
   VAR frequency I64;

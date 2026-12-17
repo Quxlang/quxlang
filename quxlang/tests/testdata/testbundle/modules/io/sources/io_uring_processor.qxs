@@ -10,7 +10,7 @@ DOC <$ Reports standalone io_uring setup, submission, waiting, and resource fail
 ];
 
 DOC <$ Uses the native 64-byte submission layout declared by the syscall module. $>
-::io_uring_submission_entry INCLUDE_IF(OS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
 
 DOC <$ Carries one signed kernel result, all completion flags, and the terminal status of its submission. $>
 ::io_uring_completion_result STRUCT
@@ -21,7 +21,7 @@ DOC <$ Carries one signed kernel result, all completion flags, and the terminal 
 }
 
 DOC <$ Borrows an operation at a stable address through its terminal notification. Kernel-referenced buffers satisfy the lifetime requirements of their opcodes and completion flags. $>
-::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
+::io_uring_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Initializes one entry; the processor supplies user_data. $>
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) SYNC MUT;
@@ -41,7 +41,7 @@ DOC <$ Identifies a live submission in its originating processor. The identity e
 PRIVATE(MODULE)
 {
   DOC <$ Retains a borrowed operation at a stable address used by kernel completion records. $>
-  ::uring_registration INCLUDE_IF(OS_LINUX) STRUCT
+  ::uring_registration INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .operation VAR io_uring_operation_ref;
     .references VAR ATOMIC#SZ;
@@ -52,7 +52,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Releases one completion or cancellation reference and reclaims the final registration reference. $>
-  ::release_uring_registration INCLUDE_IF(OS_LINUX) FUNCTION(@registration MUT->uring_registration)
+  ::release_uring_registration INCLUDE_IF(OS_IS_LINUX) FUNCTION(@registration MUT->uring_registration)
   {
     VAR previous SZ := registration->.references.FETCH_SUBTRACT#ATOMIC_ACQREL(1);
     IF (previous == 1) { DELETE registration; }
@@ -60,7 +60,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Owns a standalone io_uring and counts registrations through their final notification. $>
-::io_uring_processor INCLUDE_IF(OS_LINUX) ALIAS linux_uring_processor#(@count_registrations TRUE);
+::io_uring_processor INCLUDE_IF(OS_IS_LINUX) ALIAS linux_uring_processor#(@count_registrations TRUE);
 
 PRIVATE(MODULE)
 {
@@ -73,7 +73,7 @@ DOC <$
   callbacks finish accessing that storage before publishing
   a continuation that can destroy it. Destruction requires all registrations to finish.
   $>
-::linux_uring_processor INCLUDE_IF(OS_LINUX) TEMPLATE(@count_registrations VALUE BOOL) STRUCT ROOTED
+::linux_uring_processor INCLUDE_IF(OS_IS_LINUX) TEMPLATE(@count_registrations VALUE BOOL) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {

@@ -58,7 +58,7 @@ PRIVATE(MODULE) ::layer5_mapping_size FUNCTION(@size SZ): SZ
   RETURN size + padding;
 }
 
-PRIVATE(MODULE) ::pause_for_mutex INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
+PRIVATE(MODULE) ::pause_for_mutex INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64)
   ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(@hint U32)
 {
   PAUSE
@@ -84,7 +84,7 @@ DOC <$
   }
 
   DOC <$ Spins briefly for a short critical section before falling back to the blocking lock. $>
-  .lock_with_brief_spin INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION()
+  .lock_with_brief_spin INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) FUNCTION()
   {
     IF (.try_lock()) { RETURN; }
     LOOP VALUE(attempt) FROM(0 AS SZ) UNTIL(48) DO
@@ -126,11 +126,11 @@ DOC <$
       }
       ELSE IF (observed == 2)
       {
-        STATIC_IF(OS_LINUX)
+        STATIC_IF(OS_IS_LINUX)
         {
           syscall::linux::futex_wait(@address IBC_GETADDR(@PTR .state<-), @expected 2, @timeout NULL);
         }
-        STATIC_ELSE STATIC_IF(OS_WINDOWS)
+        STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
         {
           VAR compared I32 := 2;
           syscall::windows::wait_on_address(
@@ -140,7 +140,7 @@ DOC <$
             @milliseconds 4294967295
           );
         }
-        STATIC_ELSE STATIC_IF(OS_MACOS)
+        STATIC_ELSE STATIC_IF(OS_IS_MACOS)
         {
           wait_at_u32_address(@address IBC_GETADDR(@PTR .state<-), @expected 2);
         }
@@ -163,15 +163,15 @@ DOC <$
 
     ASSERT(expected_uncontended == 2, "Cannot unlock an unlocked allocator mutex.");
     .state.STORE#ATOMIC_RELEASE(0);
-    STATIC_IF(OS_LINUX)
+    STATIC_IF(OS_IS_LINUX)
     {
       syscall::linux::futex_wake(@address IBC_GETADDR(@PTR .state<-), @count 1);
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       syscall::windows::wake_by_address_single(@address IBC_GETADDR(@PTR .state<-));
     }
-    STATIC_ELSE STATIC_IF(OS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
       notify_one_at_address(@address IBC_GETADDR(@PTR .state<-), @size SIZEOF(I32));
     }
@@ -283,15 +283,15 @@ PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ, @reserve_only BOOL DEFAU
   IF (bytes > maximum_size - (allocator_page_size - 1)) { RETURN NULL; }
   VAR mapping_size SZ := layer5_mapping_size(@size bytes);
   VAR mapping_address ADDRESS;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     mapping_address := syscall::linux::mmap_anonymous_private(@size mapping_size);
   }
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     mapping_address := syscall::macos::mmap_anonymous_private(@size mapping_size);
   }
-  STATIC_IF(OS_WINDOWS)
+  STATIC_IF(OS_IS_WINDOWS)
   {
     VAR requested_address ADDRESS := NULL;
     VAR allocation_type U32 := 8192; // MEM_RESERVE
@@ -309,11 +309,11 @@ PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ, @reserve_only BOOL DEFAU
 DOC <$ Makes a reserved or discarded range writable without changing its address. $>
 PRIVATE(MODULE) ::layer5_activate_region FUNCTION(@address ADDRESS, @bytes SZ, @discarded BOOL): BOOL
 {
-  STATIC_IF(OS_WINDOWS) {
+  STATIC_IF(OS_IS_WINDOWS) {
     // MEM_COMMIT leaves the reservation outside this interval untouched.
     RETURN syscall::windows::virtual_alloc(@address address, @size bytes, @allocation_type 4096, @protect 4)??;
   }
-  STATIC_IF(OS_MACOS) {
+  STATIC_IF(OS_IS_MACOS) {
     IF (discarded) {
       RETURN syscall::macos::madvise(@address address, @size bytes,
         @advice syscall::macos::memory_advice::resume_use) == 0;
@@ -328,15 +328,15 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer5_discard_region FUNCTION(@address ADDRESS, @bytes SZ): BOOL
 {
-  STATIC_IF(OS_WINDOWS) {
+  STATIC_IF(OS_IS_WINDOWS) {
     // MEM_DECOMMIT releases the commit charge and preserves the address range.
     RETURN syscall::windows::virtual_free(@address address, @size bytes, @free_type 16384) != 0;
   }
-  STATIC_IF(OS_MACOS) {
+  STATIC_IF(OS_IS_MACOS) {
     RETURN syscall::macos::madvise(@address address, @size bytes,
       @advice syscall::macos::memory_advice::mark_reusable) == 0;
   }
-  STATIC_IF(OS_LINUX) {
+  STATIC_IF(OS_IS_LINUX) {
     syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately);
   }
   RETURN FALSE;
@@ -347,15 +347,15 @@ PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
 {
   VAR mapping_size SZ := layer5_mapping_size(@size bytes);
   VAR succeeded BOOL := FALSE;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     succeeded := syscall::linux::munmap(@addr address, @len mapping_size) == 0;
   }
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     succeeded := syscall::macos::munmap(@address address, @size mapping_size) == 0;
   }
-  STATIC_IF(OS_WINDOWS)
+  STATIC_IF(OS_IS_WINDOWS)
   {
     succeeded := syscall::windows::virtual_free(@address address, @size 0, @free_type 32768) != 0;
   }
@@ -371,17 +371,17 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer5_purge_region FUNCTION(@address ADDRESS, @bytes SZ)
 {
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     // Kernels without lazy release reject that advice; immediate discard is supported by every kernel.
     IF (syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::release_lazily) != 0)
     { syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately); }
   }
-  STATIC_IF(OS_MACOS)
+  STATIC_IF(OS_IS_MACOS)
   {
     syscall::macos::madvise(@address address, @size bytes, @advice syscall::macos::memory_advice::release_lazily);
   }
-  STATIC_IF(OS_WINDOWS)
+  STATIC_IF(OS_IS_WINDOWS)
   {
     syscall::windows::virtual_alloc(@address address, @size bytes, @allocation_type 524288, @protect 4);
   }

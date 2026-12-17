@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Counts live io_uring scheduler workers. Each worker occupies one role. $>
-::runtime_worker_counts INCLUDE_IF(OS_LINUX) STRUCT
+::runtime_worker_counts INCLUDE_IF(OS_IS_LINUX) STRUCT
 {
   .idle VAR SZ;
   .reaper VAR SZ;
@@ -25,16 +25,16 @@ PRIVATE(MODULE)
   ::uring_worker_role ENUM [absent, idle, reaper, io_wait, cpu_busy];
 
   DOC <$ Matches the timeout ABI of the i386 ppoll syscall. $>
-  ::uring_poll_timeout INCLUDE_IF(OS_LINUX && ARCH_IS_X86) IBC_STRUCT
+  ::uring_poll_timeout INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X86) IBC_STRUCT
   {
     .seconds VAR I32;
     .nanoseconds VAR I32;
   }
-  ::uring_poll_timeout INCLUDE_IF(OS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
+  ::uring_poll_timeout INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
 
   DOC <$ Stores terminal failures for the suffix that the kernel rejected. The producer publishes the count
     after withdrawing the entries. The sole consumer clears it after delivering all notifications. $>
-  ::uring_rejections INCLUDE_IF(OS_LINUX) STRUCT
+  ::uring_rejections INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .identities VAR [uring_batch_limit]ADDRESS;
     .result VAR I32;
@@ -69,7 +69,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Owns one ring and one address on which the scheduler can wake its owner. The parking mutex protects the role, waiter links and wake reservation. The consumer lock protects the outstanding futex request. $>
-  ::uring_worker INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::uring_worker INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .driver VAR MUT->io_uring_driver;
     .processor VAR io_uring_processor;
@@ -243,13 +243,13 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Selects the ring for submissions on this thread. A completion callback submits follow-up work to the ring that delivered its event. $>
-  ::uring_submission_ring INCLUDE_IF(OS_LINUX) VAR PER_THREAD MUT->uring_worker;
+  ::uring_submission_ring INCLUDE_IF(OS_IS_LINUX) VAR PER_THREAD MUT->uring_worker;
   DOC <$ Identifies the local dispatch loop even while this thread drains a peer's ring. $>
-  ::uring_owner INCLUDE_IF(OS_LINUX) VAR PER_THREAD MUT->uring_worker;
-  ::next_uring_producer_index INCLUDE_IF(OS_LINUX) VAR ATOMIC#SZ;
-  ::uring_producer_index INCLUDE_IF(OS_LINUX) VAR PER_THREAD SZ := next_uring_producer_index.FETCH_ADD#ATOMIC_RELAXED(1);
+  ::uring_owner INCLUDE_IF(OS_IS_LINUX) VAR PER_THREAD MUT->uring_worker;
+  ::next_uring_producer_index INCLUDE_IF(OS_IS_LINUX) VAR ATOMIC#SZ;
+  ::uring_producer_index INCLUDE_IF(OS_IS_LINUX) VAR PER_THREAD SZ := next_uring_producer_index.FETCH_ADD#ATOMIC_RELAXED(1);
 
-  ::io_uring_driver INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::io_uring_driver INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .workers VAR std::dynarr#(MUT->uring_worker);
     .scheduler VAR MUT->std::cort_scheduler;

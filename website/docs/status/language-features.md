@@ -22,7 +22,7 @@ this page name those features in the notes column.
 | [Namespaces](../reference/namespaces.md) | Implemented | None |
 | [Declaration Documentation](../reference/declaration-documentation.md) | Implemented | None |
 | [Privacy](../reference/privacy.md) | Implemented | A base declaration cannot carry declaration privacy. |
-| [Target Availability](../reference/availability-and-targets.md) | Partially implemented | `TARGET("name")`, the kernel predicates, and `OS_BSD` are not implemented. `UNWIND_FORMAT_IS_DWARF_EH_FRAME` is the only unwind-format predicate that is `TRUE` on a target that generates output. |
+| [Target Availability](../reference/availability-and-targets.md) | Partially implemented | `TARGET("name")`, the kernel predicates, and `OS_IS_BSD` are not implemented. `UNWIND_FORMAT_IS_DWARF_EH_FRAME` is the only unwind-format predicate that is `TRUE` on a target that generates output. |
 
 ### Declarations, values, and types
 
@@ -138,7 +138,7 @@ spellings and assigns no behavior to it.
 | `CONSTEXPR_READABLE` and `CONSTEXPR_READWRITE` between `VAR` and the type | Declaration parser | [Variables](../reference/variables.md#reserved-declaration-tags) |
 | Output kinds `shared_library`, `static_library`, and `image` | Configuration loader | [`qxcbuild.yml`](../reference/qxcbuild-file.md#outputs) |
 | Binary format `wasm` and the predicate `BINARY_WASM` | Configuration loader and expression parser | Compiler source; the LLVM backend has no target triple for the format |
-| `OS_BSD` and the kernel predicates `KERNEL_LINUX`, `KERNEL_NT`, `KERNEL_BSD`, and `KERNEL_XNU` | Keyword table | [Target Availability](../reference/availability-and-targets.md#unsupported-expressions) |
+| `OS_IS_BSD` and the kernel predicates `KERNEL_LINUX`, `KERNEL_NT`, `KERNEL_BSD`, and `KERNEL_XNU` | Keyword table | [Target Availability](../reference/availability-and-targets.md#unsupported-expressions) |
 | Environments `musl`, `bionic`, `ucrt`, `cygwin`, and `freestanding` | Configuration loader | [`qxcbuild.yml`](../reference/qxcbuild-file.md#target-identity). Each value sets its `ENVIRONMENT_IS_*` predicate; the compiler and the standard modules contain no further support. |
 
 ## Forms that are parsed and not implemented

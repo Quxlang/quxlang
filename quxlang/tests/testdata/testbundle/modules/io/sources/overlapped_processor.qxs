@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Carries the Windows system error code from a failed completion-port operation. $>
-::overlapped_error INCLUDE_IF(OS_WINDOWS) STRUCT
+::overlapped_error INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
   .code VAR U32;
   DOC <$ Records the code reported by Windows. $>
@@ -12,14 +12,14 @@ DOC <$ Carries the Windows system error code from a failed completion-port opera
 }
 
 DOC <$ Reports the byte count from one completion packet and its Windows system error code. An error code of zero denotes success. $>
-::overlapped_completion_result INCLUDE_IF(OS_WINDOWS) STRUCT
+::overlapped_completion_result INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
   .transferred VAR U32;
   .error VAR U32;
 }
 
 DOC <$ Borrows the receiver of terminal notifications for an overlapped request. $>
-::overlapped_operation_ref INCLUDE_IF(OS_WINDOWS) GENERIC_REF INCOMPARABLE
+::overlapped_operation_ref INCLUDE_IF(OS_IS_WINDOWS) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Receives one completion on the thread that dequeued it. The receiver may reuse the completed request. $>
   .on_notify FUNCTION(@completion overlapped_completion_result) SYNC MUT NOEXCEPT;
@@ -28,7 +28,7 @@ DOC <$ Borrows the receiver of terminal notifications for an overlapped request.
 PRIVATE(MODULE)
 {
   DOC <$ Defers a packet dequeued before the native starter releases the request. Zero permits dispatch, one denotes an active starter, and larger values retain the dequeued byte count plus two. $>
-  ::windows_completion_issue INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED
+  ::windows_completion_issue INCLUDE_IF(OS_IS_WINDOWS) STRUCT ROOTED
   {
     .state VAR ATOMIC#U64;
     .ready FUNCTION(@transferred U32) MUT: BOOL
@@ -42,7 +42,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Holds the native OVERLAPPED at a stable address and binds its completion receiver. Each simultaneous operation requires its own request. $>
-::overlapped_request INCLUDE_IF(OS_WINDOWS) IBC_STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::overlapped_request INCLUDE_IF(OS_IS_WINDOWS) IBC_STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -77,15 +77,15 @@ DOC <$ Holds the native OVERLAPPED at a stable address and binds its completion 
 PRIVATE(MODULE)
 {
   DOC <$ Bounds the stack buffer for a single dequeue. $>
-  ::overlapped_batch_capacity INCLUDE_IF(OS_WINDOWS) STATIC SZ := 32;
-  ::windows_io_pending INCLUDE_IF(OS_WINDOWS) STATIC U32 := 997;
-  ::windows_io_not_found INCLUDE_IF(OS_WINDOWS) STATIC U32 := 1168;
-  ::windows_wait_timeout INCLUDE_IF(OS_WINDOWS) STATIC U32 := 258;
+  ::overlapped_batch_capacity INCLUDE_IF(OS_IS_WINDOWS) STATIC SZ := 32;
+  ::windows_io_pending INCLUDE_IF(OS_IS_WINDOWS) STATIC U32 := 997;
+  ::windows_io_not_found INCLUDE_IF(OS_IS_WINDOWS) STATIC U32 := 1168;
+  ::windows_wait_timeout INCLUDE_IF(OS_IS_WINDOWS) STATIC U32 := 258;
 
 }
 
 DOC <$ Borrows an open overlapped handle and the processor to which Windows bound it. Both resources outlive submissions and cancellation through this reference. $>
-::overlapped_handle_ref INCLUDE_IF(OS_WINDOWS) STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::overlapped_handle_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -146,7 +146,7 @@ DOC <$ Borrows an open overlapped handle and the processor to which Windows boun
 PRIVATE(MODULE)
 {
   DOC <$ Owns a Windows completion port. The owner determines the type of all requests issued on its associated handles and retires each dispatched batch. $>
-  ::windows_completion_port INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::windows_completion_port INCLUDE_IF(OS_IS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     PRIVATE(CLASS)
     {
@@ -217,7 +217,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Owns one Windows I/O completion port. Producers issue native I/O on associated handles. Consumer threads dequeue bounded batches and invoke the receivers directly. Destruction requires exclusive access and a drained port. $>
-::overlapped_processor INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED
+::overlapped_processor INCLUDE_IF(OS_IS_WINDOWS) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {

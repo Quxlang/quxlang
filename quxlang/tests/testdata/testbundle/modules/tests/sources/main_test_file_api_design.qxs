@@ -79,7 +79,7 @@ IMPORT syscall;
   }
 
   DOC <$ File declarations remain independent of asynchronous runtimes and awaitable types. $>
-  ::resource_boundary INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) DUAL_TEST
+  ::resource_boundary INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) DUAL_TEST
   {
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file::.read_bytes) == FALSE);
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file_ref::.write_bytes) == FALSE);
@@ -105,7 +105,7 @@ IMPORT syscall;
   PRIVATE(MODULE) ::private_value FUNCTION(): I32 { RETURN 42; }
 
   DOC <$ Bound and explicitly specialized file calls use the controller adapter, while unrelated callables keep their own semantics. $>
-  ::bound_reads INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
+  ::bound_reads INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR bound := file.read_bytes;
     VAR bytes io::buffer := bound(@offset 0, @exact_bytes 2);
@@ -128,7 +128,7 @@ IMPORT syscall;
     RETURN TRUE;
   }
 
-  ::intercepted_calls INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  ::intercepted_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR literal STRING_CONSTANT := "readonly";
@@ -158,7 +158,7 @@ IMPORT syscall;
     TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 21 && bytes[3] == 34);
   }
 
-  ::pending_read INCLUDE_IF(OS_LINUX) FUNCTION(@file io::file_ref, @entered MUT& std::semaphore) ASYNC: VOID
+  ::pending_read INCLUDE_IF(OS_IS_LINUX) FUNCTION(@file io::file_ref, @entered MUT& std::semaphore) ASYNC: VOID
   {
     VAR bytes [8]BYTE;
     VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
@@ -169,7 +169,7 @@ IMPORT syscall;
 
   ::ready FUNCTION() ASYNC: BOOL { RETURN TRUE; }
 
-  ::write_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64)
+  ::write_selected INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64)
     FUNCTION(@file io::file_ref, @source io::buffer_const_ref, @partial BOOL) ASYNC: SZ
   {
     IF (partial) { RETURN file.write_bytes_partial(@buffer_ref source); }
@@ -177,7 +177,7 @@ IMPORT syscall;
   }
 
   DOC <$ An empty nonblocking pipe keeps a read pending until bytes arrive or the last writer closes. $>
-  ::nonblocking_pipe_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  ::nonblocking_pipe_read INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
     TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
@@ -203,7 +203,7 @@ IMPORT syscall;
   }
 
   DOC <$ A full pipe keeps an asynchronous write pending. Draining the pipe releases the writer and preserves the unwritten suffix of a complete transfer. $>
-  ::short_write_contract INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  ::short_write_contract INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
     TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
@@ -244,7 +244,7 @@ IMPORT syscall;
   }
 
   DOC <$ An intercepted blocking file read releases the sole scheduler worker until its native transfer completes. $>
-  ::interception_preserves_scheduling INCLUDE_IF(OS_LINUX) UNIT_TEST
+  ::interception_preserves_scheduling INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
   {
     VAR native := syscall::linux::eventfd2(@initial 0, @flags 524288);
     TEST_ASSERT(native >= 0);
@@ -267,7 +267,7 @@ IMPORT syscall;
   }
 
   DOC <$ EOF is exceptional unless a writable byte-count output is supplied. Empty requests perform no native transfer. $>
-  ::read_eof_contract INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  ::read_eof_contract INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
@@ -303,7 +303,7 @@ IMPORT syscall;
   }
 
   DOC <$ Bound, specialized, and scheduled calls preserve the output destination through asynchronous adaptation. $>
-  ::read_count_calls INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
+  ::read_count_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR count SZ := 99;
     VAR bound := file.read_bytes;
@@ -331,7 +331,7 @@ IMPORT syscall;
     RETURN TRUE;
   }
 
-  ::runtime_read_counts INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@runtime MUT& AUTO)
+  ::runtime_read_counts INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@runtime MUT& AUTO)
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
@@ -352,10 +352,10 @@ IMPORT syscall;
     TEST_ASSERT(called.get());
   }
 
-  ::read_count INCLUDE_IF(OS_LINUX || OS_MACOS) UNIT_TEST
+  ::read_count INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1); runtime_read_counts(@runtime runtime); }
 
-  ::read_selected INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL) ASYNC: VOID
+  ::read_selected INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) FUNCTION(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL) ASYNC: VOID
   {
     IF (allow_eof) { RETURN file.read_bytes(@buffer_ref bytes, @read_count count); }
     count := bytes.size;
@@ -363,7 +363,7 @@ IMPORT syscall;
   }
 
   DOC <$ A pipe smaller than the requested range forces continuation across successful short native reads. $>
-  ::fragmented_reads INCLUDE_IF(OS_LINUX && ARCH_IS_X64) FUNCTION(@runtime MUT& AUTO)
+  ::fragmented_reads INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) FUNCTION(@runtime MUT& AUTO)
   {
     LOOP VALUE(mode) FROM(0 AS SZ) UNTIL(3) DO
     {
@@ -426,11 +426,11 @@ IMPORT syscall;
     };
   }
 
-  ::fragmented_reads_on_runtime INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  ::fragmented_reads_on_runtime INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1, @file_workers 1); fragmented_reads(@runtime runtime); }
 
   DOC <$ Buffered line input returns an available line while its writer remains open. $>
-  ::buffered_partial_read INCLUDE_IF(OS_LINUX && ARCH_IS_X64) UNIT_TEST
+  ::buffered_partial_read INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
     TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);

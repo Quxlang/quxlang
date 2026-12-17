@@ -132,7 +132,7 @@ forms group when parentheses are omitted.
 | Dynamic type identity | `DYNAMIC_TYPE_OF(pointer)` | [Type Queries](../reference/type-queries-and-deduction.md#dynamic-type-identity) |
 | Polymorphism trait | `TYPE_IS_POLYMORPHIC(T)` | [Type Queries](../reference/type-queries-and-deduction.md#polymorphism-trait) |
 | Checked hierarchy cast | `pointer AS DYNAMIC MUT->derived` | [Inheritance](../reference/inheritance.md) |
-| Conditional declaration | `INCLUDE_IF(OS_LINUX)` | [Availability](../reference/availability-and-targets.md) |
+| Conditional declaration | `INCLUDE_IF(OS_IS_LINUX)` | [Availability](../reference/availability-and-targets.md) |
 | Privacy | `PRIVATE(MODULE) ::name ...` | [Privacy](../reference/privacy.md) |
 | Native symbol | `EXTERN_PROCEDURE[...] CALLABLE(...)` | [External procedures](../reference/external-procedures.md) |
 | Assembly | `ASM_PROCEDURE X64 CALLABLE(...) { ... }` | [Assembly procedures](../reference/assembly-procedures.md) |

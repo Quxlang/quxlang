@@ -20,15 +20,15 @@ PRIVATE(MODULE)
     .entry_storage VAR TYPED_STORAGE(thread_entry);
     .entry VAR MUT->thread_entry;
     .entry_live VAR BOOL;
-    .stack_mapping INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+    .stack_mapping INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
       VAR RUNTIME_MODULE::static_linux_mapping;
-    .tls_block INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+    .tls_block INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
       VAR RUNTIME_MODULE::static_linux_tls_block;
-    .launch INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+    .launch INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
       VAR RUNTIME_MODULE::static_linux_thread_launch;
   }
 
-  ::macos_pthread_create INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
+  ::macos_pthread_create INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
     CALLABLE CALLCONV CCALL(
       @thread MUT->UINTPTR,
       @attributes CONST->VOID,
@@ -38,7 +38,7 @@ PRIVATE(MODULE)
       @argument MUT->thread_control;
       RETURN I32
     );
-  ::macos_pthread_join INCLUDE_IF(OS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_join"]
+  ::macos_pthread_join INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_join"]
     CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
 
   ::glibc_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_create" VERSION "GLIBC_2.34"]
@@ -73,20 +73,20 @@ PRIVATE(MODULE)
     RUNTIME_MODULE::thread_finish();
   }
 
-  ::native_thread_entry INCLUDE_IF(OS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@argument MUT->thread_control): MUT->VOID
+  ::native_thread_entry INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@argument MUT->thread_control): MUT->VOID
   {
     run_thread_entry(@control argument);
     RETURN null_void_pointer();
   }
 
-  ::native_thread_entry INCLUDE_IF(OS_WINDOWS) FUNCTION(@argument ADDRESS): U32
+  ::native_thread_entry INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@argument ADDRESS): U32
   {
     VAR control MUT->thread_control := ADDRESS_LAUNDER_DISCOVER_EXISTING argument TO MUT->thread_control;
     run_thread_entry(@control control);
     RETURN 0;
   }
 
-  ::static_linux_thread_entry INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+  ::static_linux_thread_entry INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
     FUNCTION(@ARG:argument ADDRESS)
   {
     VAR control MUT->thread_control := ADDRESS_LAUNDER_DISCOVER_EXISTING argument TO MUT->thread_control;
@@ -121,7 +121,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
     control_ref.entry := PLACE AT(control_ref.entry_storage) thread_entry := FORWARD(entry);
     control_ref.entry_live := TRUE;
 
-    STATIC_IF(OS_MACOS)
+    STATIC_IF(OS_IS_MACOS)
     {
       control_ref.published.STORE#ATOMIC_RELEASE(TRUE);
       IF (macos_pthread_create(
@@ -155,7 +155,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
         PANIC "pthread_create failed.";
       }
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       control_ref.published.STORE#ATOMIC_RELEASE(TRUE);
       control_ref.native_handle := syscall::windows::create_thread(
@@ -175,7 +175,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
         PANIC "CreateThread failed.";
       }
     }
-    STATIC_ELSE STATIC_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_ELSE STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
     {
       IF (RUNTIME_MODULE::static_linux_try_allocate_stack(@result control_ref.stack_mapping) == FALSE)
       { PANIC "Static Linux failed to allocate a guarded thread stack."; }
@@ -282,7 +282,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
       PANIC "A thread cannot join itself.";
     }
 
-    STATIC_IF(OS_MACOS)
+    STATIC_IF(OS_IS_MACOS)
     {
       IF (macos_pthread_join(@thread control_ref.native_thread, @result null_void_pointer()) != 0)
       {
@@ -296,7 +296,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
         PANIC "pthread_join failed.";
       }
     }
-    STATIC_ELSE STATIC_IF(OS_WINDOWS)
+    STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       IF (syscall::windows::wait_for_single_object(@handle control_ref.native_handle, @milliseconds 4294967295) != 0)
       {
@@ -307,7 +307,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
         PANIC "CloseHandle failed after joining a thread.";
       }
     }
-    STATIC_ELSE STATIC_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_ELSE STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
     {
       RUNTIME_MODULE::static_linux_thread_wait(@child_tid control_ref.child_tid);
       RUNTIME_MODULE::static_linux_tls_release(@block control_ref.tls_block);

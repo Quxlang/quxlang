@@ -52,8 +52,8 @@ An accessible `ALIAS` declaration exposes an imported owner:
 when it is true:
 
 ```quxlang
-IMPORT_IF(OS_LINUX) linux_support;
-IMPORT_IF(OS_WINDOWS) windows_support;
+IMPORT_IF(OS_IS_LINUX) linux_support;
+IMPORT_IF(OS_IS_WINDOWS) windows_support;
 ```
 
 An explicitly named import may instead use `INCLUDE_IF` before `IMPORT`.

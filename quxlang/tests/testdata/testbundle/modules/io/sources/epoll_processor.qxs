@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Reports failures from the Linux epoll processor. $>
-::epoll_error INCLUDE_IF(OS_LINUX) ENUM
+::epoll_error INCLUDE_IF(OS_IS_LINUX) ENUM
 [ initialization_failed, registration_failed, wait_failed ];
 
 DOC <$
@@ -12,7 +12,7 @@ DOC <$
   selects the conditions that an operation waits for. A notification reports the
   conditions that the kernel observed. Every operation receives error and hangup.
   $>
-::epoll_events INCLUDE_IF(OS_LINUX) FLAGSET BITS(32)
+::epoll_events INCLUDE_IF(OS_IS_LINUX) FLAGSET BITS(32)
 [
   readable = 1,
   priority = 2,
@@ -30,7 +30,7 @@ DOC <$
   stable address from registration until its notification returns finished or its
   registration is removed or receives a terminal rearm failure.
   $>
-::epoll_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
+::epoll_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Returns the open descriptor to watch. The processor reads the descriptor once, during registration. $>
   .descriptor FUNCTION() SYNC CONST NOEXCEPT: io_descriptor_ref;
@@ -49,7 +49,7 @@ DOC <$
 }
 
 DOC <$ Identifies an outstanding registration in its originating processor. The identity expires when the notification that returns finished begins, when rearm_failed begins, or when the registration is removed. $>
-::epoll_registration_id INCLUDE_IF(OS_LINUX) STRUCT
+::epoll_registration_id INCLUDE_IF(OS_IS_LINUX) STRUCT
 {
   PRIVATE(MODULE)
   {
@@ -60,7 +60,7 @@ DOC <$ Identifies an outstanding registration in its originating processor. The 
 PRIVATE(MODULE)
 {
   DOC <$ Supplies the lock operations for callers that serialize all access to the registration table. $>
-  ::epoll_serial_access INCLUDE_IF(OS_LINUX) STRUCT
+  ::epoll_serial_access INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .lock FUNCTION() {}
     .unlock FUNCTION() {}
@@ -86,7 +86,7 @@ PRIVATE(MODULE)
   ::epoll_batch_capacity STATIC SZ := 32;
 
   DOC <$ Owns a native epoll descriptor. Clients choose their registration lifetimes and event payloads. $>
-  ::linux_epoll_queue INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::linux_epoll_queue INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .descriptor VAR io_descriptor_ref;
 
@@ -142,7 +142,7 @@ PRIVATE(MODULE)
     counter is never read. The event carries a descriptor value that no descriptor has, so
     event processing finds no registration for it.
     $>
-  ::epoll_wake_counter INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::epoll_wake_counter INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .descriptor VAR io_descriptor_ref;
 
@@ -188,7 +188,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Retains one borrowed operation and its position among the registrations of its descriptor. $>
-  ::epoll_registration INCLUDE_IF(OS_LINUX) STRUCT
+  ::epoll_registration INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .operation VAR epoll_operation_ref;
     .descriptor VAR io_descriptor_ref;
@@ -209,7 +209,7 @@ PRIVATE(MODULE)
     registration. An entry exists while the descriptor has a listed registration or
     undergoes notification.
     $>
-  ::epoll_descriptor_state INCLUDE_IF(OS_LINUX) STRUCT
+  ::epoll_descriptor_state INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .first VAR MUT->epoll_registration;
     .last VAR MUT->epoll_registration;
@@ -222,7 +222,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Appends a registration to the list of its descriptor. $>
-  ::link_epoll_registration INCLUDE_IF(OS_LINUX)
+  ::link_epoll_registration INCLUDE_IF(OS_IS_LINUX)
     FUNCTION(@state MUT& epoll_descriptor_state, @registration MUT->epoll_registration)
   {
     registration->.detached := FALSE;
@@ -234,7 +234,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Removes a listed registration from the list of its descriptor. $>
-  ::unlink_epoll_registration INCLUDE_IF(OS_LINUX)
+  ::unlink_epoll_registration INCLUDE_IF(OS_IS_LINUX)
     FUNCTION(@state MUT& epoll_descriptor_state, @registration MUT->epoll_registration)
   {
     IF (registration->.previous??) { registration->.previous->.next := registration->.next; }
@@ -256,7 +256,7 @@ DOC <$
   concurrent_epoll_processor accepts registration and event processing from several
   threads. Destruction requires no outstanding registrations.
   $>
-::epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+::epoll_processor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {

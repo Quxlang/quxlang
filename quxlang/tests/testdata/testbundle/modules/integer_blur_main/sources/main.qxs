@@ -22,7 +22,7 @@ DOC <$ Opens one input file for reading on the target operating system. $>
 ::open_input_file FUNCTION(@path CONST=>>BYTE): I32
 {
   VAR descriptor I32 := 0 - 1;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     descriptor := syscall::linux::open(
       @path path,
@@ -30,7 +30,7 @@ DOC <$ Opens one input file for reading on the target operating system. $>
       @mode syscall::linux::file_mode::rusr
     );
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     descriptor := syscall::macos::open(
       @path path,
@@ -49,7 +49,7 @@ DOC <$ Opens one output file for replacement on the target operating system. $>
 ::open_output_file FUNCTION(@path CONST=>>BYTE): I32
 {
   VAR descriptor I32 := 0 - 1;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     VAR flags syscall::linux::open_flags := syscall::linux::open_flags::wronly;
     flags #||= syscall::linux::open_flags::creat;
@@ -60,7 +60,7 @@ DOC <$ Opens one output file for replacement on the target operating system. $>
     mode #||= syscall::linux::file_mode::roth;
     descriptor := syscall::linux::open(@path path, @flags flags, @mode mode);
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR flags syscall::macos::open_flags := syscall::macos::open_flags::wronly;
     flags #||= syscall::macos::open_flags::creat;
@@ -82,7 +82,7 @@ DOC <$ Seeks one descriptor to its end and returns the resulting offset. $>
 ::seek_file_end FUNCTION(@fd I32): SZ
 {
   VAR result SZ := (0 AS SZ) #!!;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     result := syscall::linux::lseek(
       @fd fd,
@@ -90,7 +90,7 @@ DOC <$ Seeks one descriptor to its end and returns the resulting offset. $>
       @whence syscall::linux::seek_whence::end
     );
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR macos_result I64 := syscall::macos::lseek(
       @fd fd,
@@ -113,7 +113,7 @@ DOC <$ Seeks one descriptor to its beginning and returns the resulting offset. $
 ::seek_file_start FUNCTION(@fd I32): SZ
 {
   VAR result SZ := (0 AS SZ) #!!;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     result := syscall::linux::lseek(
       @fd fd,
@@ -121,7 +121,7 @@ DOC <$ Seeks one descriptor to its beginning and returns the resulting offset. $
       @whence syscall::linux::seek_whence::set
     );
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR macos_result I64 := syscall::macos::lseek(
       @fd fd,
@@ -144,11 +144,11 @@ DOC <$ Maps anonymous storage for one complete image file. $>
 ::map_file_storage FUNCTION(@size SZ): ADDRESS
 {
   VAR result ADDRESS;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     result := syscall::linux::mmap_anonymous_private(@size size);
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     result := syscall::macos::mmap_anonymous_private(@size size);
   }
@@ -163,11 +163,11 @@ DOC <$ Unmaps storage previously returned by map_file_storage. $>
 ::unmap_file_storage FUNCTION(@address ADDRESS, @size SZ): I32
 {
   VAR result I32 := 0 - 1;
-  STATIC_IF(OS_LINUX)
+  STATIC_IF(OS_IS_LINUX)
   {
     result := syscall::linux::munmap(@addr address, @len size);
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     result := syscall::macos::munmap(@address address, @size size);
   }
@@ -202,7 +202,7 @@ DOC <$ Prints the selected benchmark stepping. $>
   {
     RUNTIME_MODULE::write(@fd 1, @msg "jvm\n");
   }
-  STATIC_ELSE STATIC_IF(OS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     IF (stepping == 0)
     {

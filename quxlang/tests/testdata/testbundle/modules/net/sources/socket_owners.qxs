@@ -93,7 +93,7 @@ PRIVATE(MODULE)
 
 
     DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) CONST: AUTO
+    .io_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) CONST: AUTO
     { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
 
     DOC <$ Returns the awaitable for connect to the calling I/O controller. $>

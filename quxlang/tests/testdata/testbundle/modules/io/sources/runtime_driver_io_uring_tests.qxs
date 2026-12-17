@@ -5,7 +5,7 @@ IMPORT syscall;
 
 PRIVATE(MODULE)
 {
-  ::ring_observer INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::ring_observer INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .scheduler VAR MUT->std::cort_scheduler;
     .ring VAR MUT->uring_worker;
@@ -29,7 +29,7 @@ PRIVATE(MODULE)
     }
   }
 
-  ::ring_during_notification INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::ring_during_notification INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .driver VAR MUT->io_uring_driver;
     .ring VAR MUT->uring_worker;
@@ -46,7 +46,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A completion holds the consumer claim until its callback and batch retirement finish. $>
-  ::claim_through_final_completion INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::claim_through_final_completion INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8);
@@ -65,7 +65,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Records whether a no-op completed while its sole scheduler worker was in user code. $>
-  ::reaped_noop INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::reaped_noop INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .delivered VAR ATOMIC#BOOL;
 
@@ -78,7 +78,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ An idle worker completes another worker's request while its owner remains in one activation. $>
-  ::reaper_services_stalled_worker INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::reaper_services_stalled_worker INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8, @workers 2);
@@ -108,7 +108,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Records one accepted request's terminal notification. $>
-  ::submission_observer INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::submission_observer INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .result VAR I32;
     .deliveries VAR ATOMIC#U32;
@@ -129,7 +129,7 @@ PRIVATE(MODULE)
 
   DOC <$ A busy owner flushes its partial batch before sleeping. The first operation after
     an idle wait uses the new busy interval, even when the previous interval enabled batching. $>
-  ::flush_before_ring_wait INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::flush_before_ring_wait INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver io_uring_driver :(@entries 8, @workers 1, @cooperative TRUE);
     VAR scheduler std::cort_scheduler :(@workers 1, @wake_context NULL, @wake NULL);
@@ -178,7 +178,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A reaper submits an unfinished batch while its owner runs a single activation. $>
-  ::reaper_submits_partial_batch INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::reaper_submits_partial_batch INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver io_uring_driver :(@entries 8, @workers 2);
     VAR scheduler std::cort_scheduler :(@workers 2, @wake_context NULL, @wake NULL);
@@ -216,7 +216,7 @@ PRIVATE(MODULE)
 
   DOC <$ A failed submission retires only the unconsumed suffix. The consumed prefix and subsequent
     operations each receive their native completion. $>
-  ::failed_ring_batch INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::failed_ring_batch INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver io_uring_driver :(@entries uring_batch_limit, @workers 1);
     VAR worker := driver.workers[0];
@@ -250,7 +250,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Submits a pending poll from its initial notification so that an external producer can cancel the follow-up by descriptor. $>
-  ::poll_after_completion INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::poll_after_completion INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .driver VAR MUT->io_uring_driver;
     .descriptor VAR I32;
@@ -282,7 +282,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Cancels one pending poll on the external producer's ring. $>
-  ::cancel_followup_poll INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::cancel_followup_poll INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .descriptor VAR I32;
     .finished VAR std::semaphore;
@@ -299,7 +299,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Descriptor cancellation from the originating thread reaches a follow-up request even when another worker dequeues the first completion. $>
-  ::cancel_after_completion_resubmission INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::cancel_after_completion_resubmission INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 8);
@@ -335,7 +335,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Records the delivery order of no-op completions on a single dispatcher. The final callback stops the dispatcher. $>
-  ::ring_delivery_order INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::ring_delivery_order INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .scheduler VAR MUT->std::cort_scheduler;
     .total VAR MUT->SZ;
@@ -352,7 +352,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The reaper submits work from later rings before an earlier completion can end its wait. $>
-  ::reaper_submits_before_handoff INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::reaper_submits_before_handoff INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver io_uring_driver :(@entries 8, @workers 3);
     VAR scheduler std::cort_scheduler :(@workers 3, @wake_context NULL, @wake NULL);
@@ -379,7 +379,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A worker discovers a later completion while a previously advertised ring has several batches ready. $>
-  ::completion_during_ring_backlog INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::completion_during_ring_backlog INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR driver MUT->io_uring_driver;
     driver := NEW io_uring_driver :(@entries 256);
@@ -408,7 +408,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Available workers service completions after a coalesced signal. Completion publication across a batch limit and during a consumer claim requires no later external submission. $>
-  ::available_workers_drain_ready_rings INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::available_workers_drain_ready_rings INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
     VAR rings MUT->io_uring_driver;
     rings := NEW io_uring_driver :(@entries 128);
@@ -446,7 +446,7 @@ PRIVATE(MODULE)
     TEST_ASSERT(first.completed.LOAD#ATOMIC_ACQUIRE() == 66 && second.completed.LOAD#ATOMIC_ACQUIRE() == 2);
   }
 
-  ::pending_worker_poll INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+  ::pending_worker_poll INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
   {
     .descriptor VAR I32;
     .completed VAR std::semaphore;
@@ -463,7 +463,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Each parked role must accept CPU work while the external producer keeps a poll pending. A sole worker exercises an indefinite I/O wait without a reaper. $>
-  ::check_worker_wake INCLUDE_IF(OS_LINUX) FUNCTION(@count SZ, @allow_futex BOOL)
+  ::check_worker_wake INCLUDE_IF(OS_IS_LINUX) FUNCTION(@count SZ, @allow_futex BOOL)
   {
     VAR driver io_uring_driver :(@entries 8, @workers count, @allow_futex allow_futex);
     VAR scheduler std::cort_scheduler :(@workers count, @wake_context NULL, @wake NULL);
@@ -532,9 +532,9 @@ PRIVATE(MODULE)
     TEST_ASSERT(running.cpu_busy == count && running.idle == 0 && running.reaper == 0 && running.io_wait == 0);
   }
 
-  ::global_work_wakes_ring_waiters INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::global_work_wakes_ring_waiters INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   { check_worker_wake(@count 1, @allow_futex TRUE); check_worker_wake(@count 3, @allow_futex TRUE); }
 
-  ::global_work_wakes_eventfd_waiters INCLUDE_IF(OS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  ::global_work_wakes_eventfd_waiters INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   { check_worker_wake(@count 1, @allow_futex FALSE); check_worker_wake(@count 3, @allow_futex FALSE); }
 }

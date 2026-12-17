@@ -4,15 +4,15 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Reads at the descriptor's current position. The descriptor and destination outlive completion. $>
-::file_stream_read INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
+::file_stream_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
 
 DOC <$ Writes at the descriptor's current position. The descriptor and source outlive completion. $>
-::file_stream_write INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) ALIAS file_stream_transfer#(@writing TRUE);
+::file_stream_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing TRUE);
 
 PRIVATE(MODULE)
 {
   DOC <$ One cursor transfer occupies a stable address from submission through completion. $>
-  ::file_stream_transfer INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS)
+  ::file_stream_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
     TEMPLATE(@writing VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS transfer_result;
@@ -25,8 +25,8 @@ PRIVATE(MODULE)
       .work VAR file_work;
       .reference VAR file_ref;
       .buffer VAR buffer_type;
-      .poll INCLUDE_IF(OS_LINUX) VAR uring_stream_poll;
-      .target INCLUDE_IF(OS_MACOS) VAR kqueue_target;
+      .poll INCLUDE_IF(OS_IS_LINUX) VAR uring_stream_poll;
+      .target INCLUDE_IF(OS_IS_MACOS) VAR kqueue_target;
       .outcome VAR transfer_result;
 
       DOC <$ A nonblocking descriptor can require another readiness notification before the transfer makes progress. $>
@@ -34,8 +34,8 @@ PRIVATE(MODULE)
       {
         STATIC_IF(writing) { .outcome := .reference.native_write(@buffer .buffer); }
         STATIC_ELSE { .outcome := .reference.native_read(@buffer .buffer); }
-        STATIC_IF(OS_LINUX) { RETURN .outcome.error != 11; } // EAGAIN
-        STATIC_ELSE STATIC_IF(OS_MACOS) { RETURN .outcome.error != 35; } // EAGAIN
+        STATIC_IF(OS_IS_LINUX) { RETURN .outcome.error != 11; } // EAGAIN
+        STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN .outcome.error != 35; } // EAGAIN
         STATIC_ELSE { RETURN TRUE; }
       }
 
@@ -46,12 +46,12 @@ PRIVATE(MODULE)
         IF (operation->.attempt() == FALSE)
         {
           VAR runtime MUT& async_runtime := operation->.completion.runtime();
-          STATIC_IF(OS_LINUX)
+          STATIC_IF(OS_IS_LINUX)
           {
             TRY { runtime.watch_epoll(operation->); RETURN; }
             CATCH DEFAULT { operation->.outcome.error := 5; } // EIO
           }
-          STATIC_ELSE STATIC_IF(OS_MACOS)
+          STATIC_ELSE STATIC_IF(OS_IS_MACOS)
           {
             TRY
             {
@@ -65,7 +65,7 @@ PRIVATE(MODULE)
         operation->.completion.finish();
       }
 
-      ::on_ready INCLUDE_IF(OS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+      ::on_ready INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
       {
         VAR code := kqueue_readiness_error(@event event->);
         IF (code == 0) { run(@context context); RETURN; }
@@ -78,34 +78,34 @@ PRIVATE(MODULE)
     .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_type)
       :> .completion:(@runtime runtime), .reference:(@descriptor descriptor), .buffer:(@OTHER buffer)
     {
-      STATIC_IF(OS_MACOS)
+      STATIC_IF(OS_IS_MACOS)
       {
         .target.context := THIS<- AS REINTERPRET MUT->VOID;
         .target.deliver := on_ready<-;
       }
     }
 
-    .descriptor INCLUDE_IF(OS_LINUX) FUNCTION() CONST NOEXCEPT: io_descriptor_ref { RETURN .reference.descriptor; }
-    .interest INCLUDE_IF(OS_LINUX) FUNCTION() CONST NOEXCEPT: epoll_events
+    .descriptor INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST NOEXCEPT: io_descriptor_ref { RETURN .reference.descriptor; }
+    .interest INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST NOEXCEPT: epoll_events
     { STATIC_IF(writing) { RETURN epoll_events::writable; } STATIC_ELSE { RETURN epoll_events::readable; } }
 
-    .notify INCLUDE_IF(OS_LINUX) FUNCTION(@events epoll_events) MUT NOEXCEPT: operation_status
+    .notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@events epoll_events) MUT NOEXCEPT: operation_status
     {
       IF (.attempt() == FALSE) { RETURN operation_status::pending; }
       .completion.finish();
       RETURN operation_status::finished;
     }
 
-    .rearm_failed INCLUDE_IF(OS_LINUX) FUNCTION() MUT NOEXCEPT
+    .rearm_failed INCLUDE_IF(OS_IS_LINUX) FUNCTION() MUT NOEXCEPT
     { .outcome.error := 5; .completion.finish(); } // EIO
 
-    .prepare INCLUDE_IF(OS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
     {
       prepare_uring_file_transfer#(@writing writing)(@entry entry, @descriptor .reference.descriptor,
         @buffer .buffer, @offset uring_current_file_position, @polling .poll.waiting);
     }
 
-    .on_notify INCLUDE_IF(OS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    .on_notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
     {
       IF (.poll.retry(@completion completion, @at_cursor TRUE))
       {
@@ -122,7 +122,7 @@ PRIVATE(MODULE)
       .completion.begin();
       TRY
       {
-        STATIC_IF(OS_LINUX)
+        STATIC_IF(OS_IS_LINUX)
         {
           IF (runtime.uses_io_uring())
           {
@@ -134,7 +134,7 @@ PRIVATE(MODULE)
         }
         .work.context := THIS<- AS REINTERPRET MUT->VOID;
         .work.run := run<-;
-        STATIC_IF(OS_LINUX) { runtime.backend.epoll->.stream_work.submit(@work .work<-); }
+        STATIC_IF(OS_IS_LINUX) { runtime.backend.epoll->.stream_work.submit(@work .work<-); }
         STATIC_ELSE { runtime.backend.stream_work.submit(@work .work<-); }
       }
       CATCH DEFAULT { .completion.abandon(); RETHROW; }

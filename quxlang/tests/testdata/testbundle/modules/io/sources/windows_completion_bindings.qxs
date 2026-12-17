@@ -5,7 +5,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Associates an open overlapped handle using ordinary completion notifications. The caller supplies a handle that is unassociated or already associated with this port and key, including across concurrent submissions. Under that precondition ERROR_INVALID_PARAMETER permits repeated use. $>
-  ::associate_windows_handle INCLUDE_IF(OS_WINDOWS)
+  ::associate_windows_handle INCLUDE_IF(OS_IS_WINDOWS)
     FUNCTION(@port ADDRESS, @descriptor io_descriptor_ref, @completion_key UINTPTR): U32
   {
     IF (descriptor.is_valid() == FALSE) { RETURN 6; } // ERROR_INVALID_HANDLE

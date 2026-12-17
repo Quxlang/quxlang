@@ -17,13 +17,13 @@ Linux backend of `io::async_runtime`.
 ## Declarations
 
 ```quxlang
-::epoll_error INCLUDE_IF(OS_LINUX) ENUM [ initialization_failed, registration_failed, wait_failed ];
-::epoll_events INCLUDE_IF(OS_LINUX) FLAGSET BITS(32)
+::epoll_error INCLUDE_IF(OS_IS_LINUX) ENUM [ initialization_failed, registration_failed, wait_failed ];
+::epoll_events INCLUDE_IF(OS_IS_LINUX) FLAGSET BITS(32)
 ::operation_status ENUM [ pending, finished ];
-::epoll_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
-::epoll_registration_id INCLUDE_IF(OS_LINUX) STRUCT
-::epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
-::concurrent_epoll_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+::epoll_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
+::epoll_registration_id INCLUDE_IF(OS_IS_LINUX) STRUCT
+::epoll_processor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
+::concurrent_epoll_processor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
 ```
 
 | Entity | Description |
@@ -320,7 +320,7 @@ evaluates the second requirement.
 ## `io::epoll_operation_ref`
 
 ```quxlang
-::epoll_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
+::epoll_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 {
   .descriptor FUNCTION() SYNC CONST NOEXCEPT: io_descriptor_ref;
   .interest FUNCTION() SYNC CONST NOEXCEPT: epoll_events;
@@ -360,7 +360,7 @@ events to the kernel.
 ## `io::epoll_events`
 
 ```quxlang
-::epoll_events INCLUDE_IF(OS_LINUX) FLAGSET BITS(32)
+::epoll_events INCLUDE_IF(OS_IS_LINUX) FLAGSET BITS(32)
 [
   readable = 1,
   priority = 2,
@@ -404,7 +404,7 @@ set operators.
 ## `io::epoll_registration_id`
 
 ```quxlang
-::epoll_registration_id INCLUDE_IF(OS_LINUX) STRUCT
+::epoll_registration_id INCLUDE_IF(OS_IS_LINUX) STRUCT
 ```
 
 An `epoll_registration_id` identifies one outstanding registration in the
@@ -427,7 +427,7 @@ every one of these events before it can pass the identity to `remove`.
 
 | Declaration | Declared when |
 | --- | --- |
-| `epoll_processor`, `epoll_operation_ref`, `epoll_events`, `epoll_registration_id`, `epoll_error` | `OS_LINUX` |
+| `epoll_processor`, `epoll_operation_ref`, `epoll_events`, `epoll_registration_id`, `epoll_error` | `OS_IS_LINUX` |
 | `operation_status` | Every target |
 
 ## Example

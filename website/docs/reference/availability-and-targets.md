@@ -42,7 +42,7 @@ The compiler provides these predicate families as compile-time `BOOL` values:
 | --- | --- |
 | Architecture | `ARCH_IS_X64`, `ARCH_IS_X86`, `ARCH_IS_ARM32`, `ARCH_IS_ARM64`, `ARCH_IS_RISCV32`, `ARCH_IS_RISCV64`, `ARCH_IS_Z_ARCH`, `ARCH_IS_JVM`, `ARCH_IS_LAYOUTLESS` |
 | Backend | `BACKEND_LLVM`, `BACKEND_CORTADO` |
-| Operating system | `OS_LINUX`, `OS_WINDOWS`, `OS_MACOS` |
+| Operating system | `OS_IS_LINUX`, `OS_IS_WINDOWS`, `OS_IS_MACOS` |
 | Binary format | `BINARY_ELF`, `BINARY_MACHO`, `BINARY_PE`, `BINARY_WASM` |
 | Environment | `ENVIRONMENT_IS_GLIBC`, `ENVIRONMENT_IS_MUSL`, `ENVIRONMENT_IS_BIONIC`, `ENVIRONMENT_IS_MSVC`, `ENVIRONMENT_IS_UCRT`, `ENVIRONMENT_IS_CYGWIN`, `ENVIRONMENT_IS_STATIC`, `ENVIRONMENT_IS_LIBSYSTEM`, `ENVIRONMENT_IS_FREESTANDING` |
 | Unwind format | `UNWIND_FORMAT_IS_NONE`, `UNWIND_FORMAT_IS_DWARF_EH_FRAME`, `UNWIND_FORMAT_IS_ARM_EHABI`, `UNWIND_FORMAT_IS_WINDOWS_SEH`, `UNWIND_FORMAT_IS_SJLJ`, `UNWIND_FORMAT_IS_WASM` |
@@ -51,7 +51,7 @@ Predicates may be combined with ordinary compile-time Boolean operators:
 
 ```quxlang
 ::hosted_linux_operation INCLUDE_IF(
-  OS_LINUX && ENVIRONMENT_IS_FREESTANDING == FALSE
+  OS_IS_LINUX && ENVIRONMENT_IS_FREESTANDING == FALSE
 ) FUNCTION()
 {
 }
@@ -104,7 +104,7 @@ An architecture-specific assembly body normally combines architecture and
 operating-system availability:
 
 ```quxlang
-::linux_exit INCLUDE_IF(OS_LINUX) ASM_PROCEDURE X64
+::linux_exit INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE X64
 {
   MOV RAX, 60
   SYSCALL
@@ -125,7 +125,7 @@ inheritance can be excluded with:
 
 ## Unsupported expressions
 
-`TARGET("name")`, kernel predicates, and `OS_BSD` are not implemented. Target
+`TARGET("name")`, kernel predicates, and `OS_IS_BSD` are not implemented. Target
 selection remains part of bundle configuration; source declarations can use
 the predicate families listed above.
 

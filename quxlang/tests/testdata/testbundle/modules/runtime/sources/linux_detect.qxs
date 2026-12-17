@@ -3,13 +3,13 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT syscall;
 
 DOC <$ The ASIMD bit in AT_HWCAP indicates support for Advanced SIMD instructions. $>
-::arm64_has_advanced_simd INCLUDE_IF(OS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
+::arm64_has_advanced_simd INCLUDE_IF(OS_IS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
 {
   RETURN (linux_auxiliary_hardware_capabilities #&& 2) != 0;
 }
 
 DOC <$ Linux reports AES and 64-bit polynomial multiplication separately in AT_HWCAP. $>
-::arm64_has_aes INCLUDE_IF(OS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
+::arm64_has_aes INCLUDE_IF(OS_IS_LINUX && ARCH_IS_ARM64) FUNCTION(): BOOL
 {
   VAR aes UINTPTR := (1 AS UINTPTR) #++ 3;
   VAR polynomial_multiply UINTPTR := (1 AS UINTPTR) #++ 4;
@@ -20,7 +20,7 @@ DOC <$ Linux reports AES and 64-bit polynomial multiplication separately in AT_H
 DOC <$
   Requires the Linux futex_waitv system call to be available at program startup.
   $>
-::require_linux_waitv INCLUDE_IF(OS_LINUX)
+::require_linux_waitv INCLUDE_IF(OS_IS_LINUX)
   OPTION BOOL DEFAULT_VALUE(FALSE);
 
 DOC <$
@@ -29,7 +29,7 @@ DOC <$
   or accessing user memory. Only this expected EINVAL result is accepted as
   support; ENOSYS, EPERM and other results return false.
   $>
-::detect_kernel_linux_waitv INCLUDE_IF(OS_LINUX)
+::detect_kernel_linux_waitv INCLUDE_IF(OS_IS_LINUX)
   FUNCTION(): BOOL
 {
   VAR null_address ADDRESS;

@@ -24,7 +24,7 @@ PRIVATE(MODULE)
       DOC <$ Imports a newly opened socket whose native transport matches kind. $>
       .CONSTRUCTOR FUNCTION(@handle native_socket_ref)
       {
-        STATIC_IF(OS_WINDOWS)
+        STATIC_IF(OS_IS_WINDOWS)
         {
           .handle := io::io_descriptor_ref(@native_handle (NULL AS ADDRESS) + (handle AS SZ));
         }
@@ -35,12 +35,12 @@ PRIVATE(MODULE)
     DOC <$ The constructor creates an invalid socket reference. $>
     .CONSTRUCTOR FUNCTION()
     {
-      STATIC_IF(OS_LINUX || OS_MACOS) { .handle := invalid_socket_handle(); }
+      STATIC_IF(OS_IS_LINUX || OS_IS_MACOS) { .handle := invalid_socket_handle(); }
     }
     DOC <$ The is_valid function reports whether this reference contains a socket. External closure invalidates every copy. $>
     .is_valid FUNCTION() CONST: BOOL
     {
-      STATIC_IF(OS_WINDOWS) { RETURN .handle.is_valid(); }
+      STATIC_IF(OS_IS_WINDOWS) { RETURN .handle.is_valid(); }
       STATIC_ELSE { RETURN .handle != invalid_socket_handle(); }
     }
     DOC <$ The local_endpoint function returns the bound address and port. $>
@@ -121,21 +121,21 @@ PRIVATE(MODULE)
       IF (connect_socket(@handle socket, @endpoint endpoint) == FALSE)
       {
         wait_socket(@handle socket, @writing TRUE);
-        STATIC_IF(OS_LINUX || OS_MACOS) { finish_socket_connect(@handle socket); }
+        STATIC_IF(OS_IS_LINUX || OS_IS_MACOS) { finish_socket_connect(@handle socket); }
       }
     }
 
 
     DOC <$ Forwards an intercepted I/O call to its native operation factory. $>
-    .io_operation INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
+    .io_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
     { RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments)); }
 
     DOC <$ Returns the awaitable for connect to the calling I/O controller. $>
     .connect INCLUDE_IF(kind == socket_kind::connection)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @endpoint CONST& endpoint) SYNC CONST: AUTO
     {
-      STATIC_IF(OS_MACOS) { RETURN kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
+      STATIC_IF(OS_IS_MACOS) { RETURN kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
+      STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { RETURN overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint); }
       STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_connect, @poll epoll_socket_connect)(
           @runtime runtime, @socket .handle, @endpoint endpoint);
@@ -157,8 +157,8 @@ PRIVATE(MODULE)
     .accept INCLUDE_IF(kind == socket_kind::listener)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime) SYNC CONST: AUTO
     {
-      STATIC_IF(OS_MACOS) { RETURN kqueue_socket_accept(@runtime runtime, @socket .handle); }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_accept(@runtime runtime, @socket .handle); }
+      STATIC_IF(OS_IS_MACOS) { RETURN kqueue_socket_accept(@runtime runtime, @socket .handle); }
+      STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { RETURN overlapped_socket_accept(@runtime runtime, @socket .handle); }
       STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_accept, @poll epoll_socket_accept)(
           @runtime runtime, @socket .handle);
@@ -182,9 +182,9 @@ PRIVATE(MODULE)
     .read INCLUDE_IF(kind == socket_kind::connection)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) SYNC CONST: AUTO
     {
-      STATIC_IF (OS_MACOS) {
+      STATIC_IF (OS_IS_MACOS) {
         RETURN kqueue_socket_read(@runtime runtime, @socket .handle, @buffer buffer, @end_on_reset .end_on_reset);
-      } STATIC_ELSE STATIC_IF (OS_WINDOWS) {
+      } STATIC_ELSE STATIC_IF (OS_IS_WINDOWS) {
         RETURN overlapped_socket_read(@runtime runtime, @socket .handle, @buffer buffer, @end_on_reset .end_on_reset);
       } STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_read, @poll epoll_socket_read)(
@@ -207,8 +207,8 @@ PRIVATE(MODULE)
     .write INCLUDE_IF(kind == socket_kind::connection)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) SYNC CONST: AUTO
     {
-      STATIC_IF(OS_MACOS) { RETURN kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
+      STATIC_IF(OS_IS_MACOS) { RETURN kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
+      STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { RETURN overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_write, @poll epoll_socket_write)(
           @runtime runtime, @socket .handle, @buffer buffer);
@@ -230,8 +230,8 @@ PRIVATE(MODULE)
     .send INCLUDE_IF(kind == socket_kind::datagram)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) SYNC CONST: AUTO
     {
-      STATIC_IF(OS_MACOS) { RETURN kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
+      STATIC_IF(OS_IS_MACOS) { RETURN kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
+      STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { RETURN overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination); }
       STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_send, @poll epoll_socket_send)(
           @runtime runtime, @socket .handle, @buffer buffer, @destination destination);
@@ -253,8 +253,8 @@ PRIVATE(MODULE)
     .receive INCLUDE_IF(kind == socket_kind::datagram)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer io::buffer_ref) SYNC CONST: AUTO
     {
-      STATIC_IF(OS_MACOS) { RETURN kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
-      STATIC_ELSE STATIC_IF(OS_WINDOWS) { RETURN overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
+      STATIC_IF(OS_IS_MACOS) { RETURN kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
+      STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { RETURN overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer); }
       STATIC_ELSE {
         RETURN linux_socket_operation#(@ring io_uring_socket_receive, @poll epoll_socket_receive)(
           @runtime runtime, @socket .handle, @buffer buffer);
@@ -262,21 +262,21 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
+    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       RETURN io::submit_operation#kqueue_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint);
     }
 
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
+    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       RETURN io::submit_operation#overlapped_socket_connect(@runtime runtime, @socket .handle, @endpoint endpoint);
     }
 
     DOC <$ The async_connect function starts one connect operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
+    .async_connect INCLUDE_IF(kind == socket_kind::connection && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime, @endpoint CONST& endpoint) CONST: std::future#VOID
     {
       IF (runtime.uses_io_uring())
@@ -292,21 +292,21 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_MACOS)
+    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       RETURN io::submit_operation#kqueue_socket_accept(@runtime runtime, @socket .handle);
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_WINDOWS)
+    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       RETURN io::submit_operation#overlapped_socket_accept(@runtime runtime, @socket .handle);
     }
 
     DOC <$ The async_accept function starts one accept operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_LINUX)
+    .async_accept INCLUDE_IF(kind == socket_kind::listener && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#tcp_connection
     {
       IF (runtime.uses_io_uring())
@@ -322,7 +322,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
+    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_read(@runtime runtime, @socket .handle,
@@ -330,7 +330,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
+    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_read(@runtime runtime, @socket .handle,
@@ -338,7 +338,7 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_read function starts one read operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
+    .async_read INCLUDE_IF(kind == socket_kind::connection && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
@@ -358,21 +358,21 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_MACOS)
+    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_write(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_WINDOWS)
+    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_write(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_write function starts one write operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_LINUX)
+    .async_write INCLUDE_IF(kind == socket_kind::connection && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
@@ -388,21 +388,21 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_MACOS)
+    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       RETURN io::submit_operation#kqueue_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination);
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_WINDOWS)
+    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       RETURN io::submit_operation#overlapped_socket_send(@runtime runtime, @socket .handle, @buffer buffer, @destination destination);
     }
 
     DOC <$ The async_send function starts one send operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_LINUX)
+    .async_send INCLUDE_IF(kind == socket_kind::datagram && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref, @destination CONST& endpoint) CONST: std::future#SZ
     {
       IF (runtime.uses_io_uring())
@@ -418,21 +418,21 @@ PRIVATE(MODULE)
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_MACOS)
+    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_IS_MACOS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       RETURN io::submit_operation#kqueue_socket_receive(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The socket and referenced buffers outlive completion. $>
-    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_WINDOWS)
+    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_IS_WINDOWS)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       RETURN io::submit_operation#overlapped_socket_receive(@runtime runtime, @socket .handle, @buffer buffer);
     }
 
     DOC <$ The async_receive function starts one receive operation on the runtime and returns its future. The operation type matches the mechanism that the runtime selected for the running kernel. The socket and referenced buffers outlive completion. $>
-    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_LINUX)
+    .async_receive INCLUDE_IF(kind == socket_kind::datagram && OS_IS_LINUX)
       FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#datagram_result
     {
       IF (runtime.uses_io_uring())

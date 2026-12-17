@@ -7,7 +7,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Owns the native request and operation-specific Winsock state until the packet is delivered. Each specialization adapts one socket operation to the runtime's completion protocol. $>
-  ::overlapped_socket_operation INCLUDE_IF(OS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::overlapped_socket_operation INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS operation_type::value_type;
     .operation VAR operation_type;
@@ -60,19 +60,19 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Performs one connect operation on a Windows completion port. $>
-::overlapped_socket_connect INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#connect_operation;
+::overlapped_socket_connect INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#connect_operation;
 
 DOC <$ Performs one accept operation on a Windows completion port. $>
-::overlapped_socket_accept INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#accept_operation;
+::overlapped_socket_accept INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#accept_operation;
 
 DOC <$ Performs one read operation on a Windows completion port. $>
-::overlapped_socket_read INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#read_operation;
+::overlapped_socket_read INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#read_operation;
 
 DOC <$ Performs one write operation on a Windows completion port. $>
-::overlapped_socket_write INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#write_operation;
+::overlapped_socket_write INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#write_operation;
 
 DOC <$ Performs one send operation on a Windows completion port. $>
-::overlapped_socket_send INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#send_operation;
+::overlapped_socket_send INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#send_operation;
 
 DOC <$ Performs one receive operation on a Windows completion port. $>
-::overlapped_socket_receive INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_operation#receive_operation;
+::overlapped_socket_receive INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_operation#receive_operation;

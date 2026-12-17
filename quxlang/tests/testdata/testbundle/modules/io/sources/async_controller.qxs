@@ -8,7 +8,7 @@ PRIVATE(MODULE)
   ::io_reference_result TEMPLATE(@T TYPE AUTO& AUTO) FUNCTION() SYNC: BOOL { RETURN TRUE; }
 
   DOC <$ Couples the selected coroutine's result type to its I/O controller and schedules the frame with the runtime's worker pool. $>
-  ::launch_io_coroutine INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:descriptor_type TYPE AUTO)
+  ::launch_io_coroutine INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T:descriptor_type TYPE AUTO)
     FUNCTION(@runtime MUT& async_runtime, @ARGUMENTS:arguments ..., @group MUT->std::task_group DEFAULT(NULL)): AUTO
   {
     VAR controller async_controller#(descriptor_type::RETURN_TYPE) :(@runtime runtime);
@@ -17,7 +17,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Couples the selected coroutine's result type to its I/O controller and schedules the child frame. The caller is a coroutine that the runtime's worker pool is driving. $>
-  ::call_io_coroutine INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T:descriptor_type TYPE AUTO)
+  ::call_io_coroutine INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T:descriptor_type TYPE AUTO)
     FUNCTION(@runtime MUT& async_runtime, @ARGUMENTS:arguments ...): AUTO
   {
     VAR controller async_controller#(descriptor_type::RETURN_TYPE) :(@runtime runtime);
@@ -27,7 +27,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$ Extends the thread-pool controller with submission to the invocation's async_runtime. The same runtime schedules nested calls, coroutine construction, and coroutine destruction. $>
-::async_controller INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) TEMPLATE(@T TYPE) STRUCT
+::async_controller INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T TYPE) STRUCT
 {
   .scheduling BASE std::thread_pool_cort_controller#T;
   PRIVATE(MODULE) { .runtime VAR MUT->async_runtime; }

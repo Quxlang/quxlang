@@ -11,7 +11,7 @@ IMPORT std;
   }
 
   DOC <$ A missing read releases the mutex, and subsequent writes do not modify earlier copies. $>
-  ::indexed_access INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS) UNIT_TEST
+  ::indexed_access INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) UNIT_TEST
   {
     VAR entries std::thread_safe_map#[I32:mapped_value];
     VAR caught BOOL := FALSE;
@@ -27,7 +27,7 @@ IMPORT std;
   }
 
   DOC <$ Concurrent writers can insert and replace keys while other threads read their own entries. $>
-  ::concurrent_indexing INCLUDE_IF(OS_LINUX || OS_WINDOWS || OS_MACOS) UNIT_TEST
+  ::concurrent_indexing INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) UNIT_TEST
   {
     VAR entries std::thread_safe_map#[SZ:SZ];
     VAR workers std::dynarr#std::thread;

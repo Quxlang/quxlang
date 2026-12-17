@@ -1,13 +1,13 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$ The structure stores a native timestamp with 64-bit seconds and nanoseconds. $>
-::timespec64 INCLUDE_IF(OS_LINUX || OS_MACOS) IBC_STRUCT
+::timespec64 INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) IBC_STRUCT
 {
   .seconds VAR I64;
   .nanoseconds VAR I64;
 }
 
-::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
 {
   ::clock_gettime ASM_PROCEDURE X64
     CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32)
@@ -77,7 +77,7 @@ DOC <$ The structure stores a native timestamp with 64-bit seconds and nanosecon
   }
 }
 
-::macos INCLUDE_IF(OS_MACOS) NAMESPACE
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
 {
   ::clock_gettime EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"clock_gettime"]
     CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32);

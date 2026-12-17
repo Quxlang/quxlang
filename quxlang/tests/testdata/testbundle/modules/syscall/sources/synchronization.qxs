@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 
-::windows INCLUDE_IF(OS_WINDOWS) NAMESPACE
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$
     Storage matching CRITICAL_SECTION on 64-bit x86 Windows.
@@ -57,20 +57,20 @@ LANGUAGE QUXLANG EN 0.0;
 }
 
 
-::os_unfair_lock_lock INCLUDE_IF(OS_MACOS)
+::os_unfair_lock_lock INCLUDE_IF(OS_IS_MACOS)
   EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_unfair_lock_lock"]
   CALLABLE CALLCONV CCALL(@native_mutex MUT->ATOMIC#I32);
 
-::os_unfair_lock_trylock INCLUDE_IF(OS_MACOS)
+::os_unfair_lock_trylock INCLUDE_IF(OS_IS_MACOS)
   EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_unfair_lock_trylock"]
   CALLABLE CALLCONV CCALL(@native_mutex MUT->ATOMIC#I32; RETURN BOOL);
 
-::os_unfair_lock_unlock INCLUDE_IF(OS_MACOS)
+::os_unfair_lock_unlock INCLUDE_IF(OS_IS_MACOS)
   EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_unfair_lock_unlock"]
   CALLABLE CALLCONV CCALL(@native_mutex MUT->ATOMIC#I32);
 
 
-::macos INCLUDE_IF(OS_MACOS) NAMESPACE
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
 {
   DOC <$ Atomically compares and waits on an address using macOS 14.4 or later. $>
   ::wait_on_address EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"os_sync_wait_on_address"]
@@ -94,7 +94,7 @@ LANGUAGE QUXLANG EN 0.0;
     CALLABLE CALLCONV CCALL(; RETURN MUT->I32);
 }
 
-::linux INCLUDE_IF(OS_LINUX) NAMESPACE
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
 {
   DOC <$ Yields execution to another runnable thread. $>
   ::sched_yield ASM_PROCEDURE X64 CALLABLE CALLCONV CCALL(; RETURN I32)
@@ -154,7 +154,7 @@ LANGUAGE QUXLANG EN 0.0;
   }
 }
 
-::windows INCLUDE_IF(OS_WINDOWS) NAMESPACE
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$ Yields execution to another runnable thread. $>
   ::switch_to_thread EXTERN_PROCEDURE["kernel32":"SwitchToThread"]

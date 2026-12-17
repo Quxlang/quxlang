@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$ Owns one mmap-backed storage region until it is explicitly released. $>
-::static_linux_mapping INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_mapping INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   STRUCT MOVE_ONLY
 {
   .storage VAR MUT=>>TYPED_STORAGE(BYTE);
@@ -9,7 +9,7 @@ DOC <$ Owns one mmap-backed storage region until it is explicitly released. $>
 }
 
 DOC <$ Owns one static TLS mapping and identifies its architecture thread pointer. $>
-::static_linux_tls_block INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_tls_block INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   STRUCT MOVE_ONLY
 {
   .mapping VAR static_linux_mapping;
@@ -18,7 +18,7 @@ DOC <$ Owns one static TLS mapping and identifies its architecture thread pointe
 }
 
 DOC <$ Matches the Linux i386 user_desc layout consumed by set_thread_area and clone. $>
-::static_linux_x86_user_desc INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
+::static_linux_x86_user_desc INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
   IBC_STRUCT
 {
   .entry_number VAR U32;
@@ -28,7 +28,7 @@ DOC <$ Matches the Linux i386 user_desc layout consumed by set_thread_area and c
 }
 
 DOC <$ Identifies an ELF program-segment kind in the kernel-provided program-header table. $>
-::static_linux_elf_program_header_type INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_elf_program_header_type INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   IBC_ENUM BITS(32) [
     load = 1,
     dynamic = 2,
@@ -36,7 +36,7 @@ DOC <$ Identifies an ELF program-segment kind in the kernel-provided program-hea
   ] ALLOW_UNKNOWN;
 
 DOC <$ Matches one ELF32 program header. $>
-::static_linux_elf32_program_header INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && SIZEOF(UINTPTR) == 4)
+::static_linux_elf32_program_header INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && SIZEOF(UINTPTR) == 4)
   IBC_STRUCT
 {
   .type VAR static_linux_elf_program_header_type;
@@ -50,7 +50,7 @@ DOC <$ Matches one ELF32 program header. $>
 }
 
 DOC <$ Matches one ELF64 program header. $>
-::static_linux_elf64_program_header INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && SIZEOF(UINTPTR) == 8)
+::static_linux_elf64_program_header INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && SIZEOF(UINTPTR) == 8)
   IBC_STRUCT
 {
   .type VAR static_linux_elf_program_header_type;
@@ -63,12 +63,12 @@ DOC <$ Matches one ELF64 program header. $>
   .alignment VAR U64;
 }
 
-::static_linux_tls_template_address INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR ADDRESS;
-::static_linux_tls_file_size INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
-::static_linux_tls_memory_size INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
-::static_linux_tls_alignment INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
-::static_linux_tls_virtual_address INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
-::static_linux_x86_tls_entry_number INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
+::static_linux_tls_template_address INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR ADDRESS;
+::static_linux_tls_file_size INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
+::static_linux_tls_memory_size INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
+::static_linux_tls_alignment INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
+::static_linux_tls_virtual_address INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR SZ;
+::static_linux_x86_tls_entry_number INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
   VAR U32;
 
 PRIVATE(MODULE)
@@ -357,7 +357,7 @@ LABEL static_linux_x86_set_thread_area_done;
 }
 
 DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if the mapping fails. $>
-::static_linux_try_allocate_tls INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_try_allocate_tls INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@result MUT& static_linux_tls_block): BOOL
 {
   ASSERT(static_linux_tls_file_size <= static_linux_tls_memory_size,
@@ -444,7 +444,7 @@ DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if 
 }
 
 DOC <$ Releases one PT_TLS backing mapping after its thread has exited. $>
-::static_linux_tls_release INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_tls_release INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@block MUT& static_linux_tls_block)
 {
   VAR address ADDRESS := IBC_GETADDR(@PTR block.mapping.storage);
@@ -460,7 +460,7 @@ DOC <$ Releases one PT_TLS backing mapping after its thread has exited. $>
 }
 
 DOC <$ Allocates a 2 MiB downward-growing stack behind one guard page. Returns false if mapping or protection fails. $>
-::static_linux_try_allocate_stack INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_try_allocate_stack INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@result MUT& static_linux_mapping): BOOL
 {
   VAR page_size SZ := linux_auxiliary_page_size;
@@ -490,7 +490,7 @@ DOC <$ Allocates a 2 MiB downward-growing stack behind one guard page. Returns f
 }
 
 DOC <$ Unmaps one static-Linux backing mapping. $>
-::static_linux_mapping_release INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_mapping_release INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@mapping MUT& static_linux_mapping)
 {
   VAR address ADDRESS := IBC_GETADDR(@PTR mapping.storage);
@@ -504,7 +504,7 @@ DOC <$ Unmaps one static-Linux backing mapping. $>
 }
 
 DOC <$ Waits until the kernel clears a static thread's child-tid word. $>
-::static_linux_thread_wait INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_thread_wait INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@child_tid MUT& ATOMIC#I32)
 {
   VAR observed_tid I32 := child_tid.LOAD#ATOMIC_ACQUIRE();
@@ -519,7 +519,7 @@ DOC <$ Waits until the kernel clears a static thread's child-tid word. $>
 }
 
 DOC <$ Initializes an i386 TLS descriptor for one allocated variant-II thread pointer. $>
-::static_linux_x86_descriptor_initialize INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
+::static_linux_x86_descriptor_initialize INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
   ASM_PROCEDURE X86
   CALLABLE CALLCONV CCALL(
     @descriptor MUT->static_linux_x86_user_desc,
@@ -540,7 +540,7 @@ DOC <$ Initializes an i386 TLS descriptor for one allocated variant-II thread po
 }
 
 DOC <$ Installs the initial thread's PT_TLS image when no hosted loader provides one. $>
-::linux_initial_tls_start INCLUDE_IF(OS_LINUX)
+::linux_initial_tls_start INCLUDE_IF(OS_IS_LINUX)
   FUNCTION()
 {
   STATIC_IF(ENVIRONMENT_IS_STATIC)
@@ -600,14 +600,14 @@ DOC <$
   argument that the procedure receives. The record remains valid until the entry
   procedure begins execution.
   $>
-::static_linux_thread_launch INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC) STRUCT
+::static_linux_thread_launch INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) STRUCT
 {
   .entry VAR CONST->PROCEDURE(@ARG ADDRESS);
   .argument VAR ADDRESS;
 }
 
 DOC <$ The worker executes the entry procedure of a launch record on the stack of the created thread. $>
-::static_linux_thread_worker INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_thread_worker INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   FUNCTION(@launch MUT->static_linux_thread_launch)
 {
   VAR entry CONST->PROCEDURE(@ARG ADDRESS) := launch->.entry;
@@ -619,10 +619,10 @@ DOC <$
   descriptors, signal handlers, and System V semaphore adjustments of the caller,
   install its TLS image, and publish and clear its thread identifier word.
   $>
-::static_linux_clone_flags INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC)
+::static_linux_clone_flags INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
   STATIC UINTPTR := 4001536;
 
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X64)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X64)
   ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -650,7 +650,7 @@ LABEL static_linux_clone_x64_parent;
   RET
 }
 
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_X86)
   ASM_PROCEDURE X86
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -693,7 +693,7 @@ LABEL static_linux_clone_x86_child;
 }
 
 DOC <$ Creates a Linux ARM EABI thread with an independent stack and TLS image. $>
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_ARM32)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_ARM32)
   ASM_PROCEDURE ARM32
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -735,7 +735,7 @@ LABEL static_linux_clone_arm32_parent;
   BX LR
 }
 
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_ARM64)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_ARM64)
   ASM_PROCEDURE ARM64
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -761,7 +761,7 @@ LABEL static_linux_clone_arm64_parent;
 }
 
 DOC <$ Creates a Linux RISC-V thread and enters its worker on the child stack. $>
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_RISCV32)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_RISCV32)
   ASM_PROCEDURE RISCV32
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -787,7 +787,7 @@ DOC <$ Creates a Linux RISC-V thread and enters its worker on the child stack. $
 }
 
 DOC <$ Creates a Linux RISC-V thread and enters its worker on the child stack. $>
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_RISCV64)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_RISCV64)
   ASM_PROCEDURE RISCV64
   CALLABLE CALLCONV CCALL(
     @flags UINTPTR,
@@ -812,7 +812,7 @@ DOC <$ Creates a Linux RISC-V thread and enters its worker on the child stack. $
   RET
 }
 
-::static_linux_clone INCLUDE_IF(OS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_Z_ARCH)
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_Z_ARCH)
   ASM_PROCEDURE Z_ARCH
   CALLABLE CALLCONV CCALL(
     @child_stack MUT=>>TYPED_STORAGE(BYTE),

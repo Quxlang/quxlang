@@ -37,9 +37,9 @@ Blocking and wake-up use one address-wait mechanism for each operating system:
 
 | Condition | Wait | Wake |
 | --- | --- | --- |
-| `OS_LINUX` | `syscall::linux::futex_wait` | `syscall::linux::futex_wake` |
-| `OS_WINDOWS` | `WaitOnAddress` with an infinite timeout | `WakeByAddressSingle` and `WakeByAddressAll` |
-| `OS_MACOS` | `RUNTIME_MODULE::wait_at_u32_address` | `RUNTIME_MODULE::notify_one_at_address` and `RUNTIME_MODULE::notify_all_at_address` |
+| `OS_IS_LINUX` | `syscall::linux::futex_wait` | `syscall::linux::futex_wake` |
+| `OS_IS_WINDOWS` | `WaitOnAddress` with an infinite timeout | `WakeByAddressSingle` and `WakeByAddressAll` |
+| `OS_IS_MACOS` | `RUNTIME_MODULE::wait_at_u32_address` | `RUNTIME_MODULE::notify_one_at_address` and `RUNTIME_MODULE::notify_all_at_address` |
 
 A wait can return although no notification occurred. Each mutex rechecks its
 state after a wait returns, and
@@ -60,17 +60,17 @@ the output.
 
 | Entity | Condition | Implementation |
 | --- | --- | --- |
-| `thin_mutex` | `OS_LINUX` or `OS_WINDOWS` | One `ATOMIC#I32` with address waits |
-| | `OS_MACOS` | `os_unfair_lock` operations on one `ATOMIC#I32` |
+| `thin_mutex` | `OS_IS_LINUX` or `OS_IS_WINDOWS` | One `ATOMIC#I32` with address waits |
+| | `OS_IS_MACOS` | `os_unfair_lock` operations on one `ATOMIC#I32` |
 | | Any other target | Every member function is `UNIMPLEMENTED`. |
-| `ordering_mutex` | `OS_LINUX && ENVIRONMENT_IS_STATIC` | A contained `thin_mutex` |
-| | `ENVIRONMENT_IS_GLIBC` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `OS_LINUX && ARCH_IS_X64 && ENVIRONMENT_IS_GLIBC` holds. |
-| | `OS_WINDOWS` | `CRITICAL_SECTION`. Module `syscall` declares the required bindings only when `ARCH_IS_X64` holds. |
-| | `OS_MACOS` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `ARCH_IS_X64` or `ARCH_IS_ARM64` holds. |
+| `ordering_mutex` | `OS_IS_LINUX && ENVIRONMENT_IS_STATIC` | A contained `thin_mutex` |
+| | `ENVIRONMENT_IS_GLIBC` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `OS_IS_LINUX && ARCH_IS_X64 && ENVIRONMENT_IS_GLIBC` holds. |
+| | `OS_IS_WINDOWS` | `CRITICAL_SECTION`. Module `syscall` declares the required bindings only when `ARCH_IS_X64` holds. |
+| | `OS_IS_MACOS` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `ARCH_IS_X64` or `ARCH_IS_ARM64` holds. |
 | | Any other target | Every member function is `UNIMPLEMENTED`. |
-| `unfair_mutex` | `OS_LINUX`, `OS_WINDOWS`, or `OS_MACOS` | One `ATOMIC#I32` with address waits |
+| `unfair_mutex` | `OS_IS_LINUX`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` | One `ATOMIC#I32` with address waits |
 | | Any other target | The uncontended paths operate on the atomic state. The contended paths of `lock` and `unlock` are `UNIMPLEMENTED`. |
-| `condition_variable` | `OS_LINUX` or `OS_WINDOWS` or `OS_MACOS` | An atomic notification sequence with address waits |
+| `condition_variable` | `OS_IS_LINUX` or `OS_IS_WINDOWS` or `OS_IS_MACOS` | An atomic notification sequence with address waits |
 | | Any other target | The constructor is `UNIMPLEMENTED`, and the module-private wait and wake functions used by `wait`, `notify_one`, and `notify_all` are not declared. |
 | `semaphore` | Every target | An `ordering_mutex` and a `condition_variable`. The type is implemented on the targets on which both members are implemented. |
 

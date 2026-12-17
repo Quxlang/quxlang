@@ -52,7 +52,7 @@ Creates a condition variable with no waiters.
 
 **Target restrictions**: The constructor is
 [`UNIMPLEMENTED`](../../reference/diagnostics-and-failure.md#unimplemented)
-unless `OS_LINUX || OS_WINDOWS || OS_MACOS` holds.
+unless `OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ### `wait`
 
@@ -114,7 +114,7 @@ the function then wakes every thread that is blocked in `wait`.
 
 ## Target restrictions
 
-The type is implemented when `OS_LINUX || OS_WINDOWS || OS_MACOS` holds. The
+The type is implemented when `OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds. The
 blocking step of `wait` uses `RUNTIME_MODULE::wait_at_u32_address` with a
 relative timeout. The runtime uses a Linux futex, Windows `WaitOnAddress`
 or a Darwin address wait. On other targets the constructor is

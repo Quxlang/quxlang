@@ -7,7 +7,7 @@ PRIVATE(MODULE)
 {
   DOC <$ Stores null-terminated UTF-8 arguments in stable storage for the lifetime of the process.
     The first use initializes this object through the runtime's global initialization guard. $>
-  ::windows_command_line INCLUDE_IF(OS_WINDOWS) STRUCT ROOTED
+  ::windows_command_line INCLUDE_IF(OS_IS_WINDOWS) STRUCT ROOTED
   {
     .entries VAR std::dynarr#(std::dynarr#BYTE);
 
@@ -40,19 +40,19 @@ PRIVATE(MODULE)
     }
   }
 
-  ::windows_arguments INCLUDE_IF(OS_WINDOWS) VAR windows_command_line;
+  ::windows_arguments INCLUDE_IF(OS_IS_WINDOWS) VAR windows_command_line;
 }
 
 DOC <$ Counts process arguments, including the launcher at index zero. $>
 ::command_argument_count FUNCTION(): SZ
 {
-  STATIC_IF(OS_MACOS) {
+  STATIC_IF(OS_IS_MACOS) {
     RETURN macos_argument_count;
   }
-  STATIC_ELSE STATIC_IF(OS_LINUX) {
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
     RETURN linux_argument_count;
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS) {
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) {
     RETURN windows_arguments.entries.size();
   }
   STATIC_ELSE STATIC_IF(ARCH_IS_JVM) {
@@ -66,13 +66,13 @@ DOC <$ Counts process arguments, including the launcher at index zero. $>
 DOC <$ Returns the null-terminated bytes of a native process argument. The index is less than command_argument_count(). $>
 ::command_argument_bytes FUNCTION(@index SZ): CONST=>>BYTE
 {
-  STATIC_IF(OS_MACOS) {
+  STATIC_IF(OS_IS_MACOS) {
     RETURN IBC_PUN#(CONST=>>BYTE)(@ADDR macos_arguments[index]);
   }
-  STATIC_ELSE STATIC_IF(OS_LINUX) {
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
     RETURN IBC_PUN#(CONST=>>BYTE)(@ADDR linux_arguments[index]);
   }
-  STATIC_ELSE STATIC_IF(OS_WINDOWS) {
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) {
     RETURN windows_arguments.entries[index][&0];
   }
   STATIC_ELSE {

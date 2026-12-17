@@ -7,7 +7,7 @@ Module `io` · source file `async_runtime.qxs`
 ## Declaration
 
 ```quxlang
-::async_runtime INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT ROOTED
+::async_runtime INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED
 ```
 
 A runtime occupies a stable address for the lifetime of its workers and outstanding operations.
@@ -15,8 +15,8 @@ A runtime occupies a stable address for the lifetime of its workers and outstand
 ```quxlang
 .CONSTRUCTOR FUNCTION(@entries U32 DEFAULT(256), @file_workers SZ DEFAULT(2),
   @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
-.batching_uring_submissions INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
-.try_immediate_operation INCLUDE_IF(OS_LINUX) FUNCTION() CONST: BOOL
+.batching_uring_submissions INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: BOOL
+.try_immediate_operation INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: BOOL
 ```
 
 ## Byte transfers

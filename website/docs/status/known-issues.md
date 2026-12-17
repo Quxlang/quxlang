@@ -60,7 +60,7 @@ contains no unconditional `KNOWN_BROKEN` tag and no `KNOWN_FAILING_IF` tag.
 | `KNOWN_BROKEN_IF(ARCH_IS_X86)` | 1 | `linux-x86` |
 | `KNOWN_BROKEN_IF(ARCH_IS_X86 || ARCH_IS_JVM)` | 1 | `linux-x86`; JVM targets |
 | `KNOWN_BROKEN_IF(ARCH_IS_JVM)` | 300 | JVM targets |
-| `KNOWN_BROKEN_IF(…)` with a condition of the form `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | 18 | Targets without an operating-system predicate, which are the JVM targets |
+| `KNOWN_BROKEN_IF(…)` with a condition of the form `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | 18 | Targets without an operating-system predicate, which are the JVM targets |
 | `KNOWN_BROKEN_IF(BACKEND_LLVM == FALSE)` | 1 | Targets of the Cortado backend |
 
 The consequences for the targets of the test bundle are as follows.
@@ -559,15 +559,15 @@ text is the `DOC` text of the declaration.
 
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
-    | `thread_lvalue_entry_is_independent` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_const_lvalue_entry_is_copied` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_move_only_temporary_entry` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_move_transfers_join_ownership` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_destructor_joins` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_reference_capturing_closure` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_tls_values_are_independent` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_tls_destructors_are_lifo` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_entry_destruction_precedes_tls_drain` | `UNIT_TEST` | `(OS_WINDOWS || OS_MACOS || OS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_lvalue_entry_is_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_const_lvalue_entry_is_copied` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_move_only_temporary_entry` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_move_transfers_join_ownership` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_destructor_joins` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_reference_capturing_closure` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_tls_values_are_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_tls_destructors_are_lifo` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_entry_destruction_precedes_tls_drain` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
 
 ??? note "`tests/sources/main_test_25_concurrency.qxs` (14)"
 
@@ -579,14 +579,14 @@ text is the `DOC` text of the declaration.
     | `strong_and_weak_pointer_moves` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
     | `pointer_concurrent_ownership` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
     | `pointer_throwing_value_construction` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
-    | `thin_mutex_serializes_threads` | `UNIT_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `ordering_mutex_serializes_threads` | `UNIT_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `condition_variable_releases_and_reacquires_mutex` | `UNIT_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `semaphore_counts_permits` | `UNIT_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `thin_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `ordering_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `condition_variable_move_is_rejected` | `STATIC_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `semaphore_move_is_rejected` | `STATIC_TEST` | `(OS_LINUX || OS_WINDOWS || OS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `thin_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `ordering_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `condition_variable_releases_and_reacquires_mutex` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `semaphore_counts_permits` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `thin_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `ordering_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `condition_variable_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `semaphore_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
 
 ??? note "`tests/sources/main_test_28_containers.qxs` (13)"
 
@@ -680,7 +680,7 @@ text is the `DOC` text of the declaration.
 
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
-    | `exception_threads` | `UNIT_TEST` | `(OS_MACOS || OS_LINUX || OS_WINDOWS) == FALSE` | Handlers are thread-local while exception handles and the permanent sentinel share atomic ownership. |
+    | `exception_threads` | `UNIT_TEST` | `(OS_IS_MACOS || OS_IS_LINUX || OS_IS_WINDOWS) == FALSE` | Handlers are thread-local while exception handles and the permanent sentinel share atomic ownership. |
 
 ??? note "`tests/sources/main_test_39_polymorphic_base.qxs` (2)"
 

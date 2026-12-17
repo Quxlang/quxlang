@@ -21,11 +21,11 @@ Linux backend of `io::async_runtime`.
   initialization_failed, resource_release_failed, queue_full,
   submission_failed, registration_failed, wait_failed, invalid_submission
 ];
-::io_uring_submission_entry INCLUDE_IF(OS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
 ::io_uring_completion_result STRUCT
-::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
+::io_uring_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 ::io_uring_submission_id STRUCT
-::io_uring_processor INCLUDE_IF(OS_LINUX) STRUCT ROOTED
+::io_uring_processor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
 ```
 
 | Entity | Description |
@@ -348,7 +348,7 @@ Removes the eventfd registration.
 ## `io::io_uring_operation_ref`
 
 ```quxlang
-::io_uring_operation_ref INCLUDE_IF(OS_LINUX) GENERIC_REF INCOMPARABLE
+::io_uring_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 {
   .prepare FUNCTION(@entry MUT& io_uring_submission_entry) SYNC MUT;
   .on_notify FUNCTION(@completion io_uring_completion_result) SYNC MUT NOEXCEPT;
@@ -370,7 +370,7 @@ converts to the reference at the call of `enqueue` or `enqueue_cancel`.
 ## `io::io_uring_submission_entry`
 
 ```quxlang
-::io_uring_submission_entry INCLUDE_IF(OS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
 ```
 
 The alias names the 64-byte native submission entry layout that the `syscall`
@@ -440,7 +440,7 @@ operation.
 
 | Declaration | Declared when |
 | --- | --- |
-| `io_uring_processor`, `io_uring_operation_ref`, `io_uring_submission_entry` | `OS_LINUX` |
+| `io_uring_processor`, `io_uring_operation_ref`, `io_uring_submission_entry` | `OS_IS_LINUX` |
 | `io_uring_error`, `io_uring_completion_result`, `io_uring_submission_id` | Every target |
 
 The processor requires a kernel that provides io_uring with the features

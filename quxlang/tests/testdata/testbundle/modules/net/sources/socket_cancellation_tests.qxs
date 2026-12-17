@@ -4,12 +4,12 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::socket_cancellation_tests INCLUDE_IF(OS_LINUX || OS_WINDOWS) NAMESPACE
+::socket_cancellation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS) NAMESPACE
 {
-  ::cancel_test_receive INCLUDE_IF(OS_LINUX) ALIAS io_uring_socket_receive;
-  ::cancel_test_receive INCLUDE_IF(OS_WINDOWS) ALIAS overlapped_socket_receive;
+  ::cancel_test_receive INCLUDE_IF(OS_IS_LINUX) ALIAS io_uring_socket_receive;
+  ::cancel_test_receive INCLUDE_IF(OS_IS_WINDOWS) ALIAS overlapped_socket_receive;
 
-  ::cancel_by_descriptor INCLUDE_IF(OS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::cancel_by_descriptor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS I32;
     .descriptor VAR I32;
@@ -43,7 +43,7 @@ IMPORT syscall;
     .result FUNCTION() CONST: I32 { RETURN .status; }
   }
 
-  ::cancel_pending_receive INCLUDE_IF(OS_LINUX)
+  ::cancel_pending_receive INCLUDE_IF(OS_IS_LINUX)
     FUNCTION(@runtime MUT& io::async_runtime, @socket socket_operation_handle): BOOL
   {
     VAR cancelled := io::submit_operation#cancel_by_descriptor(@runtime runtime, @descriptor socket);
@@ -52,11 +52,11 @@ IMPORT syscall;
     RETURN status == 0;
   }
 
-  ::cancel_pending_receive INCLUDE_IF(OS_WINDOWS)
+  ::cancel_pending_receive INCLUDE_IF(OS_IS_WINDOWS)
     FUNCTION(@runtime MUT& io::async_runtime, @socket socket_operation_handle): BOOL
   { RETURN syscall::windows::cancel_io_ex(@handle socket.native_handle(), @overlapped NULL) != 0; }
 
-  ::observed_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::observed_receive INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .operation VAR cancel_test_receive;
     .ready VAR MUT->std::semaphore;
@@ -80,7 +80,7 @@ IMPORT syscall;
     .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL { RETURN FALSE; }
   }
 
-  ::await_cancelled_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS)
+  ::await_cancelled_receive INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS)
     FUNCTION(@transfer MUT& observed_receive, @cleaned MUT& BOOL) ASYNC
   {
     TRY { AWAIT(transfer); }
@@ -88,10 +88,10 @@ IMPORT syscall;
   }
 
   DOC <$ Native cancellation resumes the awaiting coroutine through its cleanup handler and publishes the same exception through the future. A late cancellation preserves received bytes. $>
-  ::cancelled_datagram_receive INCLUDE_IF(OS_LINUX || OS_WINDOWS) UNIT_TEST
+  ::cancelled_datagram_receive INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR runtime io::async_runtime;
-    STATIC_IF(OS_LINUX) { IF (runtime.uses_io_uring() == FALSE) { RETURN; } }
+    STATIC_IF(OS_IS_LINUX) { IF (runtime.uses_io_uring() == FALSE) { RETURN; } }
     VAR loopback ipv4_address;
     loopback.data[0] := 127; loopback.data[3] := 1;
     VAR local endpoint;

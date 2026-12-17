@@ -4,7 +4,7 @@ IMPORT std;
 ::atomic_publication_tests NAMESPACE
 {
   DOC <$ An acquire reader observes payload published before a release store and relayed through a relaxed read-modify-write. $>
-  ::relaxed_rmw_release_sequence INCLUDE_IF(OS_MACOS || ARCH_IS_JVM)
+  ::relaxed_rmw_release_sequence INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR state ATOMIC#I32;
@@ -50,7 +50,7 @@ IMPORT std;
   }
 
   DOC <$ A failed acquire compare-exchange publishes the observed state and synchronizes preceding payload writes. $>
-  ::failed_cas_acquires_payload INCLUDE_IF(OS_MACOS || ARCH_IS_JVM)
+  ::failed_cas_acquires_payload INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR state ATOMIC#I32;

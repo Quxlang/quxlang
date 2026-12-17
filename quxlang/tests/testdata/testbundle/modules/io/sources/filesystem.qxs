@@ -20,9 +20,9 @@ DOC <$ A byte transfer failed. The native code identifies the failure on the iss
 DOC <$ Identifies a terminal native cancellation status for the current platform. $>
 ::is_cancelled_status FUNCTION(@code U32): BOOL
 {
-  STATIC_IF(OS_WINDOWS) { RETURN code == 995; } // ERROR_OPERATION_ABORTED
-  STATIC_ELSE STATIC_IF(OS_LINUX) { RETURN code == 125; } // ECANCELED
-  STATIC_ELSE STATIC_IF(OS_MACOS) { RETURN code == 89; } // ECANCELED
+  STATIC_IF(OS_IS_WINDOWS) { RETURN code == 995; } // ERROR_OPERATION_ABORTED
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX) { RETURN code == 125; } // ECANCELED
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN code == 89; } // ECANCELED
   STATIC_ELSE { RETURN FALSE; }
 }
 
@@ -52,7 +52,7 @@ PRIVATE(MODULE)
   DOC <$
     Caps one native POSIX transfer at the maximum signed 32-bit byte count.
     $>
-  ::posix_transfer_size INCLUDE_IF(OS_LINUX || OS_MACOS)
+  ::posix_transfer_size INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
     FUNCTION(@size SZ): U32
   {
     VAR maximum U32 := 2147483647;
@@ -71,9 +71,9 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Recovers the errno value from the raw result of a failed Linux transfer, which is its negation. $>
-  ::posix_transfer_error INCLUDE_IF(OS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
+  ::posix_transfer_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
   DOC <$ Reads the errno value that Darwin recorded for the calling thread's failed transfer. $>
-  ::posix_transfer_error INCLUDE_IF(OS_MACOS) FUNCTION(@size SZ): U32 { RETURN syscall::macos::errno_location()-> AS ASSUME U32; }
+  ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@size SZ): U32 { RETURN syscall::macos::errno_location()-> AS ASSUME U32; }
 }
 
 DOC <$
@@ -282,7 +282,7 @@ DOC <$
   CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_random_access_file);
 
 DOC <$ Borrows an open native file descriptor or Windows file handle. The caller owns its lifetime. $>
-::file_ref INCLUDE_IF(OS_LINUX || OS_MACOS || OS_WINDOWS) STRUCT
+::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT
 {
   .descriptor VAR io_descriptor_ref;
 
@@ -296,7 +296,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   .is_valid FUNCTION() CONST: BOOL { RETURN .descriptor.is_valid(); }
 
   DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::read(
@@ -314,7 +314,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ Writes at most buffer.size bytes from buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::write(
@@ -335,13 +335,13 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     Closes the referenced descriptor. This operation does not track whether
     another file_ref still refers to the same descriptor.
     $>
-  .close INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(): BOOL
+  .close INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(): BOOL
   {
     RETURN posix_filesystem::close(@fd .descriptor.native_handle()) == 0;
   }
 
   DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
@@ -364,7 +364,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ Writes at most buffer.size bytes from buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_WINDOWS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
@@ -384,7 +384,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   DOC <$
     Closes the referenced Windows handle. Every borrower must finish using the handle before closure.
     $>
-  .close INCLUDE_IF(OS_WINDOWS) FUNCTION(): BOOL
+  .close INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): BOOL
   {
     RETURN syscall::windows::close_handle(@handle .descriptor.native_handle()) != 0;
   }
@@ -696,7 +696,7 @@ DOC <$
   Limits one Windows transfer to the DWORD count accepted by ReadFile and
   WriteFile. Callers can continue with the untransferred suffix.
   $>
-::windows_transfer_size INCLUDE_IF(OS_WINDOWS)
+::windows_transfer_size INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(@size SZ): U32
 {
   VAR maximum U32 := (0 AS U32) #!!;
@@ -884,22 +884,22 @@ DOC <$
 
 PRIVATE(MODULE)
 {
-  ::posix_filesystem INCLUDE_IF(OS_LINUX) ALIAS syscall::linux;
-  ::posix_filesystem INCLUDE_IF(OS_MACOS) ALIAS syscall::macos;
+  ::posix_filesystem INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux;
+  ::posix_filesystem INCLUDE_IF(OS_IS_MACOS) ALIAS syscall::macos;
 
   DOC <$ Linux returns the negated errno from open. Darwin records errno on the calling thread. $>
-  ::posix_open_error INCLUDE_IF(OS_LINUX) FUNCTION(@result I32): I32
+  ::posix_open_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@result I32): I32
   {
     RETURN 0 - result;
   }
 
-  ::posix_open_error INCLUDE_IF(OS_MACOS) FUNCTION(@result I32): I32
+  ::posix_open_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@result I32): I32
   {
     RETURN syscall::macos::errno_location()->;
   }
 
   DOC <$ Produces a terminated native pathname after rejecting embedded null bytes. $>
-  ::posix_path INCLUDE_IF(OS_LINUX || OS_MACOS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
+  ::posix_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
   {
     VAR native_path std::dynarr#BYTE;
     native_path.reserve(path.size() +? 1);
@@ -918,7 +918,7 @@ PRIVATE(MODULE)
     Embedded null bytes and other open failures throw an I32 value.
     Creation permissions are read/write for all users, restricted by the process umask.
     $>
-  ::open_posix INCLUDE_IF(OS_LINUX || OS_MACOS)
+  ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
     FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
   {
     VAR native_path := posix_path(path);
@@ -944,7 +944,7 @@ DOC <$
   is true, an absent path produces a closed file. Embedded null bytes and
   other open failures throw an I32 value. The file is closed during unwinding.
   $>
-::open_read INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
   RETURN open_posix(@path path, @flags posix_filesystem::rdonly, @allow_missing allow_missing);
@@ -955,7 +955,7 @@ DOC <$
   owner. Existing contents are preserved. Embedded null bytes and open failures
   throw an I32 value. Creation permissions are restricted by the process umask.
   $>
-::open_read_write INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string): file
 {
   RETURN open_posix(@path path,
@@ -967,7 +967,7 @@ DOC <$
   existing contents, and returns its owner. Embedded null bytes and open failures
   throw an I32 value. Creation permissions are restricted by the process umask.
   $>
-::open_replace INCLUDE_IF(OS_LINUX || OS_MACOS)
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
   FUNCTION(@path CONST& std::string): file
 {
   RETURN open_posix(@path path,

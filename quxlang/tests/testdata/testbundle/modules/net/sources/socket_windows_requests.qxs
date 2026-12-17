@@ -6,7 +6,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Obtains the Winsock handle or reports a closed socket before completion-port association. $>
-  ::windows_open_socket INCLUDE_IF(OS_WINDOWS) FUNCTION(@socket CONST& socket_operation_handle): native_socket_ref
+  ::windows_open_socket INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@socket CONST& socket_operation_handle): native_socket_ref
   {
     VAR handle native_socket_ref := native_socket_value(@source socket);
     IF (handle == invalid_socket_handle()) { THROW error::closed; }
@@ -14,7 +14,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Builds the WSABUF that Winsock captures during initiation of an overlapped transfer. $>
-  ::windows_transfer_buffer INCLUDE_IF(OS_WINDOWS)
+  ::windows_transfer_buffer INCLUDE_IF(OS_IS_WINDOWS)
     FUNCTION(@buffer CONST& AUTO): syscall::windows::socket_buffer
   {
     VAR native syscall::windows::socket_buffer;
@@ -24,7 +24,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Checks whether Winsock accepted a request for completion through the associated port. $>
-  ::require_windows_socket_submission INCLUDE_IF(OS_WINDOWS) FUNCTION(@issued BOOL)
+  ::require_windows_socket_submission INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@issued BOOL)
   {
     IF (issued == FALSE)
     {
@@ -34,13 +34,13 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Maps a failed socket completion to its portable exception. $>
-  ::require_windows_socket_completion INCLUDE_IF(OS_WINDOWS) FUNCTION(@error U32)
+  ::require_windows_socket_completion INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@error U32)
   {
     IF (error != 0) { THROW translate_socket_error(@code error AS I64); }
   }
 
   DOC <$ Retains the open handle and encoded peer address through ConnectEx completion. $>
-  ::connect_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::connect_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS VOID;
     .handle VAR socket_operation_handle;
@@ -85,7 +85,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Owns the new connection and the two address slots required by AcceptEx until its listener context is installed. $>
-  ::accept_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::accept_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS tcp_connection;
     .handle VAR socket_operation_handle;
@@ -126,7 +126,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Receives connected stream bytes through WSARecv. $>
-  ::read_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::read_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
@@ -171,7 +171,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Sends connected stream bytes through WSASend. $>
-  ::write_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::write_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
@@ -200,7 +200,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Retains one native destination through completion of a datagram send. $>
-  ::send_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::send_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS SZ;
     .handle VAR socket_operation_handle;
@@ -233,7 +233,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Retains the source address and length that Winsock writes on arrival. The portable endpoint is decoded when the result is consumed. $>
-  ::receive_operation INCLUDE_IF(OS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::receive_operation INCLUDE_IF(OS_IS_WINDOWS) STRUCT MOVE_ONLY NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS datagram_result;
     .handle VAR socket_operation_handle;

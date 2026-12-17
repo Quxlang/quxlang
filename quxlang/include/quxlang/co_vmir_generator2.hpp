@@ -8708,17 +8708,17 @@ namespace quxlang
                 co_return this->create_bool_value(bidx, target_backend == backend_kind::cortado);
             }
 
-            if (kw.keyword == "OS_LINUX")
+            if (kw.keyword == "OS_IS_LINUX")
             {
                 co_return this->create_bool_value(bidx, arch.os_type == os::linux);
             }
 
-            if (kw.keyword == "OS_WINDOWS")
+            if (kw.keyword == "OS_IS_WINDOWS")
             {
                 co_return this->create_bool_value(bidx, arch.os_type == os::windows);
             }
 
-            if (kw.keyword == "OS_MACOS")
+            if (kw.keyword == "OS_IS_MACOS")
             {
                 co_return this->create_bool_value(bidx, arch.os_type == os::macos);
             }

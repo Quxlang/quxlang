@@ -85,10 +85,10 @@ namespace quxlang
                 "KERNEL_BSD",
                 "KERNEL_XNU",
 
-                "OS_WINDOWS",
-                "OS_LINUX",
-                "OS_BSD",
-                "OS_MACOS",
+                "OS_IS_WINDOWS",
+                "OS_IS_LINUX",
+                "OS_IS_BSD",
+                "OS_IS_MACOS",
 
                 "BINARY_ELF",
                 "BINARY_MACHO",
