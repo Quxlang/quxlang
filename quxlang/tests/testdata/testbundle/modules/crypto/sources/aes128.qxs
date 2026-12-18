@@ -83,6 +83,19 @@ PRIVATE(MODULE)
     }
     RETURN result;
   }
+
+  DOC <$ Advances the low 32 bits of a network-order counter without changing its nonce. $>
+  ::advance_counter FUNCTION(@first CONST& [16]BYTE, @blocks SZ): [16]BYTE
+  {
+    VAR result := first;
+    VAR carry := blocks;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      carry += result[15 - index] AS U8 AS SZ;
+      result[15 - index] := carry AS PARTIAL U8 AS BYTE;
+      carry #--= 8;
+    }
+    RETURN result;
+  }
 }
 
 DOC <$ FIPS 197 AES-128 encryption with the eleven expanded round keys. $>
@@ -120,20 +133,29 @@ DOC <$ FIPS 197 AES-128 encryption with the eleven expanded round keys. $>
 
   DOC <$ Applies consecutive counter blocks with a common 96-bit prefix.
     The caller ensures the low 32 bits do not wrap within the input. $>
-  PRIVATE(MODULE) .apply_counter FUNCTION(@first U128, @data io::buffer_ref) CONST
+  PRIVATE(MODULE) .apply_counter FUNCTION(@first CONST& [16]BYTE, @data io::buffer_ref) CONST
   {
     VAR offset SZ;
     STATIC_IF(has_aes_backend) {
       RUNTIME NATIVE {
         IF (aes128_gcm_accelerated()) {
           VAR blocks := data.size / 16;
-          IF (blocks != 0) {
-            VAR initial := block_bytes(first);
-            aes_backend::counter_blocks(@keys .keys<-, @initial initial<-, @data data.data, @blocks blocks);
+          STATIC_IF(ARCH_IS_X64) {
+            IF (blocks >= 8 && vector_aes_instructions) {
+              VAR groups := blocks / 8;
+              aes_backend::counter_groups(@keys .keys<-, @initial first<-, @data data.data, @groups groups);
+              offset := groups * 128;
+            }
+          }
+          IF (offset != 0 && offset < blocks * 16) {
+            VAR next := advance_counter(@first first, @blocks offset / 16);
+            aes_backend::counter_blocks(@keys .keys<-, @initial next<-, @data data.data[&offset], @blocks blocks % 8);
+          } ELSE IF (offset == 0 && blocks != 0) {
+            aes_backend::counter_blocks(@keys .keys<-, @initial first<-, @data data.data, @blocks blocks);
           }
           offset := blocks * 16;
           IF (offset < data.size) {
-            VAR last := block_bytes(first + (blocks AS U128));
+            VAR last := advance_counter(@first first, @blocks blocks);
             VAR mask [16]BYTE;
             aes_backend::counter_blocks(@keys .keys<-, @initial last<-, @data mask[&0], @blocks 1);
             LOOP VALUE(index SZ) FROM(0) UNTIL(data.size - offset) DO {
@@ -144,8 +166,9 @@ DOC <$ FIPS 197 AES-128 encryption with the eleven expanded round keys. $>
         }
       }
     }
+    VAR initial := block_value(first);
     LOOP WHILE (offset < data.size) DO {
-      VAR mask := .encrypt(first + ((offset / 16) AS U128));
+      VAR mask := .encrypt(initial + ((offset / 16) AS U128));
       VAR count SZ := data.size - offset;
       IF (count > 16) {
         count := 16;
@@ -161,7 +184,7 @@ DOC <$ FIPS 197 AES-128 encryption with the eleven expanded round keys. $>
   .encrypt_block FUNCTION(@ARG:input CONST& [16]BYTE) CONST: [16]BYTE
   {
     VAR result [16]BYTE;
-    .apply_counter(@first block_value(input), @data io::buffer_ref(@data result[&0], @size 16));
+    .apply_counter(@first input, @data io::buffer_ref(@data result[&0], @size 16));
     RETURN result;
   }
 }

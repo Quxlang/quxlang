@@ -7,6 +7,9 @@ DOC <$ Appends one gzip member with a fixed Huffman DEFLATE block. Input storage
 ::write_gzip FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
 {
   VAR header [10]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
+  IF (output.size() == 0) {
+    output.reserve(header.SIZE() +? deflate_capacity(input.size) +? 8);
+  }
   output.write(io::buffer_const_ref(@data header[&0], @size 10));
   deflate_block(@input input, @output output);
   VAR crc := crc32(input);

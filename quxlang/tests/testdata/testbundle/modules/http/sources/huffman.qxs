@@ -90,19 +90,78 @@ PRIVATE(MODULE)
     THROW compression_error();
   }
 
-  DOC <$ Decodes HPACK and QPACK strings with the next code in the high bits.
-    Up to seven trailing one bits form the only permitted padding. $>
-  ::read_huffman FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  ::huffman_pair STRUCT
+  {
+    .first VAR BYTE;
+    .second VAR BYTE;
+    .length VAR U8;
+    .count VAR U8;
+  }
+
+  DOC <$ A twelve-bit prefix can contain two short codes. An entry consumes one
+    complete code when the next code crosses the boundary. $>
+  ::huffman_pairs FUNCTION(): [4096]huffman_pair
+  {
+    VAR prefixes := short_huffman_codes();
+    VAR entries [4096]huffman_pair;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(entries.SIZE()) DO {
+      VAR first := prefixes[index #-- 4];
+      VAR length := first.length AS SZ;
+      IF (length != 0) {
+        entries[index].first := first.symbol;
+        entries[index].length := first.length;
+        entries[index].count := 1;
+        // Align the next eight bits, padding the low end with zeroes for the lookup.
+        VAR next := prefixes[(index #++ (length - 4)) #&& 255];
+        IF (next.length != 0 && (length + (next.length AS SZ)) <= 12) {
+          entries[index].second := next.symbol;
+          entries[index].length += next.length;
+          entries[index].count := 2;
+        }
+      }
+    }
+    RETURN entries;
+  }
+
+  DOC <$ HPACK and QPACK symbols occupy at least five bits each. The decoder writes to
+    the reserved range until the last symbol or up to seven trailing one bits. $>
+  ::decode_huffman FUNCTION(@input io::buffer_const_ref, @destination io::buffer_ref): SZ
   {
     STATIC prefixes [256]huffman_prefix := short_huffman_codes();
+    STATIC pairs [4096]huffman_pair := huffman_pairs();
     VAR position SZ;
     VAR available SZ;
     VAR bits U64;
+    VAR written SZ;
     LOOP WHILE (position < input.size || available != 0) DO {
-      LOOP WHILE (available < 30 && position < input.size) DO {
-        available += 8;
-        bits #||= (input.data[position] AS U8 AS U64) #++ (64 - available);
-        position++;
+      IF (available < 30) {
+        IF (input.size - position >= 4) {
+          VAR word U64;
+          LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+            word := (word #++ 8) #|| (input.data[position + index] AS U8 AS U64);
+          }
+          available += 32;
+          bits #||= word #++ (64 - available);
+          position += 4;
+        } ELSE {
+          LOOP WHILE (position < input.size) DO {
+            available += 8;
+            bits #||= (input.data[position] AS U8 AS U64) #++ (64 - available);
+            position++;
+          }
+        }
+      }
+      IF (available >= 12) {
+        VAR pair := pairs[(bits #-- 52) AS CHECKED SZ];
+        IF (pair.length != 0) {
+          // Twelve remaining bits guarantee space for at least two bytes in the upper bound.
+          destination.data[written] := pair.first;
+          destination.data[written + 1] := pair.second;
+          written += pair.count AS SZ;
+          bits #++= pair.length AS SZ;
+          available -= pair.length AS SZ;
+          CONTINUE;
+        }
       }
       VAR decoded := prefixes[(bits #-- 56) AS CHECKED SZ];
       IF (decoded.length == 0 || (decoded.length AS SZ) > available) {
@@ -110,14 +169,33 @@ PRIVATE(MODULE)
           IF (((bits #!!) #-- (64 - available)) != 0) {
             THROW compression_error();
           }
-          RETURN;
+          BREAK;
         }
         decoded := read_long_huffman_code(@bits bits, @available available);
       }
-      output.write_byte(decoded.symbol);
+      destination.data[written] := decoded.symbol;
+      written++;
       bits #++= decoded.length AS SZ;
       available -= decoded.length AS SZ;
     }
+    RETURN written;
+  }
+
+  DOC <$ Only the decoded bytes become part of the output. On an invalid code the
+    writer retains its original prefix. $>
+  ::read_huffman FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  {
+    IF (input.size == 0) {
+      RETURN;
+    }
+    VAR start := output.size();
+    VAR capacity := ((input.size / 5) *? 8) +? (((input.size % 5) * 8) / 5);
+    VAR destination := output.extend_for_overwrite(capacity);
+    VAR count SZ;
+    DEFER {
+      output.truncate(start + count);
+    }
+    count := decode_huffman(@input input, @destination destination);
   }
 
   DOC <$ Reads an HPACK prefix integer with at most 62 significant bits. $>

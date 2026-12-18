@@ -28,7 +28,9 @@ The custom TLS implementation needs a separate eligibility assessment.
 The following commands run at the repository root with a Release `qxc`
 compiler on the host. The build script requires Python 3.10 or later.
 Each `--target` adds one platform and architecture to the same compiler
-invocation. The server uses the default instruction steppings.
+invocation. Each target sets `build_type: Release`. The server and the
+optional test suite inherit the target's compilation policies, default
+instruction steppings and LLVM optimization level.
 
 ```sh
 arena=quxlang/benchmarks/http_arena
@@ -91,11 +93,12 @@ HTTP/2 profiles use port 8082.
 
 `GET /ws` accepts an HTTP/1.1 WebSocket upgrade and echoes complete
 text and binary messages. `POST /benchmark.BenchmarkService/GetSum`
-accepts unary gRPC calls over cleartext or TLS HTTP/2. The handler reads
-two Protocol Buffers `int32` fields, computes their sum in a wider type
-and returns an `int32` field in a single reply. An out-of-range sum
-produces gRPC status 11. The `http`, `protobuf` and `grpc` modules own
-the framing, field decoding and completion status.
+accepts unary gRPC calls over cleartext or TLS HTTP/2. The
+`grpc::unary_message` adapter decodes a `sum_request` and encodes the
+`sum_reply` with the Protocol Buffers message API. The handler adds the
+two `int32` fields in a wider type. An out-of-range sum produces gRPC
+status 11. The `http`, `protobuf` and `grpc` modules own the framing,
+field decoding and completion status.
 
 The optional static directory enables `/static/`. The server uses
 `http::static_directory` with one partition per worker and a 4 MiB

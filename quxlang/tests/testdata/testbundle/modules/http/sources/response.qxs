@@ -284,7 +284,6 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
     .add_header(@name "Vary", @value "Accept-Encoding");
     IF (gzip != 0 && gzip >= identity) {
       VAR encoded io::byte_writer;
-      encoded.reserve(.body.size());
       compress::write_gzip(@input .body.bytes(), @output encoded);
       .body <-> encoded;
       .add_header(@name "Content-Encoding", @value "gzip");

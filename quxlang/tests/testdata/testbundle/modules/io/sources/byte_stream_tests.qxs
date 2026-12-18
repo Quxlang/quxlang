@@ -116,6 +116,8 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     range.data[0] := 'd';
     output.truncate(5);
     TEST_ASSERT(output.bytes().content_equals("a\0bcd"));
+    output.write("efgh");
+    TEST_ASSERT(output.bytes().content_equals("a\0bcdefgh"));
   }
 
   DOC <$ A decimal field includes its prefix once, including at zero and both integer limits. $>
@@ -128,6 +130,21 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     output.write_byte('/');
     output.write_signed(-9223372036854775808);
     TEST_ASSERT(output.bytes().content_equals("id=0&page=10000&last=18446744073709551615/-9223372036854775808"));
+  }
+
+  DOC <$ Each two-digit suffix retains both digits after an odd or even number of preceding digits. $>
+  ::decimal_suffixes DUAL_TEST
+  {
+    VAR storage [5]BYTE;
+    VAR digits buffer_ref :(@data storage[&0], @size storage.SIZE());
+    LOOP VALUE(index U64) FROM(0) UNTIL(100) DO {
+      VAR tens := (48 + (index / 10)) AS CHECKED U8 AS BYTE;
+      VAR units := (48 + (index % 10)) AS CHECKED U8 AS BYTE;
+      TEST_ASSERT(digits.write_unsigned(100 + index) == 3);
+      TEST_ASSERT(storage[0] == '1' && storage[1] == tens && storage[2] == units);
+      TEST_ASSERT(digits.write_unsigned(1200 + index) == 4);
+      TEST_ASSERT(storage[0] == '1' && storage[1] == '2' && storage[2] == tens && storage[3] == units);
+    }
   }
 
   DOC <$ A repeated range survives growth and cannot read bytes beyond the logical end. $>

@@ -12,6 +12,49 @@ PRIVATE(MODULE) ::compress_tests NAMESPACE
     TEST_ASSERT(crc32(io::buffer_const_ref()) == 0);
   }
 
+  DOC <$ The native CRC path agrees with the reflected bit recurrence at every block
+    and tail length, including inputs that start between aligned addresses. $>
+  ::crc32_prefixes UNIT_TEST
+  {
+    VAR storage [532]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(storage.SIZE()) DO {
+      storage[index] := ((index * 37) + (index / 13)) AS PARTIAL U8 AS BYTE;
+    }
+    LOOP VALUE(start SZ) FROM(0) UNTIL(16) DO {
+      VAR remainder := (0 AS U32) #!!;
+      LOOP VALUE(length SZ) FROM(1) UNTIL(517) DO {
+        remainder #^^= storage[start + length - 1] AS U8 AS U32;
+        LOOP VALUE(bit SZ) FROM(0) UNTIL(8) DO {
+          VAR low := remainder #&& 1;
+          remainder #--= 1;
+          IF (low != 0) {
+            remainder #^^= 3988292384;
+          }
+        }
+        TEST_ASSERT(crc32(io::buffer_const_ref(@data storage[&start], @size length)) == (remainder #!!));
+      }
+    }
+  }
+
+  DOC <$ RFC 1951 distance codes span both sides of the lookup boundary and
+    the complete 32 KiB window. The last octet holds six significant bits. $>
+  ::distance_boundaries DUAL_TEST
+  {
+    VAR distances [20]SZ :[1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 64, 255, 256, 257, 768, 1023, 1024, 1025, 16384, 32768];
+    VAR expected [24]BYTE :[0, 34, 76, 144, 20, 205, 16, 208, 239, 125, 255, 7, 64, 250, 207, 254,
+      249, 191, 0, 216, 255, 127, 255, 63];
+    VAR storage [28]BYTE;
+    VAR bits deflate_bits;
+    bits.output := storage[&0];
+    LOOP VALUE(distance) IN(distances) DO {
+      bits.distance(distance);
+    }
+    TEST_ASSERT(bits.written == 23 && bits.used == 6);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(expected.SIZE()) DO {
+      TEST_ASSERT(storage[index] == expected[index]);
+    }
+  }
+
   DOC <$ A fixed Huffman gzip member includes the CRC-32 check value for the ASCII
     digits from one through nine, followed by the uncompressed size, both little endian. $>
   ::gzip_member DUAL_TEST

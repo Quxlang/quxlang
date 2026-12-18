@@ -55,6 +55,25 @@ PRIVATE(MODULE) ::allocation_region_layout_test INCLUDE_IF(ARCH_IS_LAYOUTLESS ==
   TEST_ASSERT(large.payload_offset + (large.slot_count + 1) * allocator_slab_maximum_block_size > allocator_slab_region_size);
 }
 
+DOC <$ Reinitializing a class preserves the ownership of controls that a refiller
+  has already reserved. The detached list recycles each embedded control once. $>
+PRIVATE(MODULE) ::initial_region_controls INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+{
+  VAR root layer3_region_class;
+  LOOP VALUE(pass SZ) FROM(0) UNTIL(2) DO {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(root.initial_controls.SIZE()) DO {
+      root.initialize(@size 12, @align 4);
+      VAR control := layer3_region_reserve(@root root);
+      TEST_ASSERT(control == root.initial_controls[index]<-);
+    }
+    TEST_ASSERT(root.detached.next == root.detached<-);
+    TEST_ASSERT(root.detached.prev == root.detached<-);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(root.initial_controls.SIZE()) DO {
+      layer3_region_insert(@node root.initial_controls[index]<-, @before root.detached<-);
+    }
+  }
+}
+
 DOC <$
     Exercises bitmap claims, plate ownership, retirement, and delayed access
     through a stable detached control after its backing has been reused.
@@ -644,6 +663,15 @@ PRIVATE(MODULE) ::allocation_region_promotion_test INCLUDE_IF(ARCH_IS_LAYOUTLESS
   TEST_ASSERT(layer4_extent_span(@issued_count 0, @memory_bytes memory) == allocator_slab_region_size);
   TEST_ASSERT(layer4_extent_span(@issued_count threshold - 1, @memory_bytes memory) == allocator_slab_region_size);
   TEST_ASSERT(layer4_extent_span(@issued_count threshold, @memory_bytes memory) == large_span);
+  STATIC_IF (allocator_slab_region_size < layer4_intermediate_span) {
+    VAR large_host U64 := 17179869184;
+    VAR transition := layer4_intermediate_threshold;
+    VAR promotion := layer4_extent_promotion_count(@memory_bytes large_host);
+    TEST_ASSERT(layer4_extent_span(@issued_count transition - 1, @memory_bytes large_host) == allocator_slab_region_size);
+    TEST_ASSERT(layer4_extent_span(@issued_count transition, @memory_bytes large_host) == layer4_intermediate_span);
+    TEST_ASSERT(layer4_extent_span(@issued_count promotion - 1, @memory_bytes large_host) == layer4_intermediate_span);
+    TEST_ASSERT(layer4_extent_span(@issued_count promotion, @memory_bytes large_host) == layer4_promoted_span);
+  }
   STATIC_IF((allocator_slab_region_size AS U64) <= (((0 AS U64) #!!) / 512))
   { TEST_ASSERT(layer4_extent_promotion_count(@memory_bytes (allocator_slab_region_size AS U64) * 512) == 2); }
   STATIC_IF(CELLSIZEOF(SZ) < CELLSIZEOF(U64))

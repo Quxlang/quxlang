@@ -4,7 +4,6 @@ IMPORT grpc;
 IMPORT http;
 IMPORT io;
 IMPORT json;
-IMPORT protobuf;
 IMPORT std;
 
 ::endpoints NAMESPACE
@@ -40,35 +39,34 @@ IMPORT std;
     response.send(@number total);
   }
 
-  DOC <$ Decodes the two int32 fields of benchmark.SumRequest. Absent fields have value zero.
-    Repeated singular fields use their last value, and unknown fields retain wire compatibility. $>
-  ::get_sum FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+  DOC <$ The field numbers match SumRequest and SumReply in benchmark.proto. $>
+  ::sum_request STRUCT
   {
-    VAR reader io::byte_reader :(@input input);
-    VAR key protobuf::field_key;
-    VAR left I32;
-    VAR right I32;
-    LOOP WHILE (key.read(reader)) DO {
-      IF (key.encoding == protobuf::wire_type::varint && key.number == 1) {
-        left := protobuf::read_int32(reader);
-      } ELSE IF (key.encoding == protobuf::wire_type::varint && key.number == 2) {
-        right := protobuf::read_int32(reader);
-      } ELSE {
-        key.skip(reader);
-      }
-    }
-    VAR total := (left AS I64) + (right AS I64);
+    ::field_numbers STATIC [2]U32 := [2]U32(% [1, 2]);
+    .left VAR I32;
+    .right VAR I32;
+  }
+
+  ::sum_reply STRUCT
+  {
+    ::field_numbers STATIC [1]U32 := [1]U32(% [1]);
+    .result VAR I32;
+  }
+
+  ::get_sum FUNCTION(@request CONST& sum_request): sum_reply
+  {
+    VAR total := (request.left AS I64) + (request.right AS I64);
     IF (total < -2147483648 || total > 2147483647) {
       THROW grpc::status::out_of_range;
     }
-    IF (total != 0) {
-      protobuf::write_int32(@field 1, @value total AS CHECKED I32, @output output);
-    }
+    VAR reply sum_reply;
+    reply.result := total AS CHECKED I32;
+    RETURN reply;
   }
 
   ::unary_sum FUNCTION(@request CONST& http::routed_request, @response MUT& http::response)
   {
-    grpc::unary(@request request.message, @response response, @handler get_sum);
+    grpc::unary_message#sum_request(@request request.message, @response response, @handler get_sum);
   }
 
   ::echo_message FUNCTION(@message CONST& http::websocket_message, @sender MUT& http::websocket_sender)
@@ -218,8 +216,7 @@ DOC <$ The plaintext listener schedules timer completions on the connection runt
       response.status := 400;
       RETURN;
     }
-    VAR elapsed := .timers->.after(@milliseconds milliseconds);
-    AWAIT(elapsed);
+    .timers->.delay(@milliseconds milliseconds);
     response.send(@number milliseconds AS U64);
   }
 }

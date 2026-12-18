@@ -53,6 +53,36 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     .valid VAR BOOL;
   }
 
+  ::empty_record STRUCT
+  {
+  }
+
+  DOC <$ A complete object occupies one value position even when the records have no fields.
+    Additional fields follow the original fields and use the same escaping rules. $>
+  ::combined_object DUAL_TEST
+  {
+    VAR source document :(@input "[\"a\\\"b\",\"x\"]");
+    VAR item entry;
+    item.name := source.string_view(1);
+    VAR other record;
+    other.label := source.string_view(2);
+    other.maximum := 12345;
+    VAR empty empty_record;
+    VAR bytes io::byte_writer;
+    VAR output writer :(@output bytes);
+    output.begin_array();
+    output.object(% [empty]);
+    output.object(% [empty, item, empty, other, empty]);
+    output.begin_object();
+    output.constant_key#("child")();
+    output.object(% [other]);
+    output.end();
+    output.end();
+    output.finish();
+    TEST_ASSERT(bytes.bytes().content_equals(
+      "[{},{\"name\":\"a\\\"b\",\"tags\":[],\"label\":\"x\",\"enabled\":false,\"minimum\":0,\"maximum\":12345},{\"child\":{\"label\":\"x\",\"enabled\":false,\"minimum\":0,\"maximum\":12345}}]"));
+  }
+
   DOC <$ Nested fields share the escaping rules and separator state of the surrounding object. $>
   ::nested_record_fields DUAL_TEST
   {

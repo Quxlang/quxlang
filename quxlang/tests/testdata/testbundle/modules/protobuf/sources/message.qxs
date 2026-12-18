@@ -1,0 +1,78 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The public fields of a message record map to explicit field numbers in declaration
+    order. The compiler checks the schema before generating the field operations. $>
+  ::check_schema TEMPLATE(@T:record TYPE) FUNCTION()
+  {
+    STATIC_IF (record::field_numbers.SIZE() != PUBLIC_FIELD_COUNT(record)) {
+      COMPILATION_ERROR "Each public message field requires one Protocol Buffers field number";
+    }
+    STATIC_VAR index SZ := 0;
+    STATIC_WHILE (index < PUBLIC_FIELD_COUNT(record)) {
+      STATIC_IF (SAME_TYPES(PUBLIC_FIELD_TYPE(record, index), I32) == FALSE) {
+        COMPILATION_ERROR "This Protocol Buffers message codec supports singular int32 fields";
+      }
+      STATIC_VAR number U32 := record::field_numbers[index];
+      STATIC_IF (number == 0 || number > 536870911 || (number >= 19000 && number <= 19999)) {
+        COMPILATION_ERROR "Invalid or reserved Protocol Buffers field number";
+      }
+      STATIC_VAR previous SZ := 0;
+      STATIC_WHILE (previous < index) {
+        STATIC_IF (record::field_numbers[previous] == number) {
+          COMPILATION_ERROR "Protocol Buffers field numbers must be unique within a message";
+        }
+        STATIC_EVAL previous++;
+      }
+      STATIC_EVAL index++;
+    }
+  }
+}
+
+DOC <$ Decodes a proto3 record of singular int32 fields. The record declares a static
+  field_numbers array of U32 in public field order. Absent fields default to zero.
+  The last occurrence of a known field wins. Unknown fields and wire types are skipped. $>
+::decode_message TEMPLATE(@T:record TYPE) FUNCTION(@ARG:input io::buffer_const_ref): record
+{
+  check_schema#record();
+  VAR result record;
+  STATIC_VAR field SZ := 0;
+  STATIC_WHILE (field < PUBLIC_FIELD_COUNT(record)) {
+    PUBLIC_FIELD_GET(result, field) := 0;
+    STATIC_EVAL field++;
+  }
+  VAR reader io::byte_reader :(@input input);
+  VAR key field_key;
+  LOOP WHILE (key.read(reader)) DO {
+    IF (key.encoding == wire_type::varint) {
+      STATIC_VAR index SZ := 0;
+      STATIC_WHILE (index < PUBLIC_FIELD_COUNT(record)) {
+        IF (key.number == record::field_numbers[SNAPSHOT(index)]) {
+          PUBLIC_FIELD_GET(result, index) := read_int32(reader);
+          CONTINUE;
+        }
+        STATIC_EVAL index++;
+      }
+    }
+    key.skip(reader);
+  }
+  RETURN result;
+}
+
+DOC <$ Appends a proto3 message with the field number mapping used by decode_message.
+  Zero-valued singular int32 fields have implicit presence and are omitted. $>
+::encode_message FUNCTION(@value CONST& AUTO(record), @output MUT& io::byte_writer)
+{
+  check_schema#record();
+  STATIC_VAR index SZ := 0;
+  STATIC_WHILE (index < PUBLIC_FIELD_COUNT(record)) {
+    VAR field := PUBLIC_FIELD_GET(value, index);
+    IF (field != 0) {
+      write_int32(@field record::field_numbers[SNAPSHOT(index)], @value field, @output output);
+    }
+    STATIC_EVAL index++;
+  }
+}

@@ -19,6 +19,22 @@ PRIVATE(MODULE) ::dynarr_array_pointers DUAL_TEST
   TEST_ASSERT((source[&source.size()] - first) == 3);
 }
 
+DOC <$ Appending copies into new and reserved storage leaves the source independent. $>
+PRIVATE(MODULE) ::dynarr_append_range DUAL_TEST
+{
+  VAR values dynarr#I32;
+  VAR source [3]I32 :[11, 13, 17];
+  values.push_back(7);
+  values.append(@source source[&0], @count 3);
+  source[1] := 23;
+  values.reserve(12);
+  values.append(@source source[&1], @count 2);
+  values.append(@source source[&0], @count 0);
+  TEST_ASSERT(values.size() == 6 && values[0] == 7);
+  TEST_ASSERT(values[1] == 11 && values[2] == 13 && values[3] == 17);
+  TEST_ASSERT(values[4] == 23 && values[5] == 17);
+}
+
 PRIVATE(MODULE) ::dynarr_constant_pointer_access STATIC_TEST EXPECT_COMPILATION_FAILURE
 {
   VAR values dynarr#I32;

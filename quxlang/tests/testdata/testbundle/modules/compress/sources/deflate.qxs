@@ -45,6 +45,31 @@ PRIVATE(MODULE)
 
   ::deflate_lengths STATIC [256]U32 := deflate_length_codes();
 
+  DOC <$ A distance minus one selects a group of two symbols per extra bit.
+    The low byte stores the total width, including the five-bit Huffman code. $>
+  ::distance_code FUNCTION(@ARG:offset SZ): U32
+  {
+    VAR extra SZ;
+    IF (offset >= 4) {
+      extra := std::bit_width(offset) - 2;
+    }
+    VAR symbol := extra * 2 + (offset #-- extra);
+    VAR remainder := (offset AS CHECKED U32) #&& (((1 AS U32) #++ extra) - 1);
+    VAR bits := (reversed_byte[symbol] #-- 3) #|| (remainder #++ 5);
+    RETURN (bits #++ 8) #|| ((5 + extra) AS CHECKED U32);
+  }
+
+  DOC <$ Short back-references use a four-KiB lookup table. Longer distances
+    use the same calculation without storing all 32768 entries. $>
+  ::short_distance_codes FUNCTION(): [1024]U32
+  {
+    VAR entries [1024]U32;
+    LOOP VALUE(offset SZ) FROM(0) UNTIL(entries.SIZE()) DO {
+      entries[offset] := distance_code(offset);
+    }
+    RETURN entries;
+  }
+
   ::deflate_bits STRUCT
   {
     .output VAR MUT=>>BYTE;
@@ -98,18 +123,26 @@ PRIVATE(MODULE)
       .put(@bits entry #-- 8, @count (entry #&& 255) AS SZ);
     }
 
-    DOC <$ Distances occupy groups of two symbols per additional bit. $>
     .distance FUNCTION(@ARG:distance SZ) MUT
     {
+      STATIC codes [1024]U32 := short_distance_codes();
       VAR offset := distance - 1;
-      VAR extra SZ;
-      IF (offset >= 4) {
-        extra := std::bit_width(offset) - 2;
+      VAR entry U32;
+      IF (offset < codes.SIZE()) {
+        entry := codes[offset];
+      } ELSE {
+        entry := distance_code(offset);
       }
-      VAR symbol := extra * 2 + (offset #-- extra);
-      VAR remainder := (offset AS CHECKED U32) #&& (((1 AS U32) #++ extra) - 1);
-      .put(@bits (reversed_byte[symbol] #-- 3) #|| (remainder #++ 5), @count 5 + extra);
+      .put(@bits entry #-- 8, @count (entry #&& 255) AS SZ);
     }
+  }
+
+  DOC <$ Each literal uses at most nine bits. A match uses at most 31 bits for at least
+    four bytes. The header and end symbol occupy ten bits. The final four-byte store
+    can extend three bytes beyond the compressed data. $>
+  ::deflate_capacity FUNCTION(@ARG:size SZ): SZ
+  {
+    RETURN size +? (size / 8) +? 6;
   }
 
   DOC <$ A slot stores the low sixteen bits of one position. Every candidate within the
@@ -118,10 +151,7 @@ PRIVATE(MODULE)
   {
     VAR bits deflate_bits;
     VAR start := output.size();
-    // A literal uses at most nine bits. A match uses at most 31 bits for at least
-    // four bytes. The block header and the end symbol use ten bits in total.
-    // The last four-byte store can extend three bytes past the encoded data.
-    bits.output := output.extend_for_overwrite(input.size +? (input.size / 8) +? 6).data;
+    bits.output := output.extend_for_overwrite(deflate_capacity(input.size)).data;
     bits.put(@bits 3, @count 3);
     VAR positions [4096]U16;
     VAR position SZ;

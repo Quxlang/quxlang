@@ -1,6 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT std;
 
 PRIVATE(MODULE) ::body_tests NAMESPACE
 {
@@ -117,6 +118,82 @@ PRIVATE(MODULE) ::body_tests NAMESPACE
       reply.status := 404;
       RETURN TRUE;
     }
+  }
+
+  ::suspended_connection STRUCT
+  {
+    .stream VAR connection;
+    .paused VAR std::promise#VOID;
+    .resume VAR std::future#VOID;
+
+    .read FUNCTION(@buffer io::buffer_ref) MUT: SZ
+    {
+      RETURN .stream.read(@buffer buffer);
+    }
+
+    .write FUNCTION(@buffer io::buffer_const_ref) ASYNC MUT: SZ
+    {
+      IF (.stream.output.size() == .stream.write_limit) {
+        .paused.set_value();
+        AWAIT(.resume);
+      }
+      RETURN .stream.write(@buffer buffer);
+    }
+  }
+
+  ::http2_request FUNCTION(@path BYTE, @output MUT& io::byte_writer)
+  {
+    output.write(http2_preface);
+    frame_header(@kind frame_type::settings, @id 0, @output output);
+    VAR fields [6]BYTE :[130, 134, path, 65, 1, 97];
+    send_fields(@id 1, @fields io::buffer_const_ref(@data fields[&0], @size fields.SIZE()), @end TRUE, @output output);
+  }
+
+  ::check_http2_body FUNCTION(@frames io::buffer_const_ref, @expected io::buffer_const_ref)
+  {
+    VAR found BOOL;
+    LOOP WHILE (frames.size != 0) DO {
+      VAR frame http2_frame_view;
+      TEST_ASSERT(frame.parse(frames));
+      IF (frame.kind == frame_type::data) {
+        TEST_ASSERT(found == FALSE && frame.id == 1 && frame.flags == 1);
+        TEST_ASSERT(frame.payload.content_equals(expected));
+        found := TRUE;
+      }
+      frames := frames.subrange(@offset 9 + frame.payload.size);
+    }
+    TEST_ASSERT(found);
+  }
+
+  DOC <$ A partial write keeps its bytes while a second connection completes a response
+    on the same worker. HPACK indices 4 and 5 select different request paths. $>
+  ::overlapping_http2_writes UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR handler application;
+    VAR first suspended_connection;
+    VAR second connection;
+    VAR first_request io::byte_writer;
+    VAR second_request io::byte_writer;
+    http2_request(@path 132, @output first_request);
+    http2_request(@path 133, @output second_request);
+    first.stream.reading := TRUE;
+    first.stream.write_limit := 5;
+    second.reading := TRUE;
+    second.write_limit := 3;
+    VAR resume std::promise#VOID;
+    first.resume := resume.get_future();
+    VAR paused := first.paused.get_future();
+    VAR pending := ON(runtime) RUN serve_http2_connection(@stream first, @handler handler,
+      @secure FALSE, @initial first_request.bytes());
+    paused.get();
+    VAR other := ON(runtime) RUN serve_http2_connection(@stream second, @handler handler,
+      @secure FALSE, @initial second_request.bytes());
+    other.get();
+    resume.set_value();
+    pending.get();
+    check_http2_body(@frames first.stream.output.bytes(), @expected "/");
+    check_http2_body(@frames second.output.bytes(), @expected "/index.html");
   }
 
   DOC <$ The handler contract designates handle as the application entry point.

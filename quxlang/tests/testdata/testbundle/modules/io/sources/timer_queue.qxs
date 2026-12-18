@@ -115,11 +115,10 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
     .worker.value().join();
   }
 
-  DOC <$ Returns a future that becomes ready after the specified interval in milliseconds. $>
-  .after FUNCTION(@milliseconds U32) MUT: std::future#VOID
+  PRIVATE(CLASS) .at FUNCTION(@time U64) MUT: std::future#VOID
   {
     VAR item deadline;
-    item.time := RUNTIME_MODULE::monotonic_nanoseconds() +? ((milliseconds AS U64) * 1000000);
+    item.time := time;
     VAR future := item.notification.get_future();
     .mutex.lock();
     DEFER {
@@ -129,10 +128,28 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
     RETURN MOVE(future);
   }
 
-  DOC <$ Suspends the current coroutine until the interval elapses. $>
-  .delay FUNCTION(@milliseconds U32) ASYNC MUT
+  DOC <$ Returns a future that becomes ready after the specified interval in milliseconds. $>
+  .after FUNCTION(@milliseconds U32) MUT: std::future#VOID
   {
-    VAR completion := .after(@milliseconds milliseconds);
+    RETURN .at(@time RUNTIME_MODULE::monotonic_nanoseconds() +? ((milliseconds AS U64) * 1000000));
+  }
+
+  DOC <$ Suspends the current coroutine until the interval elapses. An io_uring runtime
+    can deliver the timeout on the same ring as the coroutine's other operations.
+    The shared queue handles other runtimes and preserves the deadline on rejection. $>
+  .delay FUNCTION(@milliseconds U32) ASYNC(AUTO& AUTO(controller_type)) MUT
+  {
+    VAR time := RUNTIME_MODULE::monotonic_nanoseconds() +? ((milliseconds AS U64) * 1000000);
+    STATIC_IF(OS_IS_LINUX && TYPE_HAS_MEMBER(controller_type, "io_runtime")) {
+      VAR runtime MUT& async_runtime := CONTROLLER.io_runtime();
+      IF (runtime.uses_io_uring()) {
+        VAR timer uring_timer :(@runtime runtime, @time time);
+        IF (AWAIT(timer)) {
+          RETURN;
+        }
+      }
+    }
+    VAR completion := .at(@time time);
     AWAIT(completion);
   }
 }

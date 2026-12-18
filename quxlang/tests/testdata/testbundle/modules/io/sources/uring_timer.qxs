@@ -1,0 +1,69 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT syscall;
+
+PRIVATE(MODULE)
+{
+  DOC <$ An absolute CLOCK_MONOTONIC timeout belongs to the requesting runtime's ring.
+    The coroutine frame keeps the timestamp and completion alive until notification.
+    A rejected timeout leaves the deadline for the shared timer queue. $>
+  ::uring_timer INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .completion VAR operation_completion;
+    .expires VAR syscall::timespec64;
+    .elapsed VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @time U64)
+      :> .completion:(@runtime runtime)
+    {
+      .expires.seconds := (time / 1000000000) AS ASSUME I64;
+      .expires.nanoseconds := (time % 1000000000) AS ASSUME I64;
+    }
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      entry.opcode := 11; // IORING_OP_TIMEOUT
+      entry.descriptor := -1;
+      entry.address.value := IBC_GETADDR(@PTR .expires<-);
+      entry.length := 1;
+      entry.operation_flags := 1; // IORING_TIMEOUT_ABS
+    }
+
+    .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      .elapsed := completion.result == uring_timeout_result;
+      .completion.finish();
+    }
+
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+    {
+      .completion.begin();
+      TRY {
+        .completion.runtime().submit_uring(@operation THIS);
+      } CATCH failure CONST& io_uring_error {
+        .completion.abandon();
+        RETURN TRUE;
+      } CATCH DEFAULT {
+        .completion.abandon();
+        RETHROW;
+      }
+      RETURN FALSE;
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    {
+      RETURN .completion.suspend(@continuation CO_CONTROLLER.continuation());
+    }
+
+    .AWAIT_RESUME FUNCTION() SYNC MUT: BOOL
+    {
+      RETURN .elapsed;
+    }
+
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+    {
+      RETURN FALSE;
+    }
+  }
+}

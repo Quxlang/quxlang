@@ -200,6 +200,16 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     TEST_ASSERT(cipher.encrypt_block(block) == hex#(@count 16)("69c4e0d86a7b0430d8cdb78070b4c55a"));
   }
 
+  DOC <$ Every coefficient survives conversion to the target's GHASH format,
+    including the high coefficient that triggers reduction on x64. $>
+  ::ghash_power_round_trip DUAL_TEST
+  {
+    LOOP VALUE(bit SZ) FROM(0) UNTIL(128) DO {
+      VAR value := (1 AS U128) #++ bit;
+      TEST_ASSERT(ghash_key(ghash_power(block_bytes(value))) == value);
+    }
+  }
+
   ::gcm_empty UNIT_TEST
   {
     VAR key [16]BYTE;
@@ -230,6 +240,33 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     header[0] #^^= 1;
     TEST_ASSERT(cipher.open(@nonce nonce, @associated associated, @data data, @tag authentication));
     TEST_ASSERT(bytes == message);
+  }
+
+  DOC <$ The constant evaluator prepares a key whose first GHASH power requires reduction.
+    Native encryption covers partial blocks and complete groups at every alignment.
+    The reference digest covers each ciphertext followed by its tag, in order of size. $>
+  ::gcm_constant_key UNIT_TEST
+  {
+    STATIC cipher aes128_gcm := aes128_gcm(@key hex#(@count 16)("01010101010101010101010101010101"));
+    VAR nonce [12]BYTE;
+    VAR header [128]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(header.SIZE()) DO {
+      header[index] := (index * 7 + 13) AS PARTIAL U8 AS BYTE;
+    }
+    VAR digest sha256;
+    VAR storage [272]BYTE;
+    LOOP VALUE(length SZ) FROM(0) UNTIL(256) DO {
+      nonce[11] := length AS CHECKED U8 AS BYTE;
+      VAR data io::buffer_ref :(@data storage[&length % 16], @size length);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+        data.data[index] := (index * 29 + 1) AS PARTIAL U8 AS BYTE;
+      }
+      VAR associated io::buffer_const_ref :(@data header[&0], @size (length * 37) % 129);
+      VAR tag := cipher.seal(@nonce nonce, @associated associated, @data data);
+      digest.update(data);
+      digest.update(io::buffer_const_ref(@data tag[&0], @size tag.SIZE()));
+    }
+    TEST_ASSERT(digest.digest() == hex#(@count 32)("129b8279bbc869fda431a236cc91445b5a91437411425f45ccd323c7eaef3c21"));
   }
 
   DOC <$ An unaligned message spans a carry in the low counter byte. Both input ranges

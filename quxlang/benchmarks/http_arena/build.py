@@ -31,8 +31,6 @@ def configuration(targets, tests):
     target: native
     type: unit_test_suite
     test_modules: [RUNTIME, std, io, compress, net, crypto, tls, quic, http, protobuf, grpc, json, xml]
-    backend_llvm_options:
-      build_type: Release
 """
     configurations = {}
     binaries = []

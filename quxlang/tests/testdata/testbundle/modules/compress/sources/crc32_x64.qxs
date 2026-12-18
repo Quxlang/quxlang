@@ -1,0 +1,139 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  ::crc32_has_pclmul INCLUDE_IF(ARCH_IS_X64) VAR BOOL := RUNTIME_MODULE::x64_cpuid_leaf1_ecx_bit(@bit 1);
+
+  ::crc32_fold INCLUDE_IF(ARCH_IS_X64 && OS_IS_WINDOWS == FALSE) ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@input CONST=>>BYTE, @blocks SZ; RETURN U32)
+  {
+    MOV RCX, RDI
+    MOV RDX, RSI
+    JMP PROCEDURE_REF("", crc32_fold_x64!$[0])
+  }
+
+  ::crc32_fold INCLUDE_IF(OS_IS_WINDOWS && ARCH_IS_X64) ALIAS crc32_fold_x64;
+
+  DOC <$ RCX addresses at least four unaligned 16-byte blocks. RDX counts complete blocks.
+    The result is the uncomplemented remainder for the reflected IEEE polynomial.
+    The folding constants are twice the 32-bit reversal of the remainders of
+    x^(distance + 32) and x^(distance - 32) modulo 0x104C11DB7. $>
+  ::crc32_fold_x64 INCLUDE_IF(ARCH_IS_X64) ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@input CONST=>>BYTE, @blocks SZ; RETURN U32)
+  {
+    MOVDQU XMM0, [RCX]
+    MOVDQU XMM1, [RCX+16]
+    MOVDQU XMM2, [RCX+32]
+    MOVDQU XMM3, [RCX+48]
+    MOV EAX, 0xFFFFFFFF
+    MOVD XMM5, EAX
+    PXOR XMM0, XMM5
+    ADD RCX, 64
+    SUB RDX, 4
+
+    // Each accumulator advances 512 bits per iteration.
+    MOV RAX, 0x154442BD4
+    MOVQ XMM4, RAX
+    MOV RAX, 0x1C6E41596
+    MOVQ XMM5, RAX
+    PUNPCKLQDQ XMM4, XMM5
+    CMP RDX, 4
+    JB combine
+
+  LABEL fold_four;
+    MOVDQA XMM5, XMM0
+    PCLMULQDQ XMM0, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM0, XMM5
+    MOVDQU XMM5, [RCX]
+    PXOR XMM0, XMM5
+    MOVDQA XMM5, XMM1
+    PCLMULQDQ XMM1, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM1, XMM5
+    MOVDQU XMM5, [RCX+16]
+    PXOR XMM1, XMM5
+    MOVDQA XMM5, XMM2
+    PCLMULQDQ XMM2, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM2, XMM5
+    MOVDQU XMM5, [RCX+32]
+    PXOR XMM2, XMM5
+    MOVDQA XMM5, XMM3
+    PCLMULQDQ XMM3, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM3, XMM5
+    MOVDQU XMM5, [RCX+48]
+    PXOR XMM3, XMM5
+    ADD RCX, 64
+    SUB RDX, 4
+    CMP RDX, 4
+    JAE fold_four
+
+  LABEL combine;
+    // A 128-bit fold joins adjacent accumulators and consumes the remaining blocks.
+    MOV RAX, 0x1751997D0
+    MOVQ XMM4, RAX
+    MOV EAX, 0xCCAA009E
+    MOVD XMM5, EAX
+    PUNPCKLQDQ XMM4, XMM5
+    MOVDQA XMM5, XMM0
+    PCLMULQDQ XMM0, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM0, XMM1
+    PXOR XMM0, XMM5
+    MOVDQA XMM5, XMM0
+    PCLMULQDQ XMM0, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM0, XMM2
+    PXOR XMM0, XMM5
+    MOVDQA XMM5, XMM0
+    PCLMULQDQ XMM0, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM0, XMM3
+    PXOR XMM0, XMM5
+    TEST RDX, RDX
+    JZ reduce
+
+  LABEL fold_one;
+    MOVDQA XMM5, XMM0
+    PCLMULQDQ XMM0, XMM4, 0
+    PCLMULQDQ XMM5, XMM4, 17
+    PXOR XMM0, XMM5
+    MOVDQU XMM5, [RCX]
+    PXOR XMM0, XMM5
+    ADD RCX, 16
+    DEC RDX
+    JNZ fold_one
+
+  LABEL reduce;
+    // A 64-bit fold and a 32-bit fold leave a polynomial of degree below 64.
+    MOVDQA XMM1, XMM0
+    PCLMULQDQ XMM0, XMM4, 16
+    PSRLDQ XMM1, 8
+    PXOR XMM0, XMM1
+    MOV RAX, 0x163CD6124
+    MOVQ XMM2, RAX
+    MOVD EAX, XMM0
+    MOVD XMM1, EAX
+    PCLMULQDQ XMM1, XMM2, 0
+    PSRLDQ XMM0, 4
+    PXOR XMM0, XMM1
+
+    // Barrett reduction uses the reflected quotient of x^64 and the polynomial.
+    MOV RAX, 0x1F7011641
+    MOVQ XMM2, RAX
+    MOVD EAX, XMM0
+    MOVD XMM1, EAX
+    PCLMULQDQ XMM1, XMM2, 0
+    MOV RAX, 0x1DB710641
+    MOVQ XMM2, RAX
+    MOVD EAX, XMM1
+    MOVD XMM1, EAX
+    PCLMULQDQ XMM1, XMM2, 0
+    PXOR XMM0, XMM1
+    PSRLDQ XMM0, 4
+    MOVD EAX, XMM0
+    RET
+  }
+}

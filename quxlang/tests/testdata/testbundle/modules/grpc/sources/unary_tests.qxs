@@ -5,6 +5,38 @@ IMPORT io;
 
 PRIVATE(MODULE) ::unary_tests NAMESPACE
 {
+  ::counter STRUCT
+  {
+    ::field_numbers STATIC [1]U32 := [1]U32(% [1]);
+    .value VAR I32;
+  }
+
+  ::increment FUNCTION(@request CONST& counter): counter
+  {
+    VAR reply counter;
+    reply.value := request.value +? 1;
+    RETURN reply;
+  }
+
+  DOC <$ A typed handler receives a decoded request. A truncated varint fails before dispatch. $>
+  ::typed_call DUAL_TEST
+  {
+    VAR request http::request_view;
+    request.protocol := http::version::http2;
+    request.method := "POST";
+    request.headers := "content-type: application/grpc\r\nte: trailers\r\n";
+    VAR bytes [7]BYTE :[0, 0, 0, 0, 2, 8, 41];
+    request.body := io::buffer_const_ref(@data bytes[&0], @size bytes.SIZE());
+    VAR response http::response;
+    unary_message#counter(@request request, @response response, @handler increment);
+    bytes[6] := 42;
+    TEST_ASSERT(response.body.bytes().content_equals(request.body));
+    bytes[6] := 128;
+    response.reset();
+    unary_message#counter(@request request, @response response, @handler increment);
+    TEST_ASSERT(response.status == 200 && response.body.size() == 0);
+  }
+
   ::echo FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
   {
     output.write(input);

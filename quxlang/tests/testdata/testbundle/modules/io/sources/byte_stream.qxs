@@ -21,18 +21,37 @@ PRIVATE(MODULE)
     RETURN count;
   }
 
-  DOC <$ The caller supplies exactly decimal_size(value) writable bytes. $>
+  DOC <$ Each pair represents a remainder modulo 100, including its leading zero. $>
+  ::decimal_pairs FUNCTION(): [100][2]BYTE
+  {
+    VAR pairs [100][2]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(100) DO {
+      pairs[index][0] := (48 + (index / 10)) AS CHECKED U8 AS BYTE;
+      pairs[index][1] := (48 + (index % 10)) AS CHECKED U8 AS BYTE;
+    }
+    RETURN pairs;
+  }
+
+  DOC <$ The caller supplies exactly decimal_size(value) writable bytes.
+    Each division produces two digits. Only the leading group can contain one digit. $>
   ::decimal_digits FUNCTION(@value U64, @digits buffer_ref)
   {
+    STATIC pairs [100][2]BYTE := decimal_pairs();
     VAR count := digits.size;
     VAR remaining U64 := value;
-    LOOP DO {
-      count--;
-      digits.data[count] := ((remaining % 10) + 48) AS CHECKED U8 AS BYTE;
-      remaining /= 10;
-      IF (count == 0) {
-        BREAK;
-      }
+    LOOP WHILE (count > 2) DO {
+      VAR pair := (remaining % 100) AS CHECKED SZ;
+      count -= 2;
+      digits.data[count] := pairs[pair][0];
+      digits.data[count + 1] := pairs[pair][1];
+      remaining /= 100;
+    }
+    IF (count == 1) {
+      digits.data[0] := (remaining + 48) AS CHECKED U8 AS BYTE;
+    } ELSE {
+      VAR pair := remaining AS CHECKED SZ;
+      digits.data[0] := pairs[pair][0];
+      digits.data[1] := pairs[pair][1];
     }
   }
 }
@@ -210,7 +229,16 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   DOC <$ Appends a range from storage independent of the destination. $>
   .write FUNCTION(@ARG:source buffer_const_ref) MUT
   {
-    VAR destination := .append_range(source.size);
+    IF (source.size > .storage.size() - .used) {
+      // Only initialized bytes through the logical end need to survive reallocation.
+      .storage.resize(.used);
+      .storage.append(@source source.data, @count source.size);
+      .used += source.size;
+      RETURN;
+    }
+    VAR offset := .used;
+    VAR destination := .storage[&offset];
+    .used += source.size;
     LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
       destination[index] := source.data[index];
     }

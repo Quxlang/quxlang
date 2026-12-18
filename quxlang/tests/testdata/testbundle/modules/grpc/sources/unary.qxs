@@ -55,6 +55,15 @@ DOC <$ Handles an uncompressed unary Protocol Buffers call over HTTP/2. The hand
   carries the completion code in a final grpc-status field. $>
 ::unary FUNCTION(@request CONST& http::request_view, @response MUT& http::response, @handler AUTO)
 {
+  unary_message#VOID(@request request, @response response, @handler handler);
+}
+
+DOC <$ Invokes a unary handler with a decoded Protocol Buffers request and encodes the
+  returned reply. The request and reply use the field mapping of protobuf::decode_message.
+  The untyped unary entry point selects VOID for handlers that supply their own codec. $>
+::unary_message TEMPLATE(@T:request_type TYPE)
+  FUNCTION(@request CONST& http::request_view, @response MUT& http::response, @handler AUTO)
+{
   IF (request.protocol != http::version::http2 || request.method.content_equals("POST") == FALSE) {
     response.status := 400;
     RETURN;
@@ -76,7 +85,13 @@ DOC <$ Handles an uncompressed unary Protocol Buffers call over HTTP/2. The hand
   TRY {
     VAR message := request_message(request.body);
     response.body.extend(5);
-    handler(@input message, @output response.body);
+    STATIC_IF (SAME_TYPES(request_type, VOID)) {
+      handler(@input message, @output response.body);
+    } STATIC_ELSE {
+      VAR input := protobuf::decode_message#request_type(message);
+      VAR reply := handler(@request input);
+      protobuf::encode_message(@value reply, @output response.body);
+    }
     finish_message(response.body);
   } CATCH failure CONST& status {
     result := failure;

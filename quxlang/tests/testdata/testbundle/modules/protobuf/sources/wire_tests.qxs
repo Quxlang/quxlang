@@ -4,6 +4,48 @@ IMPORT io;
 
 PRIVATE(MODULE) ::wire_tests NAMESPACE
 {
+  ::sample STRUCT
+  {
+    ::field_numbers STATIC [2]U32 := [2]U32(% [16, 1]);
+    .first VAR I32;
+    .second VAR I32;
+  }
+
+  DOC <$ A field can be absent, repeated, out of order, or encoded with an unknown
+    wire type. An explicit schema assigns field numbers independently of field order. $>
+  ::message_fields DUAL_TEST
+  {
+    VAR input [12]BYTE :[8, 7, 24, 9, 10, 1, 23, 128, 1, 6, 8, 42];
+    VAR value := decode_message#sample(io::buffer_const_ref(@data input[&0], @size input.SIZE()));
+    TEST_ASSERT(value.first == 6 && value.second == 42);
+    value.second := 0;
+    value.first := -1;
+    VAR output io::byte_writer;
+    encode_message(@value value, @output output);
+    TEST_ASSERT(output.size() == 12);
+    VAR again := decode_message#sample(output.bytes());
+    TEST_ASSERT(again.first == -1 && again.second == 0);
+    VAR empty := decode_message#sample("");
+    TEST_ASSERT(empty.first == 0 && empty.second == 0);
+    output.clear();
+    encode_message(@value empty, @output output);
+    TEST_ASSERT(output.size() == 0);
+  }
+
+  ::duplicate_numbers STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    VAR record duplicate;
+    VAR output io::byte_writer;
+    encode_message(@value record, @output output);
+  }
+
+  ::duplicate STRUCT
+  {
+    ::field_numbers STATIC [2]U32 := [2]U32(% [3, 3]);
+    .first VAR I32;
+    .second VAR I32;
+  }
+
   DOC <$ The canonical ten-byte encoding of negative one follows a two-byte field key. $>
   ::signed_values DUAL_TEST
   {

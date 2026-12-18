@@ -409,6 +409,8 @@ PRIVATE(MODULE) ::layer3_region_class STRUCT
   .available VAR layer3_region_control;
   .issued VAR layer3_region_control;
   .detached VAR layer3_region_control;
+  // A new class can serve its first few regions without mapping a separate control array.
+  .initial_controls VAR [4]layer3_region_control;
   .transfer_home VAR SZ;
   .block_size VAR SZ;
   .payload_offset VAR SZ;
@@ -428,6 +430,9 @@ PRIVATE(MODULE) ::layer3_region_class STRUCT
     .issued.prev := .issued<-;
     .detached.next := .detached<-;
     .detached.prev := .detached<-;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.initial_controls.SIZE()) DO {
+      layer3_region_insert(@node .initial_controls[index]<-, @before .detached<-);
+    }
     .block_size := size;
     .payload_offset := layer3_region_payload_offset(align);
     .slot_count := layer3_region_slot_count(@size size, @align align);
@@ -566,15 +571,22 @@ PRIVATE(MODULE) ::layer4_extent_promotion_count FUNCTION(@memory_bytes U64): SZ
   STATIC_ELSE { RETURN count AS PARTIAL SZ; }
 }
 
-DOC <$ A promoted mapping supplies multiple regions from a single aligned span. $>
+DOC <$ Intermediate spans amortize mapping costs once the heap holds at least 16 MiB of regions.
+  On large hosts the physical-memory threshold for 2 MiB spans can be much higher. $>
+PRIVATE(MODULE) ::layer4_intermediate_threshold STATIC SZ := 16777216 / allocator_slab_region_size;
+PRIVATE(MODULE) ::layer4_intermediate_span STATIC SZ := 524288;
 PRIVATE(MODULE) ::layer4_promoted_span STATIC SZ := 2097152;
 
 DOC <$ The span function promotes growing heaps to larger mappings while small heaps retain fine-grained backing. $>
 PRIVATE(MODULE) ::layer4_extent_span FUNCTION(@issued_count SZ, @memory_bytes U64): SZ
 {
   VAR span SZ := allocator_slab_region_size;
-  IF (issued_count >= layer4_extent_promotion_count(@memory_bytes memory_bytes)
-    && span < layer4_promoted_span) { span := layer4_promoted_span; }
+  IF (span < layer4_promoted_span && issued_count >= layer4_extent_promotion_count(@memory_bytes memory_bytes)) {
+    RETURN layer4_promoted_span;
+  }
+  IF (span < layer4_intermediate_span && issued_count >= layer4_intermediate_threshold) {
+    RETURN layer4_intermediate_span;
+  }
   RETURN span;
 }
 

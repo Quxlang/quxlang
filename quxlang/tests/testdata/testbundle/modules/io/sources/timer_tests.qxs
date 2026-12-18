@@ -4,6 +4,37 @@ IMPORT std;
 
 PRIVATE(MODULE) ::timer_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) NAMESPACE
 {
+  ::elapsed FUNCTION(@timers MUT& timer_queue, @milliseconds U32) ASYNC: U64
+  {
+    VAR start := RUNTIME_MODULE::monotonic_nanoseconds();
+    timers.delay(@milliseconds milliseconds);
+    RETURN RUNTIME_MODULE::monotonic_nanoseconds() - start;
+  }
+
+  DOC <$ Concurrent delays on the same runtime can outnumber the ring entries.
+    Completion of another operation must not expire a later deadline. $>
+  ::runtime_deadlines UNIT_TEST
+  {
+    VAR timers timer_queue;
+    VAR runtime async_runtime :(@entries 32, @workers 2);
+    VAR results [96]std::future#U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(results.SIZE()) DO {
+      results[index] := ON(runtime) RUN elapsed(@timers timers, @milliseconds (index % 4) AS CHECKED U32);
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(results.SIZE()) DO {
+      TEST_ASSERT(results[index].get() >= ((index % 4) AS U64) * 1000000);
+    }
+  }
+
+  DOC <$ A coroutine on a scheduler without an I/O driver uses the shared queue. $>
+  ::shared_deadline UNIT_TEST
+  {
+    VAR timers timer_queue;
+    VAR runtime std::thread_pool_cort_runtime :(@workers 1);
+    VAR ready := ON(runtime) RUN elapsed(@timers timers, @milliseconds 2);
+    TEST_ASSERT(ready.get() >= 2000000);
+  }
+
   DOC <$ An earlier request interrupts the timed wait. Destruction retires unexpired requests. $>
   ::deadline_order UNIT_TEST
   {

@@ -12,6 +12,11 @@ PRIVATE(MODULE)
     .count VAR U64;
   }
 
+  ::item_total STRUCT
+  {
+    .total VAR U64;
+  }
+
   DOC <$ Stores the dataset fields in their native types. String ranges refer to the catalog's document. $>
   ::item_view STRUCT
   {
@@ -48,10 +53,9 @@ PRIVATE(MODULE)
     DOC <$ Serializes the item and computes its total using the request multiplier. $>
     .serialize FUNCTION(@output MUT& json::writer, @multiplier U64) CONST
     {
-      output.begin_object();
-      output.fields(THIS);
-      output.member#("total")(.price *? .quantity *? multiplier);
-      output.end();
+      VAR computed item_total;
+      computed.total := .price *? .quantity *? multiplier;
+      output.object(% [THIS, computed]);
     }
   }
 

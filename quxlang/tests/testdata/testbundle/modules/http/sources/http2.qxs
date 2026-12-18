@@ -4,6 +4,11 @@ IMPORT io;
 
 PRIVATE(MODULE)
 {
+  DOC <$ A worker keeps one empty output buffer for its next batch. The connection owns
+    the entire buffer while a handler or a partial write can suspend. A completed write
+    returns cleared storage to the worker that resumed the connection. $>
+  ::http2_spare_output VAR PER_THREAD io::byte_writer;
+
   DOC <$ Coordinates the connection preface, the single HPACK context, frame sequencing and flow control. $>
   ::http2_connection STRUCT ROOTED
   {
@@ -303,6 +308,7 @@ DOC <$ Drives HTTP/2 over a byte stream using prior knowledge or an established 
   VAR output io::byte_writer;
   VAR reply response;
   LOOP DO {
+    output <-> http2_spare_output;
     VAR read BOOL;
     VAR first_response BOOL := TRUE;
     TRY {
@@ -358,6 +364,7 @@ DOC <$ Drives HTTP/2 over a byte stream using prior knowledge or an established 
     IF (output.size() != 0) {
       write_batch(@stream stream, @output output);
     }
+    output <-> http2_spare_output;
     IF (state.closed) {
       RETURN;
     }

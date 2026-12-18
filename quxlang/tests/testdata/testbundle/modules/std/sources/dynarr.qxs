@@ -638,6 +638,17 @@ DOC <$
     }
   }
 
+  DOC <$ Appends copies of count contiguous elements from storage independent of the array.
+    Each copied element becomes live before the next copy starts. $>
+  .append FUNCTION(@source CONST=>>T, @count SZ) MUT
+  {
+    .ensure_capacity(@minimum .length +? count);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      PLACE AT(.data[.length]) T := source[index];
+      .length++;
+    }
+  }
+
   DOC <$ Takes ownership of value before growth and moves it into the array. $>
   .push_back FUNCTION(@ARG:value T) MUT: VOID
   {

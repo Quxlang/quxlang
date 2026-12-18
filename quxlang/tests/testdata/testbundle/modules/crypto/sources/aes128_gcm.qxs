@@ -19,17 +19,56 @@ PRIVATE(MODULE)
     RETURN product;
   }
 
+  DOC <$ The x64 multiplier consumes little-endian powers multiplied by x modulo
+    x^128 + x^127 + x^126 + x^121 + 1. This compensates for the reflected product
+    and the division by x^128 in the reduction. All other paths use network order. $>
+  ::ghash_power FUNCTION(@ARG:power CONST& [16]BYTE): [16]BYTE
+  {
+    STATIC_IF(ARCH_IS_X64) {
+      VAR value := block_value(power);
+      VAR polynomial := ((194 AS U128) #++ 120) #|| 1;
+      VAR mask := (0 AS U128) - (value #-- 127);
+      VAR shifted := (value #++ 1) #^^ (mask #&& polynomial);
+      VAR result [16]BYTE;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        result[index] := (shifted #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      }
+      RETURN result;
+    }
+    STATIC_ELSE {
+      RETURN power;
+    }
+  }
+
+  DOC <$ Constant evaluation and processors without carryless multiplication need
+    the unshifted first power. Its low bit records whether the shift reduced. $>
+  ::ghash_key FUNCTION(@ARG:power CONST& [16]BYTE): U128
+  {
+    STATIC_IF(ARCH_IS_X64) {
+      VAR shifted U128;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+        shifted #||= (power[index] AS U8 AS U128) #++ (index * 8);
+      }
+      VAR mask := (0 AS U128) - (shifted #&& 1);
+      RETURN (shifted #-- 1) #^^ (mask #&& ((225 AS U128) #++ 120));
+    }
+    STATIC_ELSE {
+      RETURN block_value(power);
+    }
+  }
+
   DOC <$ Enforces the length bounds in SP 800-38D section 5.2.1 and forms the initial counter block. $>
-  ::initial_counter FUNCTION(@nonce CONST& [12]BYTE, @associated SZ, @data SZ): U128
+  ::initial_counter FUNCTION(@nonce CONST& [12]BYTE, @associated SZ, @data SZ): [16]BYTE
   {
     IF ((data AS U64) > 68719476704 || (associated AS U64) > 2305843009213693951) {
       THROW io::invalid_transfer_size();
     }
-    VAR value U128;
+    VAR value [16]BYTE;
     LOOP VALUE(index SZ) FROM(0) UNTIL(12) DO {
-      value := (value #++ 8) #|| (nonce[index] AS U8 AS U128);
+      value[index] := nonce[index];
     }
-    RETURN (value #++ 32) #|| 1;
+    value[15] := 1;
+    RETURN value;
   }
 }
 
@@ -39,7 +78,7 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
   PRIVATE(CLASS)
   {
     .cipher VAR aes128;
-    // Element i holds H^(i + 1) in network byte order.
+    // Element i holds H^(i + 1) in the target's multiplication format.
     .powers VAR [ghash_group_size][16]BYTE;
 
     DOC <$ Accumulates complete blocks in the field defined by SP 800-38D. $>
@@ -48,13 +87,25 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
       STATIC_IF(has_aes_backend) {
         RUNTIME NATIVE {
           IF (aes128_gcm_accelerated()) {
+            STATIC_IF(ARCH_IS_X64) {
+              IF (blocks >= ghash_group_size && vector_aes_instructions) {
+                VAR groups := blocks / ghash_group_size;
+                aes_backend::ghash_groups(@powers .powers<-, @state state<-, @input input, @groups groups);
+                IF (blocks % ghash_group_size != 0) {
+                  VAR offset := groups * ghash_group_size * 16;
+                  aes_backend::ghash_blocks(@powers .powers<-, @state state<-, @input input[&offset],
+                    @blocks blocks % ghash_group_size);
+                }
+                RETURN;
+              }
+            }
             aes_backend::ghash_blocks(@powers .powers<-, @state state<-, @input input, @blocks blocks);
             RETURN;
           }
         }
       }
       VAR hash := block_value(state);
-      VAR key := block_value(.powers[0]);
+      VAR key := ghash_key(.powers[0]);
       LOOP VALUE(block SZ) FROM(0) UNTIL(blocks) DO {
         LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
           hash #^^= (input[block * 16 + index] AS U8 AS U128) #++ (120 - index * 8);
@@ -81,12 +132,18 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
       }
     }
 
-    .tag FUNCTION(@initial U128, @associated io::buffer_const_ref, @ciphertext io::buffer_const_ref) CONST: [16]BYTE
+    .tag FUNCTION(@initial CONST& [16]BYTE, @associated io::buffer_const_ref, @ciphertext io::buffer_const_ref) CONST: [16]BYTE
     {
       VAR hash [16]BYTE;
       .hash_padded(@state hash, @input associated);
       .hash_padded(@state hash, @input ciphertext);
-      VAR lengths := block_bytes(((associated.size AS U128) #++ 67) #|| ((ciphertext.size AS U128) #++ 3));
+      VAR lengths [16]BYTE;
+      VAR associated_bits := (associated.size AS U64) #++ 3;
+      VAR ciphertext_bits := (ciphertext.size AS U64) #++ 3;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+        lengths[7 - index] := (associated_bits #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+        lengths[15 - index] := (ciphertext_bits #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      }
       .hash_blocks(@state hash, @input lengths[&0], @blocks 1);
       .cipher.apply_counter(@first initial, @data io::buffer_ref(@data hash[&0], @size 16));
       RETURN hash;
@@ -97,11 +154,15 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
     :> .cipher:(@key key)
   {
     VAR zero [16]BYTE;
-    .powers[0] := .cipher.encrypt_block(zero);
+    VAR power := .cipher.encrypt_block(zero);
+    .powers[0] := ghash_power(power);
     // A key constructed during constant evaluation can subsequently run on the native backend.
     STATIC_IF(has_aes_backend) {
       LOOP VALUE(index SZ) FROM(1) UNTIL(ghash_group_size) DO {
-        .hash_blocks(@state .powers[index], @input .powers[index - 1][&0], @blocks 1);
+        VAR next [16]BYTE;
+        .hash_blocks(@state next, @input power[&0], @blocks 1);
+        power := next;
+        .powers[index] := ghash_power(power);
       }
     }
   }
@@ -110,7 +171,10 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
   .seal FUNCTION(@nonce CONST& [12]BYTE, @associated io::buffer_const_ref, @data io::buffer_ref) CONST: [16]BYTE
   {
     VAR initial := initial_counter(@nonce nonce, @associated associated.size, @data data.size);
-    .cipher.apply_counter(@first initial + 1, @data data);
+    // The first payload block uses counter 2. The authentication tag uses counter 1.
+    initial[15] := 2;
+    .cipher.apply_counter(@first initial, @data data);
+    initial[15] := 1;
     RETURN .tag(@initial initial, @associated associated, @ciphertext data);
   }
 
@@ -123,7 +187,8 @@ DOC <$ AES-128-GCM with 96-bit nonces and 128-bit tags. Each key and nonce pair 
     IF (equal_bytes(@left io::buffer_const_ref(@data expected[&0], @size 16), @right tag) == FALSE) {
       RETURN FALSE;
     }
-    .cipher.apply_counter(@first initial + 1, @data data);
+    initial[15] := 2;
+    .cipher.apply_counter(@first initial, @data data);
     RETURN TRUE;
   }
 }

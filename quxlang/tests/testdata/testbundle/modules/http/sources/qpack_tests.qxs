@@ -63,6 +63,26 @@ PRIVATE(MODULE) ::qpack_tests NAMESPACE
     TEST_ASSERT(FALSE);
   }
 
+  DOC <$ Eight five-bit symbols fill the exact upper bound of a five-byte input.
+    An invalid suffix rolls back the entire appended literal. $>
+  ::huffman_output_bounds UNIT_TEST
+  {
+    VAR encoded [6]BYTE;
+    VAR output io::byte_writer;
+    output.write("prefix");
+    read_huffman(@input "", @output output);
+    read_huffman(@input io::buffer_const_ref(@data encoded[&0], @size 5), @output output);
+    TEST_ASSERT(output.bytes().content_equals("prefix00000000"));
+    encoded[5] := 255;
+    TRY {
+      read_huffman(@input io::buffer_const_ref(@data encoded[&0], @size encoded.SIZE()), @output output);
+    } CATCH reason CONST& compression_error {
+      TEST_ASSERT(output.bytes().content_equals("prefix00000000"));
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
+  }
+
   ::bad_encodings UNIT_TEST
   {
     VAR dynamic [3]BYTE :[0, 0, 128];

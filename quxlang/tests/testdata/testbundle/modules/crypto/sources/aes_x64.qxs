@@ -4,6 +4,17 @@ DOC <$ The System V entry points move their four arguments to the register layou
   the Microsoft x64 ABI. Both conventions preserve the registers used by the caller. $>
 PRIVATE(MODULE) ::aes_system_v INCLUDE_IF(ARCH_IS_X64 && OS_IS_WINDOWS == FALSE) NAMESPACE
 {
+  ::counter_groups ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
+      @data MUT=>>BYTE, @groups SZ)
+  {
+    MOV R9, RCX
+    MOV R8, RDX
+    MOV RDX, RSI
+    MOV RCX, RDI
+    JMP PROCEDURE_REF("", aes_x64::counter_groups!$[0])
+  }
+
   ::counter_blocks ASM_PROCEDURE X64
     CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
       @data MUT=>>BYTE, @blocks SZ)
@@ -15,8 +26,19 @@ PRIVATE(MODULE) ::aes_system_v INCLUDE_IF(ARCH_IS_X64 && OS_IS_WINDOWS == FALSE)
     JMP PROCEDURE_REF("", aes_x64::counter_blocks!$[0])
   }
 
+  ::ghash_groups ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [8][16]BYTE, @state MUT -> [16]BYTE,
+      @input CONST=>>BYTE, @groups SZ)
+  {
+    MOV R9, RCX
+    MOV R8, RDX
+    MOV RDX, RSI
+    MOV RCX, RDI
+    JMP PROCEDURE_REF("", aes_x64::ghash_groups!$[0])
+  }
+
   ::ghash_blocks ASM_PROCEDURE X64
-    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [4][16]BYTE, @state MUT -> [16]BYTE,
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [8][16]BYTE, @state MUT -> [16]BYTE,
       @input CONST=>>BYTE, @blocks SZ)
   {
     MOV R9, RCX
@@ -29,6 +51,34 @@ PRIVATE(MODULE) ::aes_system_v INCLUDE_IF(ARCH_IS_X64 && OS_IS_WINDOWS == FALSE)
 
 PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
 {
+  DOC <$ CPUID leaf 7, subleaf 0 reports VAES and VPCLMULQDQ in ECX bits 9 and 10.
+    The caller checks the maximum leaf and AVX2 before reading this register. $>
+  ::vector_features ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN U32)
+  {
+    PUSH RBX
+    MOV EAX, 7
+    XOR ECX, ECX
+    CPUID
+    MOV EAX, ECX
+    POP RBX
+    RET
+  }
+
+  DOC <$ The operating system must enable XMM and YMM state. XGETBV requires OSXSAVE.
+    The vector routines also use AVX2 byte shuffles, permutations and integer addition. $>
+  ::has_vector_gcm FUNCTION(): BOOL
+  {
+    IF (RUNTIME_MODULE::x64_cpuid_has_avx_os_support() == FALSE) {
+      RETURN FALSE;
+    }
+    IF (RUNTIME_MODULE::x64_xcr0_has_avx_state() == FALSE || RUNTIME_MODULE::x64_cpuid_has_avx2() == FALSE) {
+      RETURN FALSE;
+    }
+    VAR required := ((1 AS U32) #++ 9) #|| ((1 AS U32) #++ 10);
+    RETURN (vector_features() #&& required) == required;
+  }
+
   DOC <$ RCX points to the eleven round keys, RDX to the initial counter and R8 to the
     payload. R9 counts complete blocks. XMM5 holds the fixed 96-bit prefix. $>
   ::counter_blocks ASM_PROCEDURE X64
@@ -129,27 +179,24 @@ PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
     RET
   }
 
-  DOC <$ RCX addresses H through H^4, RDX the accumulator and R8 the input. Groups of up to
-    four blocks share the reduction. The bit-reversal table stays in a vector register. $>
+  DOC <$ RCX addresses the shifted key powers, RDX the accumulator and R8 the input.
+    Groups of up to four blocks share a reduction. The accumulator stays in reflected
+    order between groups. Only input and output blocks need byte shuffles. $>
   ::ghash_blocks ASM_PROCEDURE X64
-    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [4][16]BYTE, @state MUT -> [16]BYTE,
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [8][16]BYTE, @state MUT -> [16]BYTE,
       @input CONST=>>BYTE, @blocks SZ)
   {
-    SUB RSP, 72
+    SUB RSP, 40
     MOVDQU [RSP], XMM6
     MOVDQU [RSP+16], XMM7
-    MOVDQU [RSP+32], XMM8
-    MOVDQU [RSP+48], XMM9
-    // XMM6 maps each four-bit value to its reverse. XMM7 selects each low nibble.
-    MOV RAX, 0x0E060A020C040800
+    MOV RAX, 0x08090A0B0C0D0E0F
     MOVQ XMM6, RAX
-    MOV RAX, 0x0F070B030D050901
+    MOV RAX, 0x0001020304050607
     MOVQ XMM4, RAX
     PUNPCKLQDQ XMM6, XMM4
-    PCMPEQB XMM7, XMM7
-    PSRLW XMM7, 12
-    PACKUSWB XMM7, XMM7
     MOVDQU XMM0, [RDX]
+    PSHUFB XMM0, XMM6
+    MOV RAX, 0xC200000000000000
 
   LABEL hash_group;
     MOV R10D, 4
@@ -164,40 +211,20 @@ PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
     SUB R10, 16
     MOVDQU XMM4, [R8]
     ADD R8, 16
+    PSHUFB XMM4, XMM6
     PXOR XMM4, XMM0
-    MOVDQU XMM8, [RCX+R10]
-    // Reverse the bits within each input and key byte into polynomial coefficient order.
-    MOVDQA XMM5, XMM4
-    MOVDQA XMM9, XMM8
-    PSRLW XMM5, 4
-    PSRLW XMM9, 4
-    PAND XMM4, XMM7
-    PAND XMM8, XMM7
-    PAND XMM5, XMM7
-    PAND XMM9, XMM7
-    MOVDQA XMM0, XMM6
-    PSHUFB XMM0, XMM4
-    PSLLW XMM0, 4
-    MOVDQA XMM4, XMM6
-    PSHUFB XMM4, XMM5
-    POR XMM4, XMM0
-    MOVDQA XMM0, XMM6
-    PSHUFB XMM0, XMM8
-    PSLLW XMM0, 4
-    MOVDQA XMM8, XMM6
-    PSHUFB XMM8, XMM9
-    POR XMM8, XMM0
-    PXOR XMM0, XMM0
+    MOVDQU XMM7, [RCX+R10]
     // XMM1 and XMM2 accumulate the low and high products, XMM3 the cross terms.
     MOVDQA XMM5, XMM4
-    PCLMULQDQ XMM5, XMM8, 0
+    PCLMULQDQ XMM5, XMM7, 0
+    MOVDQA XMM0, XMM4
+    PCLMULQDQ XMM0, XMM7, 17
     PXOR XMM1, XMM5
-    MOVDQA XMM9, XMM4
-    PCLMULQDQ XMM9, XMM8, 17
-    PXOR XMM2, XMM9
+    PXOR XMM2, XMM0
     MOVDQA XMM5, XMM4
-    PCLMULQDQ XMM5, XMM8, 1
-    PCLMULQDQ XMM4, XMM8, 16
+    PCLMULQDQ XMM5, XMM7, 1
+    PCLMULQDQ XMM4, XMM7, 16
+    PXOR XMM0, XMM0
     PXOR XMM3, XMM5
     PXOR XMM3, XMM4
     TEST R10, R10
@@ -208,36 +235,191 @@ PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
     PSRLDQ XMM4, 8
     PXOR XMM1, XMM3
     PXOR XMM2, XMM4
-    // Fold the highest limb first using x^128 = x^7 + x^2 + x + 1.
-    MOV EAX, 135
-    MOVD XMM5, EAX
-    MOVDQA XMM3, XMM2
-    PCLMULQDQ XMM3, XMM5, 1
-    MOVDQA XMM4, XMM3
-    PSLLDQ XMM3, 8
-    PSRLDQ XMM4, 8
-    PXOR XMM1, XMM3
-    PXOR XMM2, XMM4
-    PCLMULQDQ XMM2, XMM5, 0
-    PXOR XMM1, XMM2
-    // Convert the accumulator back to network order for the following group.
-    MOVDQA XMM2, XMM1
-    PSRLW XMM2, 4
-    PAND XMM1, XMM7
-    PAND XMM2, XMM7
-    MOVDQA XMM0, XMM6
-    PSHUFB XMM0, XMM1
-    PSLLW XMM0, 4
-    MOVDQA XMM1, XMM6
-    PSHUFB XMM1, XMM2
-    POR XMM0, XMM1
+    // Each step cancels a low 64-bit limb modulo x^128 + x^127 + x^126 + x^121 + 1.
+    MOVQ XMM5, RAX
+    PSHUFD XMM4, XMM1, 0x4E
+    PCLMULQDQ XMM1, XMM5, 0
+    PXOR XMM1, XMM4
+    PSHUFD XMM0, XMM1, 0x4E
+    PCLMULQDQ XMM1, XMM5, 0
+    PXOR XMM0, XMM2
+    PXOR XMM0, XMM1
     TEST R9, R9
     JNZ hash_group
+    PSHUFB XMM0, XMM6
     MOVDQU [RDX], XMM0
     MOVDQU XMM6, [RSP]
     MOVDQU XMM7, [RSP+16]
-    MOVDQU XMM8, [RSP+32]
-    MOVDQU XMM9, [RSP+48]
+    ADD RSP, 40
+    RET
+  }
+
+  DOC <$ R9 counts groups of eight blocks. YMM5 starts with consecutive counters in
+    its two lanes. YMM6 adds two to the low word of each counter. YMM7 reverses
+    only that word to switch between network and arithmetic byte order. $>
+  ::counter_groups ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
+      @data MUT=>>BYTE, @groups SZ)
+  {
+    SUB RSP, 40
+    VMOVDQU [RSP], XMM6
+    VMOVDQU [RSP+16], XMM7
+    MOV RAX, 0x0706050403020100
+    VMOVQ XMM7, RAX
+    MOV RAX, 0x0C0D0E0F0B0A0908
+    VMOVQ XMM4, RAX
+    VPUNPCKLQDQ XMM7, XMM7, XMM4
+    VINSERTI128 YMM7, YMM7, XMM7, 1
+    VBROADCASTI128 YMM5, [RDX]
+    VPSHUFB YMM5, YMM5, YMM7
+    MOV EAX, 1
+    VMOVD XMM4, EAX
+    VPSLLDQ XMM4, XMM4, 12
+    VPXOR XMM6, XMM6, XMM6
+    VINSERTI128 YMM6, YMM6, XMM4, 1
+    VPADDD YMM5, YMM5, YMM6
+    VINSERTI128 YMM6, YMM6, XMM4, 0
+    VPADDD YMM6, YMM6, YMM6
+  LABEL next_group;
+    VPSHUFB YMM0, YMM5, YMM7
+    VPADDD YMM1, YMM5, YMM6
+    VPADDD YMM2, YMM1, YMM6
+    VPADDD YMM3, YMM2, YMM6
+    VPADDD YMM5, YMM3, YMM6
+    VPSHUFB YMM1, YMM1, YMM7
+    VPSHUFB YMM2, YMM2, YMM7
+    VPSHUFB YMM3, YMM3, YMM7
+    VBROADCASTI128 YMM4, [RCX]
+    VPXOR YMM0, YMM0, YMM4
+    VPXOR YMM1, YMM1, YMM4
+    VPXOR YMM2, YMM2, YMM4
+    VPXOR YMM3, YMM3, YMM4
+    MOV EAX, 16
+  LABEL round;
+    VBROADCASTI128 YMM4, [RCX+RAX]
+    VAESENC YMM0, YMM0, YMM4
+    VAESENC YMM1, YMM1, YMM4
+    VAESENC YMM2, YMM2, YMM4
+    VAESENC YMM3, YMM3, YMM4
+    ADD EAX, 16
+    CMP EAX, 160
+    JB round
+    VBROADCASTI128 YMM4, [RCX+160]
+    VAESENCLAST YMM0, YMM0, YMM4
+    VAESENCLAST YMM1, YMM1, YMM4
+    VAESENCLAST YMM2, YMM2, YMM4
+    VAESENCLAST YMM3, YMM3, YMM4
+    VPXOR YMM0, YMM0, [R8]
+    VPXOR YMM1, YMM1, [R8+32]
+    VPXOR YMM2, YMM2, [R8+64]
+    VPXOR YMM3, YMM3, [R8+96]
+    VMOVDQU [R8], YMM0
+    VMOVDQU [R8+32], YMM1
+    VMOVDQU [R8+64], YMM2
+    VMOVDQU [R8+96], YMM3
+    ADD R8, 128
+    DEC R9
+    JNZ next_group
+    VMOVDQU XMM6, [RSP]
+    VMOVDQU XMM7, [RSP+16]
+    VZEROUPPER
+    ADD RSP, 40
+    RET
+  }
+
+  DOC <$ Each iteration hashes eight blocks. Each 128-bit lane accumulates alternate
+    blocks against descending powers of H. Only the first block receives the
+    previous accumulator. The two lanes share one final reduction. $>
+  ::ghash_groups ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL NOEXCEPT(@powers CONST -> [8][16]BYTE, @state MUT -> [16]BYTE,
+      @input CONST=>>BYTE, @groups SZ)
+  {
+    SUB RSP, 72
+    VMOVDQU [RSP], XMM6
+    VMOVDQU [RSP+16], XMM7
+    VMOVDQU [RSP+32], XMM8
+    VMOVDQU [RSP+48], XMM9
+    MOV RAX, 0x08090A0B0C0D0E0F
+    VMOVQ XMM7, RAX
+    MOV RAX, 0x0001020304050607
+    VMOVQ XMM4, RAX
+    VPUNPCKLQDQ XMM7, XMM7, XMM4
+    VINSERTI128 YMM7, YMM7, XMM7, 1
+    VMOVDQU XMM0, [RDX]
+    VPSHUFB XMM0, XMM0, XMM7
+    VPERMQ YMM5, [RCX+96], 0x4E
+    VPERMQ YMM6, [RCX+64], 0x4E
+    VPERMQ YMM8, [RCX+32], 0x4E
+    VPERMQ YMM9, [RCX], 0x4E
+    MOV RAX, 0xC200000000000000
+
+  LABEL group;
+    // YMM2, YMM3 and YMM4 hold the low, high and cross products respectively.
+    VMOVDQU YMM1, [R8]
+    VPSHUFB YMM1, YMM1, YMM7
+    VPXOR YMM1, YMM1, YMM0
+    VPCLMULQDQ YMM2, YMM1, YMM5, 0
+    VPCLMULQDQ YMM3, YMM1, YMM5, 17
+    VPCLMULQDQ YMM4, YMM1, YMM5, 1
+    VPCLMULQDQ YMM0, YMM1, YMM5, 16
+    VMOVDQU YMM1, [R8+32]
+    VPSHUFB YMM1, YMM1, YMM7
+    VPXOR YMM4, YMM4, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM6, 0
+    VPXOR YMM2, YMM2, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM6, 17
+    VPXOR YMM3, YMM3, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM6, 1
+    VPCLMULQDQ YMM1, YMM1, YMM6, 16
+    VPXOR YMM4, YMM4, YMM0
+    VPXOR YMM4, YMM4, YMM1
+    VMOVDQU YMM1, [R8+64]
+    VPSHUFB YMM1, YMM1, YMM7
+    VPCLMULQDQ YMM0, YMM1, YMM8, 0
+    VPXOR YMM2, YMM2, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM8, 17
+    VPXOR YMM3, YMM3, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM8, 1
+    VPCLMULQDQ YMM1, YMM1, YMM8, 16
+    VPXOR YMM4, YMM4, YMM0
+    VPXOR YMM4, YMM4, YMM1
+    VMOVDQU YMM1, [R8+96]
+    VPSHUFB YMM1, YMM1, YMM7
+    VPCLMULQDQ YMM0, YMM1, YMM9, 0
+    VPXOR YMM2, YMM2, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM9, 17
+    VPXOR YMM3, YMM3, YMM0
+    VPCLMULQDQ YMM0, YMM1, YMM9, 1
+    VPCLMULQDQ YMM1, YMM1, YMM9, 16
+    VPXOR YMM4, YMM4, YMM0
+    VPXOR YMM4, YMM4, YMM1
+    // Align the cross products, then combine lanes before reducing the polynomial.
+    VPSLLDQ YMM0, YMM4, 8
+    VPSRLDQ YMM1, YMM4, 8
+    VPXOR YMM2, YMM2, YMM0
+    VPXOR YMM3, YMM3, YMM1
+    VEXTRACTI128 XMM0, YMM2, 1
+    VEXTRACTI128 XMM1, YMM3, 1
+    VPXOR XMM2, XMM2, XMM0
+    VPXOR XMM3, XMM3, XMM1
+    VMOVQ XMM4, RAX
+    VPSHUFD XMM1, XMM2, 0x4E
+    VPCLMULQDQ XMM2, XMM2, XMM4, 0
+    VPXOR XMM2, XMM2, XMM1
+    VPSHUFD XMM0, XMM2, 0x4E
+    VPCLMULQDQ XMM2, XMM2, XMM4, 0
+    VPXOR XMM0, XMM0, XMM3
+    VPXOR XMM0, XMM0, XMM2
+    ADD R8, 128
+    DEC R9
+    JNZ group
+    VPSHUFB XMM0, XMM0, XMM7
+    VMOVDQU [RDX], XMM0
+    VMOVDQU XMM8, [RSP+32]
+    VMOVDQU XMM9, [RSP+48]
+    VMOVDQU XMM6, [RSP]
+    VMOVDQU XMM7, [RSP+16]
+    VZEROUPPER
     ADD RSP, 72
     RET
   }
