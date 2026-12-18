@@ -30,7 +30,21 @@ Both sections use the same formal technical voice. The sections differ by covera
   IF (condition) { // open brace on same line for condition
     code();
   } // Closing brace on own line, even if only 1 statement
+  
+  IF (foo) {} // empty statement body allowed on same line
 }
+
+::empty FUNCTION()
+{
+} 
+// Empty functions still require their own lines
+```
+
+Never:
+
+```quxlang
+IF (foo) { bar; } // same line body with 1+ statements is banned, regardless of type or content
+::empty FUNCTION() {} // empty functions still need to put braces on own lines.
 ```
 
 20. Keep tests focused on modified areas until the very end when your goal seems complete, then run `qxc check` on the whole test bundle or `qxc build` instead if you modified lowering/llvm codegen code. (qxc check only exercises the frontend).
