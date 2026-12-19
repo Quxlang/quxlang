@@ -34,7 +34,7 @@ PRIVATE(MODULE)
   DOC <$ Stores the raw Linux EINTR result for interrupted system calls. $>
   ::uring_interrupted_result STATIC I32 := -4;
   DOC <$ Stores the raw Linux ETIME result for expired completion waits. $>
-  ::uring_timeout_result STATIC I32 := -62;
+  ::uring_timeout_result INCLUDE_IF(OS_IS_LINUX) STATIC I32 := (0 AS I32) - syscall::linux::error_timer_expired;
   DOC <$ Selects direct submission queue indexing on kernels that support IORING_SETUP_NO_SQARRAY. $>
   ::uring_no_submission_array STATIC U32 := 65536;
   DOC <$ Allows the submitting task to process completions on its next kernel transition.

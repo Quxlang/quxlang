@@ -5,14 +5,14 @@ IMPORT io;
 IMPORT syscall;
 
 DOC <$ Borrows the process standard output descriptor. $>
-::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX)
+::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref
 {
   RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle 1));
 }
 
 DOC <$ Borrows the process standard input descriptor. $>
-::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX)
+::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref
 {
   RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle 0));

@@ -4,17 +4,17 @@ IMPORT io;
 IMPORT std;
 IMPORT syscall;
 
-::runtime_operation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) NAMESPACE
+::runtime_operation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
 {
   DOC <$ Creates an anonymous temporary file that supports positioned and cursor transfers. $>
-  ::temporary_file INCLUDE_IF(OS_IS_MACOS) FUNCTION(): io::file
+  ::temporary_file INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(): io::file
   {
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
-    VAR native I32 := syscall::macos::create_temporary_file(@path path[&0]);
+    VAR native I32 := syscall::hosted_posix::create_temporary_file(@path path[&0]);
     TEST_ASSERT(native >= 0);
-    TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0);
+    TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0);
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
 
@@ -373,14 +373,14 @@ IMPORT syscall;
     TEST_ASSERT(runtime.io_uring_worker_counts().has_value() == FALSE);
     // EFD_NONBLOCK | EFD_CLOEXEC. A nonzero counter is readable at once.
     VAR closing closing_waiter;
-    closing.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags 526336));
+    closing.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags syscall::linux::nonblocking_close_on_exec));
     TEST_ASSERT(closing.watched.is_valid());
     VAR failed := closing.failed.get_future();
     runtime.watch_epoll(closing);
     failed.get();
 
     VAR later notified_waiter;
-    later.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags 526336));
+    later.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags syscall::linux::nonblocking_close_on_exec));
     TEST_ASSERT(later.watched.is_valid());
     DEFER { syscall::linux::close(@fd later.watched.native_handle()); }
     VAR notified := later.notified.get_future();

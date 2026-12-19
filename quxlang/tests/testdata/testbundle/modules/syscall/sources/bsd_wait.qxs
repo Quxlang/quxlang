@@ -1,0 +1,44 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::bsd INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  PRIVATE(MODULE)
+  {
+    ::user_mutex_operation INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"_umtx_op"]
+      CALLABLE CALLCONV CCALL(@address ADDRESS, @operation I32, @value UINTPTR,
+        @timeout_size ADDRESS, @timeout CONST->timespec64; RETURN I32);
+
+    ::futex INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"futex"]
+      CALLABLE CALLCONV CCALL(@address ADDRESS, @operation I32, @value I32,
+        @timeout CONST->timespec64, @destination ADDRESS; RETURN I32);
+  }
+
+  DOC <$ The kernel compares the aligned 32-bit word before suspending the calling thread.
+    A null timeout selects an indefinite wait. A non-null timeout specifies a relative duration. $>
+  ::wait_at_address FUNCTION(@address ADDRESS, @expected U32, @timeout CONST->timespec64)
+  {
+    STATIC_IF(OS_IS_FREEBSD) {
+      // UMTX_OP_WAIT_UINT_PRIVATE
+      user_mutex_operation(@address address, @operation 15, @value expected AS UINTPTR,
+        @timeout_size NULL, @timeout timeout);
+    } STATIC_ELSE {
+      // FUTEX_WAIT_PRIVATE
+      futex(@address address, @operation 129, @value expected AS PARTIAL I32,
+        @timeout timeout, @destination NULL);
+    }
+  }
+
+  DOC <$ This operation wakes at most count waiters on the process-local address. $>
+  ::wake_at_address FUNCTION(@address ADDRESS, @count I32): BOOL
+  {
+    VAR timeout CONST->timespec64;
+    STATIC_IF(OS_IS_FREEBSD) {
+      // UMTX_OP_WAKE_PRIVATE
+      RETURN user_mutex_operation(@address address, @operation 16, @value count AS ASSUME UINTPTR,
+        @timeout_size NULL, @timeout timeout) == 0;
+    } STATIC_ELSE {
+      // FUTEX_WAKE_PRIVATE
+      RETURN futex(@address address, @operation 130, @value count, @timeout timeout, @destination NULL) >= 0;
+    }
+  }
+}

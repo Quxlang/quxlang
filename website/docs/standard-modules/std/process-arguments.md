@@ -45,7 +45,7 @@ contains `COMPILATION_ERROR ON_LOWER`: the compiler reports the error when a
 call of the function remains reachable in the code that is lowered for that
 target. A program that does not call the function compiles for that target.
 
-| Function | Linux | macOS | Windows | JVM |
+| Function | Linux, FreeBSD, OpenBSD | macOS | Windows | JVM |
 | --- | --- | --- | --- | --- |
 | `args::count` | Yes | Yes | Yes | Yes |
 | `args::address_at` | Yes | Yes | Yes | No |
@@ -79,7 +79,7 @@ policy defaults.
 
 **Return value**: The number of process arguments. The count includes the
 launcher at index zero, so a process that received no user-supplied argument
-reports a count of 1. On Linux and macOS targets, the value is the argument
+reports a count of 1. On Linux, FreeBSD, OpenBSD and macOS targets, the value is the argument
 count that the operating system passed to the program entry point. Windows
 counts the entries in the parsed command line. The generated Java entry
 class supplies the count on JVM targets.
@@ -104,7 +104,7 @@ argument count.
 
 Each call takes constant time after initialization.
 
-**Target restrictions**: Linux, macOS and Windows supply argument addresses.
+Linux, FreeBSD, OpenBSD, macOS and Windows supply argument addresses.
 
 ### `args::at` { #argsat }
 
@@ -115,7 +115,7 @@ Each call takes constant time after initialization.
 **Parameters**: `index` is the zero-based argument index.
 
 **Return value**: A [`std::string`](string.md) that contains a copy of the
-argument. On Linux and macOS targets, the string contains the bytes of the
+argument. On Linux, FreeBSD, OpenBSD and macOS targets, the string contains the bytes of the
 argument up to, and not including, the terminating zero byte. Windows uses UTF-8. On JVM targets,
 the string contains the UTF-8 encoding of the Java string that holds the
 argument.
@@ -134,13 +134,14 @@ the storage of the returned string.
 ::count FUNCTION(): SZ
 ```
 
-**Return value**: The number of environment entries. The runtime module counts
-the entries of the null-terminated environment vector on the initial process
-stack during startup.
+The function returns the number of entries before the terminating null
+pointer in the environment vector. Linux counts the entries during startup.
+FreeBSD and OpenBSD count the entries on first use and retain the result.
 
-**Complexity**: Constant.
+The first access on FreeBSD and OpenBSD takes time proportional to the number
+of entries. Subsequent accesses and all accesses on Linux take constant time.
 
-**Target restrictions**: Linux targets only.
+The function is available on Linux, FreeBSD and OpenBSD.
 
 ### `env::at` { #envat }
 
@@ -150,19 +151,20 @@ stack during startup.
 
 **Parameters**: `index` is the zero-based entry index.
 
-**Return value**: The address of the environment entry, as stored in the
-environment vector of the initial process stack. The function copies nothing
-and performs no parsing; `std::env` provides no lookup by variable name and no
-conversion to [`std::string`](string.md). By the Linux process-start
+The function returns the address from the environment vector supplied at
+program startup. The function copies no bytes and performs no parsing.
+`std::env` provides no lookup by variable name and no conversion to
+[`std::string`](string.md). By the native process-start
 convention, each entry is a null-terminated byte string of the form
 `NAME=value`.
 
 **Checked failures**: The function asserts that `index` is less than the
 environment entry count.
 
-**Complexity**: Constant.
+Access takes constant time after initialization. A checked access can
+trigger the initial environment count on FreeBSD and OpenBSD.
 
-**Target restrictions**: Linux targets only.
+The function is available on Linux, FreeBSD and OpenBSD.
 
 ## Example
 

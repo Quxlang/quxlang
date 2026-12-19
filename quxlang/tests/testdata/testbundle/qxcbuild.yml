@@ -578,7 +578,140 @@ targets:
         options:
           option_num: 5
         source: tests
+  freebsd-x64:
+    platform: freebsd
+    cpu: x64
+    backend: llvm
+    modules: &native_test_modules
+      syscall:
+        source: syscall
+      posix:
+        source: posix
+      RUNTIME:
+        source: runtime
+      std:
+        source: std
+      io:
+        source: io
+      compress:
+        source: compress
+      png:
+        source: png
+      dynamic:
+        source: dynamic
+      xdl:
+        source: xdl
+      net:
+        source: net
+      crypto:
+        source: crypto
+      tls:
+        source: tls
+      quic:
+        source: quic
+      http:
+        source: http
+      protobuf:
+        source: protobuf
+      grpc:
+        source: grpc
+      json:
+        source: json
+      xml:
+        source: xml
+      foolib:
+        source: foolib1_0
+      barlib:
+        source: barlib2_1
+      argv_case:
+        source: argv_case_main
+      benchmarks:
+        source: benchmarks
+      tests:
+        options:
+          option_num: 5
+        source: tests
+  openbsd-x64:
+    platform: openbsd
+    cpu: x64
+    backend: llvm
+    modules: *native_test_modules
+
+  linux-powerpc64le:
+    platform: linux
+    cpu: POWERPC64LE
+    backend: llvm
+    modules: *native_test_modules
+
+  linux-sparc64:
+    platform: linux
+    cpu: SPARC64
+    backend: llvm
+    modules: *native_test_modules
+
+  linux-loongarch64:
+    platform: linux
+    cpu: LOONGARCH64
+    backend: llvm
+    modules: *native_test_modules
+
 outputs:
+
+  linux-powerpc64le/argv-case:
+    target: linux-powerpc64le
+    type: executable
+    main_module: argv_case
+    build_type: quick
+
+  linux-powerpc64le/tests:
+    target: linux-powerpc64le
+    type: unit_test_suite
+    build_type: quick
+
+  linux-sparc64/argv-case:
+    target: linux-sparc64
+    type: executable
+    main_module: argv_case
+    build_type: quick
+
+  linux-sparc64/tests:
+    target: linux-sparc64
+    type: unit_test_suite
+    build_type: quick
+
+  linux-loongarch64/argv-case:
+    target: linux-loongarch64
+    type: executable
+    main_module: argv_case
+    build_type: quick
+
+  linux-loongarch64/tests:
+    target: linux-loongarch64
+    type: unit_test_suite
+    build_type: quick
+
+  freebsd-x64/argv-case:
+    target: freebsd-x64
+    type: executable
+    main_module: argv_case
+    build_type: quick
+
+  freebsd-x64/tests:
+    target: freebsd-x64
+    type: unit_test_suite
+    build_type: quick
+
+  openbsd-x64/argv-case:
+    target: openbsd-x64
+    type: executable
+    main_module: argv_case
+    build_type: quick
+
+  openbsd-x64/tests:
+    target: openbsd-x64
+    type: unit_test_suite
+    build_type: quick
+
   linux-x64/offscreen:
     target: linux-x64
     type: executable

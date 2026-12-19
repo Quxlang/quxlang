@@ -24,8 +24,8 @@ DOC <$ Fills the output with cryptographic randomness. A failure invalidates the
   }
 }
 
-DOC <$ Darwin getentropy accepts up to 256 bytes per invocation. $>
-::secure_random INCLUDE_IF(OS_IS_MACOS) FUNCTION(@output io::buffer_ref)
+DOC <$ The getentropy function accepts up to 256 bytes per invocation. $>
+::secure_random INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@output io::buffer_ref)
 {
   VAR offset SZ;
   LOOP WHILE (offset < output.size) DO {
@@ -33,7 +33,7 @@ DOC <$ Darwin getentropy accepts up to 256 bytes per invocation. $>
     IF (count > 256) {
       count := 256;
     }
-    IF (syscall::macos::getentropy(@output output.data[&offset], @length count) != 0) {
+    IF (syscall::hosted_posix::getentropy(@output output.data[&offset], @length count) != 0) {
       THROW entropy_failure();
     }
     offset += count;

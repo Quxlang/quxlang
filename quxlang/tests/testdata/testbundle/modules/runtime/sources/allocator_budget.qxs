@@ -3,26 +3,38 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT syscall;
 
 DOC <$
-  The default quota limits payload represented by shared Layer 2 plates to one
-  sixty-fourth of physical memory. Thread-local caches, queue metadata, and
-  partially occupied allocation regions remain outside this quota.
+  The allocator derives its memory budget from physical memory. On BSD, the
+  process's soft data limit also bounds this budget. Shared Layer 2 plates
+  represent at most one sixty-fourth of the budget by default. Thread-local
+  caches, queue metadata and partially occupied regions remain outside this quota.
   $>
 ::allocator_transfer_cache_memory_divisor OPTION NUMBER DEFAULT_VALUE(64);
 
 DOC <$
-  The retention divisor limits backing extents without issued regions whose pages
-  remain resident to one eighth of physical memory by default. Extents above this
-  limit are purged synchronously: their pages are offered to the operating system
-  while the mapping remains available for reuse. The collector purges extents
-  below this limit after they remain idle. The divisor must be nonzero.
+  The retention divisor limits resident backing extents without issued regions
+  to one eighth of the allocator memory budget by default. The allocator purges
+  excess extents synchronously and keeps their mappings available for reuse.
+  The collector purges other extents after they remain idle. The divisor must
+  be nonzero.
   $>
 ::allocator_retained_region_memory_divisor OPTION NUMBER DEFAULT_VALUE(8);
 
+PRIVATE(MODULE) ::allocator_default_purged_region_memory_divisor FUNCTION(): NUMERIC_CONSTANT
+{
+  STATIC_IF(OS_IS_BSD) {
+    RETURN 8;
+  } STATIC_ELSE {
+    RETURN 2;
+  }
+}
+
 DOC <$
-  The purge divisor limits purged backing extents to one half of physical memory by
-  default. Extents above this limit are unmapped. The divisor must be nonzero.
+  The allocator unmaps purged backing extents above the purge quota. Purged
+  mappings can still count against the BSD data limit, so the default quota
+  is one eighth of the memory budget on BSD and one half on other targets.
+  The divisor must be nonzero.
   $>
-::allocator_purged_region_memory_divisor OPTION NUMBER DEFAULT_VALUE(2);
+::allocator_purged_region_memory_divisor OPTION NUMBER DEFAULT_VALUE(allocator_default_purged_region_memory_divisor());
 
 PRIVATE(MODULE) ::allocator_host_memory_bytes VAR U64;
 PRIVATE(MODULE) ::allocator_retained_region_bytes_limit VAR SZ;
@@ -94,9 +106,35 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_WINDOWS) FUNCTI
   RETURN 0;
 }
 
-PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): U64
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_BSD) FUNCTION(): U64
+{
+  VAR pages := syscall::bsd::system_configuration(@name syscall::bsd::physical_pages);
+  VAR bytes := syscall::bsd::system_configuration(@name syscall::bsd::page_size);
+  IF (pages <= 0 || bytes <= 0) {
+    RETURN 0;
+  }
+  RETURN (pages AS ASSUME U64) * (bytes AS ASSUME U64);
+}
+
+PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_BSD == FALSE && OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): U64
 {
   RETURN 0;
+}
+
+DOC <$ A finite BSD data limit bounds allocator quotas even when physical memory detection fails. $>
+PRIVATE(MODULE) ::allocator_bsd_memory_budget INCLUDE_IF(OS_IS_BSD) FUNCTION(@physical_bytes U64, @data_limit U64): U64
+{
+  IF (data_limit == syscall::bsd::unlimited_resource) {
+    RETURN physical_bytes;
+  }
+  // Zero denotes an unknown memory size to the quota calculations.
+  IF (data_limit == 0) {
+    RETURN 1;
+  }
+  IF (physical_bytes == 0 || data_limit < physical_bytes) {
+    RETURN data_limit;
+  }
+  RETURN physical_bytes;
 }
 
 DOC <$ The sizing function computes each shard's payload budget with a bounded fallback when memory detection fails. $>
@@ -112,7 +150,7 @@ PRIVATE(MODULE) ::allocator_payload_budget FUNCTION(@memory_bytes U64, @shards S
 }
 
 DOC <$
-  The limit function divides physical memory by a divisor, substitutes a fallback when
+  The limit function divides the memory budget by a divisor, substitutes a fallback when
   memory detection fails, and bounds the result to one eighth of the address space.
   $>
 PRIVATE(MODULE) ::allocator_region_bytes_limit FUNCTION(@memory_bytes U64, @divisor U64, @fallback U64): SZ
@@ -129,13 +167,20 @@ DOC <$ The initializer constructs independent accounting cache lines before publ
 PRIVATE(MODULE) ::allocator_budget_process_start FUNCTION()
 {
   allocator_host_memory_bytes := allocator_detect_memory_bytes();
-  allocator_medium_geometry.initialize(@memory_bytes allocator_host_memory_bytes);
-  allocator_retained_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes allocator_host_memory_bytes,
+  VAR budget_bytes U64 := allocator_host_memory_bytes;
+  STATIC_IF(OS_IS_BSD) {
+    VAR limit syscall::bsd::resource_limit;
+    IF (syscall::bsd::get_resource_limit(@resource syscall::bsd::data_size_limit, @limit limit<-) == 0) {
+      budget_bytes := allocator_bsd_memory_budget(@physical_bytes budget_bytes, @data_limit limit.current);
+    }
+  }
+  allocator_medium_geometry.initialize(@memory_bytes budget_bytes);
+  allocator_retained_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes budget_bytes,
     @divisor allocator_retained_region_memory_divisor, @fallback 16777216);
-  allocator_purged_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes allocator_host_memory_bytes,
+  allocator_purged_region_bytes_limit := allocator_region_bytes_limit(@memory_bytes budget_bytes,
     @divisor allocator_purged_region_memory_divisor, @fallback 268435456);
   allocator_payload_budget_per_shard := allocator_payload_budget(
-    @memory_bytes allocator_host_memory_bytes, @shards allocator_transfer_shard_count);
+    @memory_bytes budget_bytes, @shards allocator_transfer_shard_count);
   VAR bytes SZ := allocator_checked_bytes(@size CELLSIZEOF(allocator_payload_credit), @count allocator_transfer_shard_count);
   VAR mapping ADDRESS := layer5_map_region(@bytes bytes);
   IF (mapping!?) { RETURN; }
@@ -169,6 +214,14 @@ PRIVATE(MODULE) ::allocator_payload_release FUNCTION(@home SZ, @bytes SZ)
 
 PRIVATE(MODULE) ::allocator_memory_budget_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) DUAL_TEST
 {
+  STATIC_IF(OS_IS_BSD) {
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 4294967296, @data_limit 134217728) == 134217728);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 134217728, @data_limit 4294967296) == 134217728);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 0, @data_limit 134217728) == 134217728);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 134217728, @data_limit syscall::bsd::unlimited_resource) == 134217728);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 0, @data_limit syscall::bsd::unlimited_resource) == 0);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 4294967296, @data_limit 0) == 1);
+  }
   VAR text STRING_CONSTANT := "MemTotal: 1048576 kB\n";
   VAR size SZ := (text.END() - text.BEGIN()) AS ASSUME SZ;
   TEST_ASSERT(allocator_memtotal_bytes(@text text.BEGIN(), @size size) == 1073741824);
@@ -180,6 +233,18 @@ PRIVATE(MODULE) ::allocator_memory_budget_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == 
   VAR invalid STRING_CONSTANT := "MemTotal: 18446744073709551615 kB\n";
   size := (invalid.END() - invalid.BEGIN()) AS ASSUME SZ;
   TEST_ASSERT(allocator_memtotal_bytes(@text invalid.BEGIN(), @size size) == 0);
+}
+
+DOC <$ The soft data limit bounds the initialized BSD cache quotas. $>
+PRIVATE(MODULE) ::allocator_bsd_data_limit_test INCLUDE_IF(OS_IS_BSD) UNIT_TEST
+{
+  allocator_process_start();
+  VAR limit syscall::bsd::resource_limit;
+  TEST_ASSERT(syscall::bsd::get_resource_limit(@resource syscall::bsd::data_size_limit, @limit limit<-) == 0);
+  TEST_ASSERT(limit.current <= limit.maximum);
+  TEST_ASSERT(allocator_retained_region_bytes_limit <= limit.current / allocator_retained_region_memory_divisor);
+  TEST_ASSERT(allocator_purged_region_bytes_limit <= limit.current / allocator_purged_region_memory_divisor);
+  TEST_ASSERT(allocator_payload_budget_per_shard <= limit.current / allocator_transfer_cache_memory_divisor / allocator_transfer_shard_count);
 }
 
 PRIVATE(MODULE) ::allocator_payload_credit_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST

@@ -225,7 +225,7 @@ add_library(Quxlang::quxlang ALIAS quxlang)
 add_library(quxlang-headers INTERFACE)
 add_library(Quxlang::quxlang-headers ALIAS quxlang-headers)
 
-llvm_map_components_to_libnames(QUXLANG_LLVM_LIBS Core Support Linker DWARFLinkerParallel BitWriter Passes TransformUtils Target CodeGen MC MCParser AsmParser AsmPrinter Object X86 AArch64 ARM RISCV SystemZ)
+llvm_map_components_to_libnames(QUXLANG_LLVM_LIBS Core Support Linker DWARFLinkerParallel BitWriter Passes TransformUtils Target CodeGen MC MCParser AsmParser AsmPrinter Object X86 AArch64 ARM RISCV SystemZ PowerPC Sparc LoongArch)
 
 
 add_library(quxlang-loaders
@@ -830,7 +830,9 @@ if (BUILD_TESTING)
     target_sources(quxlang_math_gtests PRIVATE tests/gtests_bytemath.cpp)
     target_compile_definitions(quxlang_gtests PRIVATE QUXLANG_TESTS_TESTDDATA_PATH="${QUXLANG_TESTS_TESTDATA_PATH}")
     target_compile_definitions(quxlang_static_gtests PRIVATE QUXLANG_TESTS_TESTDDATA_PATH="${QUXLANG_TESTS_TESTDATA_PATH}")
-    foreach (test_target IN ITEMS linux-x64 linux-x64-glibc linux-arm64 linux-x86 linux-z-arch windows-x64 macos-arm64)
+    foreach (test_target IN ITEMS linux-x64 linux-x64-glibc linux-arm64 linux-x86 linux-z-arch
+                                  linux-powerpc64le linux-sparc64 linux-loongarch64
+                                  windows-x64 macos-arm64 freebsd-x64 openbsd-x64)
         # The check command evaluates every frontend stage of the target without optimization, code generation, or linking.
         add_test(
                 NAME qxc_check_test.${test_target}

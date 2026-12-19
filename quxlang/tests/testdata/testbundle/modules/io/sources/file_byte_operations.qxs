@@ -5,7 +5,7 @@ IMPORT std;
 PRIVATE(MODULE)
 {
   DOC <$ Supplies a continuation for the individual transfers of one byte operation. $>
-  ::file_byte_continuation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED
+  ::file_byte_continuation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT ROOTED
   {
     .target VAR std::async_continuation;
 
@@ -17,7 +17,7 @@ PRIVATE(MODULE)
     The operation borrows the descriptor and retains either its owned buffer
     or a view of caller-owned storage until the result is retrieved.
     $>
-  ::file_byte_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
+  ::file_byte_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
     TEMPLATE(@writing VALUE BOOL, @storage_type TYPE, @return_count VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type INCLUDE_IF(writing || (return_count && SAME_TYPES(storage_type, buffer_ref))) ALIAS SZ;

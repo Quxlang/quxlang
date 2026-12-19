@@ -8,7 +8,7 @@ PRIVATE(MODULE)
   DOC <$ The socket_kind type identifies a socket's transport contract. $>
   ::socket_kind ENUM [connection, listener, datagram];
   ::native_socket_calls INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux;
-  ::native_socket_calls INCLUDE_IF(OS_IS_MACOS) ALIAS syscall::macos;
+  ::native_socket_calls INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) ALIAS syscall::hosted_posix;
   ::native_socket_calls INCLUDE_IF(OS_IS_WINDOWS) ALIAS syscall::windows;
 
   DOC <$ A reader that treats a reset as terminal input receives an empty prefix.
@@ -60,7 +60,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The listen_socket function places a bound TCP socket into the listening state. $>
-  ::listen_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref, @backlog I32)
+  ::listen_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref, @backlog I32)
   {
     IF (backlog <= 0)
     {
@@ -74,7 +74,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The shutdown_socket function disables the selected TCP directions without releasing the socket. $>
-  ::shutdown_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref, @direction shutdown_direction)
+  ::shutdown_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref, @direction shutdown_direction)
   {
     VAR native_direction I32;
     IF (direction == shutdown_direction::send)

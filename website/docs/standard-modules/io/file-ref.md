@@ -2,12 +2,12 @@
 
 Module `io` · source file `filesystem.qxs`
 
-`io::file_ref` borrows an open file. Copies refer to the same resource, and destruction does not close it. [`io::file`](file.md) supplies automatic ownership. The reference stores a native descriptor on Linux, macOS and Windows, or a Java `RandomAccessFile` object on JVM targets. Neither native file type stores an asynchronous runtime.
+`io::file_ref` borrows an open file. Copies refer to the same resource, and destruction does not close it. [`io::file`](file.md) supplies automatic ownership. The reference stores a native descriptor on Linux, FreeBSD, OpenBSD, macOS and Windows, or a Java `RandomAccessFile` object on JVM targets. Neither native file type stores an asynchronous runtime.
 
 ## Declaration
 
 ```quxlang
-::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT
+::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT
 ::file_ref INCLUDE_IF(ARCH_IS_JVM) STRUCT
 ```
 

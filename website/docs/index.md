@@ -25,13 +25,14 @@ than a long-term compatibility promise.
 
 ## Development Status
 
-Quxlang is in early development stages, and `qxc` can target Windows, MacOS and Linux.
-Future support for various BSD, Hurd, and other open source operating systems is planned for
-future work.
+Quxlang is in early development. The LLVM backend targets Linux, Windows,
+macOS, FreeBSD and OpenBSD. Both BSD targets use the x86-64 architecture.
 
-The LLVM backend supports x86, x64, ARM32, ARM64, and z/Architecture (s390).
-Linux also supports RISC-V RV32GC and RV64GC targets. Support for POWER, SPARC,
-and LoongArch64 is planned.
+The Linux targets include x86, x86-64, ARM32, ARM64, RISC-V RV32GC and RV64GC,
+z/Architecture, little-endian PowerPC64, SPARC V9 and LoongArch64. The
+[target matrix](status/targets.md) records the available configurations and
+their validation status. Support for GNU Hurd and other open-source operating
+systems is planned.
 
 For non-native targets, `qxc` currently supports the Cortado backend for generating
 executable jar files which can be run using `java -jar <jarfile>`. Note that the

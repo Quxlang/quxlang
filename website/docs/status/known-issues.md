@@ -11,9 +11,10 @@ A test declaration accepts execution tags after the test kind and the optional
 expectation modifier, and before the body.
 
 ```quxlang
-::wide_rotation_cycles DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_X86)
+::read_modify_write_wide_widths UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
 {
-  cycles#(U64)();
+  rmw_modes#(I64)();
+  rmw_modes#(U64)();
 }
 ```
 
@@ -38,7 +39,7 @@ The tags have the following additional properties.
   not applied to a known-failing test.
 - During static testing, the compiler counts the tests of each category. The
   `qxc` summary line has the form
-  `<n> static tests passed, <n> known broken, <n> known failing`.
+  `<n> static tests passed, <n> skipped, <n> known broken, <n> known failing`.
 - A unit-test suite retains the name of a known-broken test and prints
   `KNOWN BROKEN: <name>` in place of executing it. A known-failing test is
   compiled into the suite. The suite prints `KNOWN FAILING: <name>` and skips
@@ -51,45 +52,15 @@ excludes does not exist on the target and is not counted.
 
 ## Summary of annotated tests
 
-The test bundle contains 322 annotated test declarations. The bundle
-contains no unconditional `KNOWN_BROKEN` tag and no `KNOWN_FAILING_IF` tag.
+The test bundle contains 320 declarations with a `KNOWN_BROKEN_IF` tag.
+Every condition evaluates to `FALSE` on all fifteen configured targets.
+The bundle contains no `KNOWN_BROKEN`, `KNOWN_FAILING`, or `KNOWN_FAILING_IF` tags.
 
-| Annotation | Declarations | Targets on which the condition holds |
+| Condition | Declarations | Targets on which the condition holds |
 | --- | --- | --- |
-| `KNOWN_FAILING` | 1 | Every target |
-| `KNOWN_BROKEN_IF(ARCH_IS_X86)` | 1 | `linux-x86` |
-| `KNOWN_BROKEN_IF(ARCH_IS_X86 || ARCH_IS_JVM)` | 1 | `linux-x86`; JVM targets |
-| `KNOWN_BROKEN_IF(ARCH_IS_JVM)` | 300 | JVM targets |
-| `KNOWN_BROKEN_IF(…)` with a condition of the form `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | 18 | Targets without an operating-system predicate, which are the JVM targets |
-| `KNOWN_BROKEN_IF(BACKEND_LLVM == FALSE)` | 1 | Targets of the Cortado backend |
-
-The consequences for the targets of the test bundle are as follows.
-
-- On every configured target, one static test is known failing.
-- On `linux-x86`, two tests are known broken.
-- On every other configured target, no test is known broken.
-- The remaining annotations take effect only on a target of the experimental
-  Cortado backend, and the test bundle configures no such target.
-
-## Tests annotated `KNOWN_FAILING`
-
-| Test | Kind | Source file | Annotation | Coverage |
-| --- | --- | --- | --- | --- |
-| `test_selection_tests::option_boundaries_constexpr` | `STATIC_TEST` | `runtime/sources/test_selection_tests.qxs` | `KNOWN_FAILING` | Retains the compilable constant-text matcher regression that currently fails in constexpr interpretation. |
-
-The test repeats the body of the passing unit test
-`test_selection_tests::option_boundaries` as a static test. The body compiles;
-its evaluation by the constant evaluator fails.
-
-## Tests broken on x86
-
-| Test | Kind | Source file | Annotation | Coverage |
-| --- | --- | --- | --- | --- |
-| `atomic_value_tests::read_modify_write_wide_widths` | `UNIT_TEST` | `tests/sources/main_test_61_atomic_values.qxs` | `KNOWN_BROKEN_IF(ARCH_IS_X86 || ARCH_IS_JVM)` | Atomic operations preserve return and stored values for signed and unsigned 64-bit operands. |
-| `rotation_count_tests::wide_rotation_cycles` | `DUAL_TEST` | `tests/sources/main_test_70_rotation_counts.qxs` | `KNOWN_BROKEN_IF(ARCH_IS_X86)` | Rotations cover two complete 64-bit cycles using a division-based arithmetic oracle. |
-
-Both tests exercise 64-bit operands on the 32-bit x86 target. The equivalent
-tests for operand widths of 32 bits and less carry no annotation.
+| `ARCH_IS_JVM` | 301 | JVM targets |
+| `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE`, in any operand order | 18 | JVM targets |
+| `BACKEND_LLVM == FALSE` | 1 | Targets of the Cortado backend |
 
 ## Tests annotated for the Cortado backend
 
@@ -559,15 +530,15 @@ text is the `DOC` text of the declaration.
 
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
-    | `thread_lvalue_entry_is_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_const_lvalue_entry_is_copied` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_move_only_temporary_entry` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_move_transfers_join_ownership` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_destructor_joins` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_reference_capturing_closure` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_tls_values_are_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_tls_destructors_are_lifo` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
-    | `thread_entry_destruction_precedes_tls_drain` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_lvalue_entry_is_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_const_lvalue_entry_is_copied` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_move_only_temporary_entry` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_move_transfers_join_ownership` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_destructor_joins` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_reference_capturing_closure` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_tls_values_are_independent` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_tls_destructors_are_lifo` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
+    | `thread_entry_destruction_precedes_tls_drain` | `UNIT_TEST` | `(OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) == FALSE` | The declaration carries no `DOC` text. |
 
 ??? note "`tests/sources/main_test_25_concurrency.qxs` (14)"
 
@@ -579,14 +550,14 @@ text is the `DOC` text of the declaration.
     | `strong_and_weak_pointer_moves` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
     | `pointer_concurrent_ownership` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
     | `pointer_throwing_value_construction` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
-    | `thin_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `ordering_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `condition_variable_releases_and_reacquires_mutex` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `semaphore_counts_permits` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `thin_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `ordering_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `condition_variable_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
-    | `semaphore_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE` | The declaration carries no `DOC` text. |
+    | `thin_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `ordering_mutex_serializes_threads` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `condition_variable_releases_and_reacquires_mutex` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `semaphore_counts_permits` | `UNIT_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `thin_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `ordering_mutex_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `condition_variable_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
+    | `semaphore_move_is_rejected` | `STATIC_TEST` | `(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE` | The declaration carries no `DOC` text. |
 
 ??? note "`tests/sources/main_test_28_containers.qxs` (13)"
 
@@ -680,7 +651,7 @@ text is the `DOC` text of the declaration.
 
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
-    | `exception_threads` | `UNIT_TEST` | `(OS_IS_MACOS || OS_IS_LINUX || OS_IS_WINDOWS) == FALSE` | Handlers are thread-local while exception handles and the permanent sentinel share atomic ownership. |
+    | `exception_threads` | `UNIT_TEST` | `(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX || OS_IS_WINDOWS) == FALSE` | Handlers are thread-local while exception handles and the permanent sentinel share atomic ownership. |
 
 ??? note "`tests/sources/main_test_39_polymorphic_base.qxs` (2)"
 
@@ -754,7 +725,7 @@ text is the `DOC` text of the declaration.
     | `atomic_value_tests::extended_rmw_constant_values` | `DUAL_TEST` | `ARCH_IS_JVM` | Named operations agree during constant evaluation and native execution. |
     | `atomic_value_tests::extended_rmw_orderings` | `UNIT_TEST` | `ARCH_IS_JVM` | Named RMW operations accept every supported atomic ordering. |
     | `atomic_value_tests::read_modify_write_widths` | `UNIT_TEST` | `ARCH_IS_JVM` | Native atomic operations preserve return and stored values for signed and unsigned 32-bit operands. |
-    | `atomic_value_tests::read_modify_write_wide_widths` | `UNIT_TEST` | `ARCH_IS_X86 || ARCH_IS_JVM` | Atomic operations preserve return and stored values for signed and unsigned 64-bit operands. |
+    | `atomic_value_tests::read_modify_write_wide_widths` | `UNIT_TEST` | `ARCH_IS_JVM` | Atomic operations preserve return and stored values for signed and unsigned 64-bit operands. |
     | `atomic_value_tests::compare_exchange_modes` | `UNIT_TEST` | `ARCH_IS_JVM` | Exercises success and failure for every supported pairing of atomic comparison orderings. |
     | `atomic_value_tests::boolean_compare_exchange` | `UNIT_TEST` | `ARCH_IS_JVM` | Boolean compare-exchange writes back observed false and true values and preserves expected on success. |
     | `atomic_value_tests::exchange_constant_values` | `DUAL_TEST` | `ARCH_IS_JVM` | Exchange returns the previous value and updates integer and boolean storage during constant evaluation and native execution. |
@@ -984,28 +955,24 @@ text is the `DOC` text of the declaration.
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
-| Target check coverage | CTest registers `qxc check` for seven of the ten bundle targets. `linux-arm32`, `linux-riscv32`, and `linux-riscv64` are compiled only when a contributor builds the bundle. | `quxlang/CMakeLists.txt`, the `qxc_check_test` loop |
+| Target check coverage | CTest registers `qxc check` for twelve of the fifteen bundle targets. `linux-arm32`, `linux-riscv32`, and `linux-riscv64` are compiled only when a contributor builds the bundle. | `quxlang/CMakeLists.txt`, the `qxc_check_test` loop |
 | No automated execution | No automated test executes a generated executable. Execution results depend on manual runs. | `quxlang/CMakeLists.txt`; the project rules |
 | Unwind-format predicates on a JVM target | Evaluation of any `UNWIND_FORMAT_IS_*` predicate on a JVM target raises an internal compiler error in place of yielding `FALSE`. | `quxlang/include/quxlang/data/machine.hpp`, `current_codegen_unwind_format` |
 | `wasm` binary format | The configuration loader accepts `binary: wasm`. The LLVM backend then fails with an internal compiler error, because no target triple exists for the format. | `quxlang/include/quxlang/manipulators/llvm_lookup.hpp` |
 | Reserved output kinds | `shared_library`, `static_library`, and `image` pass configuration validation and fail in the output stage. | `quxlang/sources/queries/llvm_output_binary_artifact.cpp` |
-| Backend name in the Reference | The `qxcbuild.yml` reference names the backend value `cortado`. The loader accepts only `experimental_cortado`. | `quxlang/sources/loaders/source_loader.cpp` |
 
 ### Targets
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
 | Windows execution | Windows x64 executables are cross-compiled. Their execution is unverified. | [Exception Handling](../reference/exceptions.md#constant-evaluation-and-native-support) |
-| RISC-V execution | The RISC-V targets are not tested with real hardware. | Commit message of the change that added the targets |
-| ARM32 execution | The repository records no execution result for `linux-arm32`. | Absence of a record |
-| Windows file opening | The `io` module has no function that opens a file by path on Windows. | `io/sources/filesystem.qxs` |
-| `std::args` and `std::env` | `std::args` has no Windows implementation. `std::env` is implemented for Linux only. | `std/sources/std.qxs` |
+| RISC-V execution | The recorded RISC-V runs used QEMU system emulation. Hardware execution remains unverified. | [Targets](targets.md#linux-risc-v) |
+| `std::env` | The environment interface is available on Linux, FreeBSD and OpenBSD. | `std/sources/std.qxs` |
 
 ### Runtime module
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
-| Unit-test summary line | The final summary line of a unit-test suite omits the number of known-broken tests and always prints the text `disabled with KNOWN_BROKEN`. With at least one known-broken test, the text is printed twice. | `runtime/sources/unit_test.qxs`, the summary at the end of `UNIT_TEST_MAIN` |
 | Frame lookup cost during exception propagation | The unwinder locates the frame description of each frame by a linear scan of the retained unwind section. The cost of propagation grows with the number of frame descriptions in the executable. | `runtime/sources/exception_dwarf.qxs`, `unwind_find_frame` |
 | Exceptions in tests on a JVM target | The unit-test driver calls each test without a `TRY` block on a JVM target. | `runtime/sources/unit_test.qxs` |
 

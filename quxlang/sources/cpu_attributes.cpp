@@ -17,8 +17,17 @@ auto quxlang::parse_cpu_attribute_stem(std::string_view stem) -> std::optional< 
         return std::pair{group->second.cpu_type, std::string(stem.substr(separator + 1))};
     }
 
-    constexpr std::array< std::pair< std::string_view, cpu >, 7 > cpu_prefixes{
-        std::pair{std::string_view{"X86_"}, cpu::x86_32}, std::pair{std::string_view{"X64_"}, cpu::x86_64}, std::pair{std::string_view{"ARM32_"}, cpu::arm_32}, std::pair{std::string_view{"ARM64_"}, cpu::arm_64}, std::pair{std::string_view{"RISCV32_"}, cpu::riscv_32}, std::pair{std::string_view{"RISCV64_"}, cpu::riscv_64}, std::pair{std::string_view{"Z_ARCH_"}, cpu::z_arch},
+    constexpr std::array< std::pair< std::string_view, cpu >, 10 > cpu_prefixes{
+        std::pair{std::string_view{"X86_"}, cpu::x86_32},
+        std::pair{std::string_view{"X64_"}, cpu::x86_64},
+        std::pair{std::string_view{"ARM32_"}, cpu::arm_32},
+        std::pair{std::string_view{"ARM64_"}, cpu::arm_64},
+        std::pair{std::string_view{"RISCV32_"}, cpu::riscv_32},
+        std::pair{std::string_view{"RISCV64_"}, cpu::riscv_64},
+        std::pair{std::string_view{"Z_ARCH_"}, cpu::z_arch},
+        std::pair{std::string_view{"POWERPC64LE_"}, cpu::powerpc_64le},
+        std::pair{std::string_view{"SPARC64_"}, cpu::sparc_64},
+        std::pair{std::string_view{"LOONGARCH64_"}, cpu::loongarch_64},
     };
 
     for (std::pair< std::string_view, cpu > const& cpu_prefix : cpu_prefixes)
@@ -91,6 +100,15 @@ auto quxlang::format_cpu_attribute_stem(cpu cpu_type, std::string_view attribute
         break;
     case cpu::riscv_64:
         cpu_prefix = "RISCV64";
+        break;
+    case cpu::powerpc_64le:
+        cpu_prefix = "POWERPC64LE";
+        break;
+    case cpu::sparc_64:
+        cpu_prefix = "SPARC64";
+        break;
+    case cpu::loongarch_64:
+        cpu_prefix = "LOONGARCH64";
         break;
     case cpu::z_arch:
         cpu_prefix = "Z_ARCH";
@@ -261,6 +279,9 @@ std::map< quxlang::cpu, quxlang::cpu_attribute_catalog > const quxlang::cpu_attr
             .experimental_perf = {},
         },
     },
+    {quxlang::cpu::powerpc_64le, {}},
+    {quxlang::cpu::sparc_64, {}},
+    {quxlang::cpu::loongarch_64, {}},
     {
         quxlang::cpu::z_arch,
         {

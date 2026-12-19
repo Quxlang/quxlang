@@ -1,0 +1,506 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The SPARC V9 Linux trap takes the system call number in g1 and the
+    arguments in o0 through o5. The carry flag in XCC identifies an errno.
+    The return delay slot selects the negated result only on failure. $>
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::clock_gettime ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32)
+  {
+    MOV 257, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::getrandom ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    MOV 347, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::epoll_create1 ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    MOV 319, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::eventfd2 ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@initial U32, @flags I32; RETURN I32)
+  {
+    MOV 318, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::epoll_ctl ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@queue I32, @operation I32, @descriptor I32, @event CONST->epoll_event; RETURN I32)
+  {
+    MOV 194, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::epoll_wait ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@queue I32, @event MUT->epoll_event, @maximum I32, @timeout I32; RETURN I32)
+  {
+    MOV 195, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::pread64 ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer MUT=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    MOV 67, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::pwrite64 ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer CONST=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    MOV 68, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::memfd_create ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@name CONST=>>BYTE, @flags U32; RETURN I32)
+  {
+    MOV 348, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::inotify_init1 ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    MOV 322, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::inotify_add_watch ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    MOV 152, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::io_uring_setup ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@entries U32, @parameters MUT->io_uring_parameters; RETURN I32)
+  {
+    MOV 425, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::io_uring_enter ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @submission_count U32, @minimum_completion_count U32,
+      @flags U32, @signal_mask CONST=>>BYTE, @signal_mask_size SZ; RETURN I32)
+  {
+    MOV 426, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::io_uring_register ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation U32, @argument ADDRESS, @count U32; RETURN I32)
+  {
+    MOV 427, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::futex_waitv ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@waiters ADDRESS, @count U32, @flags U32, @timeout ADDRESS, @clock I32; RETURN I32)
+  {
+    MOV 449, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::fcntl ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @command I32, @argument I32; RETURN I32)
+  {
+    MOV 92, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::get_socket_option ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value MUT->I32, @length MUT->U32; RETURN I32)
+  {
+    MOV 118, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::ppoll ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@descriptors MUT->poll_descriptor, @count SZ, @timeout ADDRESS,
+      @signal_mask ADDRESS, @signal_size SZ; RETURN I32)
+  {
+    MOV 298, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::socket ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@family I32, @kind I32, @protocol I32; RETURN I32)
+  {
+    MOV 97, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::bind ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    MOV 353, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::connect ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    MOV 98, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::listen ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @backlog I32; RETURN I32)
+  {
+    MOV 354, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::accept ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32, @flags I32; RETURN I32)
+  {
+    MOV 323, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::socket_name ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32; RETURN I32)
+  {
+    MOV 150, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::set_socket_option ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value CONST->I32, @length U32; RETURN I32)
+  {
+    MOV 355, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::receive_from ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer MUT=>>BYTE, @count SZ, @flags I32,
+      @address MUT->socket_address_storage, @length MUT->U32; RETURN signed_byte_count)
+  {
+    MOV 125, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::send_to ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer CONST=>>BYTE, @count SZ, @flags I32,
+      @address CONST->socket_address_storage, @length U32; RETURN signed_byte_count)
+  {
+    MOV 133, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::send_messages ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    MOV 336, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::receive_message ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @message MUT->datagram_message, @flags I32; RETURN signed_byte_count)
+  {
+    MOV 113, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::shutdown ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@socket I32, @direction I32; RETURN I32)
+  {
+    MOV 134, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::sched_yield ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    MOV 245, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::write ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer CONST=>>BYTE, @count SZ; RETURN SZ)
+  {
+    MOV 4, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::exit ASM_PROCEDURE SPARC64
+    CALLABLE(@code I32; RETURN I32)
+  {
+    MOV 1, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::exit_group ASM_PROCEDURE SPARC64
+    CALLABLE(@code I32; RETURN I32)
+  {
+    MOV 188, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::mmap_anonymous_private ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@size SZ; RETURN ADDRESS)
+  {
+    MOV %o0, %o1
+    MOV 0, %o0
+    MOV 3, %o2
+    MOV 34, %o3
+    MOV -1, %o4
+    MOV 0, %o5
+    MOV 71, %g1
+    TA 0x6d
+    RETL
+    MOVCS %xcc, 0, %o0
+  }
+
+  ::futex_wait ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
+  {
+    MOV %o2, %o3
+    MOV %o1, %o2
+    MOV 0, %o1
+    MOV 0, %o4
+    MOV 0, %o5
+    MOV 142, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::futex_wake ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @count I32; RETURN I32)
+  {
+    MOV %o1, %o2
+    MOV 1, %o1
+    MOV 0, %o3
+    MOV 0, %o4
+    MOV 0, %o5
+    MOV 142, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::read ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer MUT=>>BYTE, @count SZ; RETURN SZ)
+  {
+    MOV 3, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::close ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@fd I32; RETURN I32)
+  {
+    MOV 6, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::open ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @flags open_flags, @mode file_mode; RETURN I32)
+  {
+    MOV 5, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::lseek ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@fd I32, @offset SZ, @whence seek_whence; RETURN SZ)
+  {
+    MOV 19, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::mmap ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags, @flags mmap_flags, @fd I32, @off SZ; RETURN ADDRESS)
+  {
+    MOV 71, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::munmap ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ; RETURN I32)
+  {
+    MOV 73, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::mprotect ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags; RETURN I32)
+  {
+    MOV 74, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::madvise ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @advice memory_advice; RETURN I32)
+  {
+    MOV 75, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::nanosleep ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@req CONST=>>BYTE, @rem MUT=>>BYTE; RETURN I32)
+  {
+    MOV 249, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::getpid ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    MOV 20, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+
+  ::kill ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@pid I32, @sig I32; RETURN I32)
+  {
+    MOV 37, %g1
+    TA 0x6d
+    SUB %g0, %o0, %g1
+    RETL
+    MOVCS %xcc, %g1, %o0
+  }
+}

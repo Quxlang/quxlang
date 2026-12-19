@@ -198,7 +198,16 @@ DOC <$ Returns the number of active logical processors across Windows processor 
   RETURN count AS SZ;
 }
 
-::native_thread_count INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
+::native_thread_count INCLUDE_IF(OS_IS_BSD) FUNCTION(): SZ
+{
+  VAR processors := syscall::bsd::system_configuration(@name syscall::bsd::online_processors);
+  IF (processors <= 0) {
+    RETURN 1;
+  }
+  RETURN processors AS ASSUME SZ;
+}
+
+::native_thread_count INCLUDE_IF(OS_IS_BSD == FALSE && OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE) FUNCTION(): SZ { RETURN 1; }
 
 DOC <$ Returns the physical core count reported by Windows, or one when the query fails. $>
 ::native_core_count INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): SZ

@@ -2,10 +2,10 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT syscall;
 
-PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) NAMESPACE
 {
 
-  ::record FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+  ::record FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
   {
     VAR count := context AS REINTERPRET MUT->SZ;
     count-> += 1;
@@ -15,11 +15,11 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS) NAMESPACE
   ::retired_descriptor_reuse UNIT_TEST
   {
     VAR original [2]I32;
-    TEST_ASSERT(syscall::macos::pipe(@descriptors original[&0]) == 0);
-    DEFER { syscall::macos::close(@fd original[0]); syscall::macos::close(@fd original[1]); }
+    TEST_ASSERT(syscall::hosted_posix::pipe(@descriptors original[&0]) == 0);
+    DEFER { syscall::hosted_posix::close(@fd original[0]); syscall::hosted_posix::close(@fd original[1]); }
     VAR replacement [2]I32;
-    TEST_ASSERT(syscall::macos::pipe(@descriptors replacement[&0]) == 0);
-    DEFER { syscall::macos::close(@fd replacement[0]); syscall::macos::close(@fd replacement[1]); }
+    TEST_ASSERT(syscall::hosted_posix::pipe(@descriptors replacement[&0]) == 0);
+    DEFER { syscall::hosted_posix::close(@fd replacement[0]); syscall::hosted_posix::close(@fd replacement[1]); }
     VAR backend runtime_backend :(@entries 8);
     DEFER { backend.quiesce(); }
     VAR descriptor io_descriptor_ref :(@native_handle original[0]);
@@ -32,17 +32,17 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS) NAMESPACE
     current.context := current_count<- AS REINTERPRET MUT->VOID;
     current.deliver := record<-;
     VAR old := backend.persistent_readable(@descriptor descriptor, @receiver previous);
-    VAR saved syscall::macos::kernel_event;
+    VAR saved syscall::hosted_posix::kernel_event;
     saved.user_data := IBC_GETADDR(@PTR old->.target<-);
     backend.retire_readable(@watch old);
-    TEST_ASSERT(syscall::macos::duplicate_descriptor(@source replacement[0], @destination original[0]) == original[0]);
+    TEST_ASSERT(syscall::hosted_posix::duplicate_descriptor(@source replacement[0], @destination original[0]) == original[0]);
     VAR fresh := backend.persistent_readable(@descriptor descriptor, @receiver current);
     DEFER { backend.retire_readable(@watch fresh); }
     VAR stale := IBC_PUN#(MUT->kqueue_target)(@ADDR saved.user_data);
     stale->.deliver(@context stale->.context, @event saved<-);
     TEST_ASSERT(previous_count == 0 && current_count == 0);
     VAR byte [1]BYTE;
-    TEST_ASSERT(syscall::macos::write(@fd replacement[1], @buffer byte[&0], @count 1) == 1);
+    TEST_ASSERT(syscall::hosted_posix::write(@fd replacement[1], @buffer byte[&0], @count 1) == 1);
     backend.collect(@timeout_milliseconds 1000);
     TEST_ASSERT(previous_count == 0 && current_count == 1);
   }

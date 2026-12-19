@@ -163,14 +163,26 @@ PRIVATE(MODULE) ::layer3_directory_leaf_entries STATIC SZ := (1 AS SZ) #++ layer
 DOC <$ Directory records begin at this offset, which keeps the leaf header on a separate cache line. $>
 PRIVATE(MODULE) ::layer3_directory_leaf_header_bytes STATIC SZ := 64;
 
+PRIVATE(MODULE) ::layer3_directory_address_bits STATIC SZ := 48;
+
 DOC <$
-  The count function returns the number of leaves that cover the usable address range. Native
-  64-bit targets place mappings below two raised to forty-eight. A region above the covered
-  range fails registration.
+  Linux SPARC64 allocates user mappings in both halves of a sign-extended
+  44-bit address space. The low 48 bits distinguish both ranges and also
+  cover the low virtual addresses used by user-mode emulators.
   $>
+PRIVATE(MODULE) ::layer3_directory_region_number FUNCTION(@ARG:address SZ): SZ
+{
+  STATIC_IF(ARCH_IS_SPARC64) {
+    RETURN (address #&& (((1 AS SZ) #++ layer3_directory_address_bits) - 1)) #-- allocator_allocation_region_bits;
+  } STATIC_ELSE {
+    RETURN address #-- allocator_allocation_region_bits;
+  }
+}
+
+DOC <$ The count function returns the number of leaves that cover the directory address range. $>
 PRIVATE(MODULE) ::layer3_directory_leaf_count FUNCTION(): SZ
 {
-  VAR address_bits SZ := 48;
+  VAR address_bits SZ := layer3_directory_address_bits;
   STATIC_IF(CELLSIZEOF(SZ) != CELLSIZEOF(U64)) { address_bits := 32; }
   IF (address_bits <= allocator_allocation_region_bits + layer3_directory_leaf_bits) { RETURN 1; }
   RETURN (1 AS SZ) #++ (address_bits - allocator_allocation_region_bits - layer3_directory_leaf_bits);
@@ -222,7 +234,7 @@ DOC <$
 PRIVATE(MODULE) ::layer3_directory_entry FUNCTION(@ARG:base ADDRESS,
   @leaves ADDRESS DEFAULT(layer3_directory_base())): MUT->layer3_directory_record
 {
-  VAR number SZ := ((base - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR number SZ := layer3_directory_region_number((base - NULL) AS SZ);
   VAR leaf MUT->layer3_directory_leaf := layer3_directory_leaf_slot(@leaves leaves,
     @leaf number #-- layer3_directory_leaf_bits)->.LOAD#ATOMIC_RELAXED();
   RETURN ADDRESS_LAUNDER_DISCOVER_EXISTING layer3_directory_record_address(@leaf leaf, @number number)
@@ -236,7 +248,7 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer3_directory_register FUNCTION(@first ADDRESS, @region_count SZ): BOOL
 {
-  VAR number SZ := ((first - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR number SZ := layer3_directory_region_number((first - NULL) AS SZ);
   VAR leaf_index SZ := number #-- layer3_directory_leaf_bits;
   ASSERT(((number + region_count - 1) #-- layer3_directory_leaf_bits) == leaf_index, "A backing extent spans two directory leaves.");
   IF (leaf_index >= layer3_directory_leaf_count()) { RETURN FALSE; }
@@ -282,7 +294,7 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer3_directory_unregister FUNCTION(@first ADDRESS, @region_count SZ)
 {
-  VAR number SZ := ((first - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR number SZ := layer3_directory_region_number((first - NULL) AS SZ);
   layer3_region_directory.mtx.lock();
   VAR leaves ADDRESS := IBC_GETADDR(@PTR layer3_region_directory.leaves.LOAD#ATOMIC_RELAXED());
   VAR slot MUT->layer3_directory_leaf_pointer := layer3_directory_leaf_slot(@leaves leaves,
@@ -611,6 +623,14 @@ PRIVATE(MODULE) ::layer4_extent_create FUNCTION(@span SZ): MUT->layer4_backing_e
     metadata := layer5_map_region(@bytes allocator_page_size);
     IF (metadata!?) { layer5_unmap_region(@address mapping, @bytes bytes); RETURN NULL; }
     IF (start % span != 0) { start := start + (span - (start % span)); }
+  }
+  STATIC_IF(OS_IS_BSD) {
+    VAR first ADDRESS := start;
+    IF (metadata == mapping) {
+      first := start - allocator_page_size;
+      metadata := first;
+    }
+    layer5_trim_mapping(@mapping mapping, @bytes bytes, @first first, @end start + span);
   }
   VAR storage MUT->TYPED_STORAGE(layer4_backing_extent) := ADDRESS_LAUNDER_DISCOVER_EXISTING metadata
     TO MUT->TYPED_STORAGE(layer4_backing_extent);

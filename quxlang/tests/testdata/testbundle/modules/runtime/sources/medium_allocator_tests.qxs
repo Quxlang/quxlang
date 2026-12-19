@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ Physical memory selects a bounded, page-granular limit and a power-of-two backing size. $>
+DOC <$ The memory budget selects a bounded, page-granular limit and a power-of-two backing size. $>
 PRIVATE(MODULE) ::medium_memory_limits DUAL_TEST
 {
   VAR geometry medium_geometry;
@@ -30,6 +30,11 @@ PRIVATE(MODULE) ::medium_idle_reuse_window INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALS
   LOOP ITEM(extent) IN(extents) DO {
     extent := medium_extent_map();
     TEST_ASSERT(extent??);
+    STATIC_IF(OS_IS_BSD) {
+      VAR first ADDRESS := IBC_GETADDR(@PTR extent) + SIZEOF(medium_extent);
+      TEST_ASSERT(first % allocator_medium_geometry.extent_bytes == 0);
+      TEST_ASSERT(extent->.mapping == first - layer5_mapping_size(@size SIZEOF(medium_extent)));
+    }
   }
   LOOP VALUE(index SZ) FROM(0) UNTIL(medium_initial_idle_limit) DO {
     TEST_ASSERT(pool.try_retain(@extent extents[index], @reservations reservations));

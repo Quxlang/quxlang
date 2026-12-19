@@ -1,7 +1,5 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
-
 PRIVATE(MODULE)
 {
   DOC <$
@@ -10,7 +8,7 @@ PRIVATE(MODULE)
   ::initguard_wait_address FUNCTION(@guard MUT& INITGUARD): ADDRESS
   {
     VAR address ADDRESS := IBC_GETADDR(@PTR guard<-);
-    STATIC_IF(ARCH_IS_Z_ARCH)
+    STATIC_IF(ARCH_IS_BIG_ENDIAN)
     {
       RETURN address + (SIZEOF(UINTPTR) - SIZEOF(I32));
     }
@@ -43,28 +41,7 @@ PRIVATE(MODULE)
       STATIC_IF(ARCH_IS_LAYOUTLESS == FALSE)
       {
         VAR address ADDRESS := initguard_wait_address(@guard guard);
-        STATIC_IF(OS_IS_LINUX)
-        {
-          syscall::linux::futex_wait(@address address, @expected 1, @timeout NULL);
-        }
-        STATIC_ELSE STATIC_IF(OS_IS_MACOS)
-        {
-          syscall::macos::wait_on_address(@address address, @value 1, @size SIZEOF(I32), @flags 0);
-        }
-        STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
-        {
-          VAR expected I32 := 1;
-          syscall::windows::wait_on_address(
-            @address address,
-            @compare_address expected<-,
-            @address_size SIZEOF(I32),
-            @milliseconds 4294967295
-          );
-        }
-        STATIC_ELSE
-        {
-          UNIMPLEMENTED;
-        }
+        wait_at_u32_address(@address address, @expected 1);
       }
     }
     ELSE

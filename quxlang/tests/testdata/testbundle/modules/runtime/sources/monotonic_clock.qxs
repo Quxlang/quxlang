@@ -26,6 +26,15 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
 }
 
+::monotonic_nanoseconds INCLUDE_IF(OS_IS_BSD) FUNCTION(): U64
+{
+  VAR stamp syscall::timespec64;
+  IF (syscall::bsd::clock_gettime(@clock syscall::bsd::monotonic_clock, @output stamp<-) != 0) {
+    THROW clock_failure();
+  }
+  RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
+}
+
 ::monotonic_nanoseconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
   VAR counter I64;

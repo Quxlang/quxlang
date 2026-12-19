@@ -17,7 +17,7 @@ primitives. Public byte ranges use [`io::buffer_ref` and
 ```
 
 `secure_random` fills the entire range from the operating system's random
-source. Linux uses `getrandom`, macOS uses `getentropy` and Windows uses
+source. Linux uses `getrandom`, FreeBSD, OpenBSD and macOS use `getentropy` and Windows uses
 `ProcessPrng`. The function accepts an empty range. An operating system
 failure throws `crypto::entropy_failure` and invalidates the entire result.
 

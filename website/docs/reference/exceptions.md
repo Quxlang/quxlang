@@ -226,9 +226,12 @@ diagnostic. Tests expecting that failure use `STATIC_TEST EXPECT_FAIL`;
 invalid syntax or binding types use `EXPECT_COMPILATION_FAILURE`.
 
 Native exception handling uses the Quxlang unwinder in `MODULE(RUNTIME)`.
-Execution has been validated on macOS ARM64, Windows x64, and Linux x86,
-x86-64 (static and glibc), ARM32, ARM64, and s390x. Exception handling on the
-Cortado/JVM backend is not implemented.
+Native execution has been validated on macOS ARM64, Windows x64, FreeBSD x64,
+OpenBSD x64, and Linux x86, x86-64 (static and glibc), ARM32, ARM64, s390x,
+little-endian PowerPC64, SPARC V9, and LoongArch64. The
+[target matrix](../status/targets.md#target-matrix) records the emulated
+guest environments. The Cortado/JVM backend does not implement exception
+handling.
 
 Native propagation covers frames in the QXC-produced executable.
 Foreign C++/SEH exception translation and unwinding through external shared

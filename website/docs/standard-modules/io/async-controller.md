@@ -7,7 +7,7 @@ Module `io` · source file `async_controller.qxs`
 ## Declaration
 
 ```quxlang
-::async_controller INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@T TYPE) STRUCT
+::async_controller INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) TEMPLATE(@T TYPE) STRUCT
 {
   .scheduling BASE std::thread_pool_cort_controller#T;
 }

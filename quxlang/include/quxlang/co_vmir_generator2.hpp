@@ -8686,6 +8686,26 @@ namespace quxlang
                 co_return this->create_bool_value(bidx, arch.cpu_type == cpu::z_arch);
             }
 
+            if (kw.keyword == "ARCH_IS_BIG_ENDIAN")
+            {
+                co_return this->create_bool_value(bidx, arch.is_big_endian());
+            }
+
+            if (kw.keyword == "ARCH_IS_POWERPC64LE")
+            {
+                co_return this->create_bool_value(bidx, arch.cpu_type == cpu::powerpc_64le);
+            }
+
+            if (kw.keyword == "ARCH_IS_SPARC64")
+            {
+                co_return this->create_bool_value(bidx, arch.cpu_type == cpu::sparc_64);
+            }
+
+            if (kw.keyword == "ARCH_IS_LOONGARCH64")
+            {
+                co_return this->create_bool_value(bidx, arch.cpu_type == cpu::loongarch_64);
+            }
+
             if (kw.keyword == "ARCH_IS_JVM")
             {
                 co_return this->create_bool_value(bidx, arch.cpu_type == cpu::jvm);
@@ -8718,6 +8738,18 @@ namespace quxlang
                 co_return this->create_bool_value(bidx, arch.os_type == os::windows);
             }
 
+            if (kw.keyword == "OS_IS_BSD")
+            {
+                co_return this->create_bool_value(bidx, arch.is_bsd());
+            }
+            if (kw.keyword == "OS_IS_FREEBSD")
+            {
+                co_return this->create_bool_value(bidx, arch.os_type == os::freebsd);
+            }
+            if (kw.keyword == "OS_IS_OPENBSD")
+            {
+                co_return this->create_bool_value(bidx, arch.os_type == os::openbsd);
+            }
             if (kw.keyword == "OS_IS_MACOS")
             {
                 co_return this->create_bool_value(bidx, arch.os_type == os::macos);
@@ -8743,6 +8775,10 @@ namespace quxlang
                 co_return this->create_bool_value(bidx, arch.binary_type == binary::wasm);
             }
 
+            if (kw.keyword == "ENVIRONMENT_IS_BSD_LIBC")
+            {
+                co_return this->create_bool_value(bidx, arch.environment_type == environment::bsd_libc);
+            }
             if (kw.keyword == "ENVIRONMENT_IS_GLIBC")
             {
                 co_return this->create_bool_value(bidx, arch.environment_type == environment::glibc);

@@ -140,7 +140,7 @@ DOC <$
             @milliseconds 4294967295
           );
         }
-        STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+        STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
         {
           wait_at_u32_address(@address IBC_GETADDR(@PTR .state<-), @expected 2);
         }
@@ -171,7 +171,7 @@ DOC <$
     {
       syscall::windows::wake_by_address_single(@address IBC_GETADDR(@PTR .state<-));
     }
-    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
       notify_one_at_address(@address IBC_GETADDR(@PTR .state<-), @size SIZEOF(I32));
     }
@@ -287,9 +287,9 @@ PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ, @reserve_only BOOL DEFAU
   {
     mapping_address := syscall::linux::mmap_anonymous_private(@size mapping_size);
   }
-  STATIC_IF(OS_IS_MACOS)
+  STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    mapping_address := syscall::macos::mmap_anonymous_private(@size mapping_size);
+    mapping_address := syscall::hosted_posix::mmap_anonymous_private(@size mapping_size);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
@@ -336,13 +336,16 @@ PRIVATE(MODULE) ::layer5_discard_region FUNCTION(@address ADDRESS, @bytes SZ): B
     RETURN syscall::macos::madvise(@address address, @size bytes,
       @advice syscall::macos::memory_advice::mark_reusable) == 0;
   }
+  STATIC_IF(OS_IS_BSD) {
+    syscall::bsd::madvise(@address address, @size bytes, @advice syscall::bsd::release_lazily);
+  }
   STATIC_IF(OS_IS_LINUX) {
     syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately);
   }
   RETURN FALSE;
 }
 
-DOC <$ Releases a complete mapping using its original address and page-rounded size. $>
+DOC <$ The unmap operation releases whole pages. Windows requires the entire original mapping. $>
 PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
 {
   VAR mapping_size SZ := layer5_mapping_size(@size bytes);
@@ -351,9 +354,9 @@ PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
   {
     succeeded := syscall::linux::munmap(@addr address, @len mapping_size) == 0;
   }
-  STATIC_IF(OS_IS_MACOS)
+  STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    succeeded := syscall::macos::munmap(@address address, @size mapping_size) == 0;
+    succeeded := syscall::hosted_posix::munmap(@address address, @size mapping_size) == 0;
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
@@ -363,6 +366,24 @@ PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
   {
     PANIC "The operating system rejected an allocator unmap request.";
   }
+}
+
+DOC <$
+  BSD data limits can include unused anonymous pages. The allocator releases
+  alignment padding outside the page-aligned interval before publishing an extent.
+  $>
+PRIVATE(MODULE) ::layer5_trim_mapping INCLUDE_IF(OS_IS_BSD) FUNCTION(
+  @mapping MUT& ADDRESS, @bytes MUT& SZ, @first ADDRESS, @end ADDRESS)
+{
+  VAR limit ADDRESS := mapping + layer5_mapping_size(@size bytes);
+  IF (first > mapping) {
+    layer5_unmap_region(@address mapping, @bytes (first - mapping) AS SZ);
+  }
+  IF (end < limit) {
+    layer5_unmap_region(@address end, @bytes (limit - end) AS SZ);
+  }
+  mapping := first;
+  bytes := (end - first) AS SZ;
 }
 
 DOC <$
@@ -376,6 +397,9 @@ PRIVATE(MODULE) ::layer5_purge_region FUNCTION(@address ADDRESS, @bytes SZ)
     // Kernels without lazy release reject that advice; immediate discard is supported by every kernel.
     IF (syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::release_lazily) != 0)
     { syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately); }
+  }
+  STATIC_IF(OS_IS_BSD) {
+    syscall::bsd::madvise(@address address, @size bytes, @advice syscall::bsd::release_lazily);
   }
   STATIC_IF(OS_IS_MACOS)
   {

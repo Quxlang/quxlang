@@ -26,14 +26,14 @@ statements in the module sources.
 | [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
 | [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
 | [`xdl`](../standard-modules/xdl/index.md) | `xdl` | External driver loading and glibc ABI subset | Experimental on static Linux ARM64 and x86-64 |
-| `net` | `net` | IP addresses, TCP and UDP sockets | Target-restricted to Linux, macOS, and Windows |
-| [`crypto`](../standard-modules/crypto/index.md) | `crypto` | Cryptographic primitives and credentials | Experimental. Randomness uses Linux, macOS and Windows system interfaces. |
+| `net` | `net` | IP addresses, TCP and UDP sockets | Target-restricted to Linux, FreeBSD, OpenBSD, macOS, and Windows |
+| [`crypto`](../standard-modules/crypto/index.md) | `crypto` | Cryptographic primitives and credentials | Experimental. Randomness uses Linux, FreeBSD, OpenBSD, macOS and Windows system interfaces. |
 | [`tls`](../standard-modules/tls/index.md) | `tls` | TLS 1.3 server | Experimental on native socket targets |
 | [`quic`](../standard-modules/quic/index.md) | `quic` | QUIC v1 server | Experimental on native socket targets |
 | [`http`](../standard-modules/http/index.md) | `http` | HTTP/1.1, HTTP/2 and HTTP/3 servers | Experimental on native socket targets |
 | [`json`](../standard-modules/json/index.md) | `json` | Document and writer | UTF-8 JSON |
 | [`xml`](../standard-modules/xml/index.md) | `xml` | Reader and writer | UTF-8 XML 1.0 subset |
-| `posix` | `posix` | Declarations of POSIX threading procedures | Target-restricted to macOS and to Linux x64 with the `glibc` environment |
+| `posix` | `posix` | Declarations of POSIX threading procedures | FreeBSD, OpenBSD, macOS and Linux x64 with the `glibc` environment |
 | `syscall` | `syscall` | Operating-system call interfaces | Target-restricted; one namespace for each operating system |
 | `RUNTIME` | `runtime` | Program startup, allocation, exception unwinding, thread runtime, CPU detection, unit-test and benchmark drivers | Implemented for every target in the test bundle |
 
@@ -49,21 +49,21 @@ not build.
 
 ### Facilities with platform-dependent availability
 
-| Facility | Linux | macOS | Windows | JVM | Behavior on other targets |
-| --- | --- | --- | --- | --- | --- |
-| `std::args::count` | Yes | Yes | Yes | Yes | Compilation error: `std::args is not supported on this platform.` |
-| `std::args::at` | Yes | Yes | Yes | Yes | Same compilation error |
-| `std::args::address_at` | Yes | Yes | Yes | No | Same compilation error |
-| `std::env::count`, `std::env::at` | Yes | No | No | No | Compilation error: `std::env is not supported on this platform.` |
-| `std::standard_output`, `std::standard_input` | Yes | Yes | Yes | No | The declarations do not exist. |
-| `std::print`, `std::printf` | Yes | Yes | Yes | Yes | The functions write through `std::standard_output`, or through the Java standard output stream on the JVM. |
-| `std::thread` | Linux static and Linux glibc | Yes | Yes | No | Compilation error: `std::thread is not supported on this target.` |
-| `std::thin_mutex` | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
-| `std::ordering_mutex` | Linux static; Linux glibc on x64 | Yes | x64 | No | The operations reach `UNIMPLEMENTED`. |
-| `std::condition_variable` | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
-| `std::semaphore` | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
-| `std::thread_pool_cort_runtime` and thread-pool coroutine launch | Where `std::thread` is available | Yes | Yes | No | The runtime stores `std::thread` workers. |
-| `std::java_string_from_string`, `std::string_from_java_string` | No | No | No | Yes | The declarations do not exist. |
+| Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM | Behavior on other targets |
+| --- | --- | --- | --- | --- | --- | --- |
+| `std::args::count` | Yes | Yes | Yes | Yes | Yes | Compilation fails with `std::args is not supported on this platform.` |
+| `std::args::at` | Yes | Yes | Yes | Yes | Yes | Same compilation error |
+| `std::args::address_at` | Yes | Yes | Yes | Yes | No | Same compilation error |
+| `std::env::count`, `std::env::at` | Yes | No | Yes | No | No | Compilation fails with `std::env is not supported on this platform.` |
+| `std::standard_output`, `std::standard_input` | Yes | Yes | Yes | Yes | No | The declarations do not exist. |
+| `std::print`, `std::printf` | Yes | Yes | Yes | Yes | Yes | The functions write through `std::standard_output`, or through the Java standard output stream on the JVM. |
+| `std::thread` | Linux static and Linux glibc | Yes | Yes | Yes | No | Compilation fails with `std::thread is not supported on this target.` |
+| `std::thin_mutex` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
+| `std::ordering_mutex` | Linux static and Linux glibc on x64 | Yes | Yes | x64 | No | The operations reach `UNIMPLEMENTED`. |
+| `std::condition_variable` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
+| `std::semaphore` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
+| `std::thread_pool_cort_runtime` and thread-pool coroutine launch | Where `std::thread` is available | Yes | Yes | Yes | No | The runtime stores `std::thread` workers. |
+| `std::java_string_from_string`, `std::string_from_java_string` | No | No | No | No | Yes | The declarations do not exist. |
 
 The compilation errors in this table use `COMPILATION_ERROR ON_LOWER`. The
 error is reported when a program reaches the function during lowering, and a
@@ -75,11 +75,13 @@ program that does not call the function compiles.
 | --- | --- |
 | Linux, `static` environment | Thread creation in the runtime module without a C library, with architecture-specific entry code for every Linux CPU of the test bundle |
 | Linux, `glibc` environment | `pthread_create` and `pthread_join` with symbol version `GLIBC_2.34` |
+| FreeBSD | `pthread_create` and `pthread_join` from `libthr` |
+| OpenBSD | `pthread_create` and `pthread_join` from `libpthread` |
 | macOS | `pthread_create` and `pthread_join` from `/usr/lib/libSystem.B.dylib` |
 | Windows | `CreateThread`, through `syscall::windows::create_thread` |
 
-`std::ordering_mutex` uses `std::thin_mutex` on Linux with the `static`
-environment and a native mutex on the other platforms. The native mutex
+`std::ordering_mutex` uses `std::thin_mutex` on FreeBSD, OpenBSD and Linux with
+the `static` environment. Other platforms use a native mutex. The native mutex
 storage is declared for x64 only on Linux with `glibc` and on Windows, and for
 x64 and ARM64 on macOS.
 
@@ -106,19 +108,19 @@ mark them as broken on a JVM target; see
 
 ## Module `io`
 
-| Facility | Linux | macOS | Windows | JVM |
-| --- | --- | --- | --- | --- |
-| `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes |
-| `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes |
-| `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | No |
-| `io::create_temporary_path` | No | No | No | Yes |
-| `io::io_descriptor_ref` | Yes | Yes | Yes | No |
-| Asynchronous `read` and `write` members of `io::file` | Yes | Yes | Yes | No |
-| [`io::async_runtime`](../standard-modules/io/async-runtime.md) and caller-owned transfers | Yes | Yes | Yes | No |
-| [`io::kqueue_processor`](../standard-modules/io/kqueue-processor.md) | No | Yes | No | No |
-| `io::io_uring_processor` and the `io_uring` submission types | Yes | No | No | No |
-| `io::epoll_processor` and the `epoll` registration types | Yes | No | No | No |
-| `io::overlapped_processor` and its handle, request, and completion types | No | No | Yes | No |
+| Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
+| --- | --- | --- | --- | --- | --- |
+| `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes | Yes |
+| `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes | Yes |
+| `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | Yes | No |
+| `io::create_temporary_path` | No | No | No | No | Yes |
+| `io::io_descriptor_ref` | Yes | Yes | Yes | Yes | No |
+| Asynchronous `read` and `write` members of `io::file` | Yes | Yes | Yes | Yes | No |
+| [`io::async_runtime`](../standard-modules/io/async-runtime.md) and caller-owned transfers | Yes | Yes | Yes | Yes | No |
+| [`io::kqueue_processor`](../standard-modules/io/kqueue-processor.md) | No | Yes | Yes | No | No |
+| `io::io_uring_processor` and the `io_uring` submission types | Yes | No | No | No | No |
+| `io::epoll_processor` and the `epoll` registration types | Yes | No | No | No | No |
+| `io::overlapped_processor` and its handle, request, and completion types | No | No | No | Yes | No |
 
 Windows path-based opening creates a synchronous handle with `CreateFileW`.
 Windows programs can also import an overlapped handle. The
@@ -130,25 +132,27 @@ and its positioned tests use an overlapped handle.
 | Platform | Runtime mechanism |
 | --- | --- |
 | Linux | io_uring when enabled and available, or epoll with positioned file transfers on file workers |
+| FreeBSD and OpenBSD | kqueue for readiness and file workers for cursor and positioned transfers |
 | macOS | kqueue with native AIO where supported, and file workers for other file transfers |
 | Windows | An I/O completion port for overlapped operations and file workers for cursor transfers |
 
 `io::io_uring_processor` and `io::epoll_processor` are available on Linux.
-`io::kqueue_processor` is available on macOS and `io::overlapped_processor`
+`io::kqueue_processor` is available on FreeBSD, OpenBSD and macOS.
+`io::overlapped_processor`
 is available on Windows. Each standalone processor
 has unit tests on its target. The `io::async_runtime` unit tests cover Linux,
-macOS, and Windows. Its positioned round-trip test covers Linux and macOS.
+FreeBSD, OpenBSD, macOS and Windows.
 
 ## Module `net`
 
-The `net` module provides socket transport on Linux, macOS, and Windows.
+The `net` module provides socket transport on Linux, FreeBSD, OpenBSD, macOS, and Windows.
 Socket operations use the native backend selected by the runtime.
 
-| Facility | Linux | macOS | Windows | JVM |
-| --- | --- | --- | --- | --- |
-| `net::ipv4_address`, `net::ipv6_address`, `net::ip_address`, `net::endpoint`, `net::error` | Yes | Yes | Yes | Declared; no socket operation is available |
-| `net::tcp_connection`, `net::tcp_listener`, `net::udp_session` | Yes | Yes | Yes | No |
-| Asynchronous TCP and UDP socket operations through `io::async_runtime` | Yes (`io_uring` or `epoll`) | Yes (`kqueue` readiness) | Yes (overlapped I/O on the runtime's completion port) | No |
+| Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
+| --- | --- | --- | --- | --- | --- |
+| `net::ipv4_address`, `net::ipv6_address`, `net::ip_address`, `net::endpoint`, `net::error` | Yes | Yes | Yes | Yes | The declarations exist. Socket operations are unavailable. |
+| `net::tcp_connection`, `net::tcp_listener`, `net::udp_session` | Yes | Yes | Yes | Yes | No |
+| Asynchronous TCP and UDP socket operations through `io::async_runtime` | Yes (`io_uring` or `epoll`) | Yes (`kqueue` readiness) | Yes (`kqueue` readiness) | Yes (overlapped I/O on the runtime's completion port) | No |
 
 The socket tests in `main_test_net_sockets.qxs` carry no target condition and
 are part of the unit-test suite of every target in the test bundle.
@@ -161,17 +165,19 @@ are part of the unit-test suite of every target in the test bundle.
 | --- | --- |
 | `native_mutex_storage` and the `pthread_mutex_*` procedures | macOS on x64 and ARM64; Linux x64 with the `glibc` environment |
 | `native_condition_storage` and the `pthread_cond_*` procedures | macOS on x64 and ARM64 |
-| `sched_yield` | macOS |
+| `sched_yield` | FreeBSD, OpenBSD and macOS |
 
 ### Module `syscall`
 
 | Namespace or declaration group | Availability |
 | --- | --- |
 | `syscall::linux` (system calls, futex, `futex_waitv`, `epoll`, `io_uring`, sockets, clocks) | Linux |
+| `syscall::bsd` (libc procedures, kqueue, sockets, clocks) | FreeBSD and OpenBSD |
+| `syscall::hosted_posix` (alias for `bsd` or `macos`) | FreeBSD, OpenBSD and macOS |
 | `syscall::macos` (system interfaces, asynchronous I/O control blocks, sockets, clocks) | macOS |
 | `syscall::windows` (kernel interfaces, sockets, socket extensions) | Windows |
 | `syscall::windows::native_mutex_storage` and the critical-section procedures | Windows x64 |
-| Socket address structures shared by Linux and macOS | Linux and macOS |
+| Socket address structures | Linux, FreeBSD, OpenBSD and macOS |
 
 ### Module `RUNTIME`
 
@@ -182,15 +188,15 @@ specifies the required declarations.
 
 | Facility | Availability |
 | --- | --- |
-| `PROGRAM_START` | Linux on x64, x86, ARM64, ARM32, RISC-V 32, RISC-V 64, and z/Architecture; Windows on x64; macOS on ARM64 |
+| `PROGRAM_START` | All Linux targets in the test bundle, FreeBSD x64, OpenBSD x64, Windows x64 and macOS ARM64 |
 | `CHECK_STACK` stack probe | Windows on x64 |
 | Exception unwinder | Every native target of the test bundle |
 | CPU capability detectors (`DETECT_*`) | x64 feature and vendor capabilities; x86 vendor attributes; ARM64 capabilities on macOS |
-| Address-based waiting and notification | Linux for 4-byte values; macOS 14.4 or later for 4-byte and 8-byte values; Windows for 1-byte, 2-byte, 4-byte, and 8-byte values; other targets reach `UNIMPLEMENTED` |
-| Thread yield | Linux, macOS, Windows; other targets reach `UNIMPLEMENTED` |
-| Benchmark clock (`BENCHMARK_CLOCK`) | Linux, macOS, Windows, and the JVM; other targets produce the compilation error `Benchmark timing is unavailable on this target` |
-| Command-line arguments of a unit-test suite | Linux, macOS, Windows, and the JVM |
-| Diagnostic output (`write`) | Linux, macOS, Windows, and the JVM; other targets produce the compilation error `Not implemented` |
+| Address-based waiting and notification | Linux, FreeBSD and OpenBSD support 4-byte values. macOS 14.4 or later supports 4-byte and 8-byte values. Windows supports 1-byte, 2-byte, 4-byte and 8-byte values. Other targets reach `UNIMPLEMENTED` |
+| Thread yield | Linux, FreeBSD, OpenBSD, macOS and Windows. Other targets reach `UNIMPLEMENTED` |
+| Benchmark clock (`BENCHMARK_CLOCK`) | Linux, FreeBSD, OpenBSD, macOS, Windows, and the JVM. Other targets produce the compilation error `Benchmark timing is unavailable on this target` |
+| Command-line arguments of a unit-test suite | Linux, FreeBSD, OpenBSD, macOS, Windows, and the JVM |
+| Diagnostic output (`write`) | Linux, FreeBSD, OpenBSD, macOS, Windows, and the JVM. Other targets produce the compilation error `Not implemented` |
 
 The unit-test driver and `std::args` share the runtime's native argument
 storage. On Windows the runtime converts the parsed command line to UTF-8.

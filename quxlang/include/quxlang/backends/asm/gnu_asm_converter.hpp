@@ -50,12 +50,13 @@ namespace quxlang
         }
         result += asm_name + ":\n";
 
-        bool riscv = architecture == cpu::riscv_32 || architecture == cpu::riscv_64;
+        bool const riscv = architecture == cpu::riscv_32 || architecture == cpu::riscv_64;
+        bool const bare_symbols = architecture == cpu::powerpc_64le || architecture == cpu::sparc_64;
         std::map< std::string, std::string > symbol_aliases;
         std::string alias_prefix;
-        if (riscv)
+        if (riscv || bare_symbols)
         {
-            alias_prefix = ".LQUXLANG_RISCV_";
+            alias_prefix = riscv ? ".LQUXLANG_RISCV_" : ".LQUXLANG_ASM_";
             std::string_view digits = "0123456789abcdef";
             for (char character : name)
             {
@@ -65,7 +66,8 @@ namespace quxlang
             }
             alias_prefix += '_';
         }
-        // RISC-V call operands require bare identifiers even when ELF permits quoted symbol names.
+        // Some integrated assemblers require bare identifiers for call operands
+        // or relocation modifiers even when ELF permits quoted symbol names.
         auto format_operand = [&](std::string operand) -> std::string
         {
             std::size_t position = 0;
@@ -105,7 +107,7 @@ namespace quxlang
             if (typeis< asm_instruction >(statement))
             {
                 asm_instruction const& instruction = as< asm_instruction >(statement);
-                bool requires_identifier = riscv && (instruction.opcode_mnemonic == "CALL" || instruction.opcode_mnemonic == "TAIL");
+                bool const requires_identifier = bare_symbols || (riscv && (instruction.opcode_mnemonic == "CALL" || instruction.opcode_mnemonic == "TAIL"));
                 std::string instruction_text = "    " + to_lower_str(instruction.opcode_mnemonic);
                 for (std::size_t i = 0; i < instruction.operands.size(); i++)
                 {

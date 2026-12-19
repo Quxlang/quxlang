@@ -19,7 +19,7 @@ parameter:
   @api-name type
 ```
 
-The supported architecture tags are:
+The following table lists the supported architecture tags.
 
 | Tag | Instruction set |
 | --- | --- |
@@ -27,7 +27,12 @@ The supported architecture tags are:
 | `X86` | 32-bit x86 |
 | `ARM64` | 64-bit Arm |
 | `ARM32` | 32-bit Arm |
+| `RISCV32` | 32-bit RISC-V |
+| `RISCV64` | 64-bit RISC-V |
 | `Z_ARCH` | IBM Z architecture |
+| `POWERPC64LE` | Little-endian PowerPC64 with ELFv2 |
+| `SPARC64` | Big-endian SPARC V9 |
+| `LOONGARCH64` | LoongArch64 with LP64D |
 
 The architecture name is exact. A generic `ARM` tag is not accepted.
 
@@ -60,6 +65,16 @@ to handle exceptions before they escape.
 Named parameters belong to the Quxlang call interface. The assembly body reads
 the locations assigned by its ABI and does not refer to those source parameter
 names.
+
+On `Z_ARCH`, `POWERPC64LE`, `SPARC64`, `LOONGARCH64` and `RISCV64`, the
+`CCALL` convention extends integer arguments and results of at most 32 bits
+to the full 64-bit register width. The caller extends arguments, and the
+callee extends results. Signed integers use sign extension. Unsigned
+integers, bytes, Boolean values and flag sets use zero extension. An
+enumeration follows the signedness of its representation. On `LOONGARCH64`
+and `RISCV64`, all 32-bit integer representations use sign extension,
+including `U32`. The same rules apply to calls through a `PROCEDURE CCALL`
+pointer.
 
 ## Declaration selection
 

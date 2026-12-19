@@ -2,12 +2,12 @@
 
 Module `io` · source file `async_runtime.qxs`
 
-`async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, macOS and Windows. A caller can start an operation from any thread. Its descriptor and borrowed storage must outlive completion.
+`async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, FreeBSD, OpenBSD, macOS and Windows. A caller can start an operation from any thread. Its descriptor and borrowed storage must outlive completion.
 
 ## Declaration
 
 ```quxlang
-::async_runtime INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED
+::async_runtime INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT ROOTED
 ```
 
 A runtime occupies a stable address for the lifetime of its workers and outstanding operations.
@@ -68,7 +68,7 @@ TCP listeners, TCP connections and UDP sessions expose asynchronous member opera
 
 `ON(runtime) RUN` launches a coroutine and returns a future for its result. The runtime assigns an [I/O controller](async-controller.md) that preserves the selected runtime across nested calls and `GO` expressions.
 
-The runtime defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, macOS and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the macOS positioned transfer fallback capacity. Its default is two.
+The runtime defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, kqueue and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the file worker capacity for positioned transfers on FreeBSD and OpenBSD and for the fallback on macOS. Its default is two.
 
 A blocking file pool starts threads on demand. Queued and running operations both count toward demand. A blocking pipe read can occupy one file worker. When a nonblocking descriptor reports that a cursor transfer would block, epoll or kqueue waits for readiness and releases the file worker for other operations. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
 
@@ -146,6 +146,7 @@ On Linux a custom native operation using `submit_uring(@operation)` participates
 | --- | --- |
 | Linux with io_uring | A worker reserved for newly published CPU work takes an activation from the shared FIFO first. At other dispatch boundaries it drains up to 64 completions on its ring. An elected reaper also waits for readiness on rings whose owners have yet to enter their dispatch loops. The reaper can collect completions from a peer that stayed in the same activation across consecutive samples. It publishes those continuations to the shared FIFO. A ring has one completion consumer at a time. |
 | Linux with epoll | Nonblocking sockets use one-shot readiness. Positioned transfers use a dedicated file worker pool with a fixed capacity of one worker per online physical core. Cursor transfers use the pool sized by `@file_workers`. |
+| FreeBSD and OpenBSD | Socket operations retry after kqueue readiness. File workers perform cursor and positioned transfers. |
 | macOS | Socket operations retry after kqueue readiness. On macOS 26 (Darwin 25) and later, positioned reads and writes use `aio_read` and `aio_write` with `SIGEV_KEVENT`. A scheduler worker receives the transfer result through kqueue. File workers perform cursor transfers and handle positioned transfers on older kernels or when AIO submission returns `EAGAIN`. |
 | Windows | Positioned file and socket operations use overlapped requests. Accepted operations complete through the port, including immediate native successes. |
 

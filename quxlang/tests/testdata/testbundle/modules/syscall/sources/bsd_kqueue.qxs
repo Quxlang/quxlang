@@ -1,0 +1,40 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::bsd INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  DOC <$ FreeBSD extends the common 32-byte event record with four 64-bit fields. $>
+  ::kernel_event IBC_STRUCT
+  {
+    .identifier VAR U64;
+    .filter VAR I16;
+    .flags VAR U16;
+    .filter_flags VAR U32;
+    .data VAR I64;
+    .user_data VAR ADDRESS;
+    .extensions INCLUDE_IF(OS_IS_FREEBSD) VAR [4]U64;
+  }
+
+  ::user_event_filter INCLUDE_IF(OS_IS_FREEBSD) STATIC I16 := -11;
+  ::user_event_filter INCLUDE_IF(OS_IS_OPENBSD) STATIC I16 := -10;
+  ::duplicate_close_on_exec INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 17;
+  ::duplicate_close_on_exec INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 10;
+
+  ::kqueue EXTERN_PROCEDURE["libc":"kqueue"] CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::kevent INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"kevent" VERSION "FBSD_1.5"]
+    CALLABLE CALLCONV CCALL(@queue_descriptor I32, @change_list CONST->kernel_event,
+      @change_count I32, @event_list MUT->kernel_event, @event_count I32, @timeout CONST->VOID; RETURN I32);
+
+  ::kevent INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"kevent"]
+    CALLABLE CALLCONV CCALL(@queue_descriptor I32, @change_list CONST->kernel_event,
+      @change_count I32, @event_list MUT->kernel_event, @event_count I32, @timeout CONST->VOID; RETURN I32);
+
+  ::event_layout STATIC_TEST
+  {
+    STATIC_IF(OS_IS_FREEBSD) {
+      TEST_ASSERT(SIZEOF(kernel_event) == 64);
+    } STATIC_ELSE {
+      TEST_ASSERT(SIZEOF(kernel_event) == 32);
+    }
+  }
+}

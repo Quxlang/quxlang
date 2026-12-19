@@ -28,7 +28,7 @@ PRIVATE(MODULE)
       VAR RUNTIME_MODULE::static_linux_thread_launch;
   }
 
-  ::macos_pthread_create INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
+  ::native_pthread_create INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_create"]
     CALLABLE CALLCONV CCALL(
       @thread MUT->UINTPTR,
       @attributes CONST->VOID,
@@ -38,10 +38,10 @@ PRIVATE(MODULE)
       @argument MUT->thread_control;
       RETURN I32
     );
-  ::macos_pthread_join INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_join"]
+  ::native_pthread_join INCLUDE_IF(OS_IS_MACOS) EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"pthread_join"]
     CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
 
-  ::glibc_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_create" VERSION "GLIBC_2.34"]
+  ::native_pthread_create INCLUDE_IF(OS_IS_BSD) EXTERN_PROCEDURE["pthread":"pthread_create"]
     CALLABLE CALLCONV CCALL(
       @thread MUT->UINTPTR,
       @attributes CONST->VOID,
@@ -51,7 +51,20 @@ PRIVATE(MODULE)
       @argument MUT->thread_control;
       RETURN I32
     );
-  ::glibc_pthread_join INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_join" VERSION "GLIBC_2.34"]
+  ::native_pthread_join INCLUDE_IF(OS_IS_BSD) EXTERN_PROCEDURE["pthread":"pthread_join"]
+    CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
+
+  ::native_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_create" VERSION "GLIBC_2.34"]
+    CALLABLE CALLCONV CCALL(
+      @thread MUT->UINTPTR,
+      @attributes CONST->VOID,
+      @start CONST->PROCEDURE(
+        @argument MUT->thread_control: MUT->VOID
+      ),
+      @argument MUT->thread_control;
+      RETURN I32
+    );
+  ::native_pthread_join INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_join" VERSION "GLIBC_2.34"]
     CALLABLE CALLCONV CCALL(@thread UINTPTR, @result MUT->VOID; RETURN I32);
 
   ::null_void_pointer FUNCTION(): MUT->VOID
@@ -73,7 +86,7 @@ PRIVATE(MODULE)
     RUNTIME_MODULE::thread_finish();
   }
 
-  ::native_thread_entry INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@argument MUT->thread_control): MUT->VOID
+  ::native_thread_entry INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ENVIRONMENT_IS_GLIBC) FUNCTION(@argument MUT->thread_control): MUT->VOID
   {
     run_thread_entry(@control argument);
     RETURN null_void_pointer();
@@ -121,27 +134,10 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
     control_ref.entry := PLACE AT(control_ref.entry_storage) thread_entry := FORWARD(entry);
     control_ref.entry_live := TRUE;
 
-    STATIC_IF(OS_IS_MACOS)
+    STATIC_IF(OS_IS_MACOS || OS_IS_BSD || ENVIRONMENT_IS_GLIBC)
     {
       control_ref.published.STORE#ATOMIC_RELEASE(TRUE);
-      IF (macos_pthread_create(
-        @thread control_ref.native_thread<-,
-        @attributes null_void_pointer(),
-        @start native_thread_entry<-,
-        @argument .control
-      ) != 0)
-      {
-        VAR failed_control MUT->thread_control := .control;
-        VAR empty_control MUT->thread_control;
-        .control := empty_control;
-        destroy_unstarted_thread_control(@control failed_control);
-        PANIC "pthread_create failed.";
-      }
-    }
-    STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
-    {
-      control_ref.published.STORE#ATOMIC_RELEASE(TRUE);
-      IF (glibc_pthread_create(
+      IF (native_pthread_create(
         @thread control_ref.native_thread<-,
         @attributes null_void_pointer(),
         @start native_thread_entry<-,
@@ -282,16 +278,9 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
       PANIC "A thread cannot join itself.";
     }
 
-    STATIC_IF(OS_IS_MACOS)
+    STATIC_IF(OS_IS_MACOS || OS_IS_BSD || ENVIRONMENT_IS_GLIBC)
     {
-      IF (macos_pthread_join(@thread control_ref.native_thread, @result null_void_pointer()) != 0)
-      {
-        PANIC "pthread_join failed.";
-      }
-    }
-    STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
-    {
-      IF (glibc_pthread_join(@thread control_ref.native_thread, @result null_void_pointer()) != 0)
+      IF (native_pthread_join(@thread control_ref.native_thread, @result null_void_pointer()) != 0)
       {
         PANIC "pthread_join failed.";
       }

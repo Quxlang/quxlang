@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-PRIVATE(MODULE) ::argument_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) NAMESPACE
+PRIVATE(MODULE) ::argument_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$ Each copied argument has the same bytes as its stable null-terminated process view. $>
   ::native_views UNIT_TEST
@@ -17,5 +17,23 @@ PRIVATE(MODULE) ::argument_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_
       }
       TEST_ASSERT(bytes[value.size()] == 0);
     }
+  }
+
+  DOC <$ The count excludes the terminating null pointer even when the environment is empty. $>
+  ::environment_views INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD) UNIT_TEST
+  {
+    VAR entries IBC CONST=>>ADDRESS;
+    STATIC_IF(OS_IS_BSD) {
+      entries := RUNTIME_MODULE::bsd_environment;
+    } STATIC_ELSE {
+      entries := RUNTIME_MODULE::linux_environment;
+    }
+    VAR count := env::count();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR entry := env::at(@index index);
+      TEST_ASSERT(entry?? && entry == entries[index]);
+    }
+    TEST_ASSERT(entries[count]!?);
+    TEST_ASSERT(env::count() == count);
   }
 }

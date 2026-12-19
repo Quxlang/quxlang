@@ -72,7 +72,7 @@ this page name those features in the notes column.
 | [Comparison Operators](../reference/comparison-operators.md) | Implemented | None |
 | [Floating-Point Ordering](../reference/floating-point-ordering.md) | Implemented | None |
 | [Logical Operators](../reference/logical-operators.md) | Implemented | None |
-| [Bitwise Operators](../reference/bitwise-operators.md) | Implemented | Linux x86: the test of 64-bit rotation cycles is annotated as known broken. |
+| [Bitwise Operators](../reference/bitwise-operators.md) | Implemented | None |
 | [User-Defined Operators](../reference/user-defined-operators.md) | Implemented | None |
 | [Conditional Statements](../reference/conditional-statements.md) | Implemented | None |
 | [`LOOP` Statements](../reference/loop-statements.md) | Implemented | None |
@@ -103,7 +103,7 @@ this page name those features in the notes column.
 
 | Feature | Status | Restrictions and notes |
 | --- | --- | --- |
-| [Compile-Time Evaluation](../reference/compile-time-evaluation.md) | Implemented | One static test of the runtime module is annotated `KNOWN_FAILING`. See [Known Issues](known-issues.md#tests-annotated-known_failing). |
+| [Compile-Time Evaluation](../reference/compile-time-evaluation.md) | Implemented | None |
 | [Runtime Selection](../reference/runtime-selection.md) | Implemented | None |
 | [Serialization](../reference/serialization.md) | Implemented | None |
 | [Stringlike Types](../reference/stringlike-types.md) | Implemented | None |
@@ -112,7 +112,7 @@ this page name those features in the notes column.
 | [External Memory](../reference/external-memory.md) | Implemented | `IBC_GETADDR`, `IBC_PUN`, `IBC_LOAD`, and `IBC_WRITE` fail during constant evaluation and are unavailable on the JVM. |
 | [External Procedures](../reference/external-procedures.md) | Target-restricted | Dynamic imports are implemented for the `glibc` environment on Linux, for macOS, and for Windows. On ELF targets the linker resolves only the library name `glibc`. The PE linker rejects `OPTIONAL` imports. The JVM call conventions require the experimental Cortado backend. |
 | [Assembly Procedures](../reference/assembly-procedures.md) | Partially implemented | `ASM_INLINE_FUNCTION` is not implemented. `EXTERNAL("C", …)` and `EXTERNAL("LINKER", …)` operands are not implemented end to end for ARM-family assembly. Assembly procedures cannot run during constant evaluation. |
-| [Atomics](../reference/atomics.md) | Implemented | Atomic storage wider than the native atomic width of the target CPU is not implemented. Linux x86: the test of 64-bit read-modify-write operations is annotated as known broken. Cortado: read-modify-write operations are not implemented. |
+| [Atomics](../reference/atomics.md) | Implemented | Atomic storage wider than the native atomic width of the target CPU is not implemented. Cortado: read-modify-write operations are not implemented. |
 | [Tests](../reference/tests.md) | Implemented | The annotations `KNOWN_BROKEN`, `KNOWN_BROKEN_IF`, `KNOWN_FAILING`, and `KNOWN_FAILING_IF` are implemented. [Known Issues](known-issues.md#test-annotations) defines them. |
 
 ### Toolchain and output
@@ -190,7 +190,7 @@ page that specifies them.
 | Feature | Evidence |
 | --- | --- |
 | `BENCHMARK` declarations with `BENCHMARK_LOOP` and `ONESHOT` bodies, and the output kinds `benchmark_suite` and `benchmark_executable` | The `benchmarks` and `benchmark_files` modules of the test bundle; four benchmark outputs for `macos-arm64` and two for `linux-x64` |
-| Test annotations `KNOWN_BROKEN`, `KNOWN_BROKEN_IF`, `KNOWN_FAILING`, and `KNOWN_FAILING_IF` | 322 annotated test declarations in the test bundle |
+| Test annotations `KNOWN_BROKEN`, `KNOWN_BROKEN_IF`, `KNOWN_FAILING`, and `KNOWN_FAILING_IF` | 320 annotated test declarations in the test bundle |
 | Command-line options of a unit-test suite: `--list-tests`, `--test-filter=PATTERN`, `--include-failing-tests`, and `--help` | `UNIT_TEST_MAIN` in the runtime module |
 | The `--debug-timing` option of `qxc build` and `qxc check` | Usage text of the compiler |
 

@@ -17,7 +17,7 @@ DOC <$
     parameters.completion_entries := 4;
     VAR descriptor I32 := syscall::linux::io_uring_setup(@entries 2, @parameters parameters<-);
     // ENOSYS, EPERM, EACCES, and EINVAL indicate an unavailable syscall, policy, or setup mode.
-    IF (descriptor == -38 || descriptor == -1 || descriptor == -13 || descriptor == -22) { RETURN FALSE; }
+    IF (descriptor == (0 AS I32) - syscall::linux::error_unimplemented || descriptor == -1 || descriptor == -13 || descriptor == -22) { RETURN FALSE; }
     IF (descriptor < 0) { THROW io_uring_error::initialization_failed; }
     VAR closed I32 := syscall::linux::close(@fd descriptor);
     IF (closed != 0) { THROW io_uring_error::resource_release_failed; }

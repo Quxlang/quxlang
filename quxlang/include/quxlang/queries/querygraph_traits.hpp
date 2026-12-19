@@ -54,6 +54,12 @@ namespace quxlang
                 return "riscv_64";
             case cpu::z_arch:
                 return "z_arch";
+            case cpu::powerpc_64le:
+                return "powerpc_64le";
+            case cpu::sparc_64:
+                return "sparc_64";
+            case cpu::loongarch_64:
+                return "loongarch_64";
             case cpu::jvm:
                 return "jvm";
             }
@@ -129,6 +135,8 @@ namespace quxlang
                 return "libsystem";
             case environment::freestanding:
                 return "freestanding";
+            case environment::bsd_libc:
+                return "bsd_libc";
             }
 
             return "unknown";
@@ -338,7 +346,7 @@ namespace rpnx
     {
         static auto constexpr strings()
         {
-            return std::vector< std::string >{"none", "x86_32", "x86_64", "arm_32", "arm_64", "riscv_32", "riscv_64", "z_arch"};
+            return std::vector< std::string >{"none", "x86_32", "x86_64", "arm_32", "arm_64", "riscv_32", "riscv_64", "z_arch", "jvm", "powerpc_64le", "sparc_64", "loongarch_64"};
         }
 
         static auto constexpr to_string(quxlang::cpu value) -> std::string
@@ -425,7 +433,7 @@ namespace rpnx
     {
         static auto constexpr strings()
         {
-            return std::vector< std::string >{"none", "glibc", "musl", "bionic", "msvc", "ucrt", "cygwin", "static", "libsystem", "freestanding"};
+            return std::vector< std::string >{"none", "glibc", "musl", "bionic", "msvc", "ucrt", "cygwin", "static", "libsystem", "freestanding", "bsd_libc"};
         }
 
         static auto constexpr to_string(quxlang::environment value) -> std::string

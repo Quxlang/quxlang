@@ -50,6 +50,9 @@ LANGUAGE QUXLANG EN 0.0;
     {
       RETURN RUNTIME_MODULE::linux_environment_count;
     }
+    STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+      RETURN RUNTIME_MODULE::bsd_environment_count;
+    }
     STATIC_ELSE
     {
       COMPILATION_ERROR ON_LOWER "std::env is not supported on this platform.";
@@ -62,6 +65,10 @@ LANGUAGE QUXLANG EN 0.0;
     {
       ASSERT(index < RUNTIME_MODULE::linux_environment_count);
       RETURN RUNTIME_MODULE::linux_environment[index];
+    }
+    STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+      ASSERT(index < count());
+      RETURN RUNTIME_MODULE::bsd_environment[index];
     }
     STATIC_ELSE
     {

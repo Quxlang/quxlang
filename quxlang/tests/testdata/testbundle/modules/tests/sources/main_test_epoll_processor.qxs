@@ -9,7 +9,7 @@ IMPORT syscall;
   DOC <$ Creates a nonblocking close-on-exec event counter. A nonzero counter is readable, and every counter in these tests is writable. $>
   ::open_counter FUNCTION(@ARG:initial U32): io::io_descriptor_ref
   {
-    VAR close_on_exec_and_nonblocking I32 := 526336;
+    VAR close_on_exec_and_nonblocking I32 := syscall::linux::nonblocking_close_on_exec;
     RETURN io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial initial, @flags close_on_exec_and_nonblocking));
   }
 

@@ -4,7 +4,7 @@ Module `io` · source files `filesystem.qxs`, `io_descriptor_ref.qxs`, `async_ru
 
 The `io` module provides file descriptors, byte ranges, and file owners for synchronous I/O. The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
 
-Standalone Linux, macOS, and Windows processors expose native event dispatch to applications that supply their own scheduling.
+Standalone Linux, FreeBSD, OpenBSD, macOS, and Windows processors expose native event dispatch to applications that supply their own scheduling.
 
 A source file gains access to the module with `IMPORT io;` and names its
 declarations with the prefix `io::`.
@@ -37,7 +37,7 @@ declarations with the prefix `io::`.
 | [`io::io_uring_processor`](io-uring-processor.md) | Standalone owner of an io_uring with batched submission and explicit completion processing. |
 | [`io::epoll_processor`](epoll-processor.md) | Standalone owner of an epoll instance with shared per-descriptor readiness notifications and explicit event processing. |
 | [`io::concurrent_epoll_processor`](epoll-processor.md#concurrent-event-processing) | Shared Linux readiness processor with concurrent registration and event delivery. |
-| [`io::kqueue_processor`](kqueue-processor.md) | Darwin kqueue with one-shot and persistent readiness, user events and native AIO. |
+| [`io::kqueue_processor`](kqueue-processor.md) | FreeBSD, OpenBSD and macOS support one-shot and persistent readiness and user events. macOS also supports native AIO. |
 | [`io::overlapped_processor`](overlapped-processor.md) | Windows I/O completion port with caller-owned requests and batched completion dispatch. |
 
 ## Module options
@@ -68,20 +68,21 @@ and their configuration. The option is configured on the `io` module.
 Each declaration exists only on the targets for which its
 [`INCLUDE_IF`](../../reference/availability-and-targets.md) condition holds.
 
-| Declaration | Linux | macOS | Windows | JVM |
-| --- | --- | --- | --- | --- |
-| `buffer`, `buffer_ref`, `buffer_const_ref`, `transfer_result`, `operation_cancelled` | Yes | Yes | Yes | Yes |
-| `io_descriptor_ref` | Yes | Yes | Yes | No |
-| `file_ref` | Yes | Yes | Yes | Yes, with a different member set |
-| `file` | Yes | Yes | Yes | Yes, synchronous cursor transfers |
-| `open_read`, `open_read_write`, `open_replace` | Yes | Yes | Yes | Yes |
-| `create_temporary_path` | No | No | No | Yes |
-| `windows_transfer_size` | No | No | Yes | No |
-| `async_runtime`, `async_controller`, `operation_completion`, `file_stream_read`, `file_stream_write` | Yes | Yes | Yes | No |
-| `epoll_processor`, `concurrent_epoll_processor`, `epoll_operation_ref`, `epoll_events`, `epoll_registration_id`, `epoll_error` | Yes | No | No | No |
-| `io_uring_processor`, `io_uring_operation_ref`, `io_uring_submission_entry` | Yes | No | No | No |
-| `kqueue_processor`, `kqueue_target`, `kqueue_transfer_request`, `kqueue_error`, `kqueue_native_aio_available` | No | Yes | No | No |
-| `overlapped_processor`, `overlapped_handle_ref`, `overlapped_request`, `overlapped_operation_ref`, `overlapped_completion_result`, `overlapped_error` | No | No | Yes | No |
+| Declaration | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
+| --- | --- | --- | --- | --- | --- |
+| `buffer`, `buffer_ref`, `buffer_const_ref`, `transfer_result`, `operation_cancelled` | Yes | Yes | Yes | Yes | Yes |
+| `io_descriptor_ref` | Yes | Yes | Yes | Yes | No |
+| `file_ref` | Yes | Yes | Yes | Yes | Yes, with a different member set |
+| `file` | Yes | Yes | Yes | Yes | Yes, synchronous cursor transfers |
+| `open_read`, `open_read_write`, `open_replace` | Yes | Yes | Yes | Yes | Yes |
+| `create_temporary_path` | No | No | No | No | Yes |
+| `windows_transfer_size` | No | No | No | Yes | No |
+| `async_runtime`, `async_controller`, `operation_completion`, `file_stream_read`, `file_stream_write` | Yes | Yes | Yes | Yes | No |
+| `epoll_processor`, `concurrent_epoll_processor`, `epoll_operation_ref`, `epoll_events`, `epoll_registration_id`, `epoll_error` | Yes | No | No | No | No |
+| `io_uring_processor`, `io_uring_operation_ref`, `io_uring_submission_entry` | Yes | No | No | No | No |
+| `kqueue_processor`, `kqueue_target`, `kqueue_error` | No | Yes | Yes | No | No |
+| `kqueue_transfer_request`, `kqueue_native_aio_available` | No | Yes | No | No | No |
+| `overlapped_processor`, `overlapped_handle_ref`, `overlapped_request`, `overlapped_operation_ref`, `overlapped_completion_result`, `overlapped_error` | No | No | No | Yes | No |
 
 The declarations `async_error`, `io_uring_error`,
 `io_uring_completion_result`, `io_uring_submission_id`, `operation_status`, and

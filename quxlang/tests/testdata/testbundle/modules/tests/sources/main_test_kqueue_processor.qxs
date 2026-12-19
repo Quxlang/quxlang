@@ -3,7 +3,7 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT io;
 IMPORT syscall;
 
-::kqueue_processor_tests INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+::kqueue_processor_tests INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) NAMESPACE
 {
 
   DOC <$ Records the events that the processor delivers to one target. $>
@@ -11,6 +11,7 @@ IMPORT syscall;
   {
     .target VAR io::kqueue_target;
     .deliveries VAR SZ;
+    .identifier VAR U64;
     .readiness_error VAR U32;
     .transfer_error VAR U32;
     .transfer_size VAR SZ;
@@ -21,18 +22,21 @@ IMPORT syscall;
       .target.deliver := on_event<-;
     }
 
-    ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR record := context AS REINTERPRET MUT->recorder;
       record->.deliveries++;
+      record->.identifier := event->.identifier;
       record->.readiness_error := io::kqueue_readiness_error(@event event->);
-      record->.transfer_error := io::kqueue_transfer_error(@event event->);
-      record->.transfer_size := io::kqueue_transfer_size(@event event->);
+      STATIC_IF(OS_IS_MACOS) {
+        record->.transfer_error := io::kqueue_transfer_error(@event event->);
+        record->.transfer_size := io::kqueue_transfer_size(@event event->);
+      }
     }
   }
 
   DOC <$ Two receivers throw distinct values so a batch can report its first exception after delivering the remaining events. $>
-  ::record_throwing_delivery FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+  ::record_throwing_delivery FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
   {
     VAR calls := context AS REINTERPRET MUT->SZ;
     calls-> := calls-> + 1;
@@ -77,8 +81,8 @@ IMPORT syscall;
   ::multiple_readers UNIT_TEST
   {
     VAR handles [2]I32;
-    TEST_ASSERT(syscall::macos::pipe(@descriptors handles[&0]) == 0);
-    DEFER { syscall::macos::close(@fd handles[1]); syscall::macos::close(@fd handles[0]); }
+    TEST_ASSERT(syscall::hosted_posix::pipe(@descriptors handles[&0]) == 0);
+    DEFER { syscall::hosted_posix::close(@fd handles[1]); syscall::hosted_posix::close(@fd handles[0]); }
     VAR descriptor io::io_descriptor_ref :(@native_handle handles[0]);
     VAR processor io::kqueue_processor;
     VAR first recorder;
@@ -87,11 +91,45 @@ IMPORT syscall;
     processor.watch_readable(@descriptor descriptor, @target second.target);
     TEST_ASSERT(processor.process_events(@maximum 2) == 0);
     VAR byte [1]BYTE;
-    TEST_ASSERT(syscall::macos::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
+    TEST_ASSERT(syscall::hosted_posix::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
     TEST_ASSERT(deliver(@processor processor, @count 2) == 2);
     TEST_ASSERT(first.deliveries == 1 && second.deliveries == 1);
+    TEST_ASSERT(first.identifier == handles[0] AS ASSUME U64 && second.identifier == first.identifier);
     TEST_ASSERT(first.readiness_error == 0 && second.readiness_error == 0);
     TEST_ASSERT(processor.process_events(@maximum 2) == 0);
+  }
+
+  DOC <$ Removing an old watch twice cannot remove a new watch that reuses its private descriptor. $>
+  ::persistent_descriptor_reuse INCLUDE_IF(OS_IS_BSD) UNIT_TEST
+  {
+    VAR handles [2]I32;
+    TEST_ASSERT(syscall::bsd::pipe(@descriptors handles[&0]) == 0);
+    DEFER {
+      syscall::bsd::close(@fd handles[1]);
+      syscall::bsd::close(@fd handles[0]);
+    }
+    VAR descriptor io::io_descriptor_ref :(@native_handle handles[0]);
+    VAR processor io::kqueue_processor;
+    VAR previous recorder;
+    VAR current recorder;
+    processor.register_readable(@descriptor descriptor, @target previous.target);
+    processor.unregister_readable(@descriptor descriptor, @target previous.target);
+    processor.register_readable(@descriptor descriptor, @target current.target);
+    DEFER {
+      processor.unregister_readable(@descriptor descriptor, @target current.target);
+    }
+    VAR missing BOOL;
+    TRY {
+      processor.unregister_readable(@descriptor descriptor, @target previous.target);
+    } CATCH failure CONST& io::kqueue_error {
+      missing := failure.code == 2;
+    }
+    TEST_ASSERT(missing);
+    VAR byte [1]BYTE;
+    TEST_ASSERT(syscall::bsd::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
+    TEST_ASSERT(deliver(@processor processor, @count 1) == 1);
+    TEST_ASSERT(previous.deliveries == 0 && current.deliveries == 1);
+    TEST_ASSERT(current.identifier == handles[0] AS ASSUME U64);
   }
 
   DOC <$ Raising a target before its event is dequeued coalesces into one delivery. The registration persists for a later raise. $>
@@ -112,15 +150,15 @@ IMPORT syscall;
   }
 
   DOC <$ A positioned write and a positioned read each deliver their status and byte count to the target. A request can be reused after its event. $>
-  ::positioned_transfers UNIT_TEST
+  ::positioned_transfers INCLUDE_IF(OS_IS_MACOS) UNIT_TEST
   {
     VAR pattern STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(path.SIZE() - 1) DO { path[index] := pattern.BEGIN()[index]; };
-    VAR handle I32 := syscall::macos::create_temporary_file(@path path[&0]);
+    VAR handle I32 := syscall::hosted_posix::create_temporary_file(@path path[&0]);
     TEST_ASSERT(handle >= 0);
-    DEFER { syscall::macos::close(@fd handle); }
-    TEST_ASSERT(syscall::macos::unlink(@path path[&0]) == 0);
+    DEFER { syscall::hosted_posix::close(@fd handle); }
+    TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0);
     VAR descriptor io::io_descriptor_ref :(@native_handle handle);
     VAR processor io::kqueue_processor;
     VAR data [2]BYTE;

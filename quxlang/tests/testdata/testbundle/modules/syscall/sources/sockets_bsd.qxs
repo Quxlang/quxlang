@@ -1,0 +1,74 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::bsd INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::socket
+    EXTERN_PROCEDURE["libc":"socket"]
+    CALLABLE CALLCONV CCALL(@family I32, @kind I32, @protocol I32; RETURN I32);
+
+  ::bind
+    EXTERN_PROCEDURE["libc":"bind"]
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32);
+
+  ::connect
+    EXTERN_PROCEDURE["libc":"connect"]
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32);
+
+  ::listen
+    EXTERN_PROCEDURE["libc":"listen"]
+    CALLABLE CALLCONV CCALL(@socket I32, @backlog I32; RETURN I32);
+
+  ::accept_with_flags EXTERN_PROCEDURE["libc":"accept4"]
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32, @flags I32; RETURN I32);
+
+  DOC <$ The descriptor is nonblocking and closes on exec from the instant of creation. $>
+  ::socket_flags INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 805306368;
+  ::socket_flags INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 49152;
+  ::no_signal INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 131072;
+  ::no_signal INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 1024;
+
+  ::socket_name
+    EXTERN_PROCEDURE["libc":"getsockname"]
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32; RETURN I32);
+
+  ::set_socket_option
+    EXTERN_PROCEDURE["libc":"setsockopt"]
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value CONST->I32, @length U32; RETURN I32);
+
+  ::receive
+    EXTERN_PROCEDURE["libc":"recv"]
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer MUT=>>BYTE, @count SZ, @flags I32; RETURN signed_byte_count);
+
+  ::send
+    EXTERN_PROCEDURE["libc":"send"]
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer CONST=>>BYTE, @count SZ, @flags I32; RETURN signed_byte_count);
+
+  PRIVATE(MODULE)
+  {
+    ::fcntl_variadic
+      EXTERN_PROCEDURE["libc":"fcntl"]
+      CALLABLE CALLCONV CCALL(@socket I32, @command I32; RETURN I32);
+  }
+
+  ::fcntl ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@socket I32, @command I32, @argument I32; RETURN I32)
+  {
+    XOR EAX, EAX
+    JMP PROCEDURE_REF("CCALL", fcntl_variadic!$[0])
+  }
+
+  ::receive_message EXTERN_PROCEDURE["libc":"recvmsg"]
+    CALLABLE CALLCONV CCALL(@socket I32, @message MUT->datagram_message, @flags I32; RETURN signed_byte_count);
+
+  ::send_to EXTERN_PROCEDURE["libc":"sendto"]
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer CONST=>>BYTE, @count SZ,
+      @flags I32, @destination CONST->socket_address_storage, @length U32; RETURN signed_byte_count);
+
+  ::shutdown EXTERN_PROCEDURE["libc":"shutdown"]
+    CALLABLE CALLCONV CCALL(@socket I32, @direction I32; RETURN I32);
+  ::get_socket_option EXTERN_PROCEDURE["libc":"getsockopt"]
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value MUT->I32, @length MUT->U32; RETURN I32);
+
+  ::poll EXTERN_PROCEDURE["libc":"poll"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT->poll_descriptor, @count U32, @timeout I32; RETURN I32);
+}

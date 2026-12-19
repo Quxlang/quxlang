@@ -266,7 +266,7 @@ PRIVATE(MODULE)
         entry.opcode := 6; // IORING_OP_POLL_ADD
         entry.descriptor := .descriptor;
         entry.operation_flags := 1; // POLLIN in the native 16-bit poll mask
-        STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+        STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
       }
       ELSE { entry.opcode := 0; }
     }
@@ -306,7 +306,7 @@ PRIVATE(MODULE)
     DEFER { DELETE driver; }
     VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
     driver->.attach(@scheduler scheduler);
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
     DEFER { syscall::linux::close(@fd descriptor); }
     VAR poll poll_after_completion;
@@ -331,7 +331,7 @@ PRIVATE(MODULE)
     }
     poll.finished.acquire();
     TEST_ASSERT(cancel.result == 0);
-    TEST_ASSERT(poll.result == -125); // ECANCELED
+    TEST_ASSERT(poll.result == (0 AS I32) - syscall::linux::error_cancelled); // ECANCELED
   }
 
   DOC <$ Records the delivery order of no-op completions on a single dispatcher. The final callback stops the dispatcher. $>
@@ -456,7 +456,7 @@ PRIVATE(MODULE)
       entry.opcode := 6; // IORING_OP_POLL_ADD
       entry.descriptor := .descriptor;
       entry.operation_flags := 1; // POLLIN
-      STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+      STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
     }
     .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
     { .result := completion.result; .completed.release(); }
@@ -471,7 +471,7 @@ PRIVATE(MODULE)
     IF (allow_futex == FALSE) { TEST_ASSERT(driver.futex_wait == FALSE); }
 
     VAR operation pending_worker_poll;
-    operation.descriptor := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    operation.descriptor := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
     TEST_ASSERT(operation.descriptor >= 0);
     DEFER { syscall::linux::close(@fd operation.descriptor); }
     VAR threads std::dynarr#std::thread;

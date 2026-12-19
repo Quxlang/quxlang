@@ -66,7 +66,7 @@ declarations below show the owner overloads.
 
 An ordinary call to `send` or `receive` blocks the calling thread.
 `async_send` and `async_receive` take a mutable reference to `io::async_runtime` and return a future. A coroutine running on the runtime can call `send` or `receive` directly and suspend until completion. The calling coroutine awaits the native datagram
-operation on macOS and Windows or its future on Linux. [Socket operations](socket-operations.md)
+operation on FreeBSD, OpenBSD, macOS and Windows or its future on Linux. [Socket operations](socket-operations.md)
 
 ## Member functions
 
@@ -81,6 +81,9 @@ bound socket. The setting applies to every destination and reference to
 the socket. The call returns `TRUE` on success and `FALSE` when the
 transport reports that the option is unsupported. Other native errors
 raise the translated [`net::error`](error.md).
+
+On OpenBSD, an IPv4 socket returns `FALSE` because the backend lacks this
+option. The IPv6 implementation uses `IPV6_DONTFRAG`.
 
 Linux uses the probe mode of `IP_MTU_DISCOVER` or `IPV6_MTU_DISCOVER`.
 The application can probe a path above the kernel's cached estimate.
@@ -234,8 +237,8 @@ bound endpoint.
 
 Linux uses `SO_REUSEPORT` to distribute datagram flows across the requested
 number of queues. A single partition uses an ordinary socket. Systems
-without this distribution capability, including the current macOS and
-Windows backends, use one queue. `size()` reports the actual queue count.
+without this distribution capability, including the current FreeBSD,
+OpenBSD, macOS and Windows backends, use one queue. `size()` reports the actual queue count.
 
 `session(index)` returns a reference for an index less than `size()`.
 The group owns the socket. Each queue supports one outstanding receive

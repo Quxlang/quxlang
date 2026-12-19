@@ -1,0 +1,81 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::bsd_argument_count INCLUDE_IF(OS_IS_BSD) VAR SZ;
+::bsd_arguments INCLUDE_IF(OS_IS_BSD) VAR IBC CONST=>>ADDRESS;
+::bsd_environment INCLUDE_IF(OS_IS_BSD) VAR IBC CONST=>>ADDRESS;
+
+DOC <$ The first use counts the entries in the environment vector supplied by libc.
+  A program that only reads its arguments does not scan the environment. $>
+::bsd_environment_count INCLUDE_IF(OS_IS_BSD) VAR SZ := count_bsd_environment();
+
+PRIVATE(MODULE)
+{
+  ::count_bsd_environment INCLUDE_IF(OS_IS_BSD) FUNCTION(): SZ
+  {
+    VAR length SZ;
+    LOOP WHILE (bsd_environment[length]??) DO {
+      length++;
+    }
+    RETURN length;
+  }
+
+  ::freebsd_libc_start INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"__libc_start1"]
+    CALLABLE CALLCONV CCALL(@count I32, @arguments ADDRESS, @environment ADDRESS, @cleanup ADDRESS, @entry ADDRESS);
+
+  ::openbsd_finish_startup INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"_csu_finish"]
+    CALLABLE CALLCONV CCALL(@arguments ADDRESS, @environment ADDRESS, @cleanup ADDRESS; RETURN ADDRESS);
+
+  DOC <$ The loader initializes the thread pointer before the C runtime transfers control to this entry point. $>
+  ::bsd_main INCLUDE_IF(OS_IS_BSD) ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@count I32, @arguments ADDRESS, @environment ADDRESS; RETURN I32)
+  {
+    AND RSP, -16
+    MOV EDI, EDI
+    MOVABS RAX, OFFSET OBJECT_REF(bsd_argument_count)
+    MOV [RAX], RDI
+    MOVABS RAX, OFFSET OBJECT_REF(bsd_arguments)
+    MOV [RAX], RSI
+    MOVABS RAX, OFFSET OBJECT_REF(bsd_environment)
+    MOV [RAX], RDX
+    CALL DETECT_CPU_ARCHINFO
+    CALL PICK_STEPPING
+    MOV R10, RAX
+    MOVABS RAX, OFFSET OBJECT_REF(ACTIVE_STEPPING)
+    MOV [RAX], R10
+    MOVABS RAX, OFFSET OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)
+    MOV RAX, [RAX]
+    MOV RAX, [RAX + R10 * 8]
+    CALL RAX
+    UD2
+  }
+}
+
+DOC <$ FreeBSD passes the argument block in RDI and the runtime linker cleanup function in RSI. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_FREEBSD) ASM_PROCEDURE X64
+{
+  AND RSP, -16
+  MOV RCX, RSI
+  MOV EAX, [RDI]
+  LEA RSI, [RDI + 8]
+  LEA RDX, [RDI + 16 + RAX * 8]
+  MOV EDI, EAX
+  MOVABS R8, OFFSET PROCEDURE_REF("CCALL", bsd_main!$[0])
+  CALL PROCEDURE_REF("CCALL", freebsd_libc_start!$[0])
+  UD2
+}
+
+DOC <$ OpenBSD places the argument block on the stack and passes the runtime linker cleanup function in RDX. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_OPENBSD) ASM_PROCEDURE X64
+{
+  MOV R12, [RSP]
+  LEA R13, [RSP + 8]
+  AND RSP, -16
+  MOV RDI, R13
+  LEA RSI, [R13 + 8 + R12 * 8]
+  CALL PROCEDURE_REF("CCALL", openbsd_finish_startup!$[0])
+  MOV RDX, [RAX]
+  MOV RSI, R13
+  MOV RDI, R12
+  CALL PROCEDURE_REF("CCALL", bsd_main!$[0])
+  UD2
+}

@@ -3,7 +3,7 @@
 Module `net` · source file `socket_refs.qxs`
 
 `net::tcp_connection_ref`, `net::tcp_listener_ref`, and `net::udp_session_ref`
-are non-owning references to one native socket. On Linux and macOS, a reference contains the native descriptor.
+are non-owning references to one native socket. On Linux, FreeBSD, OpenBSD and macOS, a reference contains the native descriptor.
 On Windows, each reference contains the native handle. A reference borrows the socket. The
 corresponding [socket owner types](socket-owners.md) add exclusive ownership
 and close the socket automatically. This page specifies the members that the
@@ -80,7 +80,7 @@ that another interface produced.
 .CONSTRUCTOR FUNCTION()
 ```
 
-Creates an invalid reference. Linux and macOS store descriptor `-1`.
+Creates an invalid reference. Linux, FreeBSD, OpenBSD and macOS store descriptor `-1`.
 Windows stores the invalid native socket value.
 
 ### `is_valid`
@@ -163,8 +163,8 @@ during closure. The caller discards every borrowed copy after a successful close
 
 ## Target restrictions
 
-The reference types are declared on Linux, macOS, and Windows. The socket
-ABI uses `I32` descriptors on Linux and macOS and `UINTPTR` handles on Windows.
+The reference types are declared on Linux, FreeBSD, OpenBSD, macOS, and Windows. The socket
+ABI uses `I32` descriptors on Linux, FreeBSD, OpenBSD and macOS and `UINTPTR` handles on Windows.
 [Windows descriptor lifetime](../io/io-descriptor-ref.md)
 
 ## Example
@@ -179,7 +179,7 @@ Output on macOS ARM64:
 --8<-- "example-programs/reference-programs/socket_reference/expected-output.txt"
 ```
 
-## Scoped TCP reads on macOS
+## Scoped TCP reads on FreeBSD, OpenBSD and macOS
 
 `net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
 

@@ -40,11 +40,11 @@ The compiler provides these predicate families as compile-time `BOOL` values:
 
 | Category | Predicates |
 | --- | --- |
-| Architecture | `ARCH_IS_X64`, `ARCH_IS_X86`, `ARCH_IS_ARM32`, `ARCH_IS_ARM64`, `ARCH_IS_RISCV32`, `ARCH_IS_RISCV64`, `ARCH_IS_Z_ARCH`, `ARCH_IS_JVM`, `ARCH_IS_LAYOUTLESS` |
+| Architecture | `ARCH_IS_X64`, `ARCH_IS_X86`, `ARCH_IS_ARM32`, `ARCH_IS_ARM64`, `ARCH_IS_RISCV32`, `ARCH_IS_RISCV64`, `ARCH_IS_Z_ARCH`, `ARCH_IS_POWERPC64LE`, `ARCH_IS_SPARC64`, `ARCH_IS_LOONGARCH64`, `ARCH_IS_BIG_ENDIAN`, `ARCH_IS_JVM`, `ARCH_IS_LAYOUTLESS` |
 | Backend | `BACKEND_LLVM`, `BACKEND_CORTADO` |
-| Operating system | `OS_IS_LINUX`, `OS_IS_WINDOWS`, `OS_IS_MACOS` |
+| Operating system | `OS_IS_LINUX`, `OS_IS_WINDOWS`, `OS_IS_MACOS`, `OS_IS_BSD`, `OS_IS_FREEBSD`, `OS_IS_OPENBSD` |
 | Binary format | `BINARY_ELF`, `BINARY_MACHO`, `BINARY_PE`, `BINARY_WASM` |
-| Environment | `ENVIRONMENT_IS_GLIBC`, `ENVIRONMENT_IS_MUSL`, `ENVIRONMENT_IS_BIONIC`, `ENVIRONMENT_IS_MSVC`, `ENVIRONMENT_IS_UCRT`, `ENVIRONMENT_IS_CYGWIN`, `ENVIRONMENT_IS_STATIC`, `ENVIRONMENT_IS_LIBSYSTEM`, `ENVIRONMENT_IS_FREESTANDING` |
+| Environment | `ENVIRONMENT_IS_GLIBC`, `ENVIRONMENT_IS_MUSL`, `ENVIRONMENT_IS_BIONIC`, `ENVIRONMENT_IS_MSVC`, `ENVIRONMENT_IS_UCRT`, `ENVIRONMENT_IS_CYGWIN`, `ENVIRONMENT_IS_STATIC`, `ENVIRONMENT_IS_LIBSYSTEM`, `ENVIRONMENT_IS_BSD_LIBC`, `ENVIRONMENT_IS_FREESTANDING` |
 | Unwind format | `UNWIND_FORMAT_IS_NONE`, `UNWIND_FORMAT_IS_DWARF_EH_FRAME`, `UNWIND_FORMAT_IS_ARM_EHABI`, `UNWIND_FORMAT_IS_WINDOWS_SEH`, `UNWIND_FORMAT_IS_SJLJ`, `UNWIND_FORMAT_IS_WASM` |
 
 Predicates may be combined with ordinary compile-time Boolean operators:
@@ -61,6 +61,14 @@ Each concrete `ARCH_IS_*` predicate identifies the configured target
 architecture. `ARCH_IS_LAYOUTLESS` is `TRUE` when the managed runtime controls
 type representations and those types have no fixed byte layout visible to
 Quxlang code.
+
+`ARCH_IS_BIG_ENDIAN` is `TRUE` on SPARC V9 and z/Architecture. The predicate
+is `FALSE` on little-endian targets and on layoutless targets. The
+`POWERPC64LE` and `LOONGARCH64` configurations use little-endian storage.
+
+`OS_IS_BSD` identifies the FreeBSD and OpenBSD targets. Each target also
+sets its own operating system predicate and `ENVIRONMENT_IS_BSD_LIBC`.
+The macOS target sets `OS_IS_MACOS` and `ENVIRONMENT_IS_LIBSYSTEM` instead.
 
 Linux targets accept `cpu: RISCV32` and `cpu: RISCV64`. These targets use the
 RV32GC and RV64GC instruction sets with the ILP32D and LP64D calling conventions,
@@ -125,8 +133,8 @@ inheritance can be excluded with:
 
 ## Unsupported expressions
 
-`TARGET("name")`, kernel predicates, and `OS_IS_BSD` are not implemented. Target
-selection remains part of bundle configuration; source declarations can use
+The compiler does not implement `TARGET("name")` or kernel predicates.
+The bundle configuration selects the target. Source declarations can use
 the predicate families listed above.
 
 [Backends and Layout](backends-and-layout.md) specifies layout-dependent

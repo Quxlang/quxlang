@@ -1,0 +1,507 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Linux PowerPC64 passes the system call number in r0 and six arguments
+    in r3 through r8. A set summary overflow bit in CR0 identifies an errno
+    result. The procedures negate that result to match the Linux interface. $>
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::clock_gettime ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32)
+  {
+    LI 0, 246
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::getrandom ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    LI 0, 359
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::epoll_create1 ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI 0, 315
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::eventfd2 ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@initial U32, @flags I32; RETURN I32)
+  {
+    LI 0, 314
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::epoll_ctl ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@queue I32, @operation I32, @descriptor I32, @event CONST->epoll_event; RETURN I32)
+  {
+    LI 0, 237
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::epoll_wait ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@queue I32, @event MUT->epoll_event, @maximum I32, @timeout I32; RETURN I32)
+  {
+    LI 0, 238
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::pread64 ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer MUT=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    LI 0, 179
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::pwrite64 ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer CONST=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    LI 0, 180
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::memfd_create ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@name CONST=>>BYTE, @flags U32; RETURN I32)
+  {
+    LI 0, 360
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::inotify_init1 ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI 0, 318
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::inotify_add_watch ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    LI 0, 276
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::io_uring_setup ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@entries U32, @parameters MUT->io_uring_parameters; RETURN I32)
+  {
+    LI 0, 425
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::io_uring_enter ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptor I32, @submission_count U32, @minimum_completion_count U32,
+      @flags U32, @signal_mask CONST=>>BYTE, @signal_mask_size SZ; RETURN I32)
+  {
+    LI 0, 426
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::io_uring_register ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation U32, @argument ADDRESS, @count U32; RETURN I32)
+  {
+    LI 0, 427
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::futex_waitv ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@waiters ADDRESS, @count U32, @flags U32, @timeout ADDRESS, @clock I32; RETURN I32)
+  {
+    LI 0, 449
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::fcntl ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @command I32, @argument I32; RETURN I32)
+  {
+    LI 0, 55
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::get_socket_option ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value MUT->I32, @length MUT->U32; RETURN I32)
+  {
+    LI 0, 340
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::ppoll ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@descriptors MUT->poll_descriptor, @count SZ, @timeout ADDRESS,
+      @signal_mask ADDRESS, @signal_size SZ; RETURN I32)
+  {
+    LI 0, 281
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::socket ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@family I32, @kind I32, @protocol I32; RETURN I32)
+  {
+    LI 0, 326
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::bind ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    LI 0, 327
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::connect ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    LI 0, 328
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::listen ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @backlog I32; RETURN I32)
+  {
+    LI 0, 329
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::accept ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32, @flags I32; RETURN I32)
+  {
+    LI 0, 344
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::socket_name ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32; RETURN I32)
+  {
+    LI 0, 331
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::set_socket_option ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value CONST->I32, @length U32; RETURN I32)
+  {
+    LI 0, 339
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::receive_from ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer MUT=>>BYTE, @count SZ, @flags I32,
+      @address MUT->socket_address_storage, @length MUT->U32; RETURN signed_byte_count)
+  {
+    LI 0, 337
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::send_to ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer CONST=>>BYTE, @count SZ, @flags I32,
+      @address CONST->socket_address_storage, @length U32; RETURN signed_byte_count)
+  {
+    LI 0, 335
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::send_messages ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    LI 0, 349
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::receive_message ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @message MUT->datagram_message, @flags I32; RETURN signed_byte_count)
+  {
+    LI 0, 342
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::shutdown ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@socket I32, @direction I32; RETURN I32)
+  {
+    LI 0, 338
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::sched_yield ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    LI 0, 158
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::write ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer CONST=>>BYTE, @count SZ; RETURN SZ)
+  {
+    LI 0, 4
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::exit ASM_PROCEDURE POWERPC64LE
+    CALLABLE(@code I32; RETURN I32)
+  {
+    LI 0, 1
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::exit_group ASM_PROCEDURE POWERPC64LE
+    CALLABLE(@code I32; RETURN I32)
+  {
+    LI 0, 234
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::mmap_anonymous_private ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@size SZ; RETURN ADDRESS)
+  {
+    MR 4, 3
+    LI 3, 0
+    LI 5, 3
+    LI 6, 34
+    LI 7, -1
+    LI 8, 0
+    LI 0, 90
+    SC
+    BNSLR
+    LI 3, 0
+    BLR
+  }
+
+  ::futex_wait ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
+  {
+    MR 6, 5
+    MR 5, 4
+    LI 4, 0
+    LI 7, 0
+    LI 8, 0
+    LI 0, 221
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::futex_wake ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @count I32; RETURN I32)
+  {
+    MR 5, 4
+    LI 4, 1
+    LI 6, 0
+    LI 7, 0
+    LI 8, 0
+    LI 0, 221
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::read ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer MUT=>>BYTE, @count SZ; RETURN SZ)
+  {
+    LI 0, 3
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::close ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@fd I32; RETURN I32)
+  {
+    LI 0, 6
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::open ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @flags open_flags, @mode file_mode; RETURN I32)
+  {
+    LI 0, 5
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::lseek ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@fd I32, @offset SZ, @whence seek_whence; RETURN SZ)
+  {
+    LI 0, 19
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::mmap ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags, @flags mmap_flags, @fd I32, @off SZ; RETURN ADDRESS)
+  {
+    LI 0, 90
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::munmap ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ; RETURN I32)
+  {
+    LI 0, 91
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::mprotect ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags; RETURN I32)
+  {
+    LI 0, 125
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::madvise ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @advice memory_advice; RETURN I32)
+  {
+    LI 0, 205
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::nanosleep ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@req CONST=>>BYTE, @rem MUT=>>BYTE; RETURN I32)
+  {
+    LI 0, 162
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::getpid ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    LI 0, 20
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+
+  ::kill ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@pid I32, @sig I32; RETURN I32)
+  {
+    LI 0, 37
+    SC
+    BNSLR
+    NEG 3, 3
+    BLR
+  }
+}

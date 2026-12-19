@@ -46,11 +46,11 @@ the value with an enumerator such as `net::error::connection_refused`, as the
 ## Translation of native error numbers
 
 The following table lists every native error number that the translation
-recognizes on each target. The numbers are `errno` values on Linux and macOS,
+recognizes on each target. The numbers are `errno` values on Linux, FreeBSD, OpenBSD and macOS,
 and Winsock or Windows system error codes on Windows. Every other number
 translates to `system_failure`.
 
-| Enumerator | Linux | macOS | Windows |
+| Enumerator | Linux | macOS, FreeBSD and OpenBSD | Windows |
 | --- | --- | --- | --- |
 | `invalid_argument` | 22 | 22 | 10022 |
 | `closed` | 9, 32, 107 | 9, 32, 57 | 6, 109, 10038, 10057, 10058, 10093 |
@@ -66,7 +66,10 @@ translates to `system_failure`.
 | `interrupted` | 4 | 4 | 10004 |
 | `resource_limit` | 12, 23, 24, 105 | 12, 23, 24, 55 | 8, 1450, 10024, 10055 |
 | `message_too_large` | 90 | 40 | 10040 |
-| `unsupported` | 95, 97 | 45, 47 | 10045, 10047 |
+| `unsupported` | 92, 95, 97 | 42, 45, 47 | 10045, 10047 |
+
+Linux on SPARC64 uses the FreeBSD, OpenBSD and macOS column for the socket
+errors in this table except for `would_block`, which has the Linux value 11.
 
 The enumerator `closed` covers three native conditions: a bad descriptor or a
 handle that is not a socket, a socket that is not connected, and a write to a
@@ -86,9 +89,9 @@ identifies a reference with no open socket.
 
 ## Errors that the module handles internally
 
-- `would_block`: on Linux and macOS, every socket of the module is
-  nonblocking. A synchronous operation that receives this condition waits for
-  readiness on the calling thread and repeats the native call; a future or
+- Every socket on Linux, FreeBSD, OpenBSD and macOS is nonblocking. A
+  synchronous operation that receives `would_block` waits for readiness on
+  the calling thread and repeats the native call. A future or
   coroutine operation registers a readiness notification. The operations
   therefore do not report `would_block` to the caller on these targets.
 - `interrupted`: the transfer operations `read`, `write`, `send`, and `receive`
@@ -96,7 +99,7 @@ identifies a reference with no open socket.
   interrupted call as a connection in progress and waits for its completion.
   The readiness wait of a synchronous operation repeats an interrupted wait.
   An interrupted native `accept` call is not repeated by the synchronous form
-  or by the readiness-based asynchronous forms (macOS, and Linux with the epoll
+  or by the readiness-based asynchronous forms (FreeBSD, OpenBSD, macOS and Linux with the epoll
   backend) and is reported as `interrupted`. On Linux with the io_uring
   backend, a request that completes with an interruption is submitted again,
   except for a connect request, which is reported as `interrupted`.

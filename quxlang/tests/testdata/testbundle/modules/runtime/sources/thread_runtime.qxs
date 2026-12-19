@@ -32,8 +32,8 @@ PRIVATE(MODULE)
 
   ::current_thread_state VAR PER_THREAD thread_runtime_state;
 
-  ::glibc_thread_exit_key INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR U32;
-  ::pthread_thread_exit_key_initialized INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR BOOL;
+  ::pthread_thread_exit_key INCLUDE_IF(ENVIRONMENT_IS_GLIBC || OS_IS_BSD) VAR U32;
+  ::pthread_thread_exit_key_initialized INCLUDE_IF(ENVIRONMENT_IS_GLIBC || OS_IS_BSD) VAR BOOL;
   ::thread_exit_slot INCLUDE_IF(OS_IS_WINDOWS) VAR U32;
   ::thread_exit_slot_initialized INCLUDE_IF(OS_IS_WINDOWS) VAR BOOL;
 
@@ -43,13 +43,22 @@ PRIVATE(MODULE)
       @state MUT->thread_runtime_state
     );
 
-  ::glibc_pthread_key_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_key_create" VERSION "GLIBC_2.34"]
+  ::native_pthread_key_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_key_create" VERSION "GLIBC_2.34"]
     CALLABLE CALLCONV CCALL(
       @key MUT->U32,
       @destructor CONST->PROCEDURE(@state MUT->thread_runtime_state);
       RETURN I32
     );
-  ::glibc_pthread_setspecific INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_setspecific" VERSION "GLIBC_2.34"]
+  ::native_pthread_setspecific INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_setspecific" VERSION "GLIBC_2.34"]
+    CALLABLE CALLCONV CCALL(@key U32, @state MUT->thread_runtime_state; RETURN I32);
+
+  ::native_pthread_key_create INCLUDE_IF(OS_IS_BSD) EXTERN_PROCEDURE["pthread":"pthread_key_create"]
+    CALLABLE CALLCONV CCALL(
+      @key MUT->U32,
+      @destructor CONST->PROCEDURE(@state MUT->thread_runtime_state);
+      RETURN I32
+    );
+  ::native_pthread_setspecific INCLUDE_IF(OS_IS_BSD) EXTERN_PROCEDURE["pthread":"pthread_setspecific"]
     CALLABLE CALLCONV CCALL(@key U32, @state MUT->thread_runtime_state; RETURN I32);
 
   ::null_thread_exit_hook_value FUNCTION(): MUT->thread_runtime_state
@@ -83,11 +92,11 @@ PRIVATE(MODULE)
       macos_tlv_atexit(@destructor thread_exit_callback<-, @state state<-);
       state.exit_hook_armed := TRUE;
     }
-    STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
+    STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC || OS_IS_BSD)
     {
       ASSERT(pthread_thread_exit_key_initialized, "Thread exit key is not initialized.");
-      IF (glibc_pthread_setspecific(
-        @key glibc_thread_exit_key,
+      IF (native_pthread_setspecific(
+        @key pthread_thread_exit_key,
         @state state<-
       ) != 0)
       {
@@ -116,9 +125,9 @@ PRIVATE(MODULE)
       RETURN;
     }
 
-    STATIC_IF(ENVIRONMENT_IS_GLIBC)
+    STATIC_IF(ENVIRONMENT_IS_GLIBC || OS_IS_BSD)
     {
-      IF (glibc_pthread_setspecific(@key glibc_thread_exit_key, @state null_thread_exit_hook_value()) != 0)
+      IF (native_pthread_setspecific(@key pthread_thread_exit_key, @state null_thread_exit_hook_value()) != 0)
       {
         PANIC "pthread_setspecific failed while disarming Quxlang TLS teardown.";
       }
@@ -140,9 +149,9 @@ PRIVATE(MODULE)
   {
     RETURN;
   }
-  STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
+  STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC || OS_IS_BSD)
   {
-    IF (glibc_pthread_key_create(@key glibc_thread_exit_key<-, @destructor thread_exit_callback<-) != 0)
+    IF (native_pthread_key_create(@key pthread_thread_exit_key<-, @destructor thread_exit_callback<-) != 0)
     {
       PANIC "pthread_key_create failed for Quxlang TLS teardown.";
     }

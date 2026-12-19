@@ -2,8 +2,9 @@
 
 Module `io` · source file `kqueue_processor.qxs`
 
-`io::kqueue_processor` owns a Darwin kqueue for descriptor readiness, raised
-signals and positioned file transfers. Each registration names an
+`io::kqueue_processor` owns a kqueue for descriptor readiness and user
+events on FreeBSD, OpenBSD and macOS. On macOS the processor also accepts
+positioned file transfers. Each registration names an
 `io::kqueue_target`. The processor dequeues events and delivers each event to
 the target of its registration.
 
@@ -11,11 +12,11 @@ the target of its registration.
 
 Construction opens a kqueue and sets its close-on-exec flag. Construction,
 registration and wait failures throw `io::kqueue_error`. Its `code` field holds
-the Darwin `errno` as an `I32`.
+the native `errno` as an `I32`.
 
 The processor has a stable address (`STRUCT ROOTED`). Registration, raising and
 event processing can run concurrently on any threads. Several threads can
-process events at the same time. Darwin hands each event to one of them, and
+process events at the same time. The kernel hands each event to one of them, and
 that thread delivers it. A target can receive its event before the registering
 call returns.
 
@@ -24,8 +25,9 @@ target has received its final event. Closing the queue discards remaining
 readiness and signal registrations. A close failure panics. The caller owns
 each file descriptor that it registers or uses for a transfer.
 
-`io::async_runtime` uses one kqueue on macOS for socket readiness, native
-file completions and waking the worker elected to poll the queue.
+`io::async_runtime` uses one kqueue for socket readiness and for waking the
+worker elected to poll the queue. On macOS the same kqueue receives native
+file completions.
 
 ## Targets
 
@@ -34,7 +36,7 @@ file completions and waking the worker elected to poll the queue.
 {
   .context VAR MUT->VOID;
   .deliver VAR CONST->PROCEDURE(@context MUT->VOID,
-    @event CONST->syscall::macos::kernel_event);
+    @event CONST->syscall::hosted_posix::kernel_event);
 }
 ```
 
@@ -48,7 +50,8 @@ A target serves one pending registration at a time, except that a raised
 target keeps its persistent registration. The address of the target
 distinguishes registrations of the same descriptor and condition.
 
-Three functions decode the event that a target receives:
+The following functions decode events. The two transfer functions are
+available only on macOS.
 
 | Function | Result |
 | --- | --- |
@@ -56,7 +59,7 @@ Three functions decode the event that a target receives:
 | `io::kqueue_transfer_error(@event event)` | The `errno` of a completed file transfer, or zero on success. |
 | `io::kqueue_transfer_size(@event event)` | The byte count of a successful file transfer. |
 
-Each function accepts `CONST& syscall::macos::kernel_event`. A receiver applies
+Each function accepts `CONST& syscall::hosted_posix::kernel_event`. A receiver applies
 the function that corresponds to the registration it made.
 
 ## Descriptor readiness
@@ -70,8 +73,14 @@ Each function arms a one-shot registration for the descriptor and the target.
 The target receives one event when the descriptor becomes readable or writable.
 Distinct targets observe the same condition independently, and each receives
 its own event. The descriptor stays open until the event is delivered.
-A registration that Darwin rejects throws `io::kqueue_error`, and the target
-receives no event.
+A rejected registration throws `io::kqueue_error`, and the target receives no
+event.
+
+FreeBSD and OpenBSD use a private close-on-exec duplicate of the descriptor
+for each readiness registration. The duplicate counts toward the descriptor
+limit until the processor dequeues the one-shot event or removes a persistent
+watch. The event's `identifier` field contains the original descriptor.
+macOS distinguishes registrations by target with `EV_UDATA_SPECIFIC`.
 
 ## Raised targets
 
@@ -95,7 +104,7 @@ An event already dequeued can reach the target after deletion. The target must
 outlive dispatch of every such event. The scoped TCP reader manages this
 lifetime for a connection. [Socket references](../net/socket-references.md)
 
-## Positioned file transfers
+## Positioned file transfers on macOS
 
 ```quxlang
 ::kqueue_transfer_request STRUCT ROOTED
@@ -144,7 +153,7 @@ maximum returns immediately and leaves pending events available to later calls.
 
 If a receiver throws, the processor delivers every remaining event from that
 native dequeue before rethrowing the first receiver exception. Events that
-Darwin has yet to dequeue are available to a subsequent call.
+the kernel has yet to dequeue are available to a subsequent call.
 
 The timeout applies to the first dequeue. A zero timeout polls, a positive
 value bounds the wait in milliseconds, and a negative value waits indefinitely.
@@ -163,7 +172,7 @@ call.
     .target.deliver := on_event<-;
   }
 
-  ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+  ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
   {
     VAR self := context AS REINTERPRET MUT->wake;
     self->.count++;
@@ -176,4 +185,4 @@ processor.raise(@target signal.target);
 VAR delivered SZ := processor.process_events(@maximum 8, @timeout_milliseconds 1000);
 ```
 
-The declarations are available on `OS_IS_MACOS`.
+The processor is available when `OS_IS_MACOS || OS_IS_BSD` holds.

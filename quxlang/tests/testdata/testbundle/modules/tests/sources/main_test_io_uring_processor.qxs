@@ -28,7 +28,7 @@ IMPORT syscall;
         entry.descriptor := .descriptor;
         entry.length := 1;
         entry.operation_flags := 1;
-        STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+        STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
       }
     }
     DOC <$ Records intermediate updates and terminal notifications separately. $>
@@ -93,7 +93,7 @@ IMPORT syscall;
   DOC <$ A multishot registration survives intermediate updates and cancellation produces separate terminal notifications. $>
   ::multishot UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 526336);
+    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
     DEFER { syscall::linux::close(@fd descriptor); }
     VAR processor io::io_uring_processor;
@@ -116,14 +116,14 @@ IMPORT syscall;
     processor.flush();
     LOOP WHILE(processor.pending_count() != 0) DO { receive(@processor processor); };
     TEST_ASSERT(poll.final_notifications == 1);
-    TEST_ASSERT(poll.last_result == (-125));
+    TEST_ASSERT(poll.last_result == (0 AS I32) - syscall::linux::error_cancelled);
     TEST_ASSERT(cancelled.final_notifications == 1 && cancelled.last_result == 0);
   }
 
   DOC <$ Completion notification signals a registered eventfd independently of callback dispatch. $>
   ::completion_event UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags 526336);
+    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
     DEFER { syscall::linux::close(@fd descriptor); }
     VAR processor io::io_uring_processor;

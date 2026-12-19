@@ -197,13 +197,14 @@ PRIVATE(MODULE)
       LOOP WHILE(.processor.dispatch_completions(@maximum 1, @notify probe) == 0) DO { .processor.wait(); };
       IF (result == uring_wake_would_block) { RETURN TRUE; }
       // EINVAL, EOPNOTSUPP, ENOSYS, EPERM or EACCES indicate an unavailable operation.
-      IF (result == -22 || result == -95 || result == -38 || result == -1 || result == -13) { RETURN FALSE; }
+      IF (result == -22 || result == (0 AS I32) - syscall::linux::error_unsupported_operation ||
+          result == (0 AS I32) - syscall::linux::error_unimplemented || result == -1 || result == -13) { RETURN FALSE; }
       THROW io_uring_error::initialization_failed;
     }
 
     .open_wake_counter FUNCTION() MUT
     {
-      VAR descriptor io_descriptor_ref :(@native_handle syscall::linux::eventfd2(@initial 0, @flags 526336));
+      VAR descriptor io_descriptor_ref :(@native_handle syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec));
       IF (descriptor.is_valid() == FALSE) { THROW io_uring_error::initialization_failed; }
       .wake_counter := file(@native_ref file_ref(@descriptor descriptor));
     }

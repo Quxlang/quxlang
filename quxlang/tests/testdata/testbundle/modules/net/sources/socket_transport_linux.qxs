@@ -10,8 +10,9 @@ PRIVATE(MODULE)
   ::ipv4_fragmentation_option INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 10;
   ::ipv6_fragmentation_option INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 23;
   ::prevent_fragmentation_value INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 3;
-  ::socket_option_level INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 1;
-  ::receive_buffer_option INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 8;
+  ::socket_option_level INCLUDE_IF(OS_IS_LINUX) STATIC I32 := syscall::linux::socket_option_level;
+  ::reuse_port_option INCLUDE_IF(OS_IS_LINUX) STATIC I32 := syscall::linux::socket_reuse_port_option;
+  ::receive_buffer_option INCLUDE_IF(OS_IS_LINUX) STATIC I32 := syscall::linux::socket_receive_buffer_option;
 
   DOC <$ The translate_socket_error function translates the target's socket error numbers into portable categories. $>
   ::translate_socket_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@code I64): error
@@ -25,31 +26,31 @@ PRIVATE(MODULE)
     {
       RETURN error::permission_denied;
     }
-    IF (code == 98)
+    IF (code == (syscall::linux::error_address_in_use AS I64))
     {
       RETURN error::address_in_use;
     }
-    IF (code == 99)
+    IF (code == (syscall::linux::error_address_unavailable AS I64))
     {
       RETURN error::address_unavailable;
     }
-    IF (code == 111)
+    IF (code == (syscall::linux::error_connection_refused AS I64))
     {
       RETURN error::connection_refused;
     }
-    IF (code == 104)
+    IF (code == (syscall::linux::error_connection_reset AS I64))
     {
       RETURN error::connection_reset;
     }
-    IF (code == 103)
+    IF (code == (syscall::linux::error_connection_aborted AS I64))
     {
       RETURN error::connection_aborted;
     }
-    IF (code == 101)
+    IF (code == (syscall::linux::error_network_unreachable AS I64))
     {
       RETURN error::network_unreachable;
     }
-    IF (code == 110)
+    IF (code == (syscall::linux::error_timed_out AS I64))
     {
       RETURN error::timed_out;
     }
@@ -65,7 +66,7 @@ PRIVATE(MODULE)
     {
       RETURN error::resource_limit;
     }
-    IF (code == 90)
+    IF (code == (syscall::linux::error_message_too_large AS I64))
     {
       RETURN error::message_too_large;
     }
@@ -73,7 +74,7 @@ PRIVATE(MODULE)
     {
       RETURN error::invalid_argument;
     }
-    IF (code == 92 || code == 95)
+    IF (code == (syscall::linux::error_protocol_option AS I64) || code == (syscall::linux::error_unsupported_operation AS I64))
     {
       RETURN error::unsupported;
     }
@@ -85,7 +86,7 @@ PRIVATE(MODULE)
     {
       RETURN error::resource_limit;
     }
-    IF (code == 105)
+    IF (code == (syscall::linux::error_no_buffers AS I64))
     {
       RETURN error::resource_limit;
     }
@@ -93,15 +94,15 @@ PRIVATE(MODULE)
     {
       RETURN error::closed;
     }
-    IF (code == 107)
+    IF (code == (syscall::linux::error_not_connected AS I64))
     {
       RETURN error::closed;
     }
-    IF (code == 97)
+    IF (code == (syscall::linux::error_address_family AS I64))
     {
       RETURN error::unsupported;
     }
-    IF (code == 113)
+    IF (code == (syscall::linux::error_host_unreachable AS I64))
     {
       RETURN error::network_unreachable;
     }
@@ -132,7 +133,7 @@ PRIVATE(MODULE)
       protocol := 17; native_kind := 2;
     }
     VAR handle native_socket_ref := invalid_socket_handle();
-    handle := syscall::linux::socket(@family family, @kind native_kind #|| 526336, @protocol protocol);
+    handle := syscall::linux::socket(@family family, @kind native_kind #|| syscall::linux::nonblocking_close_on_exec, @protocol protocol);
     IF (handle < 0)
     {
       THROW translate_socket_error(@code 0 - (handle AS I64));
@@ -149,7 +150,7 @@ PRIVATE(MODULE)
     IF (status != 0)
     {
       VAR code I64 := socket_failure_code(@status status AS I64);
-      IF (code == 115 || code == 4) { RETURN FALSE; }
+      IF (code == (syscall::linux::error_in_progress AS I64) || code == 4) { RETURN FALSE; }
 
       VAR failure error := translate_socket_error(@code code);
       IF (failure == error::would_block) { RETURN FALSE; }
@@ -162,7 +163,7 @@ PRIVATE(MODULE)
   ::accept_socket INCLUDE_IF(OS_IS_LINUX) FUNCTION(@handle native_socket_ref, @result MUT& tcp_connection): BOOL
   {
     VAR accepted native_socket_ref := invalid_socket_handle();
-    accepted := syscall::linux::accept(@socket handle, @address NULL, @length NULL, @flags 526336);
+    accepted := syscall::linux::accept(@socket handle, @address NULL, @length NULL, @flags syscall::linux::nonblocking_close_on_exec);
     IF (accepted < 0)
     {
       VAR failure error := translate_socket_error(@code socket_failure_code(@status accepted AS I64));

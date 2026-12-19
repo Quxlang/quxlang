@@ -55,7 +55,7 @@ namespace quxlang
     };
 
     /**
-     * elf_linker links Linux ELF relocatable objects into one executable image.
+     * elf_linker links ELF relocatable objects into one executable image.
      *
      * The linker consumes the object bytes in memory and returns the final ELF file bytes
      * without creating intermediate files.
@@ -64,10 +64,16 @@ namespace quxlang
     {
     public:
         /**
-         * Links one Linux ELF executable from the provided relocatable object files.
+         * Links one ELF executable from the provided relocatable object files.
          *
          * The entry symbol must be defined by one input object, typically `_start`.
          */
+        auto link_executable(machine_target_info const& machine,
+                             std::vector< std::vector< std::byte > > const& object_files,
+                             std::string const& entry_symbol,
+                             elf_link_options const& options = {}) const -> std::vector< std::byte >;
+
+        /** Links a Linux executable and rejects targets for other operating systems. */
         auto link_linux_executable(machine_target_info const& machine,
                                    std::vector< std::vector< std::byte > > const& object_files,
                                    std::string const& entry_symbol,

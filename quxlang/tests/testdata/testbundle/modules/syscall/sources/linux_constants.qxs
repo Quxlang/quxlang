@@ -1,0 +1,44 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ SPARC Linux assigns distinct bits to several descriptor flags and uses
+    different socket option numbers and error codes. Static initializers select
+    the ABI constants at compile time. $>
+  PRIVATE(MODULE) ::abi_value FUNCTION(@common I32, @sparc I32): I32
+  {
+    STATIC_IF(ARCH_IS_SPARC64) {
+      RETURN sparc;
+    } STATIC_ELSE {
+      RETURN common;
+    }
+  }
+
+  ::descriptor_close_on_exec STATIC I32 := abi_value(@common 524288, @sparc 4194304);
+  ::descriptor_nonblocking STATIC I32 := abi_value(@common 2048, @sparc 16384);
+  ::nonblocking_close_on_exec STATIC I32 := descriptor_nonblocking #|| descriptor_close_on_exec;
+
+  ::socket_option_level STATIC I32 := abi_value(@common 1, @sparc 65535);
+  ::socket_error_option STATIC I32 := abi_value(@common 4, @sparc 4103);
+  ::socket_receive_buffer_option STATIC I32 := abi_value(@common 8, @sparc 4098);
+  ::socket_reuse_port_option STATIC I32 := abi_value(@common 15, @sparc 512);
+
+  ::error_timer_expired STATIC I32 := abi_value(@common 62, @sparc 73);
+  ::error_cancelled STATIC I32 := abi_value(@common 125, @sparc 127);
+  ::error_unimplemented STATIC I32 := abi_value(@common 38, @sparc 90);
+  ::error_unsupported_operation STATIC I32 := abi_value(@common 95, @sparc 45);
+  ::error_address_in_use STATIC I32 := abi_value(@common 98, @sparc 48);
+  ::error_address_unavailable STATIC I32 := abi_value(@common 99, @sparc 49);
+  ::error_connection_refused STATIC I32 := abi_value(@common 111, @sparc 61);
+  ::error_connection_reset STATIC I32 := abi_value(@common 104, @sparc 54);
+  ::error_connection_aborted STATIC I32 := abi_value(@common 103, @sparc 53);
+  ::error_network_unreachable STATIC I32 := abi_value(@common 101, @sparc 51);
+  ::error_timed_out STATIC I32 := abi_value(@common 110, @sparc 60);
+  ::error_message_too_large STATIC I32 := abi_value(@common 90, @sparc 40);
+  ::error_protocol_option STATIC I32 := abi_value(@common 92, @sparc 42);
+  ::error_no_buffers STATIC I32 := abi_value(@common 105, @sparc 55);
+  ::error_not_connected STATIC I32 := abi_value(@common 107, @sparc 57);
+  ::error_address_family STATIC I32 := abi_value(@common 97, @sparc 47);
+  ::error_host_unreachable STATIC I32 := abi_value(@common 113, @sparc 65);
+  ::error_in_progress STATIC I32 := abi_value(@common 115, @sparc 36);
+}

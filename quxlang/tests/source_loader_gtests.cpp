@@ -467,6 +467,24 @@ TEST(source_loader, rejects_invalid_benchmark_configuration)
     }
 }
 
+TEST(source_loader, rejects_incompatible_bsd_and_linux_target_settings)
+{
+    for (std::string const& target : {
+             "{platform: freebsd, cpu: ARM64}",
+             "{platform: openbsd, cpu: x64, environment: static}",
+             "{platform: freebsd, cpu: x64, binary: pe}",
+             "{platform: linux, cpu: x64, environment: bsd_libc}",
+             "{platform: windows, cpu: POWERPC64LE}",
+             "{platform: linux, cpu: SPARC64, environment: glibc}",
+             "{platform: linux, cpu: LOONGARCH64, binary: macho}"})
+    {
+        SCOPED_TRACE(target);
+        YAML::Node config = YAML::Load("outputs: {}\ntargets: {app: " + target + "}");
+        quxlang::source_bundle bundle;
+        EXPECT_THROW(quxlang::detail::parse_build_configuration(config, bundle, std::nullopt), quxlang::compilation_error);
+    }
+}
+
 TEST(source_loader, parses_macho_minimum_os_version)
 {
     for (std::pair< std::string, quxlang::macho_version > const& item : std::vector< std::pair< std::string, quxlang::macho_version > >{

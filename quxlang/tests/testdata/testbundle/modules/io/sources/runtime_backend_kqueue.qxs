@@ -4,7 +4,7 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
-::kqueue_read_watch INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_read_watch INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
@@ -22,7 +22,7 @@ DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The
       .target.deliver := dispatch<-;
     }
 
-    ::dispatch FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::dispatch FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR watch := context AS REINTERPRET MUT->kqueue_read_watch;
       watch->.access.lock();
@@ -36,12 +36,11 @@ DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The
 PRIVATE(MODULE)
 {
   DOC <$
-    Supplies the macOS mechanisms of an async_runtime: one kqueue for socket
-    readiness and native file completions, and a worker pool for positioned
-    transfers that the kernel does not accept. An elected idle worker dequeues
+    The runtime uses a kqueue for socket readiness and a worker pool for
+    positioned file transfers. Darwin also supports native file completions. An elected idle worker dequeues
     events while the remaining workers run invocations or wait for work.
     $>
-  ::runtime_backend INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  ::runtime_backend INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .processor VAR kqueue_processor;
     .wake_target VAR kqueue_target;
@@ -49,16 +48,18 @@ PRIVATE(MODULE)
     .file_work VAR file_work_pool;
     .stream_work VAR file_work_pool;
     DOC <$ Records whether the running kernel delivers file completions through the kqueue. $>
-    .native_aio VAR BOOL;
+    .native_aio INCLUDE_IF(OS_IS_MACOS) VAR BOOL;
 
     DOC <$ The wake event carries no work. Its delivery returns a worker from its wait. $>
-    ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event) {}
+    ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event) {}
 
     .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2),
       @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))
       :> .file_work:(@workers file_workers), .stream_work:(@workers file_workers)
     {
-      .native_aio := kqueue_native_aio_available();
+      STATIC_IF(OS_IS_MACOS) {
+        .native_aio := kqueue_native_aio_available();
+      }
       .wake_target.deliver := ignore_event<-;
     }
 

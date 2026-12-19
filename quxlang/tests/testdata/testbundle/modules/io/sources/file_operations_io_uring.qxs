@@ -32,7 +32,7 @@ PRIVATE(MODULE)
       entry.opcode := 6; // IORING_OP_POLL_ADD
       STATIC_IF(writing) { entry.operation_flags := 4; } // POLLOUT
       STATIC_ELSE { entry.operation_flags := 1; } // POLLIN
-      STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
+      STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
       RETURN;
     }
     STATIC_IF(writing) { entry.opcode := 23; } // IORING_OP_WRITE

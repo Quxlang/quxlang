@@ -21,8 +21,10 @@ DOC <$ Identifies a terminal native cancellation status for the current platform
 ::is_cancelled_status FUNCTION(@code U32): BOOL
 {
   STATIC_IF(OS_IS_WINDOWS) { RETURN code == 995; } // ERROR_OPERATION_ABORTED
-  STATIC_ELSE STATIC_IF(OS_IS_LINUX) { RETURN code == 125; } // ECANCELED
-  STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN code == 89; } // ECANCELED
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX) { RETURN code == (syscall::linux::error_cancelled AS ASSUME U32); } // ECANCELED
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN code == 89; }
+  STATIC_ELSE STATIC_IF(OS_IS_FREEBSD) { RETURN code == 85; }
+  STATIC_ELSE STATIC_IF(OS_IS_OPENBSD) { RETURN code == 88; } // ECANCELED
   STATIC_ELSE { RETURN FALSE; }
 }
 
@@ -52,7 +54,7 @@ PRIVATE(MODULE)
   DOC <$
     Caps one native POSIX transfer at the maximum signed 32-bit byte count.
     $>
-  ::posix_transfer_size INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+  ::posix_transfer_size INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
     FUNCTION(@size SZ): U32
   {
     VAR maximum U32 := 2147483647;
@@ -72,8 +74,8 @@ PRIVATE(MODULE)
 
   DOC <$ Recovers the errno value from the raw result of a failed Linux transfer, which is its negation. $>
   ::posix_transfer_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
-  DOC <$ Reads the errno value that Darwin recorded for the calling thread's failed transfer. $>
-  ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@size SZ): U32 { RETURN syscall::macos::errno_location()-> AS ASSUME U32; }
+  DOC <$ Reads the errno value that the C library recorded for the calling thread's failed transfer. $>
+  ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@size SZ): U32 { RETURN syscall::hosted_posix::errno_location()-> AS ASSUME U32; }
 }
 
 DOC <$
@@ -282,7 +284,7 @@ DOC <$
   CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_random_access_file);
 
 DOC <$ Borrows an open native file descriptor or Windows file handle. The caller owns its lifetime. $>
-::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT
+::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT
 {
   .descriptor VAR io_descriptor_ref;
 
@@ -296,7 +298,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   .is_valid FUNCTION() CONST: BOOL { RETURN .descriptor.is_valid(); }
 
   DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::read(
@@ -314,7 +316,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$ Writes at most buffer.size bytes from buffer and returns the native outcome. $>
-  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
+  PRIVATE(MODULE) .native_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
     outcome.size := posix_filesystem::write(
@@ -335,7 +337,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     Closes the referenced descriptor. This operation does not track whether
     another file_ref still refers to the same descriptor.
     $>
-  .close INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(): BOOL
+  .close INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): BOOL
   {
     RETURN posix_filesystem::close(@fd .descriptor.native_handle()) == 0;
   }
@@ -885,21 +887,30 @@ DOC <$
 PRIVATE(MODULE)
 {
   ::posix_filesystem INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux;
-  ::posix_filesystem INCLUDE_IF(OS_IS_MACOS) ALIAS syscall::macos;
+  ::posix_filesystem INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) ALIAS syscall::hosted_posix;
 
-  DOC <$ Linux returns the negated errno from open. Darwin records errno on the calling thread. $>
+  ::open_read_only_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::rdonly;
+  ::open_read_only_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::read_only;
+  ::open_read_write_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::rdwr;
+  ::open_read_write_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::read_write;
+  ::open_create_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::creat;
+  ::open_create_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::create;
+  ::open_truncate_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::trunc;
+  ::open_truncate_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::truncate;
+
+  DOC <$ Linux returns the negated errno from open. The C library records errno on the calling thread. $>
   ::posix_open_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@result I32): I32
   {
     RETURN 0 - result;
   }
 
-  ::posix_open_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@result I32): I32
+  ::posix_open_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32): I32
   {
-    RETURN syscall::macos::errno_location()->;
+    RETURN syscall::hosted_posix::errno_location()->;
   }
 
   DOC <$ Produces a terminated native pathname after rejecting embedded null bytes. $>
-  ::posix_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
+  ::posix_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
   {
     VAR native_path std::dynarr#BYTE;
     native_path.reserve(path.size() +? 1);
@@ -918,17 +929,28 @@ PRIVATE(MODULE)
     Embedded null bytes and other open failures throw an I32 value.
     Creation permissions are read/write for all users, restricted by the process umask.
     $>
-  ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+  ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
     FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
   {
     VAR native_path := posix_path(path);
-    VAR descriptor I32 := posix_filesystem::open(
-      @path native_path[&0],
-      @flags flags #|| posix_filesystem::open_flags::cloexec,
-      @mode posix_filesystem::file_mode::rusr #|| posix_filesystem::file_mode::wusr
-        #|| posix_filesystem::file_mode::rgrp #|| posix_filesystem::file_mode::wgrp
-        #|| posix_filesystem::file_mode::roth #|| posix_filesystem::file_mode::woth
-    );
+    VAR descriptor I32;
+    STATIC_IF(OS_IS_BSD) {
+      descriptor := posix_filesystem::open(
+        @path native_path[&0],
+        @flags flags #|| posix_filesystem::close_on_exec,
+        @mode posix_filesystem::file_mode::read_user #|| posix_filesystem::file_mode::write_user
+          #|| posix_filesystem::file_mode::read_group #|| posix_filesystem::file_mode::write_group
+          #|| posix_filesystem::file_mode::read_other #|| posix_filesystem::file_mode::write_other
+      );
+    } STATIC_ELSE {
+      descriptor := posix_filesystem::open(
+        @path native_path[&0],
+        @flags flags #|| posix_filesystem::open_flags::cloexec,
+        @mode posix_filesystem::file_mode::rusr #|| posix_filesystem::file_mode::wusr
+          #|| posix_filesystem::file_mode::rgrp #|| posix_filesystem::file_mode::wgrp
+          #|| posix_filesystem::file_mode::roth #|| posix_filesystem::file_mode::woth
+      );
+    }
     IF (descriptor < 0) {
       IF (allow_missing && posix_open_error(@result descriptor) == 2) { // ENOENT
         RETURN file();
@@ -944,10 +966,10 @@ DOC <$
   is true, an absent path produces a closed file. Embedded null bytes and
   other open failures throw an I32 value. The file is closed during unwinding.
   $>
-::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
-  RETURN open_posix(@path path, @flags posix_filesystem::rdonly, @allow_missing allow_missing);
+  RETURN open_posix(@path path, @flags open_read_only_flag, @allow_missing allow_missing);
 }
 
 DOC <$
@@ -955,11 +977,11 @@ DOC <$
   owner. Existing contents are preserved. Embedded null bytes and open failures
   throw an I32 value. Creation permissions are restricted by the process umask.
   $>
-::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string): file
 {
   RETURN open_posix(@path path,
-    @flags posix_filesystem::open_flags::rdwr #|| posix_filesystem::open_flags::creat);
+    @flags open_read_write_flag #|| open_create_flag);
 }
 
 DOC <$
@@ -967,12 +989,12 @@ DOC <$
   existing contents, and returns its owner. Embedded null bytes and open failures
   throw an I32 value. Creation permissions are restricted by the process umask.
   $>
-::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string): file
 {
   RETURN open_posix(@path path,
-    @flags posix_filesystem::open_flags::rdwr #|| posix_filesystem::open_flags::creat
-      #|| posix_filesystem::open_flags::trunc);
+    @flags open_read_write_flag #|| open_create_flag
+      #|| open_truncate_flag);
 }
 
 DOC <$

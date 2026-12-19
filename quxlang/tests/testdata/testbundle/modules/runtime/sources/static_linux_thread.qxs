@@ -224,7 +224,7 @@ PRIVATE(MODULE)
     {
       RETURN 0;
     }
-    STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64)
+    STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64 || ARCH_IS_POWERPC64LE || ARCH_IS_LOONGARCH64)
     {
       RETURN template_offset;
     }
@@ -305,6 +305,30 @@ LABEL static_linux_x86_set_thread_area_done;
     RET
   }
 
+  ::static_linux_install_thread_pointer ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE); RETURN I32)
+  {
+    ADDI 13, 3, 28672
+    LI 3, 0
+    BLR
+  }
+
+  ::static_linux_install_thread_pointer ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE); RETURN I32)
+  {
+    MOV %o0, %g7
+    RETL
+    MOV 0, %o0
+  }
+
+  ::static_linux_install_thread_pointer ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE); RETURN I32)
+  {
+    MOVE $tp, $a0
+    MOVE $a0, $zero
+    JR $ra
+  }
+
   ::static_linux_install_thread_pointer_z ASM_PROCEDURE Z_ARCH
     CALLABLE CALLCONV CCALL(@thread_pointer MUT=>>TYPED_STORAGE(BYTE); RETURN I32)
   {
@@ -374,7 +398,7 @@ DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if 
   {
     layout_size := thread_pointer_offset;
   }
-  STATIC_IF((ARCH_IS_ARM32 || ARCH_IS_ARM64 || ARCH_IS_RISCV32 || ARCH_IS_RISCV64) == FALSE)
+  STATIC_IF((ARCH_IS_ARM32 || ARCH_IS_ARM64 || ARCH_IS_RISCV32 || ARCH_IS_RISCV64 || ARCH_IS_POWERPC64LE || ARCH_IS_LOONGARCH64) == FALSE)
   {
     VAR thread_control_block_end SZ := static_linux_checked_size_add(
       @left thread_pointer_offset,
@@ -583,6 +607,9 @@ DOC <$ Installs the initial thread's PT_TLS image when no hosted loader provides
     STATIC_ELSE STATIC_IF(ARCH_IS_RISCV64)
     {
       status := static_linux_install_thread_pointer_riscv64(@thread_pointer block.thread_pointer);
+    }
+    STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE || ARCH_IS_SPARC64 || ARCH_IS_LOONGARCH64) {
+      status := static_linux_install_thread_pointer(@thread_pointer block.thread_pointer);
     }
     STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH)
     {
@@ -844,4 +871,99 @@ LABEL static_linux_clone_z_parent;
   LG %r7, 160(%r15)
   AGHI %r15, 168
   BR %r14
+}
+
+DOC <$ The PowerPC64 thread pointer addresses the TLS image plus the ELFv2 bias of 0x7000. The child starts with a fresh linkage area. $>
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_POWERPC64LE)
+  ASM_PROCEDURE POWERPC64LE
+  CALLABLE CALLCONV CCALL(
+    @flags UINTPTR,
+    @child_stack MUT=>>TYPED_STORAGE(BYTE),
+    @parent_tid MUT->ATOMIC#I32,
+    @tls MUT=>>TYPED_STORAGE(BYTE),
+    @child_tid MUT->ATOMIC#I32,
+    @launch MUT->static_linux_thread_launch;
+    RETURN I32
+  )
+{
+  ADDI 4, 4, -48
+  STD 8, 32(4)
+  ADDI 6, 6, 28672
+  LI 0, 120
+  SC
+  BNS clone_success
+  NEG 3, 3
+  BLR
+  LABEL clone_success;
+  CMPDI 3, 0
+  BNELR
+  STD 3, 0(1)
+  LD 3, 32(1)
+  BL PROCEDURE_REF("", static_linux_thread_worker!$[0])
+  LI 3, 0
+  LI 0, 1
+  SC
+  TRAP
+}
+
+DOC <$ SPARC V9 reports the child in o1. Its stack reserves a register window and the outgoing argument area below the biased stack pointer. $>
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_SPARC64)
+  ASM_PROCEDURE SPARC64
+  CALLABLE CALLCONV CCALL(
+    @flags UINTPTR,
+    @child_stack MUT=>>TYPED_STORAGE(BYTE),
+    @parent_tid MUT->ATOMIC#I32,
+    @tls MUT=>>TYPED_STORAGE(BYTE),
+    @child_tid MUT->ATOMIC#I32,
+    @launch MUT->static_linux_thread_launch;
+    RETURN I32
+  )
+{
+  SUB %o1, 2239, %o1
+  MOV %o5, %g3
+  MOV 217, %g1
+  TA 0x6d
+  BCS %xcc, clone_failure
+  NOP
+  CMP %o1, 0
+  BE %xcc, clone_parent
+  NOP
+  MOV %g0, %fp
+  CALL PROCEDURE_REF("", static_linux_thread_worker!$[0])
+  MOV %g3, %o0
+  MOV 0, %o0
+  MOV 1, %g1
+  TA 0x6d
+  UNIMP 0
+  LABEL clone_failure;
+  NEG %o0
+  LABEL clone_parent;
+  RETL
+  NOP
+}
+
+DOC <$ The LoongArch64 child receives its launch record in a5 and the kernel-installed thread pointer in tp. $>
+::static_linux_clone INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC && ARCH_IS_LOONGARCH64)
+  ASM_PROCEDURE LOONGARCH64
+  CALLABLE CALLCONV CCALL(
+    @flags UINTPTR,
+    @child_stack MUT=>>TYPED_STORAGE(BYTE),
+    @parent_tid MUT->ATOMIC#I32,
+    @child_tid MUT->ATOMIC#I32,
+    @tls MUT=>>TYPED_STORAGE(BYTE),
+    @launch MUT->static_linux_thread_launch;
+    RETURN I32
+  )
+{
+  LI.W $a7, 220
+  SYSCALL 0
+  BNEZ $a0, clone_parent
+  MOVE $a0, $a5
+  BL PROCEDURE_REF("", static_linux_thread_worker!$[0])
+  MOVE $a0, $zero
+  LI.W $a7, 93
+  SYSCALL 0
+  BREAK 0
+  LABEL clone_parent;
+  JR $ra
 }

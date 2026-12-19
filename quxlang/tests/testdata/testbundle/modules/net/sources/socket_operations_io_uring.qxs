@@ -120,7 +120,7 @@ DOC <$
   {
     entry.descriptor := .socket;
     entry.opcode := 13; // IORING_OP_ACCEPT
-    entry.operation_flags := 526336; // SOCK_NONBLOCK | SOCK_CLOEXEC
+    entry.operation_flags := syscall::linux::nonblocking_close_on_exec AS ASSUME U32; // SOCK_NONBLOCK | SOCK_CLOEXEC
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>

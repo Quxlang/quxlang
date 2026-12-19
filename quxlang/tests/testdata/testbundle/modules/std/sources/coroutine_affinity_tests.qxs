@@ -21,7 +21,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ An available worker resumes an externally notified invocation while a peer is occupied. A sole busy worker delivers it after becoming available. $>
-  ::completion_progress INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) UNIT_TEST
+  ::completion_progress INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR runtime thread_pool_cort_runtime;
     LOOP VALUE(round) FROM(0 AS SZ) UNTIL(2 AS SZ) DO
@@ -57,7 +57,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A worker retains its newest locally posted operations and appends the oldest spill to the shared FIFO. $>
-  ::local_and_external_backlog INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) UNIT_TEST
+  ::local_and_external_backlog INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR scheduler cort_scheduler :(@wake_context NULL, @wake NULL);
     VAR sequence [12]U32;
@@ -88,7 +88,7 @@ PRIVATE(MODULE)
   ::child_value FUNCTION(@value U32) ASYNC: U32 { RETURN value; }
 
   DOC <$ A worker accepting two children during one activation returns before either child runs. It drives the first child before the queued sibling and delivers both results. $>
-  ::two_children_during_activation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) UNIT_TEST
+  ::two_children_during_activation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR scheduler cort_scheduler :(@wake_context NULL, @wake NULL);
     VAR first future#U32;
@@ -124,7 +124,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A reservation between poller election and entry into the processor wait wakes the elected worker and delivers the posted invocation. $>
-  ::reservation_before_processor_wait INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) UNIT_TEST
+  ::reservation_before_processor_wait INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR event semaphore;
     VAR scheduler cort_scheduler :(@wake_context event<- AS REINTERPRET MUT->VOID, @wake wake_test_poller<-);
@@ -148,7 +148,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ A worker polling a shared processor can request another idle worker to service published work before it finishes its own batch. A sole poller continues polling. $>
-  ::poller_requests_available_worker INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) UNIT_TEST
+  ::poller_requests_available_worker INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR event semaphore;
     VAR scheduler cort_scheduler :(@wake_context event<- AS REINTERPRET MUT->VOID, @wake wake_test_poller<-);

@@ -507,7 +507,7 @@ rpnx::querygraph::coroutine< quxlang::output_llvm_catalog_spec > quxlang::output
                 throw semantic_compilation_error("RUNTIME_MODULE::" + selected_runtime_start_name + " must be an ASM_PROCEDURE");
             }
             runtime_program_start = *runtime_program_start_candidate;
-            if ((is_executable_output(output_info.type)) && ((machine.os_type == os::linux && machine.binary_type == binary::elf) || (machine.os_type == os::macos && machine.binary_type == binary::macho) || (machine.os_type == os::windows && machine.binary_type == binary::pe)))
+            if (is_executable_output(output_info.type) && (machine.uses_elf_linker() || (machine.os_type == os::macos && machine.binary_type == binary::macho) || (machine.os_type == os::windows && machine.binary_type == binary::pe)))
             {
                 output_module_unit.executable_entry_symbol = to_string(*runtime_program_start);
             }
@@ -521,6 +521,10 @@ rpnx::querygraph::coroutine< quxlang::output_llvm_catalog_spec > quxlang::output
     if (early_init && output_info.type == output_kind::unit_test_suite && !runtime_program_start.has_value())
     {
         throw semantic_compilation_error("unit_test_suite output requires MODULE(RUNTIME)::PROGRAM_START");
+    }
+    if (early_init && machine.is_bsd() && is_executable_output(output_info.type) && !runtime_program_start.has_value())
+    {
+        throw semantic_compilation_error("BSD executables require MODULE(RUNTIME)::" + selected_runtime_start_name);
     }
 
     if (runtime_check_stack_request.has_value())

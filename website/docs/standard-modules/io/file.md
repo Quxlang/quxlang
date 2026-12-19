@@ -17,8 +17,8 @@ caller. `io::file_ref` borrows the native file.
 `MOVE_ONLY` removes the copy operations. The structure stores one `file_ref` in
 a `PRIVATE(CLASS)` field. The declaration carries no
 [`INCLUDE_IF`](../../reference/availability-and-targets.md) condition; the
-structure is usable on every target that declares `io::file_ref` (Linux, macOS,
-Windows, and JVM targets). Asynchronous runtime adaptation is available on Linux, macOS, and Windows.
+structure is usable on every target that declares `io::file_ref` (Linux, FreeBSD, OpenBSD, macOS,
+Windows, and JVM targets). Asynchronous runtime adaptation is available on Linux, FreeBSD, OpenBSD, macOS, and Windows.
 
 An owner is either *open* (the stored reference is valid) or *closed* (the
 stored reference is empty).

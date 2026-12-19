@@ -22,6 +22,7 @@
 #include "llvm_backend_internal.hpp"
 
 #include <llvm/ADT/APInt.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Analysis/LoopInfo.h>
@@ -32,6 +33,7 @@
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
+#include <llvm/DebugInfo/DWARF/LowLevel/DWARFDataExtractorSimple.h>
 #include <llvm/IR/CallingConv.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DIBuilder.h>
@@ -62,8 +64,10 @@
 #include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/MC/MCTargetOptions.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Object/ObjectFile.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/CodeGen.h>
+#include <llvm/Support/CommandLine.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SourceMgr.h>
@@ -78,12 +82,15 @@
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -185,6 +192,120 @@ namespace quxlang::llvm_backend::detail
         std::map< quxlang::vmir2::local_index, bool > fixed_cpu_attribute_references;
     };
 
+    /**
+     * LLVM 22 writes the process-wide min-jump-table-entries option when it
+     * constructs a PowerPC subtarget. The inliner and instruction selector
+     * for other targets read that same option. Each waiting PowerPC worker
+     * initializes its subtargets exclusively before the group runs LLVM in
+     * parallel. The last worker restores the original option.
+     */
+    class target_lowering_scope
+    {
+        inline static std::mutex options_mutex;
+        inline static std::condition_variable changed;
+        inline static std::size_t active_workers = 0;
+        inline static std::size_t waiting_powerpc_workers = 0;
+        inline static std::size_t ready_powerpc_workers = 0;
+        inline static llvm::cl::opt< unsigned >* minimum_entries = nullptr;
+        inline static unsigned previous_minimum = 0;
+
+        static void initialize_powerpc_subtargets(llvm::TargetMachine& machine, llvm::Module const& module, llvm_compilation_target const& target)
+        {
+            if (minimum_entries == nullptr)
+            {
+                auto* option = dynamic_cast< llvm::cl::opt< unsigned >* >(llvm::cl::getRegisteredOptions().lookup("min-jump-table-entries"));
+                if (option == nullptr)
+                {
+                    throw quxlang::compiler_bug("LLVM does not expose the expected jump table option");
+                }
+                minimum_entries = option;
+                previous_minimum = option->getValue();
+            }
+
+            // A linked module may contain definitions from several steppings.
+            for (llvm::Function const& function : module)
+            {
+                machine.getSubtargetImpl(function);
+            }
+
+            // IR generation starts with an empty module. New definitions use
+            // the machine's CPU and features with an optional tuning CPU.
+            llvm::FunctionType* type = llvm::FunctionType::get(llvm::Type::getVoidTy(module.getContext()), false);
+            std::unique_ptr< llvm::Function > baseline(llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage));
+            machine.getSubtargetImpl(*baseline);
+            if (target.tune_cpu.has_value())
+            {
+                baseline->addFnAttr("tune-cpu", *target.tune_cpu);
+                machine.getSubtargetImpl(*baseline);
+            }
+        }
+
+        static void finish_initialization()
+        {
+            if (--waiting_powerpc_workers == 0)
+            {
+                // Count every member before waking the group. A short job may
+                // otherwise restore the option before another worker resumes.
+                active_workers = ready_powerpc_workers;
+                ready_powerpc_workers = 0;
+                if (active_workers == 0)
+                {
+                    restore_minimum();
+                }
+                changed.notify_all();
+            }
+        }
+
+        static void restore_minimum()
+        {
+            if (minimum_entries != nullptr)
+            {
+                minimum_entries->setValue(previous_minimum);
+                minimum_entries = nullptr;
+            }
+        }
+
+    public:
+        target_lowering_scope(llvm::TargetMachine& machine, llvm::Module const& module, llvm_compilation_target const& target)
+        {
+            std::unique_lock lock(options_mutex);
+            if (target.machine.cpu_type != quxlang::cpu::powerpc_64le)
+            {
+                changed.wait(lock, [] { return waiting_powerpc_workers == 0 && minimum_entries == nullptr; });
+                ++active_workers;
+                return;
+            }
+
+            ++waiting_powerpc_workers;
+            changed.wait(lock, [] { return active_workers == 0; });
+            try
+            {
+                initialize_powerpc_subtargets(machine, module, target);
+            }
+            catch (...)
+            {
+                finish_initialization();
+                throw;
+            }
+            ++ready_powerpc_workers;
+            finish_initialization();
+            changed.wait(lock, [] { return active_workers != 0; });
+        }
+
+        target_lowering_scope(target_lowering_scope const&) = delete;
+        auto operator=(target_lowering_scope const&) -> target_lowering_scope& = delete;
+
+        ~target_lowering_scope()
+        {
+            std::lock_guard lock(options_mutex);
+            if (--active_workers == 0)
+            {
+                restore_minimum();
+                changed.notify_all();
+            }
+        }
+    };
+
     class llvm_module_codegen
     {
     public:
@@ -215,6 +336,7 @@ namespace quxlang::llvm_backend::detail
 
         auto preoptimize() -> quxlang::llvm_backend::llvm_preoptimized_unit
         {
+            target_lowering_scope const scope(*target_machine, *module, input.machine_target);
             generate_module();
             verify_generated_module();
 
@@ -384,6 +506,45 @@ namespace quxlang::llvm_backend::detail
         }
 
     public:
+        /** Configures the same calling convention for instruction selection and standalone assembly. */
+        static void configure_assembly_abi(llvm::MCTargetOptions& options, quxlang::cpu processor)
+        {
+            if (processor == quxlang::cpu::riscv_32)
+            {
+                options.ABIName = "ilp32d";
+            }
+            else if (processor == quxlang::cpu::riscv_64 || processor == quxlang::cpu::loongarch_64)
+            {
+                options.ABIName = "lp64d";
+            }
+            else if (processor == quxlang::cpu::powerpc_64le)
+            {
+                options.ABIName = "elfv2";
+            }
+        }
+
+        /** Emits identical assembly for module-level and separately assembled procedures. */
+        static auto render_assembly(llvm_compilation_target const& target, asm_procedure const& procedure) -> std::string
+        {
+            cpu const processor = assembly_architecture_cpu(procedure.architecture);
+            if (processor == cpu::none || processor != target.machine.cpu_type)
+            {
+                throw semantic_compilation_error("Invalid asm procedure architecture for LLVM target: " + procedure.architecture);
+            }
+            bool const elf = target.machine.binary_type == binary::elf;
+            if (processor == cpu::x86_32 || processor == cpu::x86_64)
+            {
+                return convert_to_x64_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, elf);
+            }
+
+            std::string instruction_set;
+            if (processor == cpu::riscv_32 || processor == cpu::riscv_64)
+            {
+                instruction_set = riscv_architecture_string(target);
+            }
+            return convert_to_gnu_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, processor, instruction_set, elf);
+        }
+
         /** Returns the canonical RISC-V ISA string for the configured LLVM target features. */
         static auto riscv_architecture_string(quxlang::llvm_backend::llvm_compilation_target const& target) -> std::string
         {
@@ -1037,6 +1198,21 @@ namespace quxlang::llvm_backend::detail
                 ::LLVMInitializeSystemZTargetMC();
                 ::LLVMInitializeSystemZAsmParser();
                 ::LLVMInitializeSystemZAsmPrinter();
+                ::LLVMInitializePowerPCTargetInfo();
+                ::LLVMInitializePowerPCTarget();
+                ::LLVMInitializePowerPCTargetMC();
+                ::LLVMInitializePowerPCAsmParser();
+                ::LLVMInitializePowerPCAsmPrinter();
+                ::LLVMInitializeSparcTargetInfo();
+                ::LLVMInitializeSparcTarget();
+                ::LLVMInitializeSparcTargetMC();
+                ::LLVMInitializeSparcAsmParser();
+                ::LLVMInitializeSparcAsmPrinter();
+                ::LLVMInitializeLoongArchTargetInfo();
+                ::LLVMInitializeLoongArchTarget();
+                ::LLVMInitializeLoongArchTargetMC();
+                ::LLVMInitializeLoongArchAsmParser();
+                ::LLVMInitializeLoongArchAsmPrinter();
                 return true;
             }();
             (void)initialized;
@@ -1136,10 +1312,7 @@ namespace quxlang::llvm_backend::detail
 
             llvm::TargetOptions options;
             options.ExceptionModel = llvm::ExceptionHandling::DwarfCFI;
-            if (machine.cpu_type == quxlang::cpu::riscv_32 || machine.cpu_type == quxlang::cpu::riscv_64)
-            {
-                options.MCOptions.ABIName = machine.cpu_type == quxlang::cpu::riscv_32 ? "ilp32d" : "lp64d";
-            }
+            configure_assembly_abi(options.MCOptions, machine.cpu_type);
             // The native runtime requires DWARF records for every frame, including compact-unwind candidates.
             options.MCOptions.EmitDwarfUnwind = llvm::EmitDwarfUnwindType::Always;
             llvm::Reloc::Model reloc_model = llvm::Reloc::Model::Static;
@@ -1149,9 +1322,14 @@ namespace quxlang::llvm_backend::detail
                 code_model = llvm::CodeModel::Large;
             }
 
-            if (machine.cpu_type == quxlang::cpu::riscv_32 || machine.cpu_type == quxlang::cpu::riscv_64)
+            if (machine.cpu_type == quxlang::cpu::riscv_32 || machine.cpu_type == quxlang::cpu::riscv_64 || machine.cpu_type == quxlang::cpu::powerpc_64le)
             {
                 code_model = llvm::CodeModel::Medium;
+            }
+            if (machine.cpu_type == quxlang::cpu::sparc_64 || machine.cpu_type == quxlang::cpu::loongarch_64)
+            {
+                // Static ELF images occupy the low 32 bits of the address space.
+                code_model = llvm::CodeModel::Small;
             }
 
             std::string codegen_features = compilation_target.target_features;
@@ -1175,6 +1353,154 @@ namespace quxlang::llvm_backend::detail
 
     public:
         /**
+         * Baseline SPARC V9 has MULX but no instruction for the high half of
+         * a 64-bit product. LLVM otherwise calls __multi3 even for a checked
+         * 64-bit multiplication. Each 32-bit partial product plus the existing
+         * digit and carry fits in exactly 64 bits.
+         */
+        static void expand_sparc_multiply(llvm::Instruction& instruction)
+        {
+            llvm::IRBuilder<> arithmetic(&instruction);
+            llvm::Value* left = instruction.getOperand(0);
+            llvm::Value* right = instruction.getOperand(1);
+            unsigned const width = left->getType()->getIntegerBitWidth();
+            bool const checked = instruction.getOpcode() != llvm::Instruction::Mul;
+            unsigned const product_width = checked ? width * 2 : width;
+            llvm::IntegerType* product_type = arithmetic.getIntNTy(product_width);
+            unsigned const digits = (width + 31) / 32;
+            unsigned const product_digits = (product_width + 31) / 32;
+            auto split = [&](llvm::Value* operand)
+            {
+                llvm::SmallVector< llvm::Value*, 4 > parts;
+                for (unsigned index = 0; index < digits; ++index)
+                {
+                    llvm::Value* shifted = arithmetic.CreateLShr(operand, index * 32);
+                    parts.push_back(arithmetic.CreateZExt(arithmetic.CreateTrunc(shifted, arithmetic.getInt32Ty()), arithmetic.getInt64Ty()));
+                }
+                return parts;
+            };
+
+            auto first = split(left);
+            auto second = split(right);
+            llvm::SmallVector< llvm::Value*, 4 > product(product_digits, arithmetic.getInt64(0));
+            for (unsigned i = 0; i < digits; ++i)
+            {
+                llvm::Value* carry = arithmetic.getInt64(0);
+                for (unsigned j = 0; j < digits && i + j < product_digits; ++j)
+                {
+                    llvm::Value* partial = arithmetic.CreateMul(first[i], second[j]);
+                    partial = arithmetic.CreateAdd(partial, arithmetic.CreateAdd(product[i + j], carry));
+                    product[i + j] = arithmetic.CreateAnd(partial, 0xffffffffULL);
+                    carry = arithmetic.CreateLShr(partial, 32);
+                }
+                if (i + digits < product_digits)
+                {
+                    product[i + digits] = carry;
+                }
+            }
+
+            llvm::Value* result = llvm::ConstantInt::get(product_type, 0);
+            for (unsigned index = 0; index < product_digits; ++index)
+            {
+                llvm::Value* digit = arithmetic.CreateZExt(product[index], product_type);
+                result = arithmetic.CreateOr(result, arithmetic.CreateShl(digit, index * 32));
+            }
+            if (checked)
+            {
+                bool const signed_product = llvm::cast< llvm::IntrinsicInst >(instruction).getIntrinsicID() == llvm::Intrinsic::smul_with_overflow;
+                if (signed_product)
+                {
+                    // Sign extension subtracts the other operand from the high
+                    // half for each negative input. The low half is unchanged.
+                    auto correction = [&](llvm::Value* sign, llvm::Value* other)
+                    {
+                        llvm::Value* mask = arithmetic.CreateAShr(sign, width - 1);
+                        return arithmetic.CreateShl(arithmetic.CreateZExt(arithmetic.CreateAnd(mask, other), product_type), width);
+                    };
+                    result = arithmetic.CreateSub(result, correction(left, right));
+                    result = arithmetic.CreateSub(result, correction(right, left));
+                }
+                llvm::Value* low = arithmetic.CreateTrunc(result, left->getType());
+                llvm::Value* extended = arithmetic.CreateIntCast(low, product_type, signed_product);
+                llvm::Value* overflow = arithmetic.CreateICmpNE(result, extended);
+                result = arithmetic.CreateInsertValue(llvm::PoisonValue::get(instruction.getType()), low, 0);
+                result = arithmetic.CreateInsertValue(result, overflow, 1);
+            }
+            instruction.replaceAllUsesWith(result);
+            instruction.eraseFromParent();
+        }
+
+        // Baseline V9 lacks a leading-zero instruction. A binary search for the
+        // highest set bit uses only constant shifts and avoids a compiler runtime call.
+        static void expand_sparc_leading_zero_count(llvm::IntrinsicInst& instruction)
+        {
+            llvm::IRBuilder<> builder(&instruction);
+            llvm::Value* value = instruction.getArgOperand(0);
+            auto* type = llvm::cast< llvm::IntegerType >(value->getType());
+            unsigned const width = type->getBitWidth();
+            auto constant = [type](unsigned number) { return llvm::ConstantInt::get(type, number); };
+            llvm::Value* count = builder.CreateSelect(builder.CreateIsNull(value), constant(width), constant(width - 1));
+            for (unsigned step = std::bit_floor(width - 1); step != 0; step >>= 1)
+            {
+                llvm::Value* upper = builder.CreateLShr(value, step);
+                llvm::Value* use_upper = builder.CreateIsNotNull(upper);
+                value = builder.CreateSelect(use_upper, upper, value);
+                count = builder.CreateSelect(use_upper, builder.CreateSub(count, constant(step)), count);
+            }
+            instruction.replaceAllUsesWith(count);
+            instruction.eraseFromParent();
+        }
+
+        /**
+         * LLVM 22 AddressPool::emitHeader caches the first target's pointer
+         * size in a function-local static. The entries use the actual target
+         * width. Each object has one address pool, so the header must match
+         * the object before the linker combines the DWARF contributions.
+         */
+        static void set_dwarf_address_size(llvm::SmallVectorImpl< char >& buffer)
+        {
+            llvm::StringRef bytes(buffer.data(), buffer.size());
+            auto object = llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(bytes, "quxlang-object"));
+            if (!object)
+            {
+                throw quxlang::compiler_bug("Invalid LLVM object for DWARF emission: " + llvm::toString(object.takeError()));
+            }
+            std::uint8_t const address_size = (*object)->getBytesInAddress();
+            for (llvm::object::SectionRef section : (*object)->sections())
+            {
+                auto name = section.getName();
+                if (!name)
+                {
+                    throw quxlang::compiler_bug("Invalid LLVM section name: " + llvm::toString(name.takeError()));
+                }
+                if ((*name != ".debug_addr" && *name != "__debug_addr") || section.getSize() == 0)
+                {
+                    continue;
+                }
+
+                auto contents = section.getContents();
+                if (!contents)
+                {
+                    throw quxlang::compiler_bug("Invalid DWARF address table: " + llvm::toString(contents.takeError()));
+                }
+                llvm::DWARFDataExtractorSimple data(*contents, (*object)->isLittleEndian(), address_size);
+                llvm::DataExtractor::Cursor cursor(0);
+                data.getInitialLength(cursor);
+                std::uint16_t const version = data.getU16(cursor);
+                if (llvm::Error error = cursor.takeError())
+                {
+                    throw quxlang::compiler_bug("Invalid DWARF address header: " + llvm::toString(std::move(error)));
+                }
+                if (version != 5 || cursor.tell() + 2 > contents->size())
+                {
+                    throw quxlang::compiler_bug("Expected a DWARF v5 address table header");
+                }
+                std::size_t const section_offset = static_cast< std::size_t >(contents->data() - bytes.data());
+                buffer[section_offset + cursor.tell()] = static_cast< char >(address_size);
+            }
+        }
+
+        /**
          * Emits one LLVM module to a target object file byte buffer.
          */
         static auto emit_module_object_file(llvm::Module const& source_module, quxlang::llvm_backend::llvm_compilation_target const& target) -> std::vector< std::byte >
@@ -1183,6 +1509,7 @@ namespace quxlang::llvm_backend::detail
             std::unique_ptr< llvm::Module > object_module = llvm::CloneModule(source_module);
             object_module->setTargetTriple(llvm::Triple(quxlang::lookup_llvm_triple(target.machine)));
             object_module->setDataLayout(object_target_machine->createDataLayout());
+            target_lowering_scope const scope(*object_target_machine, *object_module, target);
             llvm::SmallVector< llvm::BinaryOperator*, 4 > unsupported_divisions;
             std::uint32_t native_integer_width = object_module->getDataLayout().getLargestLegalIntTypeSizeInBits();
             for (llvm::Function& function : object_module->functions())
@@ -1249,13 +1576,43 @@ namespace quxlang::llvm_backend::detail
             }
             // Some targets also use runtime calls for the variable-width shifts introduced by
             // division expansion. Decompose them into conditional constant shifts.
+            // Remainder expansion introduces wide multiplication, and long division uses
+            // ctlz. Collect both here so the newly introduced instructions are covered.
+            llvm::SmallVector< llvm::Instruction*, 4 > sparc_multiplications;
+            llvm::SmallVector< llvm::IntrinsicInst*, 4 > sparc_leading_zero_counts;
             llvm::SmallVector< llvm::BinaryOperator*, 4 > wide_shifts;
             for (llvm::Function& function : object_module->functions())
             {
                 for (llvm::BasicBlock& block : function)
                 {
-                    for (llvm::Instruction& instruction : block)
+                    for (llvm::Instruction& instruction : llvm::make_early_inc_range(block))
                     {
+                        // Division expansion freezes both inputs. LLVM 22 on PowerPC can
+                        // sign-extend the low 16 bits of a frozen constant divisor before
+                        // combining the upper bits (e.g. i128 division by 1000000000).
+                        // An integer literal already has a single defined value.
+                        if (target.machine.cpu_type == cpu::powerpc_64le && llvm::isa< llvm::FreezeInst >(instruction) &&
+                            llvm::isa< llvm::ConstantInt >(instruction.getOperand(0)))
+                        {
+                            instruction.replaceAllUsesWith(instruction.getOperand(0));
+                            instruction.eraseFromParent();
+                            continue;
+                        }
+                        if (target.machine.cpu_type == cpu::sparc_64)
+                        {
+                            llvm::IntrinsicInst* intrinsic = llvm::dyn_cast< llvm::IntrinsicInst >(&instruction);
+                            bool const checked = intrinsic && (intrinsic->getIntrinsicID() == llvm::Intrinsic::umul_with_overflow ||
+                                                               intrinsic->getIntrinsicID() == llvm::Intrinsic::smul_with_overflow);
+                            if (intrinsic && intrinsic->getIntrinsicID() == llvm::Intrinsic::ctlz && intrinsic->getType()->isIntegerTy())
+                            {
+                                sparc_leading_zero_counts.push_back(intrinsic);
+                            }
+                            if ((checked || instruction.getOpcode() == llvm::Instruction::Mul) && instruction.getOperand(0)->getType()->isIntegerTy() &&
+                                instruction.getOperand(0)->getType()->getIntegerBitWidth() > (checked ? 32U : 64U))
+                            {
+                                sparc_multiplications.push_back(&instruction);
+                            }
+                        }
                         if (llvm::BinaryOperator* binary = llvm::dyn_cast< llvm::BinaryOperator >(&instruction))
                         {
                             if (binary->isShift() && binary->getType()->isIntegerTy() &&
@@ -1267,6 +1624,14 @@ namespace quxlang::llvm_backend::detail
                         }
                     }
                 }
+            }
+            for (llvm::Instruction* multiplication : sparc_multiplications)
+            {
+                expand_sparc_multiply(*multiplication);
+            }
+            for (llvm::IntrinsicInst* count : sparc_leading_zero_counts)
+            {
+                expand_sparc_leading_zero_count(*count);
             }
             for (llvm::BinaryOperator* shift : wide_shifts)
             {
@@ -1364,6 +1729,10 @@ namespace quxlang::llvm_backend::detail
                 throw quxlang::semantic_compilation_error("Failed to emit LLVM object file for " + source_module.getModuleIdentifier());
             }
             pass_manager.run(*object_module);
+            if (source_module.getNamedMetadata("llvm.dbg.cu") != nullptr)
+            {
+                set_dwarf_address_size(object_buffer);
+            }
 
             std::vector< std::byte > result;
             result.resize(object_buffer.size());
@@ -1634,6 +2003,30 @@ namespace quxlang::llvm_backend::detail
                 llvm::Type* arg_types[] = {pointer_integer_type()};
                 llvm::FunctionType* exit_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), llvm::ArrayRef< llvm::Type* >(arg_types), false);
                 llvm::InlineAsm* exit_asm = llvm::InlineAsm::get(exit_type, "li a7, 93\n\tecall\n\tunimp", "{a0},~{a7},~{memory}", true);
+                builder.CreateCall(exit_asm, {exit_code_value});
+                return;
+            }
+            case quxlang::cpu::z_arch: {
+                llvm::FunctionType* exit_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), {pointer_integer_type()}, false);
+                llvm::InlineAsm* exit_asm = llvm::InlineAsm::get(exit_type, "lghi %r1, 1\n\tsvc 0", "{r2},~{r1},~{memory}", true);
+                builder.CreateCall(exit_asm, {exit_code_value});
+                return;
+            }
+            case quxlang::cpu::powerpc_64le: {
+                llvm::FunctionType* exit_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), {pointer_integer_type()}, false);
+                llvm::InlineAsm* exit_asm = llvm::InlineAsm::get(exit_type, "li 0, 1\n\tsc\n\ttrap", "{r3},~{r0},~{memory}", true);
+                builder.CreateCall(exit_asm, {exit_code_value});
+                return;
+            }
+            case quxlang::cpu::sparc_64: {
+                llvm::FunctionType* exit_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), {pointer_integer_type()}, false);
+                llvm::InlineAsm* exit_asm = llvm::InlineAsm::get(exit_type, "mov 1, %g1\n\tta 0x6d\n\tunimp 0", "{o0},~{g1},~{memory}", true);
+                builder.CreateCall(exit_asm, {exit_code_value});
+                return;
+            }
+            case quxlang::cpu::loongarch_64: {
+                llvm::FunctionType* exit_type = llvm::FunctionType::get(llvm::Type::getVoidTy(context), {pointer_integer_type()}, false);
+                llvm::InlineAsm* exit_asm = llvm::InlineAsm::get(exit_type, "li.w $$a7, 93\n\tsyscall 0\n\tbreak 0", "{$r4},~{$r11},~{memory}", true);
                 builder.CreateCall(exit_asm, {exit_code_value});
                 return;
             }
@@ -2325,20 +2718,71 @@ namespace quxlang::llvm_backend::detail
             throw quxlang::semantic_compilation_error("Unsupported LLVM calling convention: " + calling_convention);
         }
 
-        /**
-         * Applies one ABI's calling convention to an LLVM function declaration or definition.
-         */
-        void apply_calling_convention(llvm::Function* function, callable_abi const& abi) const
+        /** Selects the C ABI extension for a scalar integer carried in a 64-bit register. */
+        auto integer_register_extension(quxlang::type_symbol const& type, llvm::Type* storage) const -> llvm::Attribute::AttrKind
         {
-            function->setCallingConv(llvm_calling_convention(abi.calling_convention));
+            if (!storage->isIntegerTy() || storage->getIntegerBitWidth() > 32)
+            {
+                return llvm::Attribute::None;
+            }
+            if (type.type_is< quxlang::attached_type_reference >())
+            {
+                return integer_register_extension(type.get_as< quxlang::attached_type_reference >().carrying_type, storage);
+            }
+            if (!type.type_is< quxlang::int_type >() && !type.type_is< quxlang::bool_type >() && !type.type_is< quxlang::byte_type >() && !nominal_integer_runtime_type(type))
+            {
+                return llvm::Attribute::None;
+            }
+
+            // LoongArch LP64D and RV64 sign-extend even unsigned 32-bit words.
+            quxlang::cpu const processor = input.machine_target.machine.cpu_type;
+            if (storage->isIntegerTy(32) && (processor == quxlang::cpu::loongarch_64 || processor == quxlang::cpu::riscv_64))
+            {
+                return llvm::Attribute::SExt;
+            }
+            bool const signed_value = type.type_is< quxlang::int_type >() ? type.get_as< quxlang::int_type >().has_sign : nominal_integer_is_signed(type);
+            return signed_value ? llvm::Attribute::SExt : llvm::Attribute::ZExt;
         }
 
-        /**
-         * Applies one ABI's calling convention to an LLVM call instruction.
-         */
-        void apply_calling_convention(llvm::CallBase* call, callable_abi const& abi) const
+        /** LLVM requires matching ABI attributes on the declaration and every call site. */
+        template <typename Callable>
+        void apply_calling_convention(Callable* callable, callable_abi const& abi) const
         {
-            call->setCallingConv(llvm_calling_convention(abi.calling_convention));
+            callable->setCallingConv(llvm_calling_convention(abi.calling_convention));
+            if (abi.calling_convention != "CCALL")
+            {
+                return;
+            }
+            switch (input.machine_target.machine.cpu_type)
+            {
+            case quxlang::cpu::z_arch:
+            case quxlang::cpu::powerpc_64le:
+            case quxlang::cpu::sparc_64:
+            case quxlang::cpu::loongarch_64:
+            case quxlang::cpu::riscv_64:
+                break;
+            default:
+                return;
+            }
+
+            for (unsigned index = 0; index < abi.llvm_type->getNumParams(); ++index)
+            {
+                abi_parameter const& parameter = abi.source_ordered.at(abi.llvm_param_source_indices.at(index));
+                llvm::Attribute::AttrKind const extension = integer_register_extension(parameter.type, abi.llvm_type->getParamType(index));
+                if (extension != llvm::Attribute::None)
+                {
+                    callable->addParamAttr(index, extension);
+                }
+            }
+            if (abi.return_source_index.has_value())
+            {
+                quxlang::type_symbol const& slot = abi.source_ordered.at(*abi.return_source_index).type;
+                llvm::Attribute::AttrKind const extension = integer_register_extension(slot.get_as< quxlang::nvalue_slot >().target, abi.llvm_type->getReturnType());
+                if (extension != llvm::Attribute::None)
+                {
+                    callable->addRetAttr(extension);
+                }
+            }
         }
 
         auto callable_abi_from_routine(quxlang::vmir2::functanoid_routine3 const& routine) -> callable_abi
@@ -2391,6 +2835,15 @@ namespace quxlang::llvm_backend::detail
                 });
             }
             return build_callable_abi(std::move(ordered));
+        }
+
+        /** A procedure pointer retains its calling convention and exception specification. */
+        auto callable_abi_from_procedure(quxlang::procedure_type const& procedure) -> callable_abi
+        {
+            callable_abi abi = callable_abi_from_signature(procedure.signature);
+            abi.calling_convention = procedure.calling_convention;
+            abi.is_noexcept = procedure.is_noexcept;
+            return abi;
         }
 
         /**
@@ -2616,29 +3069,7 @@ namespace quxlang::llvm_backend::detail
          */
         auto assembly_text(quxlang::asm_procedure const& procedure) const -> std::string
         {
-            std::string text;
-            std::string instruction_set;
-            if (input.machine_target.machine.cpu_type == quxlang::cpu::riscv_32 || input.machine_target.machine.cpu_type == quxlang::cpu::riscv_64)
-            {
-                instruction_set = riscv_architecture_string(input.machine_target);
-            }
-            if (procedure.architecture == "ARM32" || procedure.architecture == "ARM64" || procedure.architecture == "RISCV32" || procedure.architecture == "RISCV64")
-            {
-                text = quxlang::convert_to_gnu_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, input.machine_target.machine.cpu_type, instruction_set, input.machine_target.machine.binary_type == quxlang::binary::elf);
-            }
-            else if (procedure.architecture == "Z_ARCH")
-            {
-                text = quxlang::convert_to_gnu_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, input.machine_target.machine.cpu_type, instruction_set, true);
-            }
-            else if (procedure.architecture == "X64" || procedure.architecture == "X86")
-            {
-                text = quxlang::convert_to_x64_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, input.machine_target.machine.binary_type == quxlang::binary::elf);
-            }
-            else
-            {
-                throw quxlang::semantic_compilation_error("Unsupported asm procedure architecture for LLVM lowering: " + procedure.architecture);
-            }
-
+            std::string text = render_assembly(input.machine_target, procedure);
             if (input.place_definitions_in_stepping_section)
             {
                 std::string section_directive = input.machine_target.machine.binary_type == quxlang::binary::pe ? ".section .text_s" + std::to_string(input.stepping_index) + ",\"xr\"\n" : input.machine_target.machine.binary_type == quxlang::binary::macho ? ".section __TEXT,__text_s" + std::to_string(input.stepping_index) + ",regular,pure_instructions\n" : ".section .text_s" + std::to_string(input.stepping_index) + ",\"ax\",%progbits\n";
@@ -3183,7 +3614,7 @@ namespace quxlang::llvm_backend::detail
 
                 if (root_type.type_is< quxlang::procedure_type >())
                 {
-                    callable_abi abi = callable_abi_from_signature(root_type.get_as< quxlang::procedure_type >().signature);
+                    callable_abi abi = callable_abi_from_procedure(root_type.get_as< quxlang::procedure_type >());
                     llvm::Function* callee = get_or_create_external_function(symbol, abi);
                     return resolved_antestatal_object{
                         .pointer = llvm::ConstantExpr::getPointerCast(callee, opaque_pointer_type()),
@@ -6527,6 +6958,10 @@ namespace quxlang::llvm_backend::detail
                 return subtarget->checkFeatures(binary32 ? "+sse" : "+sse2");
             case quxlang::cpu::arm_64:
                 return subtarget->checkFeatures("+fp-armv8");
+            case quxlang::cpu::powerpc_64le:
+            case quxlang::cpu::sparc_64:
+                return true;
+            case quxlang::cpu::loongarch_64:
             case quxlang::cpu::riscv_32:
             case quxlang::cpu::riscv_64:
                 return subtarget->checkFeatures(binary32 ? "+f" : "+d");
@@ -6715,8 +7150,7 @@ namespace quxlang::llvm_backend::detail
                 throw quxlang::semantic_compilation_error("INVOKE_INDIRECT requires a PROCEDURE pointer or reference");
             }
 
-            callable_abi abi = callable_abi_from_signature(callable_type.get_as< quxlang::procedure_type >().signature);
-            abi.is_noexcept = callable_type.get_as< quxlang::procedure_type >().is_noexcept;
+            callable_abi abi = callable_abi_from_procedure(callable_type.get_as< quxlang::procedure_type >());
             llvm::Value* callee_value = nullptr;
             if (is_procedure_reference)
             {
@@ -6752,8 +7186,7 @@ namespace quxlang::llvm_backend::detail
                 throw quxlang::semantic_compilation_error("GET_PROCEDURE_PTR target slot is not a procedure pointer");
             }
 
-            callable_abi abi = callable_abi_from_signature(callable_type.get_as< quxlang::procedure_type >().signature);
-            abi.is_noexcept = callable_type.get_as< quxlang::procedure_type >().is_noexcept;
+            callable_abi abi = callable_abi_from_procedure(callable_type.get_as< quxlang::procedure_type >());
             llvm::Function* function = get_or_create_external_function(inst.routine, abi);
             store_slot_value(state, builder, inst.pointer_index, builder.CreateBitCast(function, opaque_pointer_type()));
             return;
@@ -10298,6 +10731,19 @@ auto quxlang::llvm_backend::llvm_compilation_target_for_stepping(quxlang::machin
             result.fixed_cpu_attribute_values.emplace(format_cpu_attribute_stem(machine.cpu_type, "FEATURE_" + std::string(extension)), true);
         }
     }
+    if (machine.cpu_type == quxlang::cpu::powerpc_64le)
+    {
+        result.cpu_name = "pwr8";
+    }
+    if (machine.cpu_type == quxlang::cpu::sparc_64)
+    {
+        result.cpu_name = "v9";
+    }
+    if (machine.cpu_type == quxlang::cpu::loongarch_64)
+    {
+        result.cpu_name = "loongarch64";
+        result.target_features = "+f,+d,-relax";
+    }
     for (std::pair< std::string const, bool > const& attribute_setting : stepping.attributes)
     {
         std::map< std::string, quxlang::cpu_attribute_group >::const_iterator const group = quxlang::cpu_attribute_groups.find(attribute_setting.first);
@@ -10567,6 +11013,10 @@ auto quxlang::llvm_backend::llvm_compilation_target_for_stepping(quxlang::machin
     };
 
     std::vector< std::string > feature_settings;
+    if (machine.cpu_type == quxlang::cpu::loongarch_64)
+    {
+        feature_settings.push_back(result.target_features);
+    }
     result.target_features.clear();
     if (riscv_target)
     {
@@ -10712,6 +11162,7 @@ auto quxlang::llvm_backend::llvm_backend::postoptimize(quxlang::llvm_backend::ll
     std::unique_ptr< llvm::TargetMachine > target_machine = detail::llvm_module_codegen::create_target_machine(input.target);
     source_module->setTargetTriple(llvm::Triple(quxlang::lookup_llvm_triple(input.target.machine)));
     source_module->setDataLayout(target_machine->createDataLayout());
+    detail::target_lowering_scope const scope(*target_machine, *source_module, input.target);
     llvm::ThinOrFullLTOPhase phase = build_type_uses_lto(input.target.build_type) ? llvm::ThinOrFullLTOPhase::FullLTOPostLink : llvm::ThinOrFullLTOPhase::None;
     std::unique_ptr< llvm::Module > optimized_module = detail::llvm_module_codegen::optimize_module(*source_module, target_machine.get(), input.target.build_type, phase);
     result.bitcode = detail::llvm_module_codegen::module_bitcode(*optimized_module);
@@ -10730,27 +11181,7 @@ auto quxlang::llvm_backend::llvm_backend::post_codegen(quxlang::llvm_backend::ll
 
 auto quxlang::llvm_backend::llvm_backend::assemble(quxlang::llvm_backend::llvm_compilation_target const& target, quxlang::asm_procedure const& procedure) const -> quxlang::llvm_backend::llvm_assembled_procedure
 {
-    std::string instruction_set;
-    if (target.machine.cpu_type == cpu::riscv_32 || target.machine.cpu_type == cpu::riscv_64)
-    {
-        instruction_set = detail::llvm_module_codegen::riscv_architecture_string(target);
-    }
-    auto assembly_text = [&]() -> std::string
-    {
-        if (procedure.architecture == "ARM32" || procedure.architecture == "ARM64" || procedure.architecture == "RISCV32" || procedure.architecture == "RISCV64")
-        {
-            return quxlang::convert_to_gnu_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, target.machine.cpu_type, instruction_set, target.machine.binary_type == quxlang::binary::elf);
-        }
-        if (procedure.architecture == "Z_ARCH")
-        {
-            return quxlang::convert_to_gnu_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, target.machine.cpu_type, instruction_set, true);
-        }
-        if (procedure.architecture == "X64" || procedure.architecture == "X86")
-        {
-            return quxlang::convert_to_x64_asm(procedure.instructions.begin(), procedure.instructions.end(), procedure.name, target.machine.binary_type == quxlang::binary::elf);
-        }
-        throw quxlang::semantic_compilation_error("Unsupported asm procedure architecture for LLVM lowering: " + procedure.architecture);
-    }();
+    std::string const assembly_text = detail::llvm_module_codegen::render_assembly(target, procedure);
 
     detail::llvm_module_codegen::initialize_llvm_target_support();
 
@@ -10767,10 +11198,7 @@ auto quxlang::llvm_backend::llvm_backend::assemble(quxlang::llvm_backend::llvm_c
     source_manager.AddNewSourceBuffer(::llvm::MemoryBuffer::getMemBufferCopy(assembly_text), ::llvm::SMLoc());
 
     ::llvm::MCTargetOptions mc_options;
-    if (target.machine.cpu_type == cpu::riscv_32 || target.machine.cpu_type == cpu::riscv_64)
-    {
-        mc_options.ABIName = target.machine.cpu_type == cpu::riscv_32 ? "ilp32d" : "lp64d";
-    }
+    detail::llvm_module_codegen::configure_assembly_abi(mc_options, target.machine.cpu_type);
     std::unique_ptr< ::llvm::MCSubtargetInfo > subtarget_info(llvm_target->createMCSubtargetInfo(triple, target.cpu_name, target.target_features));
     std::unique_ptr< ::llvm::MCRegisterInfo > register_info(llvm_target->createMCRegInfo(triple));
     if (!subtarget_info || !register_info)

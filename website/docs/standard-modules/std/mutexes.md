@@ -26,7 +26,7 @@ in [Synchronization primitives](synchronization.md).
 
 `thin_mutex` is a compact non-recursive mutex optimized to minimize object
 size. Its only field is one `ATOMIC#I32`, which is present when
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds. `ROOTED` removes copy and move
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds. `ROOTED` removes copy and move
 construction.
 
 | Member | Description |
@@ -46,7 +46,7 @@ construction.
 Creates an unlocked mutex.
 
 **Target restrictions**: The constructor is `UNIMPLEMENTED` unless
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ### `thin_mutex::DESTRUCTOR`
 
@@ -61,7 +61,7 @@ targets.
 mutex after destruction begins.
 
 **Target restrictions**: The destructor is `UNIMPLEMENTED` unless
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ### `thin_mutex::lock`
 
@@ -71,7 +71,7 @@ mutex after destruction begins.
 
 Blocks until the calling thread acquires the mutex.
 
-When `OS_IS_LINUX || OS_IS_WINDOWS` holds, the state value `0` denotes an unlocked
+When `OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS` holds, the state value `0` denotes an unlocked
 mutex, `1` denotes a locked mutex without recorded contention, and `2` denotes
 a locked mutex with recorded contention. An uncontended acquisition is one
 atomic compare-exchange from `0` to `1`. A contended acquisition records
@@ -81,10 +81,10 @@ waiting thread. When `OS_IS_MACOS` holds, the function calls
 `os_unfair_lock_lock` on the state.
 
 **Preconditions**: The calling thread does not own the mutex. When
-`OS_IS_LINUX || OS_IS_WINDOWS` holds, a call by the owning thread never returns.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS` holds, a call by the owning thread never returns.
 
 **Target restrictions**: The function is `UNIMPLEMENTED` unless
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ### `thin_mutex::try_lock`
 
@@ -95,13 +95,13 @@ waiting thread. When `OS_IS_MACOS` holds, the function calls
 Attempts to acquire the mutex without blocking.
 
 **Return value**: `TRUE` when the calling thread acquired the mutex, and
-`FALSE` otherwise. When `OS_IS_LINUX || OS_IS_WINDOWS` holds, the function performs
+`FALSE` otherwise. When `OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS` holds, the function performs
 one atomic compare-exchange from `0` to `1` and returns `FALSE` whenever the
 mutex is locked, including when the calling thread owns it. When `OS_IS_MACOS`
 holds, the function returns the result of `os_unfair_lock_trylock`.
 
 **Target restrictions**: The function is `UNIMPLEMENTED` unless
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ### `thin_mutex::unlock`
 
@@ -109,21 +109,21 @@ holds, the function returns the result of `os_unfair_lock_trylock`.
 .unlock FUNCTION()
 ```
 
-Releases the mutex. When `OS_IS_LINUX || OS_IS_WINDOWS` holds and contention was
+Releases the mutex. When `OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS` holds and contention was
 recorded, the function stores the unlocked state and wakes at most one waiting
 thread. When `OS_IS_MACOS` holds, the function calls `os_unfair_lock_unlock`.
 
-**Preconditions**: The calling thread owns the mutex. The Linux and Windows
+The calling thread must own the mutex. The Linux, FreeBSD, OpenBSD and Windows
 implementations do not record the owning thread.
 
-**Checked failures**: When `OS_IS_LINUX || OS_IS_WINDOWS` holds, the function
+When `OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS` holds, the function
 contains `ASSERT(expected_uncontended == 2, "Cannot unlock an unlocked mutex.")`,
 which fails when the mutex is unlocked. The assertion is evaluated only when
 the `ASSERT_ENABLED` policy is enabled (see
 [Failure Statements](../../reference/diagnostics-and-failure.md)).
 
 **Target restrictions**: The function is `UNIMPLEMENTED` unless
-`OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS` holds.
+`OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS` holds.
 
 ## `std::ordering_mutex`
 
@@ -141,7 +141,7 @@ conditions, which are evaluated in the listed order:
 
 | Condition | Storage | Native operations |
 | --- | --- | --- |
-| `OS_IS_LINUX && ENVIRONMENT_IS_STATIC` | A `thin_mutex` | The corresponding `thin_mutex` member function |
+| `(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD` | A `thin_mutex` | The corresponding `thin_mutex` member function |
 | `ENVIRONMENT_IS_GLIBC` | `posix::native_mutex_storage` | `pthread_mutex_init`, `pthread_mutex_destroy`, `pthread_mutex_lock`, `pthread_mutex_trylock`, `pthread_mutex_unlock` with symbol version `GLIBC_2.2.5` |
 | `OS_IS_WINDOWS` | `syscall::windows::native_mutex_storage` | `InitializeCriticalSection`, `DeleteCriticalSection`, `EnterCriticalSection`, `TryEnterCriticalSection`, `LeaveCriticalSection` from `kernel32` |
 | `OS_IS_MACOS` | `posix::native_mutex_storage` | The `pthread_mutex_*` functions from `/usr/lib/libSystem.B.dylib` |
@@ -216,7 +216,7 @@ Attempts to acquire the mutex without blocking.
 `FALSE` otherwise. The glibc and macOS implementations return `TRUE` when
 `pthread_mutex_trylock` returns `0` and `FALSE` when it returns `16`. The
 Windows implementation returns the result of `TryEnterCriticalSection`. The
-static Linux implementation returns the result of
+static Linux and BSD implementations return the result of
 [`thin_mutex::try_lock`](#thin_mutextry_lock).
 
 **Checked failures**: The glibc and macOS implementations panic with
@@ -235,7 +235,7 @@ Releases the mutex.
 
 **Checked failures**: The glibc and macOS implementations panic with
 `"pthread_mutex_unlock failed."` when `pthread_mutex_unlock` returns a nonzero
-value. The static Linux implementation has the checked failure of
+value. The static Linux and BSD implementations have the checked failure of
 [`thin_mutex::unlock`](#thin_mutexunlock).
 
 ## `std::unfair_mutex`
@@ -287,16 +287,16 @@ whenever the mutex is locked, including when the calling thread owns it.
 
 Acquires the mutex and blocks while another thread owns it. The state encoding
 and the acquisition algorithm are those described for
-[`thin_mutex::lock`](#thin_mutexlock) under `OS_IS_LINUX || OS_IS_WINDOWS`. The
+[`thin_mutex::lock`](#thin_mutexlock) under `OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS`. The
 contended path waits with `futex_wait` when `OS_IS_LINUX` holds, with
 `WaitOnAddress` when `OS_IS_WINDOWS` holds, and with
-`RUNTIME_MODULE::wait_at_u32_address` when `OS_IS_MACOS` holds.
+`RUNTIME_MODULE::wait_at_u32_address` when `OS_IS_MACOS || OS_IS_BSD` holds.
 
 **Preconditions**: The calling thread does not own the mutex. A call by the
 owning thread never returns.
 
 **Target restrictions**: The contended path is `UNIMPLEMENTED` unless
-`OS_IS_LINUX`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` holds.
+`OS_IS_LINUX`, `OS_IS_BSD`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` holds.
 
 ### `unfair_mutex::unlock`
 
@@ -316,7 +316,7 @@ which fails when the mutex is unlocked. The assertion is evaluated only when
 the `ASSERT_ENABLED` policy is enabled.
 
 **Target restrictions**: The contended path is `UNIMPLEMENTED` unless
-`OS_IS_LINUX`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` holds.
+`OS_IS_LINUX`, `OS_IS_BSD`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` holds.
 
 ## Example
 

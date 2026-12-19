@@ -58,10 +58,10 @@ The current target-level keys are:
 
 | Key | Accepted current values or shape | Default or requirement |
 | --- | --- | --- |
-| `platform` | `linux`, `windows`, `macos`, or `jvm` | Required for a native target |
-| `cpu` | `x64`, `x86`, `ARM32`, `ARM64`, `RISCV32`, `RISCV64`, `z_arch`, or `jvm` | Required for a native target |
+| `platform` | `linux`, `windows`, `macos`, `freebsd`, `openbsd`, or `jvm` | Required for a native target |
+| `cpu` | `x64`, `x86`, `ARM32`, `ARM64`, `RISCV32`, `RISCV64`, `z_arch`, `POWERPC64LE`, `SPARC64`, `LOONGARCH64`, or `jvm` | Required for a native target |
 | `binary` | `elf`, `macho`, `pe`, or `wasm` on a native target | Derived from `platform` |
-| `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, or `freestanding` | Derived from `platform` |
+| `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, or `freestanding` | Derived from `platform` |
 | `macho_config` | Mach-O metadata mapping with `minimum_os_version` | Minimum OS version `11.0.0`; valid only for Mach-O targets |
 | `backend` | `llvm` or `experimental_cortado` | `llvm` for native; `experimental_cortado` for JVM |
 | `backend_llvm_options` | `build_type` and `enable_strict_aliasing` | Inherit build type; build-dependent strict aliasing |
@@ -72,10 +72,49 @@ The current target-level keys are:
 | `steppings` | Ordered native CPU stepping sequence | Compiler-selected when omitted |
 | `modules` | Logical-to-source module map | Needed for every logical module used by an output |
 
-A native target requires `platform` and `cpu`. Its platform establishes the
-usual defaults: Linux uses ELF with the `static` environment, Windows uses PE
-with `msvc`, and macOS uses Mach-O with `libsystem`. `binary` and `environment`
-can override those defaults with one of the accepted values.
+A native target requires `platform` and `cpu`. Linux defaults to ELF with
+`static`, Windows to PE with `msvc`, macOS to Mach-O with `libsystem`, and
+FreeBSD and OpenBSD to ELF with `bsd_libc`. The `binary` and `environment` keys
+can override these defaults subject to the target restrictions below.
+
+The following target declarations use the default binary format and environment.
+
+```yaml
+targets:
+  freebsd-x64:
+    platform: freebsd
+    cpu: x64
+  openbsd-x64:
+    platform: openbsd
+    cpu: x64
+  linux-powerpc64le:
+    platform: linux
+    cpu: POWERPC64LE
+  linux-sparc64:
+    platform: linux
+    cpu: SPARC64
+  linux-loongarch64:
+    platform: linux
+    cpu: LOONGARCH64
+```
+
+The FreeBSD and OpenBSD platforms require `cpu: x64`, `binary: elf`, and
+`environment: bsd_libc`. Other platforms reject `bsd_libc`. Each BSD executable
+requires `MODULE(RUNTIME)::PROGRAM_START`. The ELF linker resolves the logical
+library names `libc` and `pthread` to target-specific shared libraries. The
+[target matrix](../status/targets.md#freebsd-and-openbsd) identifies the
+runtime loader and library versions.
+
+The CPUs `POWERPC64LE`, `SPARC64` and `LOONGARCH64` require `platform: linux`,
+`binary: elf` and `environment: static`. Each CPU uses ELF64, 64-bit pointers,
+16-byte stack alignment and DWARF exception frames. Each CPU name also
+selects the corresponding GNU assembly dialect in `ASM_PROCEDURE`.
+
+| CPU | Instruction set and calling convention | Byte order |
+| --- | --- | --- |
+| `POWERPC64LE` | POWER8 with the ELFv2 ABI | Little-endian |
+| `SPARC64` | SPARC V9 with a biased stack pointer and register windows | Big-endian |
+| `LOONGARCH64` | LoongArch64 with the LP64D floating-point ABI | Little-endian |
 
 A JVM target may select `jvm` through `platform` or `cpu` and defaults to the
 Cortado backend. It cannot configure `binary`, `environment`, or native CPU
@@ -87,8 +126,9 @@ on an LLVM target. The LLVM backend cannot target the JVM; Cortado currently
 requires the JVM.
 
 Schema acceptance does not make every platform/CPU/binary cross-product
-linkable. Current final artifact paths cover Linux/ELF, macOS/Mach-O,
-Windows/PE, and Cortado/JVM executables and unit-test suites. Other accepted
+linkable. The compiler produces ELF executables and unit-test suites on
+Linux, FreeBSD and OpenBSD. It also supports Mach-O on macOS, PE on Windows
+and the Cortado backend on the JVM. Other accepted
 format values must still have a matching backend and linker path.
 
 These fields supply the source predicates documented on

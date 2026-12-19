@@ -9,6 +9,7 @@
 #include <quxlang/exception.hpp>
 #include <rpnx/macros.hpp>
 #include <stdexcept>
+#include <string_view>
 
 #ifdef linux
 // #warning "Undefining linux"
@@ -24,7 +25,53 @@
 namespace quxlang
 {
     /** Identifies the processor family or layoutless execution target selected for compilation. */
-    enum class cpu { none, x86_32, x86_64, arm_32, arm_64, riscv_32, riscv_64, z_arch, jvm };
+    enum class cpu { none, x86_32, x86_64, arm_32, arm_64, riscv_32, riscv_64, z_arch, jvm, powerpc_64le, sparc_64, loongarch_64 };
+
+    /** Maps a native assembly architecture keyword to its CPU. An unknown keyword has no matching target. */
+    constexpr auto assembly_architecture_cpu(std::string_view architecture) noexcept -> cpu
+    {
+        if (architecture == "X86")
+        {
+            return cpu::x86_32;
+        }
+        if (architecture == "X64")
+        {
+            return cpu::x86_64;
+        }
+        if (architecture == "ARM32")
+        {
+            return cpu::arm_32;
+        }
+        if (architecture == "ARM64")
+        {
+            return cpu::arm_64;
+        }
+        if (architecture == "RISCV32")
+        {
+            return cpu::riscv_32;
+        }
+        if (architecture == "RISCV64")
+        {
+            return cpu::riscv_64;
+        }
+        if (architecture == "Z_ARCH")
+        {
+            return cpu::z_arch;
+        }
+        if (architecture == "POWERPC64LE")
+        {
+            return cpu::powerpc_64le;
+        }
+        if (architecture == "SPARC64")
+        {
+            return cpu::sparc_64;
+        }
+        if (architecture == "LOONGARCH64")
+        {
+            return cpu::loongarch_64;
+        }
+        return cpu::none;
+    }
 
     /**
      * Returns whether a CPU target has no observable physical object layout.
@@ -42,7 +89,7 @@ namespace quxlang
     enum class unwind_format { none, dwarf_eh_frame, arm_ehabi, windows_seh, sjlj, wasm };
 
     /// environment names the C runtime / linking model the target links against.
-    enum class environment { none, glibc, musl, bionic, msvc, ucrt, cygwin, static_, libsystem, freestanding };
+    enum class environment { none, glibc, musl, bionic, msvc, ucrt, cygwin, static_, libsystem, freestanding, bsd_libc };
 
     struct machine_target_info
     {
@@ -50,6 +97,22 @@ namespace quxlang
         os os_type = os::none;
         binary binary_type = binary::none;
         environment environment_type = environment::none;
+
+        /** Returns whether the native target stores the most significant byte first. */
+        constexpr auto is_big_endian() const noexcept -> bool
+        {
+            return cpu_type == cpu::z_arch || cpu_type == cpu::sparc_64;
+        }
+
+        constexpr auto is_bsd() const noexcept -> bool
+        {
+            return os_type == os::freebsd || os_type == os::openbsd || os_type == os::netbsd;
+        }
+
+        constexpr auto uses_elf_linker() const noexcept -> bool
+        {
+            return binary_type == binary::elf && (os_type == os::linux || os_type == os::freebsd || os_type == os::openbsd);
+        }
 
         constexpr inline std::size_t pointer_size_bytes() const
         {
@@ -63,6 +126,9 @@ namespace quxlang
                 return 4; //
             case cpu::x86_64:
             case cpu::arm_64:
+            case cpu::powerpc_64le:
+            case cpu::sparc_64:
+            case cpu::loongarch_64:
             case cpu::riscv_64:
             case cpu::z_arch:
                 return 8;
@@ -89,6 +155,9 @@ namespace quxlang
             case cpu::x86_32:
             case cpu::x86_64:
             case cpu::arm_64:
+            case cpu::powerpc_64le:
+            case cpu::sparc_64:
+            case cpu::loongarch_64:
             case cpu::riscv_64:
                 return 16;
             case cpu::arm_32:
@@ -117,6 +186,9 @@ namespace quxlang
             case cpu::arm_32:
             case cpu::x86_64:
             case cpu::arm_64:
+            case cpu::powerpc_64le:
+            case cpu::sparc_64:
+            case cpu::loongarch_64:
             case cpu::riscv_64:
             case cpu::z_arch:
                 return 64;
@@ -190,6 +262,9 @@ namespace quxlang
             case cpu::arm_32:
             case cpu::arm_64:
             case cpu::riscv_32:
+            case cpu::powerpc_64le:
+            case cpu::sparc_64:
+            case cpu::loongarch_64:
             case cpu::riscv_64:
             case cpu::z_arch: {
                 if (storage_byte_count > 16)
@@ -233,6 +308,9 @@ namespace quxlang
                 return alignment;
             }
             case cpu::riscv_32:
+            case cpu::powerpc_64le:
+            case cpu::sparc_64:
+            case cpu::loongarch_64:
             case cpu::riscv_64: {
                 std::uint64_t alignment = 1;
                 while (alignment * 2 <= byte_count && alignment * 2 <= 16)
@@ -280,6 +358,9 @@ namespace quxlang
         case cpu::arm_32:
         case cpu::arm_64:
         case cpu::riscv_32:
+        case cpu::powerpc_64le:
+        case cpu::sparc_64:
+        case cpu::loongarch_64:
         case cpu::riscv_64:
         case cpu::z_arch:
             break;

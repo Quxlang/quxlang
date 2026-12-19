@@ -4,17 +4,19 @@ IMPORT syscall;
 IMPORT posix;
 
 DOC <$
-  Wakes all threads waiting on address. Size is in bytes: Linux supports 4,
-  macOS 14.4 or later supports 4 and 8, and Windows supports 1, 2, 4 and 8.
+  Wakes all threads waiting on address. Linux, FreeBSD and OpenBSD support
+  four-byte values.
+  macOS 14.4 or later supports 4-byte and 8-byte values. Windows supports
+  1-byte, 2-byte, 4-byte and 8-byte values.
   Returns false for unsupported sizes or platforms, null or misaligned addresses,
   or an operating-system failure. Having no waiters is successful.
-  Linux uses the shared futex key, matching syscall::linux::futex_wait;
-  macOS and Windows use process-local address waits.
+  Linux uses the shared futex key, matching syscall::linux::futex_wait.
+  The other systems use process-local address waits.
   The caller must publish the new atomic value before notifying.
   $>
 ::notify_all_at_address FUNCTION(@address ADDRESS, @size SZ): BOOL
 {
-  STATIC_IF(OS_IS_LINUX)
+  STATIC_IF(OS_IS_LINUX || OS_IS_BSD)
   {
     IF (size != 4) { RETURN FALSE; }
   }
@@ -38,6 +40,9 @@ DOC <$
   {
     RETURN syscall::linux::futex_wake(@address address, @count 2147483647) >= 0;
   }
+  STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+    RETURN syscall::bsd::wake_at_address(@address address, @count 2147483647);
+  }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
     VAR status I32 := syscall::macos::wake_by_address_all(@address address, @size size, @flags 0);
@@ -57,17 +62,19 @@ DOC <$
 }
 
 DOC <$
-  Wakes at most one thread waiting on address. Size is in bytes: Linux supports 4,
-  macOS 14.4 or later supports 4 and 8, and Windows supports 1, 2, 4 and 8.
+  Wakes at most one thread waiting on address. Linux, FreeBSD and OpenBSD support
+  four-byte values.
+  macOS 14.4 or later supports 4-byte and 8-byte values. Windows supports
+  1-byte, 2-byte, 4-byte and 8-byte values.
   Returns false for unsupported sizes, null or misaligned addresses,
   or an operating-system failure. Having no waiters is successful.
-  Linux uses the shared futex key, matching syscall::linux::futex_wait;
-  macOS and Windows use process-local address waits.
+  Linux uses the shared futex key, matching syscall::linux::futex_wait.
+  The other systems use process-local address waits.
   The caller must publish the new atomic value before notifying.
   $>
 ::notify_one_at_address FUNCTION(@address ADDRESS, @size SZ): BOOL
 {
-  STATIC_IF(OS_IS_LINUX)
+  STATIC_IF(OS_IS_LINUX || OS_IS_BSD)
   {
     IF (size != 4) { RETURN FALSE; }
   }
@@ -93,6 +100,9 @@ DOC <$
   STATIC_IF(OS_IS_LINUX)
   {
     RETURN syscall::linux::futex_wake(@address address, @count 1) >= 0;
+  }
+  STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+    RETURN syscall::bsd::wake_at_address(@address address, @count 1);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
@@ -133,6 +143,16 @@ DOC <$
     }
     syscall::linux::futex_wait(@address address, @expected expected AS PARTIAL I32, @timeout timeout);
   }
+  STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+    VAR duration syscall::timespec64;
+    VAR timeout CONST->syscall::timespec64;
+    IF (milliseconds != 4294967295) {
+      duration.seconds := (milliseconds / 1000) AS I64;
+      duration.nanoseconds := ((milliseconds % 1000) * 1000000) AS I64;
+      timeout := duration<-;
+    }
+    syscall::bsd::wait_at_address(@address address, @expected expected, @timeout timeout);
+  }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS) {
     IF (milliseconds == 4294967295) {
       syscall::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
@@ -153,7 +173,7 @@ DOC <$ Gives runnable threads an opportunity to complete contended operations. $
 ::yield_thread_execution FUNCTION()
 {
   STATIC_IF(OS_IS_LINUX) { syscall::linux::sched_yield(); }
-  STATIC_ELSE STATIC_IF(OS_IS_MACOS) { posix::sched_yield(); }
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { posix::sched_yield(); }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { syscall::windows::switch_to_thread(); }
   STATIC_ELSE { UNIMPLEMENTED; }
 }

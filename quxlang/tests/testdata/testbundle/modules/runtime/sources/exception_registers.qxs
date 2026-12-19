@@ -198,7 +198,7 @@ PRIVATE(MODULE) ::unwind_restore ASM_PROCEDURE Z_ARCH
 }
 
 DOC <$ Returns the address of the executable's sorted DWARF frame directory. $>
-PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(BINARY_ELF)
 ASM_PROCEDURE X64
   CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
 {
@@ -731,4 +731,301 @@ ASM_PROCEDURE RISCV64
 {
   LA a0, quxlang_unwind_directory
   RET
+}
+
+DOC <$ The ELFv2 context retains the link register, stack and TOC pointers, preserved general and floating-point registers, condition fields and vector registers. $>
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE POWERPC64LE
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
+{
+  MFLR 0
+  STD 0, 520(3)
+  MFCR 0
+  STD 0, 560(3)
+  STD 0, 568(3)
+  STD 0, 576(3)
+  STD 1, 8(3)
+  STD 2, 16(3)
+  STD 14, 112(3)
+  STD 15, 120(3)
+  STD 16, 128(3)
+  STD 17, 136(3)
+  STD 18, 144(3)
+  STD 19, 152(3)
+  STD 20, 160(3)
+  STD 21, 168(3)
+  STD 22, 176(3)
+  STD 23, 184(3)
+  STD 24, 192(3)
+  STD 25, 200(3)
+  STD 26, 208(3)
+  STD 27, 216(3)
+  STD 28, 224(3)
+  STD 29, 232(3)
+  STD 30, 240(3)
+  STD 31, 248(3)
+  STFD 14, 368(3)
+  STFD 15, 376(3)
+  STFD 16, 384(3)
+  STFD 17, 392(3)
+  STFD 18, 400(3)
+  STFD 19, 408(3)
+  STFD 20, 416(3)
+  STFD 21, 424(3)
+  STFD 22, 432(3)
+  STFD 23, 440(3)
+  STFD 24, 448(3)
+  STFD 25, 456(3)
+  STFD 26, 464(3)
+  STFD 27, 472(3)
+  STFD 28, 480(3)
+  STFD 29, 488(3)
+  STFD 30, 496(3)
+  STFD 31, 504(3)
+  LI 0, 1024
+  STXVD2X 52, 3, 0
+  LI 0, 1040
+  STXVD2X 53, 3, 0
+  LI 0, 1056
+  STXVD2X 54, 3, 0
+  LI 0, 1072
+  STXVD2X 55, 3, 0
+  LI 0, 1088
+  STXVD2X 56, 3, 0
+  LI 0, 1104
+  STXVD2X 57, 3, 0
+  LI 0, 1120
+  STXVD2X 58, 3, 0
+  LI 0, 1136
+  STXVD2X 59, 3, 0
+  LI 0, 1152
+  STXVD2X 60, 3, 0
+  LI 0, 1168
+  STXVD2X 61, 3, 0
+  LI 0, 1184
+  STXVD2X 62, 3, 0
+  LI 0, 1200
+  STXVD2X 63, 3, 0
+  BLR
+}
+
+DOC <$ The landing pad receives the exception record and selector in r3 and r4. The count register holds the destination address. $>
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE POWERPC64LE
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
+{
+  MTCTR 4
+  LI 0, 1024
+  LXVD2X 52, 3, 0
+  LI 0, 1040
+  LXVD2X 53, 3, 0
+  LI 0, 1056
+  LXVD2X 54, 3, 0
+  LI 0, 1072
+  LXVD2X 55, 3, 0
+  LI 0, 1088
+  LXVD2X 56, 3, 0
+  LI 0, 1104
+  LXVD2X 57, 3, 0
+  LI 0, 1120
+  LXVD2X 58, 3, 0
+  LI 0, 1136
+  LXVD2X 59, 3, 0
+  LI 0, 1152
+  LXVD2X 60, 3, 0
+  LI 0, 1168
+  LXVD2X 61, 3, 0
+  LI 0, 1184
+  LXVD2X 62, 3, 0
+  LI 0, 1200
+  LXVD2X 63, 3, 0
+  LFD 14, 368(3)
+  LFD 15, 376(3)
+  LFD 16, 384(3)
+  LFD 17, 392(3)
+  LFD 18, 400(3)
+  LFD 19, 408(3)
+  LFD 20, 416(3)
+  LFD 21, 424(3)
+  LFD 22, 432(3)
+  LFD 23, 440(3)
+  LFD 24, 448(3)
+  LFD 25, 456(3)
+  LFD 26, 464(3)
+  LFD 27, 472(3)
+  LFD 28, 480(3)
+  LFD 29, 488(3)
+  LFD 30, 496(3)
+  LFD 31, 504(3)
+  LWZ 0, 560(3)
+  MTOCRF 32, 0
+  LWZ 0, 568(3)
+  MTOCRF 16, 0
+  LWZ 0, 576(3)
+  MTOCRF 8, 0
+  LD 14, 112(3)
+  LD 15, 120(3)
+  LD 16, 128(3)
+  LD 17, 136(3)
+  LD 18, 144(3)
+  LD 19, 152(3)
+  LD 20, 160(3)
+  LD 21, 168(3)
+  LD 22, 176(3)
+  LD 23, 184(3)
+  LD 24, 192(3)
+  LD 25, 200(3)
+  LD 26, 208(3)
+  LD 27, 216(3)
+  LD 28, 224(3)
+  LD 29, 232(3)
+  LD 30, 240(3)
+  LD 31, 248(3)
+  LD 2, 16(3)
+  LD 1, 8(3)
+  LD 4, 32(3)
+  LD 3, 24(3)
+  BCTR
+}
+
+DOC <$ The ELF linker resolves the directory address in the low part of the executable image. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE POWERPC64LE
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  LIS 3, quxlang_unwind_directory@ha
+  ADDI 3, 3, quxlang_unwind_directory@l
+  BLR
+}
+
+DOC <$ FLUSHW spills older SPARC windows to their stack frames. This leaf procedure copies the active window directly. $>
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE SPARC64
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
+{
+  FLUSHW
+  STX %o6, [%o0 + 112]
+  STX %o7, [%o0 + 120]
+  STX %l0, [%o0 + 128]
+  STX %l1, [%o0 + 136]
+  STX %l2, [%o0 + 144]
+  STX %l3, [%o0 + 152]
+  STX %l4, [%o0 + 160]
+  STX %l5, [%o0 + 168]
+  STX %l6, [%o0 + 176]
+  STX %l7, [%o0 + 184]
+  STX %i0, [%o0 + 192]
+  STX %i1, [%o0 + 200]
+  STX %i2, [%o0 + 208]
+  STX %i3, [%o0 + 216]
+  STX %i4, [%o0 + 224]
+  STX %i5, [%o0 + 232]
+  STX %i6, [%o0 + 240]
+  STX %i7, [%o0 + 248]
+  RETL
+  NOP
+}
+
+DOC <$ The SPARC landing pad runs in the recovered register window. FLUSHW forces the next RESTORE to refill the caller from the recovered frame pointer. $>
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE SPARC64
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
+{
+  FLUSHW
+  LDX [%o0 + 128], %l0
+  LDX [%o0 + 136], %l1
+  LDX [%o0 + 144], %l2
+  LDX [%o0 + 152], %l3
+  LDX [%o0 + 160], %l4
+  LDX [%o0 + 168], %l5
+  LDX [%o0 + 176], %l6
+  LDX [%o0 + 184], %l7
+  LDX [%o0 + 192], %i0
+  LDX [%o0 + 200], %i1
+  LDX [%o0 + 208], %i2
+  LDX [%o0 + 216], %i3
+  LDX [%o0 + 224], %i4
+  LDX [%o0 + 232], %i5
+  LDX [%o0 + 240], %i6
+  LDX [%o0 + 248], %i7
+  JMPL %o1, %g0
+  LDX [%o0 + 112], %sp
+}
+
+DOC <$ SPARC V9 uses a high and low address pair to load the unwind directory. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE SPARC64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  SETHI %hi(quxlang_unwind_directory), %o0
+  RETL
+  OR %o0, %lo(quxlang_unwind_directory), %o0
+}
+
+DOC <$ The LP64D context includes the return address, stack pointer and preserved integer and floating-point registers. $>
+PRIVATE(MODULE) ::unwind_capture INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE LOONGARCH64
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR)
+{
+  ST.D $ra, $a0, 8
+  ST.D $sp, $a0, 24
+  ST.D $fp, $a0, 176
+  ST.D $s0, $a0, 184
+  ST.D $s1, $a0, 192
+  ST.D $s2, $a0, 200
+  ST.D $s3, $a0, 208
+  ST.D $s4, $a0, 216
+  ST.D $s5, $a0, 224
+  ST.D $s6, $a0, 232
+  ST.D $s7, $a0, 240
+  ST.D $s8, $a0, 248
+  FST.D $fs0, $a0, 448
+  FST.D $fs1, $a0, 456
+  FST.D $fs2, $a0, 464
+  FST.D $fs3, $a0, 472
+  FST.D $fs4, $a0, 480
+  FST.D $fs5, $a0, 488
+  FST.D $fs6, $a0, 496
+  FST.D $fs7, $a0, 504
+  JR $ra
+}
+
+DOC <$ The LoongArch landing pad receives the exception record and selector in a0 and a1. $>
+PRIVATE(MODULE) ::unwind_restore INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE LOONGARCH64
+  CALLABLE CALLCONV CCALL NOEXCEPT(@registers MUT -> [unwind_register_storage_count]UINTPTR, @ip UINTPTR)
+{
+  MOVE $t0, $a1
+  FLD.D $fs0, $a0, 448
+  FLD.D $fs1, $a0, 456
+  FLD.D $fs2, $a0, 464
+  FLD.D $fs3, $a0, 472
+  FLD.D $fs4, $a0, 480
+  FLD.D $fs5, $a0, 488
+  FLD.D $fs6, $a0, 496
+  FLD.D $fs7, $a0, 504
+  LD.D $ra, $a0, 8
+  LD.D $sp, $a0, 24
+  LD.D $fp, $a0, 176
+  LD.D $s0, $a0, 184
+  LD.D $s1, $a0, 192
+  LD.D $s2, $a0, 200
+  LD.D $s3, $a0, 208
+  LD.D $s4, $a0, 216
+  LD.D $s5, $a0, 224
+  LD.D $s6, $a0, 232
+  LD.D $s7, $a0, 240
+  LD.D $s8, $a0, 248
+  LD.D $a1, $a0, 40
+  LD.D $a0, $a0, 32
+  JR $t0
+}
+
+DOC <$ LoongArch64 addresses the unwind directory relative to the program counter. $>
+PRIVATE(MODULE) ::unwind_directory INCLUDE_IF(OS_IS_LINUX)
+ASM_PROCEDURE LOONGARCH64
+  CALLABLE CALLCONV CCALL NOEXCEPT(; RETURN ADDRESS)
+{
+  LA.LOCAL $a0, quxlang_unwind_directory
+  JR $ra
 }

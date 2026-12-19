@@ -1,8 +1,8 @@
 LANGUAGE QUXLANG EN 0.0;
 
 DOC <$
-  Medium allocations use runs of 4 KiB units. The upper limit is physical memory divided by
-  this nonzero divisor, rounded down to whole units and bounded to 64 KiB through 2 MiB.
+  Medium allocations use runs of 4 KiB units. The upper limit is the allocator memory budget
+  divided by this nonzero divisor, rounded down to whole units and bounded to 64 KiB through 2 MiB.
   $>
 ::allocator_medium_memory_divisor OPTION NUMBER DEFAULT_VALUE(65536);
 
@@ -39,8 +39,7 @@ PRIVATE(MODULE) ::medium_geometry STRUCT
     LOOP WHILE (.extent_bytes < 4 * .maximum_bytes && .extent_bytes < medium_extent_maximum_pages * allocator_page_size) DO {
       .extent_bytes *= 2;
     }
-    // The reserve includes alignment slack. Bound idle payload separately by
-    // physical memory and by the process address space.
+    // Both the memory budget and the process address space bound idle payload.
     VAR idle_bytes SZ := allocator_region_bytes_limit(@memory_bytes memory_bytes, @divisor 64, @fallback 33554432);
     VAR address_limit SZ := ((0 AS SZ) #!!) / 32;
     IF (idle_bytes > address_limit) { idle_bytes := address_limit; }
@@ -153,7 +152,10 @@ PRIVATE(MODULE) ::medium_unmap_extents FUNCTION(@head MUT->medium_extent)
 {
   IF (head!?) { RETURN; }
   VAR extent MUT->medium_extent := head;
-  VAR bytes SZ := (allocator_medium_geometry.extent_bytes * 2) + SIZEOF(medium_extent);
+  VAR bytes SZ := allocator_medium_geometry.extent_bytes + SIZEOF(medium_extent);
+  STATIC_IF(OS_IS_BSD == FALSE) {
+    bytes += allocator_medium_geometry.extent_bytes;
+  }
   LOOP WHILE (extent??) DO {
     VAR next MUT->medium_extent := extent->.next_idle;
     layer5_unmap_region(@address extent->.mapping, @bytes bytes);
@@ -419,6 +421,10 @@ PRIVATE(MODULE) ::medium_extent_map FUNCTION(): MUT->medium_extent
       @discarded FALSE) == FALSE) {
     layer5_unmap_region(@address mapping, @bytes bytes);
     RETURN NULL;
+  }
+  STATIC_IF(OS_IS_BSD) {
+    VAR descriptor_bytes SZ := layer5_mapping_size(@size SIZEOF(medium_extent));
+    layer5_trim_mapping(@mapping mapping, @bytes bytes, @first first - descriptor_bytes, @end first + span);
   }
   VAR storage MUT->TYPED_STORAGE(medium_extent) := ADDRESS_LAUNDER_DISCOVER_EXISTING
     (first - SIZEOF(medium_extent)) TO MUT->TYPED_STORAGE(medium_extent);

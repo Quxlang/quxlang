@@ -88,6 +88,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -3269,18 +3270,30 @@ TEST(llvm_backend, linux_elf_executable_whole_module_emits_start_entrypoint)
     packet.target_code = &routine;
     packet.whole_module = true;
     packet.whole_module_output_kind = quxlang::output_kind::executable;
-    packet.machine_target.machine = quxlang::machine_target_info{
-        .cpu_type = quxlang::cpu::x86_64,
-        .os_type = quxlang::os::linux,
-        .binary_type = quxlang::binary::elf,
+    std::pair< quxlang::cpu, std::string_view > const exit_instructions[] = {
+        {quxlang::cpu::x86_64, "movq $$60, %rax"},
+        {quxlang::cpu::x86_32, "movl $$1, %eax"},
+        {quxlang::cpu::arm_32, "mov r7, #1"},
+        {quxlang::cpu::arm_64, "mov x8, #93"},
+        {quxlang::cpu::riscv_32, "li a7, 93"},
+        {quxlang::cpu::riscv_64, "li a7, 93"},
+        {quxlang::cpu::z_arch, "lghi %r1, 1"},
+        {quxlang::cpu::powerpc_64le, "li 0, 1"},
+        {quxlang::cpu::sparc_64, "mov 1, %g1"},
+        {quxlang::cpu::loongarch_64, "li.w $$a7, 93"},
     };
-
     quxlang::llvm_backend::llvm_backend backend;
-    llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
-
-    EXPECT_NE(result.llvm_ir_text.find("define void @_start()"), std::string::npos);
-    EXPECT_NE(result.llvm_ir_text.find("call void " + llvm_ir_symbol_reference(routine_symbol) + "()"), std::string::npos);
-    EXPECT_NE(result.llvm_ir_text.find("movq $$60, %rax"), std::string::npos);
+    for (auto const& [processor, instruction] : exit_instructions)
+    {
+        SCOPED_TRACE(static_cast< unsigned >(processor));
+        quxlang::machine_target_info const machine{.cpu_type = processor, .os_type = quxlang::os::linux, .binary_type = quxlang::binary::elf};
+        packet.machine_target = quxlang::llvm_backend::llvm_compilation_target_for_stepping(machine, quxlang::build_type::debug, {});
+        llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
+        EXPECT_NE(result.llvm_ir_text.find("define void @_start()"), std::string::npos);
+        EXPECT_NE(result.llvm_ir_text.find("call void " + llvm_ir_symbol_reference(routine_symbol) + "()"), std::string::npos);
+        EXPECT_NE(result.llvm_ir_text.find(instruction), std::string::npos);
+        EXPECT_FALSE(result.object_file.empty());
+    }
 }
 
 TEST(llvm_backend, linux_elf_executable_uses_provided_entrypoint_without_generated_start)
@@ -4036,7 +4049,10 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
     quxlang::type_symbol const routine_symbol = make_symbol("thread_local_link_test");
     quxlang::type_symbol const object_symbol = make_symbol("linked_thread_local_i32");
     quxlang::type_symbol const i32_type = quxlang::int_type{.bits = 32, .has_sign = true};
-    std::vector< quxlang::cpu > const cpu_types = {quxlang::cpu::x86_64, quxlang::cpu::arm_64, quxlang::cpu::z_arch};
+    std::vector< quxlang::cpu > const cpu_types = {
+        quxlang::cpu::x86_64, quxlang::cpu::arm_64, quxlang::cpu::z_arch,
+        quxlang::cpu::powerpc_64le, quxlang::cpu::sparc_64, quxlang::cpu::loongarch_64,
+    };
     std::uint32_t constexpr elf_pt_tls = 7;
     std::uint32_t constexpr elf_pf_r = 4;
     std::uint32_t constexpr elf_sht_nobits = 8;
@@ -4068,7 +4084,7 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
         packet.target_name = routine_symbol;
         packet.target_code = &routine;
         packet.global_init_types[object_symbol] = quxlang::initialization_type::init_trivial;
-        packet.machine_target.machine = machine;
+        packet.machine_target = quxlang::llvm_backend::llvm_compilation_target_for_stepping(machine, quxlang::build_type::debug, {});
 
         quxlang::llvm_backend::llvm_backend backend;
         llvm_compilation_inspection compiled = compile_llvm_packet_for_test(backend, packet);
@@ -4077,7 +4093,7 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
         quxlang::elf_linker linker;
         std::vector< std::byte > const executable = linker.link_linux_executable(machine, std::vector< std::vector< std::byte > >{compiled.object_file}, quxlang::to_string(routine_symbol), quxlang::elf_link_options{});
 
-        bool const big_endian = cpu_type == quxlang::cpu::z_arch;
+        bool const big_endian = cpu_type == quxlang::cpu::z_arch || cpu_type == quxlang::cpu::sparc_64;
         auto read_u16 = [&](std::size_t offset) -> std::uint16_t
         {
             std::uint16_t value = 0;
@@ -4124,6 +4140,21 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
         ASSERT_EQ(executable.at(3), std::byte{'F'});
         ASSERT_EQ(executable.at(4), std::byte{2});
         ASSERT_EQ(executable.at(5), big_endian ? std::byte{2} : std::byte{1});
+        if (cpu_type == quxlang::cpu::powerpc_64le)
+        {
+            EXPECT_EQ(read_u16(18), llvm::ELF::EM_PPC64);
+            EXPECT_EQ(read_u32(48), 2U);
+        }
+        if (cpu_type == quxlang::cpu::sparc_64)
+        {
+            EXPECT_EQ(read_u16(18), llvm::ELF::EM_SPARCV9);
+            EXPECT_EQ(read_u32(48), 0U);
+        }
+        if (cpu_type == quxlang::cpu::loongarch_64)
+        {
+            EXPECT_EQ(read_u16(18), llvm::ELF::EM_LOONGARCH);
+            EXPECT_EQ(read_u32(48), 0x43U);
+        }
 
         std::size_t const program_header_offset = static_cast< std::size_t >(read_u64(32));
         std::size_t const program_header_entry_size = read_u16(54);
@@ -4131,9 +4162,16 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
         ASSERT_EQ(program_header_entry_size, 56U);
 
         bool found_tls_program_header = false;
+        bool found_stack_program_header = false;
         for (std::size_t i = 0; i < program_header_count; ++i)
         {
             std::size_t const header = program_header_offset + i * program_header_entry_size;
+            if (read_u32(header) == llvm::ELF::PT_GNU_STACK)
+            {
+                EXPECT_FALSE(found_stack_program_header);
+                found_stack_program_header = true;
+                EXPECT_EQ(read_u32(header + 4), llvm::ELF::PF_R | llvm::ELF::PF_W);
+            }
             if (read_u32(header) != elf_pt_tls)
             {
                 continue;
@@ -4146,6 +4184,7 @@ TEST(elf_linker, local_tls_relocations_emit_tls_program_header)
             EXPECT_GE(read_u64(header + 48), 4U);
         }
         EXPECT_TRUE(found_tls_program_header);
+        EXPECT_TRUE(found_stack_program_header);
 
         std::size_t const section_header_offset = static_cast< std::size_t >(read_u64(40));
         std::size_t const section_header_entry_size = read_u16(58);
@@ -4419,7 +4458,7 @@ TEST(elf_linker, extended_program_header_numbering)
 {
     for (quxlang::cpu cpu : {quxlang::cpu::x86_32, quxlang::cpu::x86_64, quxlang::cpu::z_arch})
     {
-        for (std::uint32_t count : {65533U, 65534U, 65535U})
+        for (std::uint32_t count : {65532U, 65533U, 65534U})
         {
             SCOPED_TRACE(count);
             SCOPED_TRACE(static_cast< unsigned >(cpu));
@@ -4437,12 +4476,15 @@ TEST(elf_linker, extended_program_header_numbering)
                 }
                 return value;
             };
-            std::uint64_t program_count = count + 1;
+            // The header mapping and the stack entry surround the loadable sections.
+            std::uint64_t program_count = count + 2;
             std::uint64_t table = read(wide ? 40 : 32, wide ? 8 : 4);
             EXPECT_EQ(read(wide ? 56 : 44, 2), program_count >= llvm::ELF::PN_XNUM ? llvm::ELF::PN_XNUM : program_count);
             EXPECT_EQ(read(table + (wide ? 44 : 28), 4), program_count >= llvm::ELF::PN_XNUM ? program_count : 0);
             std::uint64_t last_header = (wide ? 64 : 52) + (program_count - 1) * (wide ? 56 : 32);
-            EXPECT_EQ(read(last_header, 4), llvm::ELF::PT_LOAD);
+            EXPECT_EQ(read(last_header - (wide ? 56 : 32), 4), llvm::ELF::PT_LOAD);
+            EXPECT_EQ(read(last_header, 4), llvm::ELF::PT_GNU_STACK);
+            EXPECT_EQ(read(last_header + (wide ? 4 : 24), 4), llvm::ELF::PF_R | llvm::ELF::PF_W);
             EXPECT_LE(last_header + (wide ? 56 : 32), table);
         }
     }
@@ -5065,6 +5107,40 @@ TEST(llvm_backend, extern_procedure_emits_symver_on_elf)
     llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
 
     EXPECT_NE(result.llvm_ir_text.find(".symver malloc, malloc@GLIBC_2.2.5"), std::string::npos);
+}
+
+TEST(elf_linker, bsd_dynamic_imports_select_the_target_loader_and_libraries)
+{
+    std::vector< std::byte > const object = elf_numbering_object(quxlang::cpu::x86_64, 1, false);
+    for (quxlang::os const platform : {quxlang::os::freebsd, quxlang::os::openbsd})
+    {
+        bool const freebsd = platform == quxlang::os::freebsd;
+        quxlang::machine_target_info const machine{
+            .cpu_type = quxlang::cpu::x86_64,
+            .os_type = platform,
+            .binary_type = quxlang::binary::elf,
+            .environment_type = quxlang::environment::bsd_libc,
+        };
+        quxlang::elf_link_options options;
+        options.dynamic_imports = {
+            {.relocation_symbol_name = "malloc", .symbol_name = "malloc", .library_name = "libc"},
+            {.relocation_symbol_name = "pthread_self", .symbol_name = "pthread_self", .library_name = "pthread"},
+        };
+        quxlang::elf_linker linker;
+        EXPECT_THROW(linker.link_linux_executable(machine, {object}, "_start", options), quxlang::compilation_error);
+        auto const image = linker.link_executable(machine, {object}, "_start", options);
+        EXPECT_EQ(image, linker.link_executable(machine, {object}, "_start", options));
+        EXPECT_EQ(image.at(7), freebsd ? std::byte{llvm::ELF::ELFOSABI_FREEBSD} : std::byte{llvm::ELF::ELFOSABI_OPENBSD});
+        EXPECT_TRUE(byte_vector_contains_ascii(image, freebsd ? ".note.tag" : ".note.openbsd.ident"));
+        EXPECT_TRUE(byte_vector_contains_ascii(image, freebsd ? "/libexec/ld-elf.so.1" : "/usr/libexec/ld.so"));
+        EXPECT_TRUE(byte_vector_contains_ascii(image, freebsd ? "libc.so.7" : "libc.so.104.0"));
+        EXPECT_TRUE(byte_vector_contains_ascii(image, freebsd ? "libthr.so.3" : "libpthread.so.28.1"));
+        EXPECT_TRUE(byte_vector_contains_ascii(image, ".hash"));
+        EXPECT_FALSE(byte_vector_contains_ascii(image, ".gnu.version"));
+        EXPECT_EQ(byte_vector_contains_ascii(image, "__progname"), freebsd);
+        options.dynamic_imports.front().library_name = "glibc";
+        EXPECT_THROW(linker.link_executable(machine, {object}, "_start", options), quxlang::compilation_error);
+    }
 }
 
 TEST(elf_linker, glibc_dynamic_import_emits_loader_metadata)
@@ -6482,6 +6558,40 @@ TEST(llvm_backend, vmir_source_locations_lower_to_llvm_debug_metadata)
     EXPECT_NE(result.llvm_ir_text.find("!DIFile(filename: \"modules/foo/sources/bar.qxs\", directory: \".\")"), std::string::npos);
     EXPECT_NE(result.llvm_ir_text.find("!DILocation(line: 2, column: 1"), std::string::npos);
     EXPECT_NE(result.llvm_ir_text.find("!dbg !"), std::string::npos);
+
+    // A DWARF v5 address table records its own address size after the
+    // four-byte contribution length and the two-byte version.
+    auto check_address_table = [](llvm_compilation_inspection const& compilation, unsigned address_size)
+    {
+        llvm::StringRef bytes(reinterpret_cast< char const* >(compilation.object_file.data()), compilation.object_file.size());
+        auto object = llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(bytes, "source_location"));
+        ASSERT_TRUE(static_cast< bool >(object)) << llvm::toString(object.takeError());
+        bool found = false;
+        for (llvm::object::SectionRef section : (*object)->sections())
+        {
+            auto name = section.getName();
+            ASSERT_TRUE(static_cast< bool >(name)) << llvm::toString(name.takeError());
+            if (*name != ".debug_addr")
+            {
+                continue;
+            }
+            auto contents = section.getContents();
+            ASSERT_TRUE(static_cast< bool >(contents)) << llvm::toString(contents.takeError());
+            ASSERT_GE(contents->size(), 8U + address_size);
+            EXPECT_EQ(static_cast< unsigned char >((*contents)[6]), address_size);
+            EXPECT_EQ((contents->size() - 8) % address_size, 0U);
+            found = true;
+        }
+        EXPECT_TRUE(found);
+    };
+    check_address_table(result, 8);
+    for (quxlang::cpu processor : {quxlang::cpu::x86_32, quxlang::cpu::sparc_64})
+    {
+        auto machine = packet.machine_target.machine;
+        machine.cpu_type = processor;
+        packet.machine_target = quxlang::llvm_backend::llvm_compilation_target_for_stepping(machine, quxlang::build_type::debug, {});
+        check_address_table(compile_llvm_packet_for_test(backend, packet), machine.pointer_size_bytes());
+    }
 }
 
 TEST(llvm_backend, llvm_output_omits_vmir_text_metadata)
@@ -6991,6 +7101,75 @@ TEST(llvm_backend, code_alignment_uses_native_loop_metadata)
             }
             EXPECT_TRUE(found_backedge);
         }
+    }
+}
+
+TEST(llvm_backend, powerpc_lowering_preserves_other_targets_jump_tables)
+{
+    // A dense switch is above the SystemZ jump-table threshold and below the PowerPC threshold.
+    llvm::LLVMContext context;
+    llvm::SMDiagnostic diagnostic;
+    std::unique_ptr< llvm::Module > module = llvm::parseAssemblyString(R"(
+        define i32 @DISPATCH(i32 %selector, i32 %value) {
+        entry:
+            switch i32 %selector, label %otherwise [
+                i32 0, label %add
+                i32 1, label %subtract
+                i32 2, label %multiply
+                i32 3, label %shift
+                i32 4, label %negate
+                i32 5, label %mask
+            ]
+        add:
+            %a = add i32 %value, 3
+            ret i32 %a
+        subtract:
+            %b = sub i32 %value, 7
+            ret i32 %b
+        multiply:
+            %c = mul i32 %value, 9
+            ret i32 %c
+        shift:
+            %d = lshr i32 %value, 4
+            ret i32 %d
+        negate:
+            %e = sub i32 0, %value
+            ret i32 %e
+        mask:
+            %f = and i32 %value, 63
+            ret i32 %f
+        otherwise:
+            ret i32 %value
+        }
+    )", diagnostic, context);
+    ASSERT_NE(module, nullptr);
+    llvm::SmallVector< char, 0 > bytes;
+    llvm::raw_svector_ostream stream(bytes);
+    llvm::WriteBitcodeToFile(*module, stream);
+    quxlang::llvm_backend::llvm_backend backend;
+    auto compile = [&](quxlang::cpu processor)
+    {
+        quxlang::machine_target_info const machine{.cpu_type = processor, .os_type = quxlang::os::linux, .binary_type = quxlang::binary::elf};
+        quxlang::llvm_backend::llvm_preoptimized_unit input;
+        input.target = quxlang::llvm_backend::llvm_compilation_target_for_stepping(machine, quxlang::build_type::development, {});
+        input.bitcode.assign(reinterpret_cast< std::byte const* >(bytes.data()), reinterpret_cast< std::byte const* >(bytes.data() + bytes.size()));
+        return backend.post_codegen(backend.postoptimize(input)).object_file;
+    };
+    auto const system_z = compile(quxlang::cpu::z_arch);
+    auto const powerpc = compile(quxlang::cpu::powerpc_64le);
+    ASSERT_FALSE(powerpc.empty());
+    EXPECT_EQ(compile(quxlang::cpu::z_arch), system_z);
+
+    // Each worker has its own LLVM context. The process-wide options are shared.
+    std::vector< std::future< std::vector< std::byte > > > workers;
+    for (unsigned index = 0; index < 4; ++index)
+    {
+        workers.push_back(std::async(std::launch::async, compile, quxlang::cpu::powerpc_64le));
+        workers.push_back(std::async(std::launch::async, compile, quxlang::cpu::z_arch));
+    }
+    for (std::size_t index = 0; index < workers.size(); ++index)
+    {
+        EXPECT_EQ(workers[index].get(), index % 2 == 0 ? powerpc : system_z);
     }
 }
 

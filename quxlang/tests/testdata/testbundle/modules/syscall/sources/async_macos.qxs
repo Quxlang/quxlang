@@ -64,6 +64,16 @@ LANGUAGE QUXLANG EN 0.0;
       RETURN I32
     );
 
+  ::user_event_filter STATIC I16 := -10;
+
+  DOC <$ The shared queue interface uses the extended Darwin event record with default flags. $>
+  ::kevent FUNCTION(@queue_descriptor I32, @change_list CONST->kernel_event,
+    @change_count I32, @event_list MUT->kernel_event, @event_count I32, @timeout CONST->VOID): I32
+  {
+    RETURN kevent64(@queue_descriptor queue_descriptor, @change_list change_list, @change_count change_count,
+      @event_list event_list, @event_count event_count, @flags 0, @timeout timeout);
+  }
+
   DOC <$ Retrieves the result of a completed Darwin asynchronous operation. $>
   ::aio_return EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"aio_return"]
     CALLABLE CALLCONV CCALL(@control MUT->async_control_block; RETURN I64);

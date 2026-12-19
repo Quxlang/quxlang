@@ -44,7 +44,7 @@ IMPORT std;
   }
 
   DOC <$ Two simultaneous threads and their parent retain distinct owned strings and each worker destroys its own state once. $>
-  ::concurrent_owned_state INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::concurrent_owned_state INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     local_state.text := "main";
@@ -73,7 +73,7 @@ IMPORT std;
   }
 
   DOC <$ Successive threads start from the initializer instead of retaining the previous thread's mutated owned state. $>
-  ::fresh_state_after_thread_exit INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::fresh_state_after_thread_exit INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR destructions I32 := 0;

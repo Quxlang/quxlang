@@ -8,7 +8,7 @@ PRIVATE(MODULE)
     bound to its endpoint. Each socket enables the option before binding. $>
   ::enable_flow_distribution INCLUDE_IF(OS_IS_LINUX) FUNCTION(@handle native_socket_ref): BOOL
   {
-    VAR code := set_socket_integer_option(@handle handle, @level 1, @option 15, @value 1);
+    VAR code := set_socket_integer_option(@handle handle, @level socket_option_level, @option reuse_port_option, @value 1);
     IF (code == 0) {
       RETURN TRUE;
     }
@@ -20,7 +20,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The transport uses a shared queue when it cannot distribute flows. $>
-  ::enable_flow_distribution INCLUDE_IF(OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref): BOOL
+  ::enable_flow_distribution INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@handle native_socket_ref): BOOL
   {
     RETURN FALSE;
   }

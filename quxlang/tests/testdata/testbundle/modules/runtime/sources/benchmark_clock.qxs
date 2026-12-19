@@ -7,7 +7,7 @@ IMPORT syscall;
   CALLABLE CALLCONV JVM_STATIC(; RETURN I64);
 
 DOC <$ Reports a benchmark diagnostic if the native clock cannot supply a timestamp. $>
-::BENCHMARK_CLOCK INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(): U64
+::BENCHMARK_CLOCK INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(): U64
 {
   TRY {
     RETURN monotonic_nanoseconds();
@@ -24,7 +24,7 @@ DOC <$ Reports a benchmark diagnostic if the native clock cannot supply a timest
   RETURN signed AS PARTIAL U64;
 }
 
-::BENCHMARK_CLOCK INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE && ARCH_IS_JVM == FALSE)
+::BENCHMARK_CLOCK INCLUDE_IF(OS_IS_LINUX == FALSE && OS_IS_BSD == FALSE && OS_IS_MACOS == FALSE && OS_IS_WINDOWS == FALSE && ARCH_IS_JVM == FALSE)
   FUNCTION(): U64
 {
   COMPILATION_ERROR ON_LOWER "Benchmark timing is unavailable on this target";

@@ -61,10 +61,11 @@ uses integer square-root iteration and exact remainders, including for
 subnormal inputs and subnormal results. The algorithm supports arbitrary binary
 formats; native execution remains subject to backend representation support.
 
-The LLVM backend substitutes hardware square root only for recognized formats
-and CPU features: binary32 with x86 SSE, binary64 with x86 SSE2, and binary32 or
-binary64 with ARM64 floating-point support. Other configurations retain the
-runtime implementation. Baseline x86 x87 evaluation is excluded because
+The LLVM backend substitutes hardware square root for binary32 with x86
+SSE and binary64 with x86 SSE2. ARM64, PowerPC64, SPARC V9, RISC-V and
+LoongArch64 use hardware square root for binary32 and binary64 when the
+corresponding floating-point instructions are enabled. Other configurations
+retain the runtime implementation. Baseline x86 x87 evaluation is excluded because
 extended-precision evaluation can introduce double rounding.
 
 ## Exception handling

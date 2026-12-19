@@ -12,18 +12,21 @@ LANGUAGE QUXLANG EN 0.0;
     RET
   }
 
+  PRIVATE(MODULE) ::directory_flag INCLUDE_IF(ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) STATIC I32 := 16384;
+  PRIVATE(MODULE) ::directory_flag INCLUDE_IF((ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) == FALSE) STATIC I32 := 65536;
+
   ::open_flags FLAGSET BITS(32) [
     wronly = 1,
     rdwr = 2,
-    creat = 64,
-    excl = 128,
-    noctty = 256,
-    trunc = 512,
-    append = 1024,
-    nonblock = 2048,
-    directory = 65536,
-    cloexec = 524288,
-    path_only = 2097152
+    creat = abi_value(@common 64, @sparc 512),
+    excl = abi_value(@common 128, @sparc 2048),
+    noctty = abi_value(@common 256, @sparc 32768),
+    trunc = abi_value(@common 512, @sparc 1024),
+    append = abi_value(@common 1024, @sparc 8),
+    nonblock = descriptor_nonblocking AS ASSUME U32,
+    directory = directory_flag AS ASSUME U32,
+    cloexec = descriptor_close_on_exec AS ASSUME U32,
+    path_only = abi_value(@common 2097152, @sparc 16777216)
   ];
   ::rdonly STATIC open_flags := (0 AS U32) AS open_flags;
 

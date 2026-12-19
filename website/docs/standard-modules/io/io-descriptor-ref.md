@@ -10,11 +10,11 @@ the last reference does not close it. [File references](file-ref.md) ·
 ## Declaration
 
 ```quxlang
-::io_descriptor_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STRUCT
+::io_descriptor_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STRUCT
 ::io_descriptor_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 ```
 
-On Linux and macOS, the reference contains an `I32` file descriptor.
+On Linux, FreeBSD, OpenBSD and macOS, the reference contains an `I32` file descriptor.
 On Windows, the reference contains an `ADDRESS`. Copies borrow the same handle.
 
 ## Member summary
@@ -29,7 +29,7 @@ On Windows, the reference contains an `ADDRESS`. Copies borrow the same handle.
 
 ### `CONSTRUCTOR`
 
-Linux and macOS:
+Linux, FreeBSD, OpenBSD and macOS use the following constructors.
 
 ```quxlang
 .CONSTRUCTOR FUNCTION()                          // (1)
@@ -52,7 +52,7 @@ On Windows, the kernel associates each open overlapped handle with one port and 
 ### `native_handle`
 
 ```quxlang
-.native_handle FUNCTION() CONST: I32        // Linux and macOS
+.native_handle FUNCTION() CONST: I32        // Linux, FreeBSD, OpenBSD and macOS
 .native_handle FUNCTION() CONST: ADDRESS    // Windows
 ```
 
@@ -65,8 +65,9 @@ system interfaces accept.
 .is_valid FUNCTION() CONST: BOOL
 ```
 
-**Return value**: on Linux and macOS, `TRUE` when the stored descriptor is
-nonnegative. On Windows, `TRUE` when the stored handle is neither the null
+On Linux, FreeBSD, OpenBSD and macOS, the function returns `TRUE` when the
+stored descriptor is nonnegative. On Windows, the function returns `TRUE`
+when the stored handle is neither the null
 address nor `INVALID_HANDLE_VALUE` (the address one below the null address).
 
 Closing the native resource leaves its stored value in borrowed copies. The caller retires those copies before the operating system can reuse the value.
@@ -75,7 +76,7 @@ Closing the native resource leaves its stored value in borrowed copies. The call
 
 | Target | Native value type | Invalid values |
 | --- | --- | --- |
-| Linux, macOS | `I32` | Every negative value. The default value is `-1`. |
+| Linux, FreeBSD, OpenBSD and macOS | `I32` | Every negative value. The default value is `-1`. |
 | Windows | `ADDRESS` | The null address and `INVALID_HANDLE_VALUE`. The default value is the null address. |
 
 The type is not declared on other targets, including JVM targets.

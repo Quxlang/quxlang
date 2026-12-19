@@ -75,6 +75,10 @@ namespace quxlang
                 "ARCH_IS_RISCV32",
                 "ARCH_IS_RISCV64",
                 "ARCH_IS_Z_ARCH",
+                "ARCH_IS_POWERPC64LE",
+                "ARCH_IS_SPARC64",
+                "ARCH_IS_LOONGARCH64",
+                "ARCH_IS_BIG_ENDIAN",
                 "ARCH_IS_JVM",
                 "ARCH_IS_LAYOUTLESS",
                 "BACKEND_LLVM",
@@ -88,6 +92,8 @@ namespace quxlang
                 "OS_IS_WINDOWS",
                 "OS_IS_LINUX",
                 "OS_IS_BSD",
+                "OS_IS_FREEBSD",
+                "OS_IS_OPENBSD",
                 "OS_IS_MACOS",
 
                 "BINARY_ELF",
@@ -103,6 +109,7 @@ namespace quxlang
                 "UNWIND_FORMAT_IS_WASM",
 
                 "ENVIRONMENT_IS_GLIBC",
+                "ENVIRONMENT_IS_BSD_LIBC",
                 "ENVIRONMENT_IS_MUSL",
                 "ENVIRONMENT_IS_BIONIC",
                 "ENVIRONMENT_IS_MSVC",

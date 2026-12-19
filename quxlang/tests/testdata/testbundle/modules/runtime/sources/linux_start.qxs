@@ -157,3 +157,81 @@ DOC <$ Initializes Linux RISC-V process state and invokes the selected stepping.
   ECALL
   UNIMP
 }
+
+DOC <$ Linux PowerPC64 ELFv2 enters with the argument block at the stack pointer.
+  The initial frame provides the ABI linkage area. All local calls share the executable's TOC. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE POWERPC64LE
+{
+  LIS 2, .TOC.@ha
+  ADDI 2, 2, .TOC.@l
+  MR 3, 1
+  LI 0, 0
+  STDU 0, -32(1)
+  BL PROCEDURE_REF("", linux_parse_initial_stack!$[0])
+  BL PROCEDURE_REF("", linux_initial_tls_start!$[0])
+  BL DETECT_CPU_ARCHINFO
+  BL PICK_STEPPING
+  LIS 5, OBJECT_REF(ACTIVE_STEPPING)@ha
+  STD 3, OBJECT_REF(ACTIVE_STEPPING)@l(5)
+  LIS 5, OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)@ha
+  LD 5, OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)@l(5)
+  SLDI 3, 3, 3
+  LDX 12, 5, 3
+  MTCTR 12
+  BCTRL
+  LI 3, 127
+  LI 0, 1
+  SC
+  TRAP
+}
+
+DOC <$ Linux SPARC V9 places the argument block above a 128-byte register window
+  save area. The stack pointer has the ABI bias of 2047 bytes. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE SPARC64
+{
+  MOV %g0, %fp
+  ADD %sp, 2175, %o0
+  SUB %sp, 48, %sp
+  CALL PROCEDURE_REF("", linux_parse_initial_stack!$[0])
+  NOP
+  CALL PROCEDURE_REF("", linux_initial_tls_start!$[0])
+  NOP
+  CALL DETECT_CPU_ARCHINFO
+  NOP
+  CALL PICK_STEPPING
+  NOP
+  SETHI %hi(OBJECT_REF(ACTIVE_STEPPING)), %o1
+  STX %o0, [%o1 + %lo(OBJECT_REF(ACTIVE_STEPPING))]
+  SETHI %hi(OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)), %o1
+  LDX [%o1 + %lo(OBJECT_REF(POST_DETECT_FUNCTION_ARRAY))], %o1
+  SLLX %o0, 3, %o0
+  LDX [%o1 + %o0], %o1
+  JMPL %o1, %o7
+  NOP
+  MOV 127, %o0
+  MOV 1, %g1
+  TA 0x6d
+  UNIMP 0
+}
+
+DOC <$ The LoongArch64 entry point initializes the argument block and thread pointer
+  before invoking the selected stepping. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_LINUX) ASM_PROCEDURE LOONGARCH64
+{
+  MOVE $a0, $sp
+  BL PROCEDURE_REF("", linux_parse_initial_stack!$[0])
+  BL PROCEDURE_REF("", linux_initial_tls_start!$[0])
+  BL DETECT_CPU_ARCHINFO
+  BL PICK_STEPPING
+  LA.LOCAL $t0, OBJECT_REF(ACTIVE_STEPPING)
+  ST.D $a0, $t0, 0
+  LA.LOCAL $t0, OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)
+  LD.D $t0, $t0, 0
+  ALSL.D $t0, $a0, $t0, 3
+  LD.D $t0, $t0, 0
+  JIRL $ra, $t0, 0
+  LI.W $a0, 127
+  LI.W $a7, 93
+  SYSCALL 0
+  BREAK 0
+}

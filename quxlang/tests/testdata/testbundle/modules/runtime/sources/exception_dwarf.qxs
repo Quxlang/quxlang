@@ -365,6 +365,18 @@ PRIVATE(MODULE) ::unwind_evaluate_cfi FUNCTION(@state MUT& unwind_cfi_state, @in
       VAR size UINTPTR := exception_read_uleb(@cursor cursor);
       cursor := cursor + size;
     }
+    ELSE IF (opcode == 45 && ARCH_IS_SPARC64) {
+      // DW_CFA_GNU_window_save maps outgoing registers to the callee's
+      // incoming registers. FLUSHW saved the older window at the CFA.
+      LOOP VALUE(column SZ) FROM(8) UNTIL(16) DO {
+        state.registers[column].kind := 2;
+        state.registers[column].register_index := column + 16;
+      }
+      LOOP VALUE(column SZ) FROM(16) UNTIL(32) DO {
+        state.registers[column].kind := 1;
+        state.registers[column].offset := ((column - 16) * 8) AS ASSUME I64;
+      }
+    }
     ELSE IF (opcode == 46) { state.stack_argument_size := exception_read_uleb(@cursor cursor); }
     ELSE
     {
@@ -431,6 +443,14 @@ PRIVATE(MODULE) ::unwind_caller FUNCTION(@context MUT& exception_unwind_context,
       IF (kind == 1)
       {
         caller.registers[index] := unwind_load_word(@address address);
+        STATIC_IF(ARCH_IS_POWERPC64LE) {
+          // The vector registers v20 through v31 occupy two words each.
+          IF (index >= 97 && index <= 108) {
+            VAR slot SZ := (index - 97) * 2 + 128;
+            caller.registers[slot] := caller.registers[index];
+            caller.registers[slot + 1] := unwind_load_word(@address address + 8);
+          }
+        }
         STATIC_IF(ARCH_IS_ARM32)
         {
           IF (index >= 256 && index < 288) { caller.registers[index + 128] := unwind_load_word(@address address + 4); }
@@ -479,7 +499,16 @@ PRIVATE(MODULE) ::unwind_caller FUNCTION(@context MUT& exception_unwind_context,
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM64) { caller.registers[31] := context.cfa; }
   STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64) { caller.registers[2] := context.cfa; }
   STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) { caller.registers[15] := context.cfa - 160; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) { caller.registers[1] := context.cfa; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_LOONGARCH64) { caller.registers[3] := context.cfa; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) { caller.registers[14] := context.cfa - 2047; }
   caller.ip := caller.registers[context.return_register];
+  STATIC_IF(ARCH_IS_SPARC64) {
+    // CALL saves the address of the call instruction, before its delay slot.
+    IF (caller.ip != 0) {
+      caller.ip += 8;
+    }
+  }
   RETURN TRUE;
 }
 
@@ -521,6 +550,9 @@ PRIVATE(MODULE) ::unwind_set_ip FUNCTION(@context ADDRESS, @value UINTPTR) NOEXC
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM64) { pointer->.registers[31] += pointer->.stack_argument_size; }
   STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64) { pointer->.registers[2] += pointer->.stack_argument_size; }
   STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) { pointer->.registers[15] += pointer->.stack_argument_size; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) { pointer->.registers[1] += pointer->.stack_argument_size; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_LOONGARCH64) { pointer->.registers[3] += pointer->.stack_argument_size; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) { pointer->.registers[14] += pointer->.stack_argument_size; }
   pointer->.ip := value;
 }
 
@@ -561,7 +593,9 @@ PRIVATE(MODULE) ::unwind_raise FUNCTION(@record ADDRESS): I32
   STATIC_ELSE STATIC_IF(ARCH_IS_X86) { context.ip := context.registers[8]; }
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM32) { context.ip := context.registers[15]; }
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM64) { context.ip := context.registers[32]; }
-  STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64) { context.ip := context.registers[1]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64 || ARCH_IS_LOONGARCH64) { context.ip := context.registers[1]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) { context.ip := context.registers[65]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) { context.ip := context.registers[15] + 8; }
   STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) { context.ip := context.registers[64]; }
   pointer->.cursor := context;
   LOOP WHILE(TRUE) DO
@@ -594,7 +628,9 @@ PRIVATE(MODULE) ::unwind_resume FUNCTION(@record ADDRESS)
   STATIC_ELSE STATIC_IF(ARCH_IS_X86) { context.ip := context.registers[8]; }
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM32) { context.ip := context.registers[15]; }
   STATIC_ELSE STATIC_IF(ARCH_IS_ARM64) { context.ip := context.registers[32]; }
-  STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64) { context.ip := context.registers[1]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_RISCV32 || ARCH_IS_RISCV64 || ARCH_IS_LOONGARCH64) { context.ip := context.registers[1]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) { context.ip := context.registers[65]; }
+  STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) { context.ip := context.registers[15] + 8; }
   STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) { context.ip := context.registers[64]; }
   pointer->.cursor := context;
   unwind_cleanup_pass(@record pointer);

@@ -68,7 +68,7 @@ declarations below show the owner overloads.
 2. `async_connect`, `async_read`, and `async_write` submit the operation to
    the supplied `io::async_runtime` and return a
    single-consumer future.
-3. `connect`, `read`, and `write` suspend a coroutine running on `io::async_runtime` until completion. The calling coroutine awaits the native operation on macOS and Windows or its future on Linux.
+3. `connect`, `read`, and `write` suspend a coroutine running on `io::async_runtime` until completion. The calling coroutine awaits the native operation on FreeBSD, OpenBSD, macOS and Windows or its future on Linux.
 
 The result of an operation and the `net::error` values that report its native
 failures are the same in all three forms. Forms (2) and (3) also propagate
@@ -184,7 +184,7 @@ signal interrupts is repeated.
 **Exceptions**: a failed native transfer throws the translated
 [`net::error`](error.md). A write on a connection whose peer no longer accepts
 data throws `error::closed` or `error::connection_reset`; the module suppresses
-the broken-pipe signal that Linux and macOS otherwise raise for such a write.
+the broken-pipe signal that Linux, FreeBSD, OpenBSD and macOS otherwise raise for such a write.
 
 **Preconditions**: the storage that `buffer` designates remains alive until the
 operation completes. No other sending operation is in progress on the

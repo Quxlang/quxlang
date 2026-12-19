@@ -28,7 +28,7 @@ File transfers propagate `io::operation_cancelled` on native cancellation and `i
 ### `standard_output`
 
 ```quxlang
-::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX)
+::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref                              // (1)
 ::standard_output INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(): io::file_ref                              // (2)
@@ -42,13 +42,13 @@ File transfers propagate `io::operation_cancelled` on native cancellation and `i
 reference does not close the stream when the reference is destroyed.
 
 **Target restrictions**: The function is declared only when `OS_IS_MACOS`,
-`OS_IS_LINUX`, or `OS_IS_WINDOWS` is true. The function is not declared for JVM
+`OS_IS_BSD`, `OS_IS_LINUX`, or `OS_IS_WINDOWS` is true. The function is not declared for JVM
 targets.
 
 ### `standard_input`
 
 ```quxlang
-::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX)
+::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref                              // (1)
 ::standard_input INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(): io::file_ref                              // (2)

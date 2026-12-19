@@ -164,20 +164,34 @@ DOC <$
     $>
 PRIVATE(MODULE) ::allocation_region_extent_lifetime_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
-  LOOP VALUE(kind) FROM(0 AS SZ) UNTIL(2 AS SZ) DO
-  {
-    VAR requested_span SZ := allocator_slab_region_size;
-    IF (kind == 1 && requested_span < 2097152) { requested_span := 2097152; }
-    VAR extent MUT->layer4_backing_extent := layer4_extent_create(@span requested_span);
+  LOOP VALUE(kind SZ) FROM(0) UNTIL(3) DO {
+    VAR span SZ := allocator_slab_region_size;
+    IF (kind == 1 && span < layer4_intermediate_span) {
+      span := layer4_intermediate_span;
+    }
+    IF (kind == 2 && span < layer4_promoted_span) {
+      span := layer4_promoted_span;
+    }
+    VAR extent MUT->layer4_backing_extent := layer4_extent_create(@span span);
     TEST_ASSERT(extent??);
     TEST_ASSERT(extent->.unissued > 0);
     TEST_ASSERT(extent->.next == extent->.first);
     TEST_ASSERT(extent->.next % allocator_slab_region_size == 0);
-    VAR span SZ := extent->.mapping_bytes / 2;
     TEST_ASSERT(extent->.next % span == 0);
     TEST_ASSERT(extent->.first >= extent->.mapping);
     TEST_ASSERT(extent->.first + span <= extent->.mapping + extent->.mapping_bytes);
     VAR descriptor ADDRESS := IBC_GETADDR(@PTR extent);
+    STATIC_IF(OS_IS_BSD) {
+      IF (span >= 65536 && span < layer4_promoted_span) {
+        TEST_ASSERT(descriptor == extent->.mapping);
+        TEST_ASSERT(extent->.mapping_bytes == span + allocator_page_size);
+      } ELSE {
+        TEST_ASSERT(descriptor != extent->.mapping);
+        TEST_ASSERT(extent->.mapping_bytes == span);
+      }
+    } STATIC_ELSE {
+      TEST_ASSERT(extent->.mapping_bytes == span * 2);
+    }
     TEST_ASSERT(descriptor + SIZEOF(layer4_backing_extent) <= extent->.first || descriptor >= extent->.first + span);
     TEST_ASSERT(extent->.unissued * allocator_slab_region_size == span);
     TEST_ASSERT(extent->.region_count == extent->.unissued);
@@ -542,12 +556,23 @@ PRIVATE(MODULE) ::layer3_side_chunk_release_test INCLUDE_IF(allocator_use_dense_
   TEST_ASSERT((root.side_chunks->.next??) == FALSE);
 }
 
+DOC <$ SPARC64 high user mappings occupy distinct directory entries from low mappings. $>
+PRIVATE(MODULE) ::layer3_directory_sparc_address_ranges INCLUDE_IF(ARCH_IS_SPARC64) DUAL_TEST
+{
+  VAR low SZ := (1 AS SZ) #++ 32;
+  VAR high SZ := (((1 AS SZ) #++ 43) - 1) #!!;
+  VAR first := layer3_directory_region_number(high + low);
+  TEST_ASSERT(first != layer3_directory_region_number(low));
+  TEST_ASSERT((first #-- layer3_directory_leaf_bits) < layer3_directory_leaf_count());
+  TEST_ASSERT(layer3_directory_region_number(high + low + allocator_slab_region_size) == first + 1);
+}
+
 DOC <$ A mapped backing extent is registered in the directory leaf that covers its regions. $>
 PRIVATE(MODULE) ::layer3_directory_registration_test INCLUDE_IF(allocator_use_dense_side_tables && ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
 {
   VAR extent MUT->layer4_backing_extent := layer4_extent_create(@span allocator_slab_region_size);
   TEST_ASSERT(extent??);
-  VAR number SZ := ((extent->.first - NULL) AS SZ) #-- allocator_allocation_region_bits;
+  VAR number SZ := layer3_directory_region_number((extent->.first - NULL) AS SZ);
   layer3_region_directory.mtx.lock();
   VAR leaves ADDRESS := IBC_GETADDR(@PTR layer3_region_directory.leaves.LOAD#ATOMIC_RELAXED());
   VAR registered SZ := 0;

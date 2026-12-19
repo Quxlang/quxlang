@@ -132,6 +132,7 @@ holds selects the row.
 
 | Condition | Thread creation | Creation failure | Join | Join failure |
 | --- | --- | --- | --- | --- |
+| `OS_IS_BSD` | `pthread_create` from the target thread library with default attributes | The runtime reports a thread creation failure. | `pthread_join` | The runtime reports a thread join failure. |
 | `OS_IS_MACOS` | `pthread_create` from `/usr/lib/libSystem.B.dylib` with default attributes | `PANIC "pthread_create failed."` | `pthread_join` | `PANIC "pthread_join failed."` |
 | `ENVIRONMENT_IS_GLIBC` | `pthread_create` with symbol version `GLIBC_2.34` and default attributes | `PANIC "pthread_create failed."` | `pthread_join` with symbol version `GLIBC_2.34` | `PANIC "pthread_join failed."` |
 | `OS_IS_WINDOWS` | `CreateThread` from `kernel32` with a stack size of zero and creation flags of zero | `PANIC "CreateThread failed."` | `WaitForSingleObject` with an infinite timeout, followed by `CloseHandle` | `PANIC "WaitForSingleObject failed while joining a thread."` or `PANIC "CloseHandle failed after joining a thread."` |

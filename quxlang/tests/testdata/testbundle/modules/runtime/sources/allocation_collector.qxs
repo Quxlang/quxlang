@@ -123,14 +123,14 @@ PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
       syscall::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request[0]<-)), @rem none);
     }
   }
-  STATIC_IF(OS_IS_MACOS)
+  STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
     VAR milliseconds I64 := allocator_collector_period_milliseconds;
     VAR request syscall::timespec64;
     request.seconds := milliseconds / 1000;
     request.nanoseconds := (milliseconds % 1000) * 1000000;
     VAR none MUT->syscall::timespec64;
-    syscall::macos::nanosleep(@request request<-, @remaining none);
+    syscall::hosted_posix::nanosleep(@request request<-, @remaining none);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
@@ -173,6 +173,15 @@ PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(OS_IS_MACOS) EXTERN
     RETURN I32
   );
 
+PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(OS_IS_BSD) EXTERN_PROCEDURE["pthread":"pthread_create"]
+  CALLABLE CALLCONV CCALL(
+    @thread MUT->UINTPTR,
+    @attributes CONST->VOID,
+    @start CONST->PROCEDURE(@ARG MUT->VOID: MUT->VOID),
+    @argument MUT->VOID;
+    RETURN I32
+  );
+
 PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIBC) EXTERN_PROCEDURE["glibc":"pthread_create" VERSION "GLIBC_2.34"]
   CALLABLE CALLCONV CCALL(
     @thread MUT->UINTPTR,
@@ -182,7 +191,7 @@ PRIVATE(MODULE) ::layer4_collector_pthread_create INCLUDE_IF(ENVIRONMENT_IS_GLIB
     RETURN I32
   );
 
-PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC) FUNCTION(@ARG:argument MUT->VOID): MUT->VOID
+PRIVATE(MODULE) ::layer4_collector_entry INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ENVIRONMENT_IS_GLIBC) FUNCTION(@ARG:argument MUT->VOID): MUT->VOID
 {
   layer4_collector_run();
   RETURN argument;
@@ -211,7 +220,7 @@ DOC <$
   $>
 PRIVATE(MODULE) ::layer4_collector_start FUNCTION(): BOOL
 {
-  STATIC_IF(OS_IS_MACOS || ENVIRONMENT_IS_GLIBC)
+  STATIC_IF(OS_IS_MACOS || OS_IS_BSD || ENVIRONMENT_IS_GLIBC)
   {
     VAR thread UINTPTR;
     VAR attributes CONST->VOID;

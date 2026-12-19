@@ -79,7 +79,7 @@ IMPORT syscall;
   }
 
   DOC <$ File declarations remain independent of asynchronous runtimes and awaitable types. $>
-  ::resource_boundary INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) DUAL_TEST
+  ::resource_boundary INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) DUAL_TEST
   {
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file::.read_bytes) == FALSE);
     TEST_ASSERT(HAS_COROUTINE_OVERLOAD(io::file_ref::.write_bytes) == FALSE);
@@ -105,7 +105,7 @@ IMPORT syscall;
   PRIVATE(MODULE) ::private_value FUNCTION(): I32 { RETURN 42; }
 
   DOC <$ Bound and explicitly specialized file calls use the controller adapter, while unrelated callables keep their own semantics. $>
-  ::bound_reads INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
+  ::bound_reads INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR bound := file.read_bytes;
     VAR bytes io::buffer := bound(@offset 0, @exact_bytes 2);
@@ -128,7 +128,7 @@ IMPORT syscall;
     RETURN TRUE;
   }
 
-  ::intercepted_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+  ::intercepted_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR literal STRING_CONSTANT := "readonly";
@@ -246,7 +246,7 @@ IMPORT syscall;
   DOC <$ An intercepted blocking file read releases the sole scheduler worker until its native transfer completes. $>
   ::interception_preserves_scheduling INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
   {
-    VAR native := syscall::linux::eventfd2(@initial 0, @flags 524288);
+    VAR native := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
     VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
@@ -267,7 +267,7 @@ IMPORT syscall;
   }
 
   DOC <$ EOF is exceptional unless a writable byte-count output is supplied. Empty requests perform no native transfer. $>
-  ::read_eof_contract INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+  ::read_eof_contract INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
@@ -303,7 +303,7 @@ IMPORT syscall;
   }
 
   DOC <$ Bound, specialized, and scheduled calls preserve the output destination through asynchronous adaptation. $>
-  ::read_count_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@file io::file_ref) ASYNC: BOOL
+  ::read_count_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@file io::file_ref) ASYNC: BOOL
   {
     VAR count SZ := 99;
     VAR bound := file.read_bytes;
@@ -331,7 +331,7 @@ IMPORT syscall;
     RETURN TRUE;
   }
 
-  ::runtime_read_counts INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) FUNCTION(@runtime MUT& AUTO)
+  ::runtime_read_counts INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@runtime MUT& AUTO)
   {
     VAR file := runtime_operation_tests::temporary_file();
     VAR source [2]BYTE :[31, 47];
@@ -352,7 +352,7 @@ IMPORT syscall;
     TEST_ASSERT(called.get());
   }
 
-  ::read_count INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+  ::read_count INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
   { VAR runtime io::async_runtime :(@workers 1); runtime_read_counts(@runtime runtime); }
 
   ::read_selected INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) FUNCTION(@file io::file_ref, @bytes io::buffer_ref, @count WRITE& SZ, @allow_eof BOOL) ASYNC: VOID

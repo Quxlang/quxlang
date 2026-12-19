@@ -9,7 +9,7 @@ PRIVATE(MODULE)
   DOC <$
     Wakes at most one thread sleeping on state.
     $>
-  ::wake_one_atomic_waiter INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS)
+  ::wake_one_atomic_waiter INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS)
     FUNCTION(@state MUT->ATOMIC#I32)
   {
     STATIC_IF(OS_IS_LINUX)
@@ -20,7 +20,7 @@ PRIVATE(MODULE)
     {
       syscall::windows::wake_by_address_single(@address IBC_GETADDR(@PTR state));
     }
-    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
       RUNTIME_MODULE::notify_one_at_address(
         @address IBC_GETADDR(@PTR state), @size SIZEOF(I32));
@@ -29,7 +29,7 @@ PRIVATE(MODULE)
   DOC <$
     Wakes every thread sleeping on state.
     $>
-  ::wake_all_atomic_waiters INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS)
+  ::wake_all_atomic_waiters INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS)
     FUNCTION(@state MUT->ATOMIC#I32)
   {
     STATIC_IF(OS_IS_LINUX)
@@ -40,7 +40,7 @@ PRIVATE(MODULE)
     {
       syscall::windows::wake_by_address_all(@address IBC_GETADDR(@PTR state));
     }
-    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
       RUNTIME_MODULE::notify_all_at_address(
         @address IBC_GETADDR(@PTR state), @size SIZEOF(I32));
@@ -54,13 +54,13 @@ DOC <$
 {
   PRIVATE(MODULE)
   {
-    .atomic_state INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) VAR ATOMIC#I32;
+    .atomic_state INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS) VAR ATOMIC#I32;
   }
 
   DOC <$ Creates an unlocked thin mutex. $>
   .CONSTRUCTOR FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS)
+    STATIC_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS)
     {
     }
     STATIC_ELSE
@@ -72,7 +72,7 @@ DOC <$
   DOC <$ Destroys a thin mutex after all users leave. $>
   .DESTRUCTOR FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS)
+    STATIC_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS)
     {
     }
     STATIC_ELSE
@@ -84,7 +84,7 @@ DOC <$
   DOC <$ Blocks until the current thread acquires this thin mutex. $>
   .lock FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX || OS_IS_WINDOWS)
+    STATIC_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS)
     {
       VAR expected I32 := 0;
       IF (.atomic_state.COMPARE_EXCHANGE#(
@@ -134,7 +134,7 @@ DOC <$
   DOC <$ Attempts to acquire this thin mutex without blocking. $>
   .try_lock FUNCTION(): BOOL
   {
-    STATIC_IF(OS_IS_LINUX || OS_IS_WINDOWS)
+    STATIC_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS)
     {
       VAR expected I32 := 0;
       RETURN .atomic_state.COMPARE_EXCHANGE#(
@@ -155,7 +155,7 @@ DOC <$
   DOC <$ Releases this thin mutex owned by the current thread. $>
   .unlock FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX || OS_IS_WINDOWS)
+    STATIC_IF(OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS)
     {
       VAR expected_uncontended I32 := 1;
       IF (.atomic_state.COMPARE_EXCHANGE#(
@@ -188,7 +188,7 @@ DOC <$
 {
   PRIVATE(MODULE)
   {
-    .thin INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) VAR thin_mutex;
+    .thin INCLUDE_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD) VAR thin_mutex;
     .glibc_native INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR posix::native_mutex_storage;
     .windows_native INCLUDE_IF(OS_IS_WINDOWS) VAR syscall::windows::native_mutex_storage;
     .macos_native INCLUDE_IF(OS_IS_MACOS) VAR posix::native_mutex_storage;
@@ -197,7 +197,7 @@ DOC <$
   DOC <$ Creates an unlocked ordering mutex. $>
   .CONSTRUCTOR FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD)
     {
     }
     STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
@@ -237,7 +237,7 @@ DOC <$
   DOC <$ Releases an ordering mutex after all users leave. $>
   .DESTRUCTOR FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD)
     {
     }
     STATIC_ELSE STATIC_IF(ENVIRONMENT_IS_GLIBC)
@@ -273,7 +273,7 @@ DOC <$
   DOC <$ Blocks until the current thread acquires this ordering mutex. $>
   .lock FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD)
     {
       .thin.lock();
     }
@@ -310,7 +310,7 @@ DOC <$
   DOC <$ Attempts to acquire this ordering mutex without blocking. $>
   .try_lock FUNCTION(): BOOL
   {
-    STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD)
     {
       RETURN .thin.try_lock();
     }
@@ -351,7 +351,7 @@ DOC <$
   DOC <$ Releases this ordering mutex owned by the current thread. $>
   .unlock FUNCTION()
   {
-    STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)
+    STATIC_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD)
     {
       .thin.unlock();
     }
@@ -410,7 +410,7 @@ DOC <$
   DOC <$ Creates a condition variable with no waiters. $>
   .CONSTRUCTOR FUNCTION()
   {
-    STATIC_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE) { UNIMPLEMENTED; }
+    STATIC_IF((OS_IS_LINUX || OS_IS_BSD || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE) { UNIMPLEMENTED; }
   }
 
   DOC <$

@@ -7,7 +7,7 @@ target selects one of them; the
 
 | Backend | `backend` value | Output | Status |
 | --- | --- | --- | --- |
-| LLVM | `llvm` | Native executables for Linux (ELF), macOS (Mach-O), and Windows (PE) | Implemented. Every target in the test bundle uses this backend. |
+| LLVM | `llvm` | Native executables for Linux, FreeBSD and OpenBSD (ELF), macOS (Mach-O), and Windows (PE) | Implemented. Every target in the test bundle uses this backend. |
 | Cortado | `experimental_cortado` | Executable JAR files for the Java Virtual Machine | Experimental. The test bundle configures no target for this backend. |
 | CLI/CIL | None | None | Planned. The repository contains no code for this backend. |
 
@@ -53,7 +53,7 @@ configuration loader and are not built by the test bundle.
 | --- | --- | --- |
 | Floating-point formats | The backend represents `F16E5`, `F16E8`, `F32E8`, `F64E11`, and `F128E15`. Other formats exist only in constant evaluation. | [Primitive Types and Literals](../reference/primitive-types-and-literals.md) |
 | Atomic storage width | Atomic operations require the storage width to fit the largest atomic width that the target CPU supports. Wider atomic storage is not implemented. | [Atomics](../reference/atomics.md) |
-| Hardware square root | The backend substitutes a hardware instruction for binary32 with x86 SSE, binary64 with x86 SSE2, and binary32 or binary64 on ARM64. Other configurations call the runtime-module implementation. | [Runtime Module Contracts](../reference/runtime-module-contracts.md) |
+| Hardware square root | The backend substitutes a hardware instruction for binary32 with x86 SSE, binary64 with x86 SSE2, and binary32 or binary64 on ARM64, PowerPC64, SPARC V9, LoongArch64 and RISC-V with the corresponding floating-point instructions. Other configurations call the runtime-module implementation. | [Runtime Module Contracts](../reference/runtime-module-contracts.md) |
 | Calling conventions of external procedures | The backend accepts `DEFAULT`, `CCALL`, and `STDCALL`. | [External Procedures](../reference/external-procedures.md) |
 | Foreign exceptions | Propagation covers frames of the generated executable. Translation of C++ or SEH exceptions and unwinding through external shared libraries are not implemented. | [Exception Handling](../reference/exceptions.md) |
 | Inline assembly functions | `ASM_INLINE_FUNCTION` is parsed and rejected (`ASM_INLINE_FUNCTION backend support is not implemented`). | [Assembly Procedures](../reference/assembly-procedures.md) |

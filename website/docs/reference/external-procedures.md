@@ -97,6 +97,20 @@ See [Call Arguments](call-arguments.md),
 [Target Availability](availability-and-targets.md), and
 [The `qxcbuild.yml` File](qxcbuild-file.md).
 
+## FreeBSD and OpenBSD library identities
+
+The `bsd_libc` environment accepts the logical names `libc` and `pthread`.
+The ELF linker selects the [target library names](../status/targets.md#freebsd-and-openbsd)
+and interpreter from the target configuration. The compiler does not read a
+host library or a target sysroot. FreeBSD accepts both versioned and
+unversioned imports. OpenBSD requires unversioned imports.
+
+```quxlang
+::native_getentropy INCLUDE_IF(OS_IS_BSD)
+  EXTERN_PROCEDURE["libc":"getentropy"]
+  CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ; RETURN I32);
+```
+
 ## Mach-O library identities
 
 For macOS native imports, the library string is the literal Mach-O install

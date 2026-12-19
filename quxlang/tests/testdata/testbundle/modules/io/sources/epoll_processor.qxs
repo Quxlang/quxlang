@@ -75,7 +75,7 @@ PRIVATE(MODULE)
   DOC <$ Stores the native EPOLLONESHOT mask, which disarms a kernel registration when the kernel reports it. $>
   ::epoll_one_shot STATIC U32 := 1073741824;
   DOC <$ Stores the native EPOLL_CLOEXEC flag. $>
-  ::epoll_close_on_exec STATIC I32 := 524288;
+  ::epoll_close_on_exec INCLUDE_IF(OS_IS_LINUX) STATIC I32 := syscall::linux::descriptor_close_on_exec;
   DOC <$ Stores the raw Linux ENOENT result for a descriptor without a kernel registration. $>
   ::epoll_missing_result STATIC I32 := -2;
   DOC <$ Stores the raw Linux EBADF result for a closed descriptor. $>
@@ -150,7 +150,7 @@ PRIVATE(MODULE)
     .attach FUNCTION(@queue CONST& linux_epoll_queue) MUT
     {
       // EFD_NONBLOCK | EFD_CLOEXEC
-      VAR counter io_descriptor_ref := io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 0, @flags 526336));
+      VAR counter io_descriptor_ref := io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec));
       IF (counter.is_valid() == FALSE) { THROW epoll_error::initialization_failed; }
       VAR event syscall::linux::epoll_event;
       // EPOLLIN | EPOLLET

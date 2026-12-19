@@ -320,36 +320,12 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
 
     auto asm_procedure_matches_target = [](ast2_asm_procedure_declaration const& declaration, machine_target_info const& machine) -> bool
     {
-        if (declaration.architecture == "X86")
+        cpu const architecture = assembly_architecture_cpu(declaration.architecture);
+        if (architecture == cpu::none)
         {
-            return machine.cpu_type == cpu::x86_32;
+            throw compiler_bug("Unsupported asm procedure architecture during merge selection: " + declaration.architecture);
         }
-        if (declaration.architecture == "X64")
-        {
-            return machine.cpu_type == cpu::x86_64;
-        }
-        if (declaration.architecture == "ARM32")
-        {
-            return machine.cpu_type == cpu::arm_32;
-        }
-        if (declaration.architecture == "ARM64")
-        {
-            return machine.cpu_type == cpu::arm_64;
-        }
-        if (declaration.architecture == "RISCV32")
-        {
-            return machine.cpu_type == cpu::riscv_32;
-        }
-        if (declaration.architecture == "RISCV64")
-        {
-            return machine.cpu_type == cpu::riscv_64;
-        }
-        if (declaration.architecture == "Z_ARCH")
-        {
-            return machine.cpu_type == cpu::z_arch;
-        }
-
-        throw compiler_bug("Unsupported asm procedure architecture during merge selection: " + declaration.architecture);
+        return machine.cpu_type == architecture;
     };
 
     auto selected_template_decl_to_symboid = [](declaration const& decl) -> ast2_symboid

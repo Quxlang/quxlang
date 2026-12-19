@@ -5,7 +5,7 @@ IMPORT syscall;
 PRIVATE(MODULE)
 {
   DOC <$ Performs a positioned transfer without associating the resource with a runtime. $>
-  ::positioned_file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
+  ::positioned_file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
     FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& AUTO, @offset U64): transfer_result
   {
     STATIC_IF(OS_IS_LINUX)
@@ -13,10 +13,10 @@ PRIVATE(MODULE)
       STATIC_IF(writing) { RETURN linux_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
       STATIC_ELSE { RETURN linux_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
     }
-    STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+    STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
-      STATIC_IF(writing) { RETURN darwin_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
-      STATIC_ELSE { RETURN darwin_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+      STATIC_IF(writing) { RETURN hosted_positioned_write(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
+      STATIC_ELSE { RETURN hosted_positioned_read(@descriptor descriptor.native_handle(), @buffer buffer, @offset offset); }
     }
     STATIC_ELSE
     {
@@ -115,15 +115,15 @@ PRIVATE(MODULE)
 
 PRIVATE(MODULE)
 {
-  DOC <$ Performs one positioned Darwin read, repeating it across signal interruption. $>
-  ::darwin_positioned_read INCLUDE_IF(OS_IS_MACOS)
+  DOC <$ Performs one positioned POSIX read, repeating it across signal interruption. $>
+  ::hosted_positioned_read INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I64 := syscall::macos::pread(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I64 := syscall::hosted_posix::pread(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset AS ASSUME I64);
       IF (count >= 0)
       {
@@ -131,7 +131,7 @@ PRIVATE(MODULE)
         outcome.size := count AS ASSUME SZ;
         RETURN outcome;
       }
-      VAR code I32 := syscall::macos::errno_location()->;
+      VAR code I32 := syscall::hosted_posix::errno_location()->;
       IF (code != 4) // EINTR
       {
         outcome.error := code AS ASSUME U32;
@@ -140,15 +140,15 @@ PRIVATE(MODULE)
     };
   }
 
-  DOC <$ Performs one positioned Darwin write, repeating it across signal interruption. $>
-  ::darwin_positioned_write INCLUDE_IF(OS_IS_MACOS)
+  DOC <$ Performs one positioned POSIX write, repeating it across signal interruption. $>
+  ::hosted_positioned_write INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD)
     FUNCTION(@descriptor I32, @buffer CONST& buffer_const_ref, @offset U64): transfer_result
   {
     VAR outcome transfer_result;
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I64 := syscall::macos::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I64 := syscall::hosted_posix::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset AS ASSUME I64);
       IF (count >= 0)
       {
@@ -156,7 +156,7 @@ PRIVATE(MODULE)
         outcome.size := count AS ASSUME SZ;
         RETURN outcome;
       }
-      VAR code I32 := syscall::macos::errno_location()->;
+      VAR code I32 := syscall::hosted_posix::errno_location()->;
       IF (code != 4) // EINTR
       {
         outcome.error := code AS ASSUME U32;

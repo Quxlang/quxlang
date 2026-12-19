@@ -3,7 +3,7 @@
 Module `net` · public declarations in `address.qxs`, `socket_owners.qxs`, and `socket_refs.qxs`
 
 The `net` module provides TCP connections, TCP listeners, and UDP sessions over
-IPv4 and IPv6 on Linux, macOS, and Windows. The interface consists of IP
+IPv4 and IPv6 on Linux, FreeBSD, OpenBSD, macOS, and Windows. The interface consists of IP
 endpoint values, portable error categories, and two families of socket types:
 move-only owners that close their socket automatically, and copyable references
 that do not own it. Native socket handles and native error numbers are
@@ -48,7 +48,7 @@ socket ownership, endpoint conversion, and portable error reporting.
 [`net::error`](error.md)
 
 The native socket procedures and ABI structures are declared in the `syscall`
-module, in the namespaces `syscall::linux`, `syscall::macos`, and
+module, in the namespaces `syscall::linux`, `syscall::bsd`, `syscall::macos`, and
 `syscall::windows`. The `net` module implements resource ownership, endpoint
 conversion, and error translation on top of them.
 
@@ -66,10 +66,9 @@ provides `is_valid`; an owner provides `is_open`, `reference`, and `release`.
 ## Target restrictions
 
 The public declarations of the module carry no
-[`INCLUDE_IF`](../../reference/availability-and-targets.md) condition. The
-socket types are usable on the targets for which the module declares its native
-socket handle type: Linux and macOS, where the handle is an `I32` descriptor,
-and Windows, where the handle is a `UINTPTR` socket handle. The value types
+[`INCLUDE_IF`](../../reference/availability-and-targets.md) condition. Linux,
+FreeBSD, OpenBSD and macOS use an `I32` socket descriptor. Windows uses a
+`UINTPTR` socket handle. The value types
 `ipv4_address`, `ipv6_address`, `ip_address`, `endpoint`, `datagram_result`,
 `error`, and `shutdown_direction` have no native dependency.
 

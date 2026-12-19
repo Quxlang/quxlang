@@ -196,6 +196,7 @@ namespace quxlang::detail
             collect_sections();
             collect_common_symbols();
             add_unwind_header();
+            add_bsd_identification();
             add_dynamic_link_sections();
             layout_sections();
             std::set< std::string > const undefined_symbols = collect_undefined_relocation_symbols();
@@ -252,6 +253,10 @@ namespace quxlang::detail
         std::map< std::string, std::uint32_t > dynamic_string_offsets;
         std::map< std::string, std::vector< std::pair< std::string, std::uint16_t > > > versions_by_soname;
         std::optional< std::size_t > interpreter_section_index;
+        std::optional< std::size_t > bsd_note_section_index;
+        std::optional< std::size_t > dynamic_hash_section_index;
+        std::optional< std::size_t > runtime_data_section_index;
+        std::vector< std::string > runtime_data_names;
         std::optional< std::size_t > dynamic_string_section_index;
         std::optional< std::size_t > dynamic_symbol_section_index;
         std::optional< std::size_t > symbol_version_section_index;
@@ -262,6 +267,7 @@ namespace quxlang::detail
         std::optional< std::size_t > dynamic_section_index;
         std::uint64_t executable_base_address = 0;
         std::uint64_t page_alignment = 0x1000;
+        std::uint64_t powerpc_table_of_contents = 0;
         std::uint64_t file_size = 0;
         std::uint64_t memory_size = 0;
         std::uint64_t section_name_table_file_offset = 0;
@@ -292,9 +298,13 @@ namespace quxlang::detail
 
         void validate_machine() const
         {
-            if (machine.os_type != quxlang::os::linux || machine.binary_type != quxlang::binary::elf)
+            if (!machine.uses_elf_linker())
             {
-                throw quxlang::semantic_compilation_error("elf_linker only supports Linux ELF outputs");
+                throw quxlang::semantic_compilation_error("elf_linker requires a Linux, FreeBSD or OpenBSD ELF target");
+            }
+            if (machine.is_bsd() && (machine.cpu_type != cpu::x86_64 || machine.environment_type != environment::bsd_libc))
+            {
+                throw semantic_compilation_error("BSD ELF executables require x64 and bsd_libc");
             }
 
             switch (machine.cpu_type)
@@ -307,7 +317,9 @@ namespace quxlang::detail
             case quxlang::cpu::arm_64:
             case quxlang::cpu::riscv_32:
             case quxlang::cpu::riscv_64:
-                return;
+            case quxlang::cpu::powerpc_64le:
+            case quxlang::cpu::sparc_64:
+            case quxlang::cpu::loongarch_64:
             case quxlang::cpu::z_arch:
                 return;
             default:
@@ -333,6 +345,12 @@ namespace quxlang::detail
             case quxlang::cpu::riscv_32:
             case quxlang::cpu::riscv_64:
                 return llvm::ELF::EM_RISCV;
+            case quxlang::cpu::powerpc_64le:
+                return llvm::ELF::EM_PPC64;
+            case quxlang::cpu::sparc_64:
+                return llvm::ELF::EM_SPARCV9;
+            case quxlang::cpu::loongarch_64:
+                return llvm::ELF::EM_LOONGARCH;
             case quxlang::cpu::z_arch:
                 return llvm::ELF::EM_S390;
             default:
@@ -387,7 +405,7 @@ namespace quxlang::detail
                 }
                 if (elf_object.getEMachine() != expected_elf_machine() ||
                     elf_object.getBytesInAddress() != machine.pointer_size_bytes() ||
-                    elf_object.isLittleEndian() == (machine.cpu_type == quxlang::cpu::z_arch))
+                    elf_object.isLittleEndian() == machine.is_big_endian())
                 {
                     throw quxlang::semantic_compilation_error(
                         "ELF linker input " + std::to_string(object_index) + " does not match the target machine");
@@ -912,11 +930,46 @@ namespace quxlang::detail
             sections.push_back(std::move(common_bss));
         }
 
-        /**
-         * Returns the runtime loader pathname encoded for a self-contained glibc target.
-         */
-        auto glibc_interpreter_path() const -> std::string
+        /** The kernel uses the vendor note to identify the executable ABI. */
+        void add_bsd_identification()
         {
+            if (!machine.is_bsd())
+            {
+                return;
+            }
+            bool freebsd = machine.os_type == os::freebsd;
+            std::string_view vendor = freebsd ? "FreeBSD" : "OpenBSD";
+            linked_section note;
+            note.name = freebsd ? ".note.tag" : ".note.openbsd.ident";
+            note.section_type = llvm::ELF::SHT_NOTE;
+            note.synthetic = true;
+            note.alignment = 4;
+            note.memory_size = 24;
+            note.contents.resize(note.memory_size);
+            write_u32(note.contents, 0, 8);
+            write_u32(note.contents, 4, 4);
+            write_u32(note.contents, 8, 1);
+            for (std::size_t index = 0; index < vendor.size(); ++index)
+            {
+                note.contents.at(12 + index) = static_cast< std::byte >(vendor[index]);
+            }
+            // FreeBSD 14.0 introduced the libc entry point used by PROGRAM_START.
+            write_u32(note.contents, 20, freebsd ? 1400097 : 0);
+            bsd_note_section_index = sections.size();
+            sections.push_back(std::move(note));
+        }
+
+        /** Returns the runtime loader pathname for the configured ELF target. */
+        auto interpreter_path() const -> std::string
+        {
+            if (machine.os_type == os::freebsd)
+            {
+                return "/libexec/ld-elf.so.1";
+            }
+            if (machine.os_type == os::openbsd)
+            {
+                return "/usr/libexec/ld.so";
+            }
             switch (machine.cpu_type)
             {
             case quxlang::cpu::x86_64:
@@ -982,7 +1035,43 @@ namespace quxlang::detail
             {
                 return "libc.so.6";
             }
+            if (machine.environment_type == environment::bsd_libc)
+            {
+                bool freebsd = machine.os_type == os::freebsd;
+                if (library_name == "libc")
+                {
+                    return freebsd ? "libc.so.7" : "libc.so.104.0";
+                }
+                if (library_name == "pthread")
+                {
+                    return freebsd ? "libthr.so.3" : "libpthread.so.28.1";
+                }
+            }
             throw quxlang::semantic_compilation_error("ELF dynamic library is not supported for this target environment: " + library_name);
+        }
+
+        /** Constructs the System V symbol hash table used by the BSD runtime linkers. */
+        auto dynamic_symbol_hash_table() const -> std::vector< std::byte >
+        {
+            std::size_t count = dynamic_imports.size() + runtime_data_names.size();
+            if (count >= std::numeric_limits< std::uint32_t >::max())
+            {
+                throw semantic_compilation_error("ELF dynamic symbol table is too large");
+            }
+            std::uint32_t bucket_count = static_cast< std::uint32_t >(count);
+            std::uint32_t symbol_count = bucket_count + 1;
+            std::size_t chain_offset = 8 + std::size_t{4} * bucket_count;
+            std::vector< std::byte > table(chain_offset + std::size_t{4} * symbol_count);
+            write_u32(table, 0, bucket_count);
+            write_u32(table, 4, symbol_count);
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                std::string const& name = index < dynamic_imports.size() ? dynamic_imports.at(index).import.symbol_name : runtime_data_names.at(index - dynamic_imports.size());
+                std::size_t bucket = elf_hash(name) % bucket_count;
+                write_u32(table, chain_offset + 4 * (index + 1), read_u32(table, 8 + 4 * bucket));
+                write_u32(table, 8 + 4 * bucket, static_cast< std::uint32_t >(index + 1));
+            }
+            return table;
         }
 
         /**
@@ -994,13 +1083,13 @@ namespace quxlang::detail
             {
                 return;
             }
-            if (machine.environment_type != quxlang::environment::glibc)
+            if (machine.environment_type != quxlang::environment::glibc && machine.environment_type != environment::bsd_libc)
             {
                 throw quxlang::semantic_compilation_error("ELF dynamic imports require a supported hosted target environment");
             }
             if (machine.cpu_type != quxlang::cpu::x86_64)
             {
-                throw quxlang::semantic_compilation_error("ELF dynamic imports are currently supported for Linux x86-64 targets");
+                throw quxlang::semantic_compilation_error("ELF dynamic imports require an x86-64 target");
             }
 
             dynamic_imports.clear();
@@ -1054,6 +1143,10 @@ namespace quxlang::detail
                 std::uint16_t version_index = llvm::ELF::VER_NDX_GLOBAL;
                 if (!import.version.empty())
                 {
+                    if (machine.os_type == os::openbsd)
+                    {
+                        throw semantic_compilation_error("OpenBSD does not support ELF symbol versions");
+                    }
                     std::pair< std::string, std::string > const version_key(soname, import.version);
                     std::map< std::pair< std::string, std::string >, std::uint16_t >::const_iterator const existing_version = version_indices.find(version_key);
                     if (existing_version != version_indices.end())
@@ -1110,7 +1203,7 @@ namespace quxlang::detail
                 return index;
             };
 
-            std::string const interpreter = glibc_interpreter_path();
+            std::string const interpreter = interpreter_path();
             std::vector< std::byte > interpreter_contents;
             for (char const character : interpreter)
             {
@@ -1118,11 +1211,27 @@ namespace quxlang::detail
             }
             interpreter_contents.push_back(std::byte{0});
 
+            if (machine.os_type == os::freebsd)
+            {
+                // FreeBSD libc imports these two pointer objects from the executable's startup code.
+                runtime_data_names = {"environ", "__progname"};
+                for (std::string const& name : runtime_data_names)
+                {
+                    add_dynamic_string(name);
+                }
+            }
+            std::size_t dynamic_symbol_count = 1 + dynamic_imports.size() + runtime_data_names.size();
             interpreter_section_index = append_section(".interp", llvm::ELF::SHT_PROGBITS, 1, false, false, 0, std::move(interpreter_contents));
             dynamic_string_section_index = append_section(".dynstr", llvm::ELF::SHT_STRTAB, 1, false, false, 0, std::move(dynamic_strings));
-            dynamic_symbol_section_index = append_section(".dynsym", llvm::ELF::SHT_DYNSYM, 8, false, false, 24, std::vector< std::byte >((dynamic_imports.size() + 1) * 24));
-            symbol_version_section_index = append_section(".gnu.version", llvm::ELF::SHT_GNU_versym, 2, false, false, 2, std::vector< std::byte >((dynamic_imports.size() + 1) * 2));
-
+            dynamic_symbol_section_index = append_section(".dynsym", llvm::ELF::SHT_DYNSYM, 8, false, false, 24, std::vector< std::byte >(dynamic_symbol_count * 24));
+            if (machine.is_bsd())
+            {
+                // libthr must precede libc's weak, single-threaded pthread definitions.
+                std::string libc = dynamic_library_soname("libc");
+                std::stable_partition(needed_sonames.begin(), needed_sonames.end(), [&](std::string const& soname) { return soname != libc; });
+                dynamic_hash_section_index = append_section(".hash", llvm::ELF::SHT_HASH, 4, false, false, 4, dynamic_symbol_hash_table());
+                sections.at(*dynamic_hash_section_index).section_link = static_cast< std::uint32_t >(*dynamic_symbol_section_index + 1);
+            }
             std::size_t version_need_size = 0;
             for (std::pair< std::string const, std::vector< std::pair< std::string, std::uint16_t > > > const& library_versions : versions_by_soname)
             {
@@ -1130,21 +1239,27 @@ namespace quxlang::detail
             }
             if (version_need_size != 0)
             {
+                // Without a version requirement FreeBSD does not allocate a version table.
+                symbol_version_section_index = append_section(".gnu.version", llvm::ELF::SHT_GNU_versym, 2, false, false, 2, std::vector< std::byte >(dynamic_symbol_count * 2));
                 version_need_section_index = append_section(".gnu.version_r", llvm::ELF::SHT_GNU_verneed, 8, false, false, 0, std::vector< std::byte >(version_need_size));
             }
 
             procedure_relocation_section_index = append_section(".rela.plt", llvm::ELF::SHT_RELA, 8, false, false, 24, std::vector< std::byte >(dynamic_imports.size() * 24));
             procedure_linkage_table_section_index = append_section(".plt", llvm::ELF::SHT_PROGBITS, 16, false, true, 16, std::vector< std::byte >((dynamic_imports.size() + 1) * 16));
             procedure_got_section_index = append_section(".got.plt", llvm::ELF::SHT_PROGBITS, 8, true, false, 8, std::vector< std::byte >((dynamic_imports.size() + 3) * 8));
+            if (!runtime_data_names.empty())
+            {
+                runtime_data_section_index = append_section(".data.csu", llvm::ELF::SHT_PROGBITS, 8, true, false, 0, std::vector< std::byte >(runtime_data_names.size() * 8));
+            }
 
-            std::size_t const dynamic_entry_count = needed_sonames.size() + 11 + (version_need_section_index.has_value() ? 2 : 0);
+            std::size_t const dynamic_entry_count = needed_sonames.size() + 10 + (version_need_section_index.has_value() ? 3 : 0) + (dynamic_hash_section_index.has_value() ? 2 : 0);
             dynamic_section_index = append_section(".dynamic", llvm::ELF::SHT_DYNAMIC, 8, true, false, 16, std::vector< std::byte >(dynamic_entry_count * 16));
 
             sections.at(*dynamic_symbol_section_index).section_link = static_cast< std::uint32_t >(*dynamic_string_section_index + 1);
             sections.at(*dynamic_symbol_section_index).section_info = 1;
-            sections.at(*symbol_version_section_index).section_link = static_cast< std::uint32_t >(*dynamic_symbol_section_index + 1);
             if (version_need_section_index.has_value())
             {
+                sections.at(*symbol_version_section_index).section_link = static_cast< std::uint32_t >(*dynamic_symbol_section_index + 1);
                 sections.at(*version_need_section_index).section_link = static_cast< std::uint32_t >(*dynamic_string_section_index + 1);
                 sections.at(*version_need_section_index).section_info = static_cast< std::uint32_t >(versions_by_soname.size());
             }
@@ -1177,13 +1292,20 @@ namespace quxlang::detail
             return flags;
         }
 
+        // OpenBSD rejects PT_LOAD entries with zero memory size. Retain the
+        // section and its labels without starting a segment for an empty section.
+        bool omit_empty_load_segment(linked_section const& section) const
+        {
+            return machine.os_type == os::openbsd && section.allocated && section.memory_size == 0;
+        }
+
         auto count_loadable_section_runs() const -> std::uint64_t
         {
             std::uint64_t count = 0;
             std::optional< std::uint32_t > current_flags;
             auto count_section = [&](linked_section const& section)
             {
-                if (!section.allocated)
+                if (!section.allocated || omit_empty_load_segment(section))
                 {
                     return;
                 }
@@ -1308,6 +1430,13 @@ namespace quxlang::detail
             case quxlang::cpu::riscv_64:
                 executable_base_address = 0x00400000;
                 break;
+            case quxlang::cpu::powerpc_64le:
+            case quxlang::cpu::loongarch_64:
+            case quxlang::cpu::sparc_64:
+                executable_base_address = 0x00400000;
+                // Keep independently protected mappings disjoint on large-page kernels.
+                page_alignment = machine.cpu_type == cpu::sparc_64 ? 0x2000 : 0x10000;
+                break;
             case quxlang::cpu::z_arch:
                 executable_base_address = 0x01000000;
                 break;
@@ -1319,7 +1448,12 @@ namespace quxlang::detail
             std::uint64_t const program_header_size = machine.pointer_size_bytes() == 8 ? 56 : 32;
             std::uint64_t const section_header_entry_size = machine.pointer_size_bytes() == 8 ? 64 : 40;
             std::uint16_t const dynamic_program_header_count = dynamic_imports.empty() ? 0 : 2;
-            program_header_count = 1 + count_loadable_section_runs() + (has_tls_sections() ? 1 : 0) + dynamic_program_header_count + (unwind.has_value() ? 1 : 0);
+            // Linux can grant execute permission to a stack with no explicit
+            // PT_GNU_STACK entry, including on SPARC V9. Quxlang does not
+            // generate code on the stack.
+            std::uint16_t const stack_header_count = machine.os_type == os::linux ? 1 : 0;
+            program_header_count = 1 + count_loadable_section_runs() + (has_tls_sections() ? 1 : 0) + dynamic_program_header_count +
+                                   (unwind.has_value() ? 1 : 0) + (bsd_note_section_index.has_value() ? 2 : 0) + stack_header_count;
             if (program_header_count > std::numeric_limits< std::uint32_t >::max())
             {
                 throw quxlang::semantic_compilation_error("ELF program header count exceeds extended numbering capacity");
@@ -1371,6 +1505,12 @@ namespace quxlang::detail
 
             for (linked_section& section : sections)
             {
+                if (omit_empty_load_segment(section))
+                {
+                    section.file_offset = file_cursor;
+                    section.virtual_address = align_up(executable_base_address + memory_cursor, section.alignment);
+                    continue;
+                }
                 if (!section.allocated || section.nobits)
                 {
                     continue;
@@ -1388,7 +1528,7 @@ namespace quxlang::detail
 
             for (linked_section& section : sections)
             {
-                if (!section.allocated || !section.nobits)
+                if (!section.allocated || !section.nobits || omit_empty_load_segment(section))
                 {
                     continue;
                 }
@@ -1415,6 +1555,14 @@ namespace quxlang::detail
                 section.virtual_address = 0;
                 file_cursor += section.contents.size();
                 section.memory_size = section.contents.size();
+            }
+
+            if (machine.cpu_type == cpu::powerpc_64le)
+            {
+                // ELFv2 places the TOC anchor 32 KiB into the table so a signed
+                // displacement reaches both halves of its first 64 KiB.
+                auto table = std::find_if(sections.begin(), sections.end(), [](linked_section const& section) { return section.name == ".toc"; });
+                powerpc_table_of_contents = (table == sections.end() ? executable_base_address : table->virtual_address) + 0x8000;
             }
 
             rebuild_section_name_table();
@@ -1771,6 +1919,10 @@ namespace quxlang::detail
         {
             llvm::object::ELFSymbolRef symbol(input_symbol.symbol);
             std::string name = symbol_name(input_symbol.symbol);
+            if (machine.cpu_type == cpu::powerpc_64le && name == ".TOC.")
+            {
+                return powerpc_table_of_contents;
+            }
             if (name == unwind_directory8_symbol)
             {
                 return unwind && unwind->tree ? sections.at(unwind->tree->keys).virtual_address : 0;
@@ -1872,6 +2024,7 @@ namespace quxlang::detail
                         std::string undefined_symbol_name = symbol_name(target_symbol.symbol);
                         llvm::object::ELFSymbolRef elf_symbol(target_symbol.symbol);
                         bool resolved_in_inputs = global_symbols.contains(undefined_symbol_name) ||
+                            (machine.cpu_type == cpu::powerpc_64le && undefined_symbol_name == ".TOC.") ||
                             undefined_symbol_name == unwind_directory_symbol || undefined_symbol_name == unwind_directory8_symbol;
                         bool dynamic_import = dynamic_import_indices_by_relocation_symbol.contains(undefined_symbol_name);
                         if (!resolved_in_inputs && !dynamic_import && elf_symbol.getBinding() != llvm::ELF::STB_WEAK)
@@ -1984,11 +2137,15 @@ namespace quxlang::detail
             std::uint64_t const alignment_mask = tls_segment_info->alignment - 1;
             switch (machine.cpu_type)
             {
+            case quxlang::cpu::powerpc_64le:
+                return checked_i64(symbol_offset, "ELF TLS symbol offset is too large") - 0x7000;
+            case quxlang::cpu::loongarch_64:
             case quxlang::cpu::riscv_32:
             case quxlang::cpu::riscv_64:
                 return checked_i64(symbol_offset, "ELF TLS symbol offset is too large");
             case quxlang::cpu::x86_32:
             case quxlang::cpu::x86_64:
+            case quxlang::cpu::sparc_64:
             case quxlang::cpu::z_arch:
             {
                 std::uint64_t const alignment_adjustment = (0 - tls_segment_info->virtual_address - tls_segment_info->memory_size) & alignment_mask;
@@ -2103,8 +2260,10 @@ namespace quxlang::detail
             }
             std::uint64_t relocation_output_offset = input_section_output_offset + relocation.getOffset();
             std::uint64_t const relocation_type = relocation.getType();
-            if (machine.cpu_type == quxlang::cpu::arm_64 &&
-                (relocation_type == llvm::ELF::R_AARCH64_ADR_GOT_PAGE || relocation_type == llvm::ELF::R_AARCH64_LD64_GOT_LO12_NC))
+            if ((machine.cpu_type == cpu::loongarch_64 &&
+                 (relocation_type == llvm::ELF::R_LARCH_GOT_PC_HI20 || relocation_type == llvm::ELF::R_LARCH_GOT_PC_LO12)) ||
+                (machine.cpu_type == cpu::arm_64 &&
+                 (relocation_type == llvm::ELF::R_AARCH64_ADR_GOT_PAGE || relocation_type == llvm::ELF::R_AARCH64_LD64_GOT_LO12_NC)))
             {
                 return relocation_target_address(object_index, relocation) +
                        relocation_addend(output_section, relocation_section, relocation, relocation_output_offset);
@@ -2146,7 +2305,8 @@ namespace quxlang::detail
          */
         void collect_got_slots()
         {
-            if (machine.cpu_type != quxlang::cpu::arm_64 && machine.cpu_type != quxlang::cpu::z_arch && machine.cpu_type != quxlang::cpu::riscv_32 && machine.cpu_type != quxlang::cpu::riscv_64)
+            if (machine.cpu_type != cpu::arm_64 && machine.cpu_type != cpu::z_arch && machine.cpu_type != cpu::loongarch_64 &&
+                machine.cpu_type != cpu::riscv_32 && machine.cpu_type != cpu::riscv_64)
             {
                 return;
             }
@@ -2316,7 +2476,7 @@ namespace quxlang::detail
 
         auto read_u32(std::vector< std::byte > const& bytes, std::size_t offset) const -> std::uint32_t
         {
-            if (machine.cpu_type == quxlang::cpu::z_arch)
+            if (machine.is_big_endian())
             {
                 return (std::uint32_t(std::to_integer< std::uint8_t >(bytes[offset])) << 24) |
                        (std::uint32_t(std::to_integer< std::uint8_t >(bytes[offset + 1])) << 16) |
@@ -2332,7 +2492,7 @@ namespace quxlang::detail
             std::uint64_t value = 0;
             for (std::size_t i = 0; i < 8; ++i)
             {
-                std::size_t const shift_byte = machine.cpu_type == quxlang::cpu::z_arch ? 7 - i : i;
+                std::size_t const shift_byte = machine.is_big_endian() ? 7 - i : i;
                 value |= std::uint64_t(std::to_integer< std::uint8_t >(bytes[offset + i])) << (shift_byte * 8);
             }
             return value;
@@ -2357,7 +2517,7 @@ namespace quxlang::detail
 
         void write_u16(std::vector< std::byte >& bytes, std::size_t offset, std::uint16_t value) const
         {
-            if (machine.cpu_type == quxlang::cpu::z_arch)
+            if (machine.is_big_endian())
             {
                 bytes[offset] = static_cast< std::byte >((value >> 8) & 0xff);
                 bytes[offset + 1] = static_cast< std::byte >(value & 0xff);
@@ -2371,7 +2531,7 @@ namespace quxlang::detail
         {
             for (std::size_t i = 0; i < 4; ++i)
             {
-                std::size_t const shift_byte = machine.cpu_type == quxlang::cpu::z_arch ? 3 - i : i;
+                std::size_t const shift_byte = machine.is_big_endian() ? 3 - i : i;
                 bytes[offset + i] = static_cast< std::byte >((value >> (shift_byte * 8)) & 0xff);
             }
         }
@@ -2380,18 +2540,16 @@ namespace quxlang::detail
         {
             for (std::size_t i = 0; i < 8; ++i)
             {
-                std::size_t const shift_byte = machine.cpu_type == quxlang::cpu::z_arch ? 7 - i : i;
+                std::size_t const shift_byte = machine.is_big_endian() ? 7 - i : i;
                 bytes[offset + i] = static_cast< std::byte >((value >> (shift_byte * 8)) & 0xff);
             }
         }
 
-        /**
-         * Computes the ELF hash recorded in one GNU version-need auxiliary entry.
-         */
-        auto gnu_symbol_version_hash(std::string const& version) const -> std::uint32_t
+        /** Computes the System V ELF hash of a symbol or version name. */
+        auto elf_hash(std::string const& name) const -> std::uint32_t
         {
             std::uint32_t hash = 0;
-            for (unsigned char const character : version)
+            for (unsigned char const character : name)
             {
                 hash = (hash << 4) + character;
                 std::uint32_t const high = hash & 0xf0000000U;
@@ -2428,15 +2586,39 @@ namespace quxlang::detail
             }
 
             linked_section& dynamic_symbols = sections.at(*dynamic_symbol_section_index);
-            linked_section& symbol_versions = sections.at(*symbol_version_section_index);
             linked_section& procedure_relocations = sections.at(*procedure_relocation_section_index);
             linked_section& procedure_linkage_table = sections.at(*procedure_linkage_table_section_index);
             linked_section& procedure_got = sections.at(*procedure_got_section_index);
             linked_section& dynamic_section = sections.at(*dynamic_section_index);
             linked_section const& dynamic_strings = sections.at(*dynamic_string_section_index);
 
-            write_u16(symbol_versions.contents, 0, llvm::ELF::VER_NDX_LOCAL);
             write_u64(procedure_got.contents, 0, dynamic_section.virtual_address);
+            if (runtime_data_section_index.has_value())
+            {
+                linked_section& data = sections.at(*runtime_data_section_index);
+                if (*runtime_data_section_index + 1 >= llvm::ELF::SHN_LORESERVE)
+                {
+                    throw semantic_compilation_error("ELF runtime data requires a direct section index");
+                }
+                for (std::size_t index = 0; index < runtime_data_names.size(); ++index)
+                {
+                    std::size_t symbol_index = 1 + dynamic_imports.size() + index;
+                    output_symbol symbol{
+                        .name = runtime_data_names.at(index),
+                        .value = data.virtual_address + index * 8,
+                        .size = 8,
+                        .binding = llvm::ELF::STB_GLOBAL,
+                        .type = llvm::ELF::STT_OBJECT,
+                        .section_index = static_cast< std::uint16_t >(*runtime_data_section_index + 1),
+                    };
+                    write_symbol_table_64(dynamic_symbols.contents, symbol_index, symbol, dynamic_string_offsets.at(symbol.name));
+                    if (symbol.name == "__progname")
+                    {
+                        // The initial program name is the empty string at offset zero.
+                        write_u64(data.contents, index * 8, dynamic_strings.virtual_address);
+                    }
+                }
+            }
 
             procedure_linkage_table.contents.at(0) = std::byte{0xff};
             procedure_linkage_table.contents.at(1) = std::byte{0x35};
@@ -2463,7 +2645,6 @@ namespace quxlang::detail
                 std::uint8_t const binding = import.import.optional ? llvm::ELF::STB_WEAK : llvm::ELF::STB_GLOBAL;
                 dynamic_symbols.contents.at(symbol_offset + 4) = static_cast< std::byte >((binding << 4) | llvm::ELF::STT_FUNC);
                 write_u16(dynamic_symbols.contents, symbol_offset + 6, llvm::ELF::SHN_UNDEF);
-                write_u16(symbol_versions.contents, import.dynamic_symbol_index * 2, import.version_index);
 
                 std::uint64_t const got_slot_address = procedure_got.virtual_address + (i + 3) * 8;
                 std::size_t const relocation_offset = i * 24;
@@ -2493,6 +2674,16 @@ namespace quxlang::detail
 
             if (version_need_section_index.has_value())
             {
+                linked_section& symbol_versions = sections.at(*symbol_version_section_index);
+                write_u16(symbol_versions.contents, 0, llvm::ELF::VER_NDX_LOCAL);
+                for (dynamic_import_layout const& import : dynamic_imports)
+                {
+                    write_u16(symbol_versions.contents, import.dynamic_symbol_index * 2, import.version_index);
+                }
+                for (std::size_t index = 0; index < runtime_data_names.size(); ++index)
+                {
+                    write_u16(symbol_versions.contents, (1 + dynamic_imports.size() + index) * 2, llvm::ELF::VER_NDX_GLOBAL);
+                }
                 linked_section& version_need = sections.at(*version_need_section_index);
                 std::size_t record_offset = 0;
                 std::size_t library_index = 0;
@@ -2509,7 +2700,7 @@ namespace quxlang::detail
                     {
                         std::pair< std::string, std::uint16_t > const& version = library_versions.second.at(version_i);
                         std::size_t const auxiliary_offset = record_offset + 16 + version_i * 16;
-                        write_u32(version_need.contents, auxiliary_offset, gnu_symbol_version_hash(version.first));
+                        write_u32(version_need.contents, auxiliary_offset, elf_hash(version.first));
                         write_u16(version_need.contents, auxiliary_offset + 4, 0);
                         write_u16(version_need.contents, auxiliary_offset + 6, version.second);
                         write_u32(version_need.contents, auxiliary_offset + 8, dynamic_string_offsets.at(version.first));
@@ -2535,14 +2726,19 @@ namespace quxlang::detail
             write_dynamic_entry(llvm::ELF::DT_STRSZ, dynamic_strings.contents.size());
             write_dynamic_entry(llvm::ELF::DT_SYMTAB, dynamic_symbols.virtual_address);
             write_dynamic_entry(llvm::ELF::DT_SYMENT, 24);
+            if (dynamic_hash_section_index.has_value())
+            {
+                write_dynamic_entry(llvm::ELF::DT_HASH, sections.at(*dynamic_hash_section_index).virtual_address);
+                write_dynamic_entry(llvm::ELF::DT_BIND_NOW, 0);
+            }
             write_dynamic_entry(llvm::ELF::DT_PLTGOT, procedure_got.virtual_address);
             write_dynamic_entry(llvm::ELF::DT_PLTRELSZ, procedure_relocations.contents.size());
             write_dynamic_entry(llvm::ELF::DT_PLTREL, llvm::ELF::DT_RELA);
             write_dynamic_entry(llvm::ELF::DT_JMPREL, procedure_relocations.virtual_address);
             write_dynamic_entry(llvm::ELF::DT_RELAENT, 24);
-            write_dynamic_entry(llvm::ELF::DT_VERSYM, symbol_versions.virtual_address);
             if (version_need_section_index.has_value())
             {
+                write_dynamic_entry(llvm::ELF::DT_VERSYM, sections.at(*symbol_version_section_index).virtual_address);
                 write_dynamic_entry(llvm::ELF::DT_VERNEED, sections.at(*version_need_section_index).virtual_address);
                 write_dynamic_entry(llvm::ELF::DT_VERNEEDNUM, versions_by_soname.size());
             }
@@ -2998,6 +3194,280 @@ namespace quxlang::detail
             }
         }
 
+        /** Checks the extent before reading or updating a relocation field. */
+        static void require_relocation_bytes(linked_section const& section, std::size_t offset, std::size_t width)
+        {
+            if (offset > section.contents.size() || width > section.contents.size() - offset)
+            {
+                throw semantic_compilation_error("ELF relocation extends past the end of section " + section.name);
+            }
+        }
+
+        /** Replaces the specified instruction bits and preserves the opcode and registers. */
+        void patch_instruction(linked_section& section, std::size_t offset, std::uint32_t mask, std::uint32_t bits) const
+        {
+            require_relocation_bytes(section, offset, 4);
+            std::uint32_t const instruction = read_u32(section.contents, offset);
+            write_u32(section.contents, offset, (instruction & ~mask) | (bits & mask));
+        }
+
+        /** Returns a word-aligned branch displacement after checking its signed byte range. */
+        static auto branch_displacement(std::int64_t delta, unsigned bits) -> std::uint32_t
+        {
+            std::int64_t const limit = std::int64_t{1} << (bits - 1);
+            if ((delta & 3) != 0 || delta < -limit || delta >= limit)
+            {
+                throw semantic_compilation_error("ELF branch target is misaligned or out of range");
+            }
+            return static_cast< std::uint32_t >(delta);
+        }
+
+        /** A direct call within an ELFv2 executable shares the caller's TOC register. */
+        auto powerpc_local_entry_offset(input_symbol_reference const& target) const -> std::int64_t
+        {
+            llvm::object::ELFSymbolRef symbol(target.symbol);
+            if (symbol.getBinding() != llvm::ELF::STB_LOCAL)
+            {
+                auto const found = global_symbols.find(symbol_name(target.symbol));
+                if (found != global_symbols.end() && found->second.definition.has_value())
+                {
+                    symbol = llvm::object::ELFSymbolRef(found->second.definition->symbol);
+                }
+            }
+            return llvm::ELF::decodePPC64LocalEntryOffset(symbol.getOther());
+        }
+
+        /** Applies PowerPC64 ELFv2 relocations for the medium code model and local-exec TLS. */
+        auto apply_powerpc_relocation(linked_section& section, std::size_t object_index, llvm::object::RelocationRef const& relocation,
+                                      std::size_t offset, std::uint64_t place, std::int64_t addend) const -> bool
+        {
+            using namespace llvm::ELF;
+            std::uint64_t const type = relocation.getType();
+            input_symbol_reference const symbol = relocation_target_symbol(object_index, relocation);
+            std::uint64_t value;
+            switch (type)
+            {
+            case R_PPC64_TPREL16_HA:
+            case R_PPC64_TPREL16_LO:
+            case R_PPC64_TPREL16_LO_DS:
+            case R_PPC64_TPREL64:
+                value = static_cast< std::uint64_t >(tls_thread_pointer_offset(symbol)) + addend;
+                break;
+            case R_PPC64_TOC16_HA:
+            case R_PPC64_TOC16_LO:
+            case R_PPC64_TOC16_LO_DS:
+                value = symbol_address(symbol) + addend - powerpc_table_of_contents;
+                break;
+            case R_PPC64_REL16_HA:
+            case R_PPC64_REL16_LO:
+            case R_PPC64_REL24:
+            case R_PPC64_REL32:
+            case R_PPC64_REL64:
+                value = symbol_address(symbol) + addend - place;
+                break;
+            default:
+                value = symbol_address(symbol) + addend;
+                break;
+            }
+            switch (type)
+            {
+            case R_PPC64_ADDR64:
+            case R_PPC64_REL64:
+            case R_PPC64_TPREL64:
+                require_relocation_bytes(section, offset, 8);
+                write_u64(section.contents, offset, value);
+                return true;
+            case R_PPC64_REL32:
+                require_relocation_bytes(section, offset, 4);
+                patch_signed32(section, offset, static_cast< std::int64_t >(value), "PowerPC REL32 target is out of range");
+                return true;
+            case R_PPC64_REL24:
+                value += powerpc_local_entry_offset(symbol);
+                patch_instruction(section, offset, 0x03fffffc, branch_displacement(static_cast< std::int64_t >(value), 26));
+                return true;
+            case R_PPC64_ADDR16_HA:
+            case R_PPC64_REL16_HA:
+            case R_PPC64_TOC16_HA:
+            case R_PPC64_TPREL16_HA:
+                // The low instruction sign-extends its immediate.
+                value = (value + 0x8000) >> 16;
+                break;
+            case R_PPC64_ADDR16_LO:
+            case R_PPC64_REL16_LO:
+            case R_PPC64_TOC16_LO:
+            case R_PPC64_TPREL16_LO:
+                break;
+            case R_PPC64_ADDR16_LO_DS:
+            case R_PPC64_TOC16_LO_DS:
+            case R_PPC64_TPREL16_LO_DS:
+                if ((value & 3) != 0)
+                {
+                    throw semantic_compilation_error("Misaligned PowerPC DS-form displacement");
+                }
+                patch_instruction(section, offset, 0xfffc, static_cast< std::uint32_t >(value));
+                return true;
+            default:
+                return false;
+            }
+            require_relocation_bytes(section, offset, 2);
+            write_u16(section.contents, offset, static_cast< std::uint16_t >(value));
+            return true;
+        }
+
+        /** Applies SPARC V9 relocations for the low 32-bit address model and local-exec TLS. */
+        auto apply_sparc_relocation(linked_section& section, std::size_t object_index, llvm::object::RelocationRef const& relocation,
+                                    std::size_t offset, std::uint64_t place, std::int64_t addend) const -> bool
+        {
+            using namespace llvm::ELF;
+            std::uint64_t const type = relocation.getType();
+            if (type == R_SPARC_TLS_LE_HIX22 || type == R_SPARC_TLS_LE_LOX10)
+            {
+                std::int64_t const displacement = relocation_target_tls_thread_pointer_offset(object_index, relocation) + addend;
+                if (displacement < std::numeric_limits< std::int32_t >::min() || displacement >= 0)
+                {
+                    throw semantic_compilation_error("SPARC local-exec TLS offset is out of range");
+                }
+                // SETHI and XOR reconstruct a negative offset with the upper bits set.
+                std::uint32_t const bits = static_cast< std::uint32_t >(displacement);
+                if (type == R_SPARC_TLS_LE_HIX22)
+                {
+                    patch_instruction(section, offset, 0x3fffff, ~bits >> 10);
+                }
+                else
+                {
+                    patch_instruction(section, offset, 0x1fff, 0x1c00 | (bits & 0x3ff));
+                }
+                return true;
+            }
+
+            std::uint64_t const value = relocation_target_address(object_index, relocation) + addend;
+            std::int64_t const delta = static_cast< std::int64_t >(value - place);
+            switch (type)
+            {
+            case R_SPARC_64:
+            case R_SPARC_UA64:
+            case R_SPARC_DISP64:
+                require_relocation_bytes(section, offset, 8);
+                write_u64(section.contents, offset, type == R_SPARC_DISP64 ? value - place : value);
+                return true;
+            case R_SPARC_DISP32:
+                require_relocation_bytes(section, offset, 4);
+                patch_signed32(section, offset, delta, "SPARC DISP32 target is out of range");
+                return true;
+            case R_SPARC_WDISP30:
+            case R_SPARC_WPLT30:
+                patch_instruction(section, offset, 0x3fffffff, branch_displacement(delta, 32) >> 2);
+                return true;
+            case R_SPARC_WDISP22:
+                patch_instruction(section, offset, 0x3fffff, branch_displacement(delta, 24) >> 2);
+                return true;
+            case R_SPARC_WDISP19:
+                patch_instruction(section, offset, 0x7ffff, branch_displacement(delta, 21) >> 2);
+                return true;
+            case R_SPARC_HI22:
+                if (value > std::numeric_limits< std::uint32_t >::max())
+                {
+                    throw semantic_compilation_error("SPARC address is outside the low 32 bits");
+                }
+                patch_instruction(section, offset, 0x3fffff, static_cast< std::uint32_t >(value >> 10));
+                return true;
+            case R_SPARC_LO10:
+                patch_instruction(section, offset, 0x3ff, static_cast< std::uint32_t >(value));
+                return true;
+            default:
+                return false;
+            }
+        }
+
+        /** Applies LoongArch64 PC-relative, GOT, branch and local-exec TLS relocations. */
+        auto apply_loongarch_relocation(linked_section& section, std::size_t object_index, llvm::object::RelocationRef const& relocation,
+                                       std::size_t offset, std::uint64_t place, std::int64_t addend) const -> bool
+        {
+            using namespace llvm::ELF;
+            std::uint64_t const type = relocation.getType();
+            std::uint64_t value;
+            switch (type)
+            {
+            case R_LARCH_TLS_LE_ADD_R:
+                return true; // The static linker keeps the thread-pointer addition.
+            case R_LARCH_TLS_LE_HI20:
+            case R_LARCH_TLS_LE_HI20_R:
+            case R_LARCH_TLS_LE_LO12:
+            case R_LARCH_TLS_LE_LO12_R:
+                value = static_cast< std::uint64_t >(relocation_target_tls_thread_pointer_offset(object_index, relocation)) + addend;
+                break;
+            case R_LARCH_GOT_PC_HI20:
+            case R_LARCH_GOT_PC_LO12:
+                value = got_slot_address(relocation_target_address(object_index, relocation) + addend);
+                break;
+            default:
+                value = relocation_target_address(object_index, relocation) + addend;
+                break;
+            }
+            std::int64_t const delta = static_cast< std::int64_t >(value - place);
+            auto patch_high = [&](std::uint64_t high)
+            {
+                patch_instruction(section, offset, 0x01ffffe0, static_cast< std::uint32_t >(high << 5));
+            };
+            switch (type)
+            {
+            case R_LARCH_64:
+            case R_LARCH_64_PCREL:
+                require_relocation_bytes(section, offset, 8);
+                write_u64(section.contents, offset, type == R_LARCH_64 ? value : value - place);
+                return true;
+            case R_LARCH_32_PCREL:
+                require_relocation_bytes(section, offset, 4);
+                patch_signed32(section, offset, delta, "LoongArch PC-relative displacement is out of range");
+                return true;
+            case R_LARCH_B26: {
+                std::uint32_t const words = branch_displacement(delta, 28) >> 2;
+                patch_instruction(section, offset, 0x03ffffff, (words << 10) | ((words >> 16) & 0x3ff));
+                return true;
+            }
+            case R_LARCH_CALL36: {
+                // PCADDU18I uses a signed 20-bit immediate. JIRL adds a signed
+                // 16-bit word displacement, so its sign bit carries into the high part.
+                std::int64_t const limit = std::int64_t{1} << 37;
+                if ((delta & 3) != 0 || delta < -limit - 0x20000 || delta >= limit - 0x20000)
+                {
+                    throw semantic_compilation_error("LoongArch call target is misaligned or out of range");
+                }
+                require_relocation_bytes(section, offset, 8);
+                patch_high((value - place + 0x20000) >> 18);
+                patch_instruction(section, offset + 4, 0x03fffc00, static_cast< std::uint32_t >((value - place) << 8));
+                return true;
+            }
+            case R_LARCH_PCALA_HI20:
+            case R_LARCH_GOT_PC_HI20: {
+                // PCALAU12I discards the low 12 bits of the instruction address.
+                std::int64_t const pages = static_cast< std::int64_t >(((value + 0x800) >> 12) - (place >> 12));
+                if (pages < -0x80000 || pages >= 0x80000)
+                {
+                    throw semantic_compilation_error("LoongArch PC-relative page is out of range");
+                }
+                patch_high(static_cast< std::uint64_t >(pages));
+                return true;
+            }
+            case R_LARCH_TLS_LE_HI20_R:
+                patch_high((value + 0x800) >> 12);
+                return true;
+            case R_LARCH_ABS_HI20:
+            case R_LARCH_TLS_LE_HI20:
+                patch_high(value >> 12);
+                return true;
+            case R_LARCH_ABS_LO12:
+            case R_LARCH_PCALA_LO12:
+            case R_LARCH_GOT_PC_LO12:
+            case R_LARCH_TLS_LE_LO12:
+            case R_LARCH_TLS_LE_LO12_R:
+                patch_instruction(section, offset, 0x003ffc00, static_cast< std::uint32_t >(value << 10));
+                return true;
+            default:
+                return false;
+            }
+        }
+
         void apply_relocations()
         {
             for (std::size_t object_index = 0; object_index < input_objects.size(); ++object_index)
@@ -3059,8 +3529,14 @@ namespace quxlang::detail
                             continue;
                         }
 
-                        if ((machine.cpu_type == quxlang::cpu::x86_64 && (relocation_type == llvm::ELF::R_X86_64_32 || relocation_type == llvm::ELF::R_X86_64_32S)) || (machine.cpu_type == quxlang::cpu::arm_64 && relocation_type == llvm::ELF::R_AARCH64_ABS32) || (machine.cpu_type == quxlang::cpu::z_arch && relocation_type == llvm::ELF::R_390_32))
+                        if ((machine.cpu_type == cpu::x86_64 && (relocation_type == llvm::ELF::R_X86_64_32 || relocation_type == llvm::ELF::R_X86_64_32S)) ||
+                            (machine.cpu_type == cpu::arm_64 && relocation_type == llvm::ELF::R_AARCH64_ABS32) ||
+                            (machine.cpu_type == cpu::z_arch && relocation_type == llvm::ELF::R_390_32) ||
+                            (machine.cpu_type == cpu::powerpc_64le && relocation_type == llvm::ELF::R_PPC64_ADDR32) ||
+                            (machine.cpu_type == cpu::sparc_64 && (relocation_type == llvm::ELF::R_SPARC_32 || relocation_type == llvm::ELF::R_SPARC_UA32)) ||
+                            (machine.cpu_type == cpu::loongarch_64 && relocation_type == llvm::ELF::R_LARCH_32))
                         {
+                            require_relocation_bytes(section, static_cast< std::size_t >(offset), 4);
                             std::uint64_t value = symbol_address(relocation_target_symbol(object_index, relocation)) + static_cast< std::uint64_t >(addend);
                             if (machine.cpu_type == quxlang::cpu::x86_64 && relocation_type == llvm::ELF::R_X86_64_32S)
                             {
@@ -3078,6 +3554,24 @@ namespace quxlang::detail
                         }
                         switch (machine.cpu_type)
                         {
+                        case cpu::powerpc_64le:
+                            if (apply_powerpc_relocation(section, object_index, relocation, static_cast< std::size_t >(offset), place_address, addend))
+                            {
+                                continue;
+                            }
+                            break;
+                        case cpu::sparc_64:
+                            if (apply_sparc_relocation(section, object_index, relocation, static_cast< std::size_t >(offset), place_address, addend))
+                            {
+                                continue;
+                            }
+                            break;
+                        case cpu::loongarch_64:
+                            if (apply_loongarch_relocation(section, object_index, relocation, static_cast< std::size_t >(offset), place_address, addend))
+                            {
+                                continue;
+                            }
+                            break;
                         case quxlang::cpu::riscv_32:
                         case quxlang::cpu::riscv_64:
                             if (apply_riscv_relocation(section, object_index, generic_section, relocation, static_cast< std::size_t >(offset), place_address, addend))
@@ -3387,6 +3881,10 @@ namespace quxlang::detail
         {
             switch (machine.cpu_type)
             {
+            case cpu::powerpc_64le:
+                return 2; // ELFv2
+            case cpu::loongarch_64:
+                return llvm::ELF::EF_LOONGARCH_OBJABI_V1 | llvm::ELF::EF_LOONGARCH_ABI_DOUBLE_FLOAT;
             case quxlang::cpu::arm_32:
                 return llvm::ELF::EF_ARM_EABI_VER5 | llvm::ELF::EF_ARM_ABI_FLOAT_SOFT;
             case quxlang::cpu::riscv_32:
@@ -3406,9 +3904,16 @@ namespace quxlang::detail
                 output_file_bytes[2] = std::byte{'L'};
                 output_file_bytes[3] = std::byte{'F'};
                 output_file_bytes[4] = std::byte{2};
-                output_file_bytes[5] = machine.cpu_type == quxlang::cpu::z_arch ? std::byte{2} : std::byte{1};
+                output_file_bytes[5] = machine.is_big_endian() ? std::byte{2} : std::byte{1};
                 output_file_bytes[6] = std::byte{1};
-                output_file_bytes[7] = std::byte{0};
+                if (machine.os_type == os::freebsd)
+                {
+                    output_file_bytes[7] = std::byte{llvm::ELF::ELFOSABI_FREEBSD};
+                }
+                else if (machine.os_type == os::openbsd)
+                {
+                    output_file_bytes[7] = std::byte{llvm::ELF::ELFOSABI_OPENBSD};
+                }
                 write_u16(output_file_bytes, 16, llvm::ELF::ET_EXEC);
                 write_u16(output_file_bytes, 18, expected_elf_machine());
                 write_u32(output_file_bytes, 20, 1);
@@ -3456,6 +3961,18 @@ namespace quxlang::detail
             if (machine.pointer_size_bytes() == 8)
             {
                 std::size_t program_index = 0;
+                if (bsd_note_section_index.has_value())
+                {
+                    std::size_t offset = 64 + program_index++ * 56;
+                    write_u32(output_file_bytes, offset, llvm::ELF::PT_PHDR);
+                    write_u32(output_file_bytes, offset + 4, llvm::ELF::PF_R);
+                    write_u64(output_file_bytes, offset + 8, 64);
+                    write_u64(output_file_bytes, offset + 16, executable_base_address + 64);
+                    write_u64(output_file_bytes, offset + 24, executable_base_address + 64);
+                    write_u64(output_file_bytes, offset + 32, program_header_count * 56);
+                    write_u64(output_file_bytes, offset + 40, program_header_count * 56);
+                    write_u64(output_file_bytes, offset + 48, 8);
+                }
                 if (interpreter_section_index.has_value())
                 {
                     linked_section const& interpreter = sections.at(*interpreter_section_index);
@@ -3519,6 +4036,26 @@ namespace quxlang::detail
                     write_u64(output_file_bytes, offset + 40, header.contents.size());
                     write_u64(output_file_bytes, offset + 48, header.alignment);
                 }
+                if (bsd_note_section_index.has_value())
+                {
+                    linked_section const& note = sections.at(*bsd_note_section_index);
+                    std::size_t offset = 64 + program_index++ * 56;
+                    write_u32(output_file_bytes, offset, llvm::ELF::PT_NOTE);
+                    write_u32(output_file_bytes, offset + 4, llvm::ELF::PF_R);
+                    write_u64(output_file_bytes, offset + 8, note.file_offset);
+                    write_u64(output_file_bytes, offset + 16, note.virtual_address);
+                    write_u64(output_file_bytes, offset + 24, note.virtual_address);
+                    write_u64(output_file_bytes, offset + 32, note.contents.size());
+                    write_u64(output_file_bytes, offset + 40, note.contents.size());
+                    write_u64(output_file_bytes, offset + 48, note.alignment);
+                }
+                if (machine.os_type == os::linux)
+                {
+                    std::size_t const offset = 64 + program_index++ * 56;
+                    write_u32(output_file_bytes, offset, llvm::ELF::PT_GNU_STACK);
+                    write_u32(output_file_bytes, offset + 4, llvm::ELF::PF_R | llvm::ELF::PF_W);
+                    write_u64(output_file_bytes, offset + 48, 16);
+                }
                 if (program_index != program_header_count)
                 {
                     throw quxlang::semantic_compilation_error("ELF program-header count does not match its entries");
@@ -3564,7 +4101,13 @@ namespace quxlang::detail
                 write_u32(output_file_bytes, offset + 24, llvm::ELF::PF_R);
                 write_u32(output_file_bytes, offset + 28, header.alignment);
             }
-
+            if (machine.os_type == os::linux)
+            {
+                std::size_t const offset = 52 + (program_header_count - 1) * 32;
+                write_u32(output_file_bytes, offset, llvm::ELF::PT_GNU_STACK);
+                write_u32(output_file_bytes, offset + 24, llvm::ELF::PF_R | llvm::ELF::PF_W);
+                write_u32(output_file_bytes, offset + 28, 16);
+            }
         }
 
         /**
@@ -3721,12 +4264,25 @@ namespace quxlang::detail
     };
 } // namespace quxlang::detail
 
+auto quxlang::elf_linker::link_executable(quxlang::machine_target_info const& machine,
+                                          std::vector< std::vector< std::byte > > const& object_files,
+                                          std::string const& entry_symbol,
+                                          quxlang::elf_link_options const& options) const
+    -> std::vector< std::byte >
+{
+    quxlang::detail::elf_link_session session(machine, object_files, entry_symbol, options);
+    return session.link();
+}
+
 auto quxlang::elf_linker::link_linux_executable(quxlang::machine_target_info const& machine,
                                                 std::vector< std::vector< std::byte > > const& object_files,
                                                 std::string const& entry_symbol,
                                                 quxlang::elf_link_options const& options) const
     -> std::vector< std::byte >
 {
-    quxlang::detail::elf_link_session session(machine, object_files, entry_symbol, options);
-    return session.link();
+    if (machine.os_type != os::linux)
+    {
+        throw semantic_compilation_error("link_linux_executable requires a Linux target");
+    }
+    return link_executable(machine, object_files, entry_symbol, options);
 }

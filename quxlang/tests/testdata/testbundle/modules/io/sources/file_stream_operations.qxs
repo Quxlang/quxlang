@@ -4,15 +4,15 @@ IMPORT std;
 IMPORT syscall;
 
 DOC <$ Reads at the descriptor's current position. The descriptor and destination outlive completion. $>
-::file_stream_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
+::file_stream_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
 
 DOC <$ Writes at the descriptor's current position. The descriptor and source outlive completion. $>
-::file_stream_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing TRUE);
+::file_stream_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing TRUE);
 
 PRIVATE(MODULE)
 {
   DOC <$ One cursor transfer occupies a stable address from submission through completion. $>
-  ::file_stream_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
+  ::file_stream_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
     TEMPLATE(@writing VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     ::value_type ALIAS transfer_result;
@@ -26,7 +26,7 @@ PRIVATE(MODULE)
       .reference VAR file_ref;
       .buffer VAR buffer_type;
       .poll INCLUDE_IF(OS_IS_LINUX) VAR uring_stream_poll;
-      .target INCLUDE_IF(OS_IS_MACOS) VAR kqueue_target;
+      .target INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) VAR kqueue_target;
       .outcome VAR transfer_result;
 
       DOC <$ A nonblocking descriptor can require another readiness notification before the transfer makes progress. $>
@@ -35,7 +35,7 @@ PRIVATE(MODULE)
         STATIC_IF(writing) { .outcome := .reference.native_write(@buffer .buffer); }
         STATIC_ELSE { .outcome := .reference.native_read(@buffer .buffer); }
         STATIC_IF(OS_IS_LINUX) { RETURN .outcome.error != 11; } // EAGAIN
-        STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN .outcome.error != 35; } // EAGAIN
+        STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { RETURN .outcome.error != 35; } // EAGAIN
         STATIC_ELSE { RETURN TRUE; }
       }
 
@@ -51,7 +51,7 @@ PRIVATE(MODULE)
             TRY { runtime.watch_epoll(operation->); RETURN; }
             CATCH DEFAULT { operation->.outcome.error := 5; } // EIO
           }
-          STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+          STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
           {
             TRY
             {
@@ -65,7 +65,7 @@ PRIVATE(MODULE)
         operation->.completion.finish();
       }
 
-      ::on_ready INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+      ::on_ready INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
       {
         VAR code := kqueue_readiness_error(@event event->);
         IF (code == 0) { run(@context context); RETURN; }
@@ -78,7 +78,7 @@ PRIVATE(MODULE)
     .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @buffer CONST& buffer_type)
       :> .completion:(@runtime runtime), .reference:(@descriptor descriptor), .buffer:(@OTHER buffer)
     {
-      STATIC_IF(OS_IS_MACOS)
+      STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
       {
         .target.context := THIS<- AS REINTERPRET MUT->VOID;
         .target.deliver := on_ready<-;

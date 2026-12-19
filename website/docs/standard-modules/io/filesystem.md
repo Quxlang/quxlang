@@ -47,7 +47,7 @@ Concurrent access to one observation requires external synchronization.
 ### `open_read`
 
 ```quxlang
-::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file    // (1)
 ::open_read INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
@@ -69,7 +69,7 @@ file position is the beginning of the file.
 
 On native targets, `@allow_missing TRUE` returns a closed file if the path
 is absent. The caller can test `file.is_open()` before reading. This case
-corresponds to `ENOENT` on Linux and macOS and to `ERROR_FILE_NOT_FOUND` or
+corresponds to `ENOENT` on Linux, FreeBSD, OpenBSD and macOS and to `ERROR_FILE_NOT_FOUND` or
 `ERROR_PATH_NOT_FOUND` on Windows. Other failures, including invalid paths
 with embedded null bytes, propagate to the caller.
 
@@ -79,7 +79,7 @@ The failure conditions depend on the [POSIX](#posix-failure-conditions),
 ### `open_read_write`
 
 ```quxlang
-::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_read_write INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
@@ -103,7 +103,7 @@ The failure conditions depend on the [POSIX](#posix-failure-conditions),
 ### `open_replace`
 
 ```quxlang
-::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS)
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
   FUNCTION(@path CONST& std::string): file    // (1)
 ::open_replace INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@path CONST& std::string): file    // (2)
@@ -143,7 +143,7 @@ file.
 
 ## POSIX failure conditions
 
-On Linux and macOS, each function copies `path` into a null-terminated byte
+On Linux, FreeBSD, OpenBSD and macOS, each function copies `path` into a null-terminated byte
 sequence, calls the native `open` function, and transfers the returned
 descriptor to the result. The following conditions apply to all three
 functions.
@@ -154,7 +154,7 @@ functions.
   before any native call.
 - A failed native `open` call throws the negative `I32` value that the call
   returns. On Linux the value is the negated error number of the system call. On
-  macOS the value is `-1`.
+  FreeBSD, OpenBSD and macOS the value is `-1`.
 
 No file remains open when a function throws.
 
@@ -185,7 +185,7 @@ holds the JVM form of [`io::file_ref`](file-ref.md#jvm-targets).
 
 | Target | `open_read`, `open_read_write`, `open_replace` | `create_temporary_path` |
 | --- | --- | --- |
-| Linux, macOS | Declared; native `open` | Not declared |
+| Linux, FreeBSD, OpenBSD and macOS | Native `open` | Not declared |
 | JVM | Declared; `java.io.RandomAccessFile` | Declared |
 | Windows | Declared through `CreateFileW` | Not declared |
 

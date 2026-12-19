@@ -4,6 +4,7 @@
 #define QUXLANG_PARSERS_PARSE_ASM_PROCEDURE_HEADER_GUARD
 
 #include "quxlang/data/compilation_result.hpp"
+#include "quxlang/data/machine.hpp"
 
 #include "quxlang/ast2/ast2_entity.hpp"
 #include <optional>
@@ -79,7 +80,7 @@ namespace quxlang::parsers
             throw syntax_compilation_error("Expected {");
         }
 
-        if (arch == "ARM32" || arch == "ARM64" || arch == "X64" || arch == "X86" || arch == "Z_ARCH" || arch == "RISCV32" || arch == "RISCV64")
+        if (assembly_architecture_cpu(arch) != cpu::none)
         {
             while (true)
             {

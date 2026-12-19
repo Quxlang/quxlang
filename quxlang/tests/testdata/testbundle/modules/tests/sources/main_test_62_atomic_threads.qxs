@@ -4,7 +4,7 @@ IMPORT std;
 ::atomic_thread_tests NAMESPACE
 {
   DOC <$ A release/acquire handshake publishes both payload fields and prevents the next write until the consumer finishes reading. $>
-  ::release_acquire_publication INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::release_acquire_publication INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR ready ATOMIC#BOOL;
@@ -57,7 +57,7 @@ IMPORT std;
   }
 
   DOC <$ Concurrent fetch-add operations preserve the final counter and the sum of all returned ticket values. $>
-  ::contended_fetch_add_results INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::contended_fetch_add_results INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR counter ATOMIC#U64;
@@ -79,7 +79,7 @@ IMPORT std;
   }
 
   DOC <$ Compare-exchange retries use the observed value written back to expected after a failed attempt. $>
-  ::contended_compare_exchange INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::contended_compare_exchange INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR counter ATOMIC#I32;
@@ -101,7 +101,7 @@ IMPORT std;
     TEST_ASSERT(counter.LOAD#ATOMIC_ACQUIRE() == 2000);
   }
   DOC <$ Compare-exchange multiplication preserves every update and returns each preceding power exactly once. $>
-  ::contended_fetch_multiply INCLUDE_IF(OS_IS_MACOS || ARCH_IS_JVM)
+  ::contended_fetch_multiply INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_JVM)
     UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR counter ATOMIC#U64;

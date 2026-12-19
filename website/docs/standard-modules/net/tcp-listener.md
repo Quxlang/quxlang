@@ -93,7 +93,7 @@ until a connection is available.
 1. Blocks the calling thread.
 2. Submits the operation to the supplied `io::async_runtime` and returns a future for the connection. The operation
    can be submitted before any client connects.
-3. Suspends a coroutine running on `io::async_runtime` until a connection is accepted or the operation throws. The calling coroutine awaits the native accept on macOS and Windows or its future on Linux.
+3. Suspends a coroutine running on `io::async_runtime` until a connection is accepted or the operation throws. The calling coroutine awaits the native accept on FreeBSD, OpenBSD, macOS and Windows or its future on Linux.
 
 [Socket operations](socket-operations.md) specifies the three forms.
 

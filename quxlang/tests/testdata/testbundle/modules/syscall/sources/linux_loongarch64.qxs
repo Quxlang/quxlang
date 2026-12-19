@@ -1,0 +1,420 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Linux LoongArch64 passes the system call number in a7 and the
+    arguments in a0 through a5. The kernel returns a negative errno in a0
+    on failure. $>
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::clock_gettime ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32)
+  {
+    LI.W $a7, 113
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::getrandom ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ, @flags U32; RETURN SZ)
+  {
+    LI.W $a7, 278
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::epoll_create1 ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI.W $a7, 20
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::eventfd2 ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@initial U32, @flags I32; RETURN I32)
+  {
+    LI.W $a7, 19
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::epoll_ctl ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@queue I32, @operation I32, @descriptor I32, @event CONST->epoll_event; RETURN I32)
+  {
+    LI.W $a7, 21
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::epoll_wait ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@queue I32, @event MUT->epoll_event, @maximum I32, @timeout I32; RETURN I32)
+  {
+    LI.W $a4, 0
+    LI.W $a5, 8
+    LI.W $a7, 22
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::pread64 ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer MUT=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    LI.W $a7, 67
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::pwrite64 ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer CONST=>>BYTE, @count SZ, @offset U64; RETURN SZ)
+  {
+    LI.W $a7, 68
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::memfd_create ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@name CONST=>>BYTE, @flags U32; RETURN I32)
+  {
+    LI.W $a7, 279
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::inotify_init1 ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@flags I32; RETURN I32)
+  {
+    LI.W $a7, 26
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::inotify_add_watch ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @path CONST=>>BYTE, @mask U32; RETURN I32)
+  {
+    LI.W $a7, 27
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::io_uring_setup ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@entries U32, @parameters MUT->io_uring_parameters; RETURN I32)
+  {
+    LI.W $a7, 425
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::io_uring_enter ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @submission_count U32, @minimum_completion_count U32,
+      @flags U32, @signal_mask CONST=>>BYTE, @signal_mask_size SZ; RETURN I32)
+  {
+    LI.W $a7, 426
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::io_uring_register ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation U32, @argument ADDRESS, @count U32; RETURN I32)
+  {
+    LI.W $a7, 427
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::futex_waitv ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@waiters ADDRESS, @count U32, @flags U32, @timeout ADDRESS, @clock I32; RETURN I32)
+  {
+    LI.W $a7, 449
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::fcntl ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @command I32, @argument I32; RETURN I32)
+  {
+    LI.W $a7, 25
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::get_socket_option ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value MUT->I32, @length MUT->U32; RETURN I32)
+  {
+    LI.W $a7, 209
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::ppoll ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@descriptors MUT->poll_descriptor, @count SZ, @timeout ADDRESS,
+      @signal_mask ADDRESS, @signal_size SZ; RETURN I32)
+  {
+    LI.W $a7, 73
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::socket ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@family I32, @kind I32, @protocol I32; RETURN I32)
+  {
+    LI.W $a7, 198
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::bind ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    LI.W $a7, 200
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::connect ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @address CONST->socket_address_storage, @length U32; RETURN I32)
+  {
+    LI.W $a7, 203
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::listen ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @backlog I32; RETURN I32)
+  {
+    LI.W $a7, 201
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::accept ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32, @flags I32; RETURN I32)
+  {
+    LI.W $a7, 242
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::socket_name ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @address MUT->socket_address_storage, @length MUT->U32; RETURN I32)
+  {
+    LI.W $a7, 204
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::set_socket_option ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @level I32, @option I32, @value CONST->I32, @length U32; RETURN I32)
+  {
+    LI.W $a7, 208
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::receive_from ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer MUT=>>BYTE, @count SZ, @flags I32,
+      @address MUT->socket_address_storage, @length MUT->U32; RETURN signed_byte_count)
+  {
+    LI.W $a7, 207
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::send_to ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @buffer CONST=>>BYTE, @count SZ, @flags I32,
+      @address CONST->socket_address_storage, @length U32; RETURN signed_byte_count)
+  {
+    LI.W $a7, 206
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::send_messages ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @messages MUT=>>datagram_delivery, @count U32, @flags I32; RETURN I32)
+  {
+    LI.W $a7, 269
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::receive_message ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @message MUT->datagram_message, @flags I32; RETURN signed_byte_count)
+  {
+    LI.W $a7, 212
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::shutdown ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@socket I32, @direction I32; RETURN I32)
+  {
+    LI.W $a7, 210
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::sched_yield ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    LI.W $a7, 124
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::write ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer CONST=>>BYTE, @count SZ; RETURN SZ)
+  {
+    LI.W $a7, 64
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::exit ASM_PROCEDURE LOONGARCH64
+    CALLABLE(@code I32; RETURN I32)
+  {
+    LI.W $a7, 93
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::exit_group ASM_PROCEDURE LOONGARCH64
+    CALLABLE(@code I32; RETURN I32)
+  {
+    LI.W $a7, 94
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::mmap_anonymous_private ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@size SZ; RETURN ADDRESS)
+  {
+    MOVE $a1, $a0
+    LI.W $a0, 0
+    LI.W $a2, 3
+    LI.W $a3, 34
+    LI.W $a4, -1
+    LI.W $a5, 0
+    LI.W $a7, 222
+    SYSCALL 0
+    LI.D $t0, -4095
+    SLTU $t0, $a0, $t0
+    MASKEQZ $a0, $a0, $t0
+    JR $ra
+  }
+
+  ::futex_wait ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @expected I32, @timeout CONST->futex_timeout; RETURN I32)
+  {
+    MOVE $a3, $a2
+    MOVE $a2, $a1
+    LI.W $a1, 0
+    LI.W $a4, 0
+    LI.W $a5, 0
+    LI.W $a7, 98
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::futex_wake ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @count I32; RETURN I32)
+  {
+    MOVE $a2, $a1
+    LI.W $a1, 1
+    LI.W $a3, 0
+    LI.W $a4, 0
+    LI.W $a5, 0
+    LI.W $a7, 98
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::read ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer MUT=>>BYTE, @count SZ; RETURN SZ)
+  {
+    LI.W $a7, 63
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::close ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@fd I32; RETURN I32)
+  {
+    LI.W $a7, 57
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::open ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @flags open_flags, @mode file_mode; RETURN I32)
+  {
+    MOVE $a3, $a2
+    MOVE $a2, $a1
+    MOVE $a1, $a0
+    LI.W $a0, -100
+    LI.W $a7, 56
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::lseek ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@fd I32, @offset SZ, @whence seek_whence; RETURN SZ)
+  {
+    LI.W $a7, 62
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::mmap ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags, @flags mmap_flags, @fd I32, @off SZ; RETURN ADDRESS)
+  {
+    LI.W $a7, 222
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::munmap ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ; RETURN I32)
+  {
+    LI.W $a7, 215
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::mprotect ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @prot prot_flags; RETURN I32)
+  {
+    LI.W $a7, 226
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::madvise ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@addr ADDRESS, @len SZ, @advice memory_advice; RETURN I32)
+  {
+    LI.W $a7, 233
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::nanosleep ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@req CONST=>>BYTE, @rem MUT=>>BYTE; RETURN I32)
+  {
+    LI.W $a7, 101
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::getpid ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(; RETURN I32)
+  {
+    LI.W $a7, 172
+    SYSCALL 0
+    JR $ra
+  }
+
+  ::kill ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@pid I32, @sig I32; RETURN I32)
+  {
+    LI.W $a7, 129
+    SYSCALL 0
+    JR $ra
+  }
+}

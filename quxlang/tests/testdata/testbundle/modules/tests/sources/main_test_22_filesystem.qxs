@@ -134,7 +134,7 @@ IMPORT io;
   }
 }
 
-::filesystem_posix_path_open_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+::filesystem_posix_path_open_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
 {
   VAR path std::string := "/dev/null";
   VAR bytes [1]BYTE;
@@ -154,7 +154,7 @@ IMPORT io;
   TEST_ASSERT(readable.close());
 }
 
-::filesystem_posix_embedded_null_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+::filesystem_posix_embedded_null_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
 {
   VAR path std::string := "/dev/null";
   path.push_back(0);
@@ -180,7 +180,7 @@ IMPORT io;
   TEST_ASSERT(moved.is_open() == FALSE);
 }
 
-::filesystem_posix_ownership_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) UNIT_TEST
+::filesystem_posix_ownership_test INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
 {
   VAR path std::string := "/dev/null";
   VAR source io::file := io::open_read(@path path);

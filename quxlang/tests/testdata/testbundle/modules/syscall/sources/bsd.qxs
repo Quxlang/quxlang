@@ -1,0 +1,122 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The hosted POSIX targets resolve these procedures through the native system library. $>
+::hosted_posix INCLUDE_IF(OS_IS_MACOS) ALIAS macos;
+::hosted_posix INCLUDE_IF(OS_IS_BSD) ALIAS bsd;
+
+::bsd INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::exit EXTERN_PROCEDURE["libc":"_exit"] CALLABLE CALLCONV CCALL(@code I32);
+
+  ::errno_location INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"__error"]
+    CALLABLE CALLCONV CCALL(; RETURN MUT->I32);
+  ::errno_location INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"__errno"]
+    CALLABLE CALLCONV CCALL(; RETURN MUT->I32);
+
+  ::system_configuration EXTERN_PROCEDURE["libc":"sysconf"]
+    CALLABLE CALLCONV CCALL(@name I32; RETURN I64);
+
+  ::online_processors INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 58;
+  ::online_processors INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 503;
+  ::physical_pages INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 121;
+  ::physical_pages INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 500;
+  ::page_size INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 47;
+  ::page_size INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 28;
+
+  ::resource_limit STRUCT
+  {
+    .current VAR U64;
+    .maximum VAR U64;
+  }
+  ::data_size_limit STATIC I32 := 2;
+  ::unlimited_resource STATIC U64 := 9223372036854775807;
+  ::get_resource_limit EXTERN_PROCEDURE["libc":"getrlimit"]
+    CALLABLE CALLCONV CCALL(@resource I32, @limit MUT->resource_limit; RETURN I32);
+
+  ::monotonic_clock INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 4;
+  ::monotonic_clock INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 3;
+
+  ::clock_gettime EXTERN_PROCEDURE["libc":"clock_gettime"]
+    CALLABLE CALLCONV CCALL(@clock I32, @output MUT->timespec64; RETURN I32);
+  ::nanosleep EXTERN_PROCEDURE["libc":"nanosleep"]
+    CALLABLE CALLCONV CCALL(@request CONST->timespec64, @remaining MUT->timespec64; RETURN I32);
+
+  ::getentropy EXTERN_PROCEDURE["libc":"getentropy"]
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @length SZ; RETURN I32);
+
+  ::mmap EXTERN_PROCEDURE["libc":"mmap"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @protection I32, @flags I32, @descriptor I32, @offset I64; RETURN ADDRESS);
+  ::munmap EXTERN_PROCEDURE["libc":"munmap"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ; RETURN I32);
+  ::madvise EXTERN_PROCEDURE["libc":"madvise"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @advice I32; RETURN I32);
+  ::release_lazily INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 5;
+  ::release_lazily INCLUDE_IF(OS_IS_OPENBSD) STATIC I32 := 6;
+
+  DOC <$ The mapping uses MAP_PRIVATE and MAP_ANON. The function converts MAP_FAILED to a null address. $>
+  ::mmap_anonymous_private FUNCTION(@size SZ): ADDRESS
+  {
+    VAR base ADDRESS;
+    VAR mapping := mmap(@address base, @size size, @protection 3, @flags 4098, @descriptor -1, @offset 0);
+    IF (mapping == base - (1 AS SZ)) {
+      RETURN NULL;
+    }
+    RETURN mapping;
+  }
+
+  ::read EXTERN_PROCEDURE["libc":"read"]
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer MUT=>>BYTE, @count SZ; RETURN SZ);
+  ::write EXTERN_PROCEDURE["libc":"write"]
+    CALLABLE CALLCONV CCALL(@fd I32, @buffer CONST=>>BYTE, @count SZ; RETURN SZ);
+  ::close EXTERN_PROCEDURE["libc":"close"]
+    CALLABLE CALLCONV CCALL(@fd I32; RETURN I32);
+  ::pread EXTERN_PROCEDURE["libc":"pread"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer MUT=>>BYTE, @count SZ, @offset I64; RETURN I64);
+  ::pwrite EXTERN_PROCEDURE["libc":"pwrite"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @buffer CONST=>>BYTE, @count SZ, @offset I64; RETURN I64);
+  ::create_temporary_file EXTERN_PROCEDURE["libc":"mkstemp"]
+    CALLABLE CALLCONV CCALL(@path MUT=>>BYTE; RETURN I32);
+  ::unlink EXTERN_PROCEDURE["libc":"unlink"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
+  ::pipe EXTERN_PROCEDURE["libc":"pipe"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32; RETURN I32);
+  ::duplicate_descriptor EXTERN_PROCEDURE["libc":"dup2"]
+    CALLABLE CALLCONV CCALL(@source I32, @destination I32; RETURN I32);
+
+  ::open_flags FLAGSET BITS(32) [
+    write_only = 1,
+    read_write = 2,
+    nonblocking = 4,
+    append = 8,
+    create = 512,
+    truncate = 1024,
+    exclusive = 2048,
+    directory = 131072
+  ];
+  ::read_only STATIC open_flags := (0 AS U32) AS open_flags;
+  ::close_on_exec INCLUDE_IF(OS_IS_FREEBSD) STATIC open_flags := (1048576 AS U32) AS open_flags;
+  ::close_on_exec INCLUDE_IF(OS_IS_OPENBSD) STATIC open_flags := (65536 AS U32) AS open_flags;
+
+  ::file_mode FLAGSET BITS(32) [
+    read_user = 256,
+    write_user = 128,
+    execute_user = 64,
+    read_group = 32,
+    write_group = 16,
+    execute_group = 8,
+    read_other = 4,
+    write_other = 2,
+    execute_other = 1
+  ];
+
+  PRIVATE(MODULE) ::libc_open EXTERN_PROCEDURE["libc":"open"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @flags open_flags; RETURN I32);
+
+  DOC <$ The x64 variadic calling convention requires AL to count vector arguments. $>
+  ::open ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @flags open_flags, @mode file_mode; RETURN I32)
+  {
+    XOR EAX, EAX
+    JMP PROCEDURE_REF("CCALL", libc_open!$[0])
+  }
+}

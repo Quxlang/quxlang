@@ -51,6 +51,15 @@ namespace quxlang
         case cpu::z_arch:
             ret += "s390x";
             break;
+        case cpu::powerpc_64le:
+            ret += "powerpc64le";
+            break;
+        case cpu::sparc_64:
+            ret += "sparc64";
+            break;
+        case cpu::loongarch_64:
+            ret += "loongarch64";
+            break;
         case cpu::jvm:
             throw compiler_bug("LLVM target triple is unavailable for a JVM target");
         }

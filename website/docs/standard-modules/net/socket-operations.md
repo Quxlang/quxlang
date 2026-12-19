@@ -129,6 +129,7 @@ socket before the program receives it:
 | Target | Creation | Properties |
 | --- | --- | --- |
 | Linux | One `socket` call, or one `accept4` call for an accepted connection, with the nonblocking and close-on-exec flags | Nonblocking. Not inherited by a new program image. Sends pass the no-signal flag, so a write to a closed connection raises no `SIGPIPE`. |
+| FreeBSD and OpenBSD | `socket` and `accept4` set nonblocking and close-on-exec flags atomically. | Send operations pass `MSG_NOSIGNAL`. |
 | macOS | A new socket uses three configuration calls. An accepted socket inherits nonblocking and no-signal behavior from the listener and sets close-on-exec with one call | Close-on-exec, nonblocking, and the `SO_NOSIGPIPE` option. A failed configuration call closes the socket and throws the translated error. |
 | Windows | One Winsock startup call (version 2.2) per socket, then socket creation with the overlapped and no-inherit flags | Blocking mode with support for overlapped I/O. Not inherited by a child process. `close` releases the startup reference. |
 
@@ -146,17 +147,17 @@ asynchronous socket operations. The request borrows the socket and any
 caller-supplied payload buffer through completion.
 
 On Linux, `async_runtime` selects io_uring when the option permits it and
-the kernel accepts the rings. Otherwise it uses epoll. On macOS the runtime
+the kernel accepts the rings. Otherwise it uses epoll. On FreeBSD, OpenBSD and macOS the runtime
 uses kqueue, and on Windows it uses an I/O completion port. [`io::async_runtime`](../io/async-runtime.md)
 
 | Target | Synchronous form | Future and coroutine forms |
 | --- | --- | --- |
 | Linux, io_uring selected | Nonblocking native call followed by `ppoll` and a retry if the call would block | Operations submit to a worker ring. UDP operations can complete through nonblocking socket calls on the submitting worker. |
 | Linux, epoll selected | As above | The submitting thread attempts the nonblocking operation. The runtime waits for epoll readiness after a would-block result. |
-| macOS | Nonblocking native call; on a would-block result, `poll` on the calling thread, then a repeated call | As for the Linux epoll backend, with a one-shot kqueue event as the readiness registration |
+| FreeBSD, OpenBSD and macOS | The calling thread retries a nonblocking native call after `poll` indicates readiness. | As for the Linux epoll backend, with a one-shot kqueue event as the readiness registration |
 | Windows | Blocking Winsock call | Overlapped Winsock call whose completion packet is delivered to the I/O completion port of the runtime |
 
-**Readiness-based targets (macOS, and Linux with the epoll backend)**. The
+**Readiness-based targets (FreeBSD, OpenBSD, macOS and Linux with the epoll backend)**. The
 operation attempts the nonblocking native call when it is submitted. When the
 call would block, the operation registers readable readiness for `accept`,
 `read`, and `receive`, or writable readiness for `connect`, `write`, and
@@ -168,11 +169,11 @@ or failure. A notification that carries an error completes the operation with
 the translated error.
 
 On Linux, `io::async_runtime` tracks a pending reader and writer
-independently under one epoll watch for the socket. On macOS, it uses the
+independently under one epoll watch for the socket. On FreeBSD, OpenBSD and macOS, it uses the
 kqueue read and write filters. On both readiness backends, an elected scheduler worker processes the native notifications.
 
-**Synchronous waiting on Linux and macOS**. The synchronous form uses the same
-nonblocking calls and waits with `ppoll` (Linux) or `poll` (macOS) without a
+**Synchronous waiting on Linux, FreeBSD, OpenBSD and macOS**. The synchronous form uses the same
+nonblocking calls and waits with `ppoll` (Linux) or `poll` (FreeBSD, OpenBSD and macOS) without a
 time limit. A wait that a signal interrupts is repeated. `connect` reads the
 pending error of the socket after the socket becomes writable.
 
@@ -212,7 +213,7 @@ One native TCP transfer is limited to 2,147,483,647 bytes.
 
 ## Target restrictions
 
-The module supports Linux, macOS, and Windows. Its public declarations carry no
+The module supports Linux, FreeBSD, OpenBSD, macOS, and Windows. Its public declarations carry no
 [`INCLUDE_IF`](../../reference/availability-and-targets.md) condition, and the
 native socket handle type on which they depend is declared for these three
 targets only. The future and coroutine forms use `io::async_runtime` on all three operating systems. The option

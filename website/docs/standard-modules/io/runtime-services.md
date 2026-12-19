@@ -2,7 +2,7 @@
 
 Module `io` · source files `runtime_pool.qxs` and `timer_queue.qxs`
 
-The declarations are available on Linux, macOS and Windows.
+The declarations are available on Linux, FreeBSD, OpenBSD, macOS and Windows.
 
 ## `io::runtime_pool`
 

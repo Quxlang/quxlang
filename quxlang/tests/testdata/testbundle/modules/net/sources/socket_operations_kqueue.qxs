@@ -10,7 +10,7 @@ DOC <$
   and the operation occupies a stable address until its result has been taken.
   Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_connect INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_connect INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS VOID;
@@ -24,7 +24,7 @@ DOC <$
     .destination VAR endpoint;
 
     DOC <$ Reads the outcome of the nonblocking connect after the socket becomes writable. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_connect;
       TRY
@@ -88,7 +88,7 @@ DOC <$
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_accept INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_accept INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS tcp_connection;
@@ -115,7 +115,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_accept;
       VAR finished BOOL := TRUE;
@@ -183,7 +183,7 @@ DOC <$
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_read INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_read INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS SZ;
@@ -212,7 +212,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_read;
       VAR finished BOOL := TRUE;
@@ -283,7 +283,7 @@ DOC <$
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_write INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_write INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS SZ;
@@ -311,7 +311,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_write;
       VAR finished BOOL := TRUE;
@@ -378,7 +378,7 @@ DOC <$
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_send INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_send INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS SZ;
@@ -407,7 +407,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_send;
       VAR finished BOOL := TRUE;
@@ -474,7 +474,7 @@ DOC <$
   frame, and the operation occupies a stable address until its result has been
   taken. Socket failures throw net::error from the await or from the future.
   $>
-::kqueue_socket_receive INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+::kqueue_socket_receive INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   DOC <$ Names the result type. $>
   ::value_type ALIAS datagram_result;
@@ -502,7 +502,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_receive;
       VAR finished BOOL := TRUE;

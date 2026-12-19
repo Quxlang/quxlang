@@ -51,7 +51,7 @@ DOC <$
   returns a future for callers outside a coroutine. The scheduler workers deliver kernel
   events and drive ready coroutines. Any thread may start an operation.
   $>
-::async_runtime INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) STRUCT ROOTED
+::async_runtime INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT ROOTED
 {
   PRIVATE(MODULE)
   {
@@ -118,18 +118,18 @@ DOC <$
   }
 
   DOC <$ Registers a one-shot readiness notification on the runtime's kqueue. $>
-  .watch_readable INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
+  .watch_readable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
   { .backend.processor.watch_readable(@descriptor descriptor, @target target); }
 
-  .watch_writable INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
+  .watch_writable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) MUT
   { .backend.processor.watch_writable(@descriptor descriptor, @target target); }
 
   DOC <$ Registers a persistent reader. The receiver and open descriptor outlive retirement of the returned watch. $>
-  .persistent_readable INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
+  .persistent_readable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
   { RETURN .backend.persistent_readable(@descriptor descriptor, @receiver receiver); }
 
   DOC <$ Ends a persistent watch and waits for a dispatcher using its receiver. $>
-  .retire_readable INCLUDE_IF(OS_IS_MACOS) FUNCTION(@watch MUT->kqueue_read_watch) MUT
+  .retire_readable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@watch MUT->kqueue_read_watch) MUT
   { .backend.retire_readable(@watch watch); }
 
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
@@ -176,7 +176,7 @@ DOC <$
   { RETURN .backend.processor.associate(@descriptor descriptor); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) SYNC MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_read_transfer INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_ref, @offset U64) SYNC MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Reads at a byte offset into caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
@@ -184,7 +184,7 @@ DOC <$
   { RETURN submit_operation#overlapped_file_read(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>
-  PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) SYNC MUT: std::future#transfer_result
+  PRIVATE(MODULE) .submit_write_transfer INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref, @offset U64) SYNC MUT: std::future#transfer_result
   { RETURN submit_operation#kqueue_file_write(@runtime THIS, @descriptor descriptor, @buffer buffer, @offset offset); }
 
   DOC <$ Writes at a byte offset from caller-owned storage and returns the future of the result. The descriptor and the buffer outlive completion. $>

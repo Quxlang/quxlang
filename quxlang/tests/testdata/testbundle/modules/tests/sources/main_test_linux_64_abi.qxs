@@ -1,0 +1,208 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT syscall;
+
+DOC <$ These tests exercise the Linux PowerPC64 ELFv2, SPARC V9 and LoongArch LP64D interfaces. $>
+::linux_64_abi_tests INCLUDE_IF(ARCH_IS_POWERPC64LE || ARCH_IS_SPARC64 || ARCH_IS_LOONGARCH64) NAMESPACE
+{
+  ::target_layout DUAL_TEST
+  {
+    TEST_ASSERT(OS_IS_LINUX && BINARY_ELF && ENVIRONMENT_IS_STATIC && BACKEND_LLVM);
+    TEST_ASSERT(ARCH_IS_BIG_ENDIAN == ARCH_IS_SPARC64);
+    TEST_ASSERT(SIZEOF(SZ) == 8 && SIZEOF(ADDRESS) == 8);
+    TEST_ASSERT(ALIGNOF(I64) == 8 && ALIGNOF(F64) == 8);
+    TEST_ASSERT(ALIGNOF(U128) == 16 && ALIGNOF(F128E15) == 16);
+    STATIC_IF(ARCH_IS_SPARC64) {
+      TEST_ASSERT(syscall::linux::nonblocking_close_on_exec == 4210688);
+      TEST_ASSERT(syscall::linux::error_in_progress == 36);
+    } STATIC_ELSE {
+      TEST_ASSERT(syscall::linux::nonblocking_close_on_exec == 526336);
+      TEST_ASSERT(syscall::linux::error_in_progress == 115);
+    }
+  }
+
+  ::byte_order UNIT_TEST
+  {
+    VAR word U32 := 16909060;
+    VAR first := IBC_LOAD#U8(@ADDR IBC_GETADDR(@PTR word<-));
+    STATIC_IF(ARCH_IS_BIG_ENDIAN) {
+      TEST_ASSERT(first == 1);
+    } STATIC_ELSE {
+      TEST_ASSERT(first == 4);
+    }
+  }
+
+  DOC <$ The ninth integer argument occupies a stack slot beyond the argument registers. $>
+  ::stack_argument ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@first U64, @second U64, @third U64, @fourth U64, @fifth U64,
+      @sixth U64, @seventh U64, @eighth U64, @ninth U64; RETURN U64)
+  {
+    LD 3, 96(1)
+    BLR
+  }
+
+  ::stack_argument ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@first U64, @second U64, @third U64, @fourth U64, @fifth U64,
+      @sixth U64, @seventh U64, @eighth U64, @ninth U64; RETURN U64)
+  {
+    RETL
+    LDX [%sp + 2239], %o0
+  }
+
+  ::stack_argument ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@first U64, @second U64, @third U64, @fourth U64, @fifth U64,
+      @sixth U64, @seventh U64, @eighth U64, @ninth U64; RETURN U64)
+  {
+    LD.D $a0, $sp, 0
+    JR $ra
+  }
+
+  ::add_double ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@left F64, @right F64; RETURN F64)
+  {
+    FADD 1, 1, 2
+    BLR
+  }
+
+  ::add_double ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@left F64, @right F64; RETURN F64)
+  {
+    RETL
+    FADDD %f0, %f2, %f0
+  }
+
+  ::add_double ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@left F64, @right F64; RETURN F64)
+  {
+    FADD.D $fa0, $fa0, $fa1
+    JR $ra
+  }
+
+  ::calling_convention UNIT_TEST
+  {
+    TEST_ASSERT(stack_argument(@first 1, @second 2, @third 3, @fourth 4, @fifth 5,
+      @sixth 6, @seventh 7, @eighth 8, @ninth 1234567890123456789) == 1234567890123456789);
+    TEST_ASSERT(add_double(@left 1.5 AS F64, @right 2.25 AS F64) == 3.75 AS F64);
+  }
+
+  ::runtime_zero VAR ATOMIC#U32;
+
+  DOC <$ An atomic load keeps the native multiplications observable after optimization. $>
+  ::products DUAL_TEST
+  {
+    VAR zero U32;
+    RUNTIME NATIVE {
+      runtime_zero.STORE#ATOMIC_RELAXED(0);
+      zero := runtime_zero.LOAD#ATOMIC_RELAXED();
+    }
+    VAR factor U64 := (zero AS U64) + 4294967295;
+    TEST_ASSERT((factor *? factor) == 18446744065119617025);
+    VAR wide U128 := (zero AS U128) + 18446744073709551615;
+    TEST_ASSERT((wide *? wide) == 340282366920938463426481119284349108225);
+    VAR negative I64 := -4294967296 - (zero AS I64);
+    TEST_ASSERT((negative *? 2147483648) == -9223372036854775808);
+    VAR caught BOOL := FALSE;
+    TRY {
+      negative *=? -2147483648;
+    } CATCH failure CONST& ARITHMETIC_OVERFLOW {
+      caught := TRUE;
+    }
+    TEST_ASSERT(caught && negative == -4294967296);
+  }
+}
+
+DOC <$ The C calling convention extends narrow integer arguments before the
+    callee reads the complete register. Linux system calls such as mprotect
+    consume the full register even when a flag set occupies only 32 bits. $>
+::integer_register_tests INCLUDE_IF(OS_IS_LINUX && (ARCH_IS_Z_ARCH || ARCH_IS_POWERPC64LE ||
+  ARCH_IS_SPARC64 || ARCH_IS_LOONGARCH64 || ARCH_IS_RISCV64)) NAMESPACE
+{
+  ::capture_arguments ASM_PROCEDURE Z_ARCH
+    CALLABLE CALLCONV CCALL(@output MUT=>>I64, @negative I32, @unsigned_word U32,
+      @protection syscall::linux::prot_flags, @unsigned_half U16)
+  {
+    STG %r3, 0(%r2)
+    STG %r4, 8(%r2)
+    STG %r5, 16(%r2)
+    STG %r6, 24(%r2)
+    BR %r14
+  }
+
+  ::capture_arguments ASM_PROCEDURE POWERPC64LE
+    CALLABLE CALLCONV CCALL(@output MUT=>>I64, @negative I32, @unsigned_word U32,
+      @protection syscall::linux::prot_flags, @unsigned_half U16)
+  {
+    STD 4, 0(3)
+    STD 5, 8(3)
+    STD 6, 16(3)
+    STD 7, 24(3)
+    BLR
+  }
+
+  ::capture_arguments ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@output MUT=>>I64, @negative I32, @unsigned_word U32,
+      @protection syscall::linux::prot_flags, @unsigned_half U16)
+  {
+    STX %o1, [%o0 + 0]
+    STX %o2, [%o0 + 8]
+    STX %o3, [%o0 + 16]
+    STX %o4, [%o0 + 24]
+    RETL
+    NOP
+  }
+
+  ::capture_arguments ASM_PROCEDURE LOONGARCH64
+    CALLABLE CALLCONV CCALL(@output MUT=>>I64, @negative I32, @unsigned_word U32,
+      @protection syscall::linux::prot_flags, @unsigned_half U16)
+  {
+    ST.D $a1, $a0, 0
+    ST.D $a2, $a0, 8
+    ST.D $a3, $a0, 16
+    ST.D $a4, $a0, 24
+    JR $ra
+  }
+
+  ::capture_arguments ASM_PROCEDURE RISCV64
+    CALLABLE CALLCONV CCALL(@output MUT=>>I64, @negative I32, @unsigned_word U32,
+      @protection syscall::linux::prot_flags, @unsigned_half U16)
+  {
+    SD a1, 0(a0)
+    SD a2, 8(a0)
+    SD a3, 16(a0)
+    SD a4, 24(a0)
+    RET
+  }
+
+  ::negative_value VAR ATOMIC#I32;
+
+  ::check_arguments FUNCTION(@registers CONST& [4]I64)
+  {
+    TEST_ASSERT(registers[0] == -3);
+    STATIC_IF(ARCH_IS_LOONGARCH64 || ARCH_IS_RISCV64) {
+      TEST_ASSERT(registers[1] == -1);
+    } STATIC_ELSE {
+      TEST_ASSERT(registers[1] == 4294967295);
+    }
+    TEST_ASSERT(registers[2] == 0);
+    TEST_ASSERT(registers[3] == 65535);
+  }
+
+  ::narrow_arguments UNIT_TEST
+  {
+    negative_value.STORE#ATOMIC_RELAXED(-3);
+    VAR registers [4]I64;
+    capture_arguments(@output registers[&0], @negative negative_value.LOAD#ATOMIC_RELAXED(),
+      @unsigned_word 4294967295, @protection syscall::linux::none, @unsigned_half 65535);
+    check_arguments(@registers registers);
+  }
+
+  ::narrow_arguments_through_pointer UNIT_TEST
+  {
+    VAR callback := IBC_PUN#(CONST->PROCEDURE CCALL(MUT=>>I64, I32, U32, syscall::linux::prot_flags, U16))(
+      @ADDR IBC_GETADDR(@PTR capture_arguments<-));
+    negative_value.STORE#ATOMIC_RELAXED(-3);
+    VAR registers [4]I64;
+    callback(% [registers[&0], negative_value.LOAD#ATOMIC_RELAXED(), 4294967295, syscall::linux::none, 65535]);
+    check_arguments(@registers registers);
+  }
+}

@@ -208,7 +208,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::thin_mutex_increment_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) STRUCT
+::thin_mutex_increment_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) STRUCT
 {
   .mtx VAR MUT->std::thin_mutex;
   .value VAR MUT->I32;
@@ -226,7 +226,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::ordering_mutex_increment_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) STRUCT
+::ordering_mutex_increment_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) STRUCT
 {
   .mtx VAR MUT->std::ordering_mutex;
   .value VAR MUT->I32;
@@ -244,7 +244,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::condition_wait_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) STRUCT
+::condition_wait_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) STRUCT
 {
   .mtx VAR MUT->std::ordering_mutex;
   .condition VAR MUT->std::condition_variable;
@@ -266,7 +266,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::semaphore_wait_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) STRUCT
+::semaphore_wait_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) STRUCT
 {
   .gate VAR MUT->std::semaphore;
   .completed VAR MUT->ATOMIC#BOOL;
@@ -279,7 +279,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::thin_mutex_serializes_threads UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::thin_mutex_serializes_threads UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR mtx std::thin_mutex;
   VAR value I32 := 0;
@@ -297,7 +297,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::ordering_mutex_serializes_threads UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::ordering_mutex_serializes_threads UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR mtx std::ordering_mutex;
   VAR value I32 := 0;
@@ -315,7 +315,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::condition_variable_releases_and_reacquires_mutex UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::condition_variable_releases_and_reacquires_mutex UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR mtx std::ordering_mutex;
   VAR condition std::condition_variable;
@@ -341,7 +341,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::semaphore_counts_permits UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::semaphore_counts_permits UNIT_TEST KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR gate std::semaphore;
   VAR completed ATOMIC#BOOL;
@@ -360,35 +360,35 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::thin_mutex_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::thin_mutex_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR source std::thin_mutex;
   VAR moved std::thin_mutex := MOVE(source);
 }
 
 
-::ordering_mutex_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::ordering_mutex_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR source std::ordering_mutex;
   VAR moved std::ordering_mutex := MOVE(source);
 }
 
 
-::condition_variable_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::condition_variable_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR source std::condition_variable;
   VAR moved std::condition_variable := MOVE(source);
 }
 
 
-::semaphore_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::semaphore_move_is_rejected STATIC_TEST EXPECT_COMPILATION_FAILURE KNOWN_BROKEN_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
 {
   VAR source std::semaphore;
   VAR moved std::semaphore := MOVE(source);
 }
 
 
-::thin_mutex_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::thin_mutex_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
   STATIC_TEST EXPECT_COMPILATION_FAILURE
 {
   VAR mtx std::thin_mutex;
@@ -396,7 +396,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::ordering_mutex_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::ordering_mutex_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
   STATIC_TEST EXPECT_COMPILATION_FAILURE
 {
   VAR mtx std::ordering_mutex;
@@ -404,7 +404,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::condition_variable_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::condition_variable_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
   STATIC_TEST EXPECT_COMPILATION_FAILURE
 {
   VAR condition std::condition_variable;
@@ -412,7 +412,7 @@ DOC <$ Copies ownership repeatedly on a worker thread. $>
 }
 
 
-::semaphore_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS) == FALSE)
+::semaphore_is_unimplemented_on_unsupported_platforms INCLUDE_IF((OS_IS_LINUX || OS_IS_WINDOWS || OS_IS_MACOS || OS_IS_BSD) == FALSE)
   STATIC_TEST EXPECT_COMPILATION_FAILURE
 {
   VAR gate std::semaphore;

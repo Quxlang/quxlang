@@ -129,6 +129,10 @@ namespace quxlang::detail
      */
     auto parse_environment_type(std::string const& environment) -> quxlang::environment
     {
+        if (environment == "bsd_libc")
+        {
+            return quxlang::environment::bsd_libc;
+        }
         if (environment == "glibc")
         {
             return quxlang::environment::glibc;
@@ -539,6 +543,12 @@ namespace quxlang::detail
                     info.binary_type = quxlang::binary::elf;
                     info.environment_type = quxlang::environment::static_;
                 }
+                else if (*platform == "freebsd" || *platform == "openbsd")
+                {
+                    info.os_type = *platform == "freebsd" ? quxlang::os::freebsd : quxlang::os::openbsd;
+                    info.binary_type = quxlang::binary::elf;
+                    info.environment_type = quxlang::environment::bsd_libc;
+                }
                 else if (*platform == "windows")
                 {
                     info.os_type = quxlang::os::windows;
@@ -592,6 +602,18 @@ namespace quxlang::detail
                 {
                     info.cpu_type = quxlang::cpu::riscv_64;
                 }
+                else if (*configured_cpu == "POWERPC64LE")
+                {
+                    info.cpu_type = quxlang::cpu::powerpc_64le;
+                }
+                else if (*configured_cpu == "SPARC64")
+                {
+                    info.cpu_type = quxlang::cpu::sparc_64;
+                }
+                else if (*configured_cpu == "LOONGARCH64")
+                {
+                    info.cpu_type = quxlang::cpu::loongarch_64;
+                }
                 else if (*configured_cpu == "z_arch")
                 {
                     info.cpu_type = quxlang::cpu::z_arch;
@@ -599,6 +621,23 @@ namespace quxlang::detail
                 else
                 {
                     throw quxlang::semantic_compilation_error("Unknown/unsupported cpu " + *configured_cpu);
+                }
+
+                if ((info.cpu_type == cpu::powerpc_64le || info.cpu_type == cpu::sparc_64 || info.cpu_type == cpu::loongarch_64) &&
+                    (info.os_type != os::linux || info.binary_type != binary::elf || info.environment_type != environment::static_))
+                {
+                    throw semantic_compilation_error("Target '" + target_name + "' requires platform linux, binary elf and environment static for cpu " + *configured_cpu);
+                }
+                if (info.is_bsd())
+                {
+                    if (info.cpu_type != cpu::x86_64 || info.binary_type != binary::elf || info.environment_type != environment::bsd_libc)
+                    {
+                        throw semantic_compilation_error("Target '" + target_name + "' requires cpu x64, binary elf and environment bsd_libc on " + *platform);
+                    }
+                }
+                else if (info.environment_type == environment::bsd_libc)
+                {
+                    throw semantic_compilation_error("Target '" + target_name + "' requires platform freebsd or openbsd for environment bsd_libc");
                 }
             }
 

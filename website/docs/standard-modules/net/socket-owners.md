@@ -208,7 +208,7 @@ Calls [`bind`](socket-references.md#bind) of the owned reference.
 The coroutine forms of `connect`, `accept`, `read`, `write`, `send`, and
 `receive` borrow the owner. The caller keeps the owner open and at a stable
 address until the call returns. The calling frame holds the native operation
-on macOS and Windows or its future on Linux.
+on FreeBSD, OpenBSD, macOS and Windows or its future on Linux.
 
 The `async_` members submit a borrowed socket descriptor. The owner can move
 while the future is pending. Its socket and the referenced buffers must stay
@@ -217,7 +217,7 @@ alive through completion. Moving the owner preserves the native socket and its c
 
 ## Target restrictions
 
-The owner types are usable on Linux, macOS, and Windows, which are the targets
+The owner types are usable on Linux, FreeBSD, OpenBSD, macOS, and Windows, which are the targets
 for which the module declares the native socket handle type. On Windows, every
 open socket holds one reference to the Winsock initialization of the process,
 which the address constructor and `accept` acquire and `close` releases.

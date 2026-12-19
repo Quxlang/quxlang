@@ -49,6 +49,9 @@ DOC <$ Counts process arguments, including the launcher at index zero. $>
   STATIC_IF(OS_IS_MACOS) {
     RETURN macos_argument_count;
   }
+  STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+    RETURN bsd_argument_count;
+  }
   STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
     RETURN linux_argument_count;
   }
@@ -68,6 +71,9 @@ DOC <$ Returns the null-terminated bytes of a native process argument. The index
 {
   STATIC_IF(OS_IS_MACOS) {
     RETURN IBC_PUN#(CONST=>>BYTE)(@ADDR macos_arguments[index]);
+  }
+  STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+    RETURN IBC_PUN#(CONST=>>BYTE)(@ADDR bsd_arguments[index]);
   }
   STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
     RETURN IBC_PUN#(CONST=>>BYTE)(@ADDR linux_arguments[index]);

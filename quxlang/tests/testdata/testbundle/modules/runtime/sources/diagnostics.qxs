@@ -8,9 +8,9 @@ IMPORT syscall;
   {
     syscall::linux::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
   }
-  STATIC_ELSE STATIC_IF(OS_IS_MACOS)
+  STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    syscall::macos::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
+    syscall::hosted_posix::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
@@ -80,9 +80,9 @@ IMPORT syscall;
   {
     syscall::linux::exit_group(@code code);
   }
-  STATIC_IF(OS_IS_MACOS)
+  STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    syscall::macos::exit(@code code);
+    syscall::hosted_posix::exit(@code code);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {

@@ -34,7 +34,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Describes a positioned transfer with an optional maximum or exact byte count. $>
-  ::file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@position U64, @KWARGS:limits ...)
+  ::file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@position U64, @KWARGS:limits ...)
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): file_byte_transfer
   {
     VAR request := file_transfer(...FORWARD PACK(limits));
@@ -43,7 +43,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The offset spelling selects the same absolute byte position. $>
-  ::file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS) FUNCTION(@offset U64, @KWARGS:limits ...)
+  ::file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@offset U64, @KWARGS:limits ...)
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(transfer_count, ...PACK_TYPES(limits))): file_byte_transfer
   { RETURN file_transfer(@position offset, ...FORWARD PACK(limits)); }
 
@@ -65,7 +65,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ The function selects completion of the entire source range or one partial write at a file position. $>
-  ::file_write_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
+  ::file_write_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
     FUNCTION(@complete BOOL, @position U64): file_byte_transfer
   {
     VAR request := file_write_transfer(@complete complete);
@@ -73,7 +73,7 @@ PRIVATE(MODULE)
     RETURN request;
   }
 
-  ::file_write_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
+  ::file_write_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
     FUNCTION(@complete BOOL, @offset U64): file_byte_transfer
   { RETURN file_write_transfer(@complete complete, @position offset); }
 
@@ -86,7 +86,7 @@ PRIVATE(MODULE)
     LOOP WHILE (bytes.size != 0) DO
     {
       VAR outcome transfer_result;
-      STATIC_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_WINDOWS)
+      STATIC_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
       {
         IF (request.position.has_value())
         {

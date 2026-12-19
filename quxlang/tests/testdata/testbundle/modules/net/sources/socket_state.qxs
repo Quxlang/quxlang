@@ -9,11 +9,11 @@ PRIVATE(MODULE)
   DOC <$ The native_socket_ref type matches the native socket handle representation on Windows. $>
   ::native_socket_ref INCLUDE_IF(OS_IS_WINDOWS) ALIAS UINTPTR;
   DOC <$ The native_socket_ref type matches the native socket descriptor representation on POSIX targets. $>
-  ::native_socket_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) ALIAS I32;
+  ::native_socket_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) ALIAS I32;
 
   DOC <$ Retains the open-handle identity while a Windows socket operation can access it. $>
   ::socket_operation_handle INCLUDE_IF(OS_IS_WINDOWS) ALIAS io::io_descriptor_ref;
-  ::socket_operation_handle INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) ALIAS native_socket_ref;
+  ::socket_operation_handle INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) ALIAS native_socket_ref;
 
   DOC <$ Returns the socket value accepted by the platform transport ABI. $>
   ::native_socket_value FUNCTION(@source CONST& socket_operation_handle): native_socket_ref
@@ -37,6 +37,12 @@ PRIVATE(MODULE)
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       RETURN 23;
+    }
+    STATIC_ELSE STATIC_IF(OS_IS_FREEBSD) {
+      RETURN 28;
+    }
+    STATIC_ELSE STATIC_IF(OS_IS_OPENBSD) {
+      RETURN 24;
     }
     STATIC_ELSE
     {
@@ -68,7 +74,7 @@ PRIVATE(MODULE)
     {
       TYPE ipv4_address
       {
-        STATIC_IF(OS_IS_MACOS)
+        STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
         {
           bytes[0] := 16; bytes[1] := 2;
         }
@@ -84,9 +90,9 @@ PRIVATE(MODULE)
       }
       TYPE ipv6_address
       {
-        STATIC_IF(OS_IS_MACOS)
+        STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
         {
-          bytes[0] := 28; bytes[1] := 30;
+          bytes[0] := 28; bytes[1] := native_ipv6_family() AS CHECKED U8 AS BYTE;
         }
         STATIC_ELSE
         {
@@ -123,7 +129,7 @@ PRIVATE(MODULE)
     }
     VAR bytes IBC CONST=>>BYTE := IBC_PUN#(IBC CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR storage<-));
     VAR family I32;
-    STATIC_IF(OS_IS_MACOS)
+    STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
       family := bytes[1] AS U8 AS I32;
     }
@@ -178,11 +184,11 @@ PRIVATE(MODULE)
     }
     STATIC_ELSE
     {
-      IF (syscall::macos::close(@fd handle) == 0)
+      IF (syscall::hosted_posix::close(@fd handle) == 0)
       {
         RETURN 0;
       }
-      RETURN syscall::macos::errno_location()-> AS I64;
+      RETURN syscall::hosted_posix::errno_location()-> AS I64;
     }
   }
 
