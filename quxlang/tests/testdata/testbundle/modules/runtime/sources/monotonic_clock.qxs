@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Indicates that a native clock could not supply the requested timestamp. $>
 ::clock_failure STRUCT
@@ -10,7 +10,7 @@ DOC <$ Indicates that a native clock could not supply the requested timestamp. $
 DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
 ::monotonic_nanoseconds INCLUDE_IF(OS_IS_LINUX) FUNCTION(): U64
 {
-  VAR stamp syscall::timespec64;
+  VAR stamp system::timespec64;
   IF (linux_time(@clock 1, @output stamp<-) != 0) {
     THROW clock_failure();
   }
@@ -19,8 +19,8 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
 
 ::monotonic_nanoseconds INCLUDE_IF(OS_IS_MACOS) FUNCTION(): U64
 {
-  VAR stamp syscall::timespec64;
-  IF (syscall::macos::clock_gettime(@clock 6, @output stamp<-) != 0) {
+  VAR stamp system::timespec64;
+  IF (system::macos::clock_gettime(@clock 6, @output stamp<-) != 0) {
     THROW clock_failure();
   }
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
@@ -28,8 +28,8 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
 
 ::monotonic_nanoseconds INCLUDE_IF(OS_IS_BSD) FUNCTION(): U64
 {
-  VAR stamp syscall::timespec64;
-  IF (syscall::bsd::clock_gettime(@clock syscall::bsd::monotonic_clock, @output stamp<-) != 0) {
+  VAR stamp system::timespec64;
+  IF (native_libc::clock_gettime(@clock native_libc::monotonic_clock, @output stamp<-) != 0) {
     THROW clock_failure();
   }
   RETURN ((stamp.seconds AS CHECKED U64) *? 1000000000) +? (stamp.nanoseconds AS CHECKED U64);
@@ -39,8 +39,8 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
 {
   VAR counter I64;
   VAR frequency I64;
-  IF (syscall::windows::query_performance_counter(@output counter<-) == 0
-    || syscall::windows::query_performance_frequency(@output frequency<-) == 0 || frequency <= 0) {
+  IF (system::windows::query_performance_counter(@output counter<-) == 0
+    || system::windows::query_performance_frequency(@output frequency<-) == 0 || frequency <= 0) {
       THROW clock_failure();
     }
   VAR ticks U64 := counter AS CHECKED U64;

@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT dynamic;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 {
@@ -74,7 +74,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
   {
     IF (self!?) {
       self := main_handle<-;
-      self->.id.STORE#ATOMIC_RELEASE(syscall::linux::gettid());
+      self->.id.STORE#ATOMIC_RELEASE(system::linux::gettid());
     }
     RETURN self;
   }
@@ -180,7 +180,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     {
       current := .parent;
       self := .handle;
-      IF (self->.id.EXCHANGE#ATOMIC_ACQREL(syscall::linux::gettid()) == -1) {
+      IF (self->.id.EXCHANGE#ATOMIC_ACQREL(system::linux::gettid()) == -1) {
         RUNTIME_MODULE::notify_all_at_address(@address IBC_GETADDR(@PTR self->.id<-), @size SIZEOF(I32));
       }
       VAR storage := current->.thread_bytes();
@@ -300,7 +300,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (id < 0) {
       RETURN linux_error::no_such_thread;
     }
-    RETURN 0 - syscall::linux::thread_priority(@thread id, @parameters IBC_GETADDR(@PTR priority<-));
+    RETURN 0 - system::linux::thread_priority(@thread id, @parameters IBC_GETADDR(@PTR priority<-));
   }
 
   ::set_scheduler FUNCTION(%handle MUT->thread_handle, %policy I32, %parameters ADDRESS) NOEXCEPT: I32
@@ -309,7 +309,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (id < 0) {
       RETURN linux_error::no_such_thread;
     }
-    RETURN 0 - syscall::linux::thread_scheduler(@thread id, @policy policy, @parameters parameters);
+    RETURN 0 - system::linux::thread_scheduler(@thread id, @policy policy, @parameters parameters);
   }
 
   ::thread_name FUNCTION(%handle MUT->thread_handle, %name ADDRESS) NOEXCEPT: I32
@@ -320,7 +320,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (string_length#BYTE(% [name]) >= 16) {
       RETURN linux_error::out_of_range;
     }
-    RETURN 0 - syscall::linux::set_thread_name(@name name);
+    RETURN 0 - system::linux::set_thread_name(@name name);
   }
 
   ::get_affinity FUNCTION(%handle MUT->thread_handle, %size SZ, %mask ADDRESS) NOEXCEPT: I32
@@ -329,7 +329,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (id < 0) {
       RETURN linux_error::no_such_thread;
     }
-    VAR result := syscall::linux::sched_getaffinity(@thread id, @size size, @mask mask);
+    VAR result := system::linux::sched_getaffinity(@thread id, @size size, @mask mask);
     IF (result < 0) {
       RETURN 0 - result;
     }
@@ -344,7 +344,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (id < 0) {
       RETURN linux_error::no_such_thread;
     }
-    RETURN 0 - syscall::linux::sched_setaffinity(@thread id, @size size, @mask mask);
+    RETURN 0 - system::linux::sched_setaffinity(@thread id, @size size, @mask mask);
   }
 
   DOC <$ CPU_ALLOC rounds the mask up to a whole number of native words. $>

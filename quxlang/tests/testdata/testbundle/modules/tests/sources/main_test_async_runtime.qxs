@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::runtime_future_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
 {
@@ -51,14 +51,14 @@ IMPORT syscall;
       VAR flags U32 := 67108864; // FILE_FLAG_DELETE_ON_CLOSE
       IF (positioned) { flags := flags #|| 1073741824; } // FILE_FLAG_OVERLAPPED
       VAR name std::string := std::fmt#("quxlang-runtime-{process}-{mode}.tmp")(
-        @process syscall::windows::get_current_process_id(), @mode flags);
+        @process system::windows::get_current_process_id(), @mode flags);
       VAR path [64]BYTE;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(name.size()) DO { path[index] := name[index]; };
-      VAR handle ADDRESS := syscall::windows::create_file_a(@path path[&0],
+      VAR handle ADDRESS := system::windows::create_file_a(@path path[&0],
         @desired_access 3221225472, @share_mode 0, @security_attributes NULL,
         @creation_disposition 1, @flags flags, @template_file NULL);
       TRY { descriptor := io::io_descriptor_ref(@native_handle handle); }
-      CATCH DEFAULT { syscall::windows::close_handle(@handle handle); RETHROW; }
+      CATCH DEFAULT { system::windows::close_handle(@handle handle); RETHROW; }
     }
     STATIC_ELSE
     {
@@ -68,11 +68,11 @@ IMPORT syscall;
       VAR native I32;
       STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
       {
-        native := syscall::hosted_posix::create_temporary_file(@path path[&0]);
+        native := native_libc::create_temporary_file(@path path[&0]);
         TEST_ASSERT(native >= 0);
-        TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0);
+        TEST_ASSERT(native_libc::unlink(@path path[&0]) == 0);
       }
-      STATIC_ELSE { native := syscall::linux::memfd_create(@name path[&0], @flags 1); }
+      STATIC_ELSE { native := system::linux::memfd_create(@name path[&0], @flags 1); }
       descriptor := io::io_descriptor_ref(@native_handle native);
     }
     TEST_ASSERT(descriptor.is_valid());

@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$
   The collector period is the interval in milliseconds between collection passes
@@ -108,10 +108,10 @@ PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
     STATIC_IF(SIZEOF(UINTPTR) == 8 || ARCH_IS_RISCV32)
     {
       VAR milliseconds I64 := allocator_collector_period_milliseconds;
-      VAR request syscall::timespec64;
+      VAR request system::timespec64;
       request.seconds := milliseconds / 1000;
       request.nanoseconds := (milliseconds % 1000) * 1000000;
-      syscall::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request<-)), @rem none);
+      system::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request<-)), @rem none);
     }
     STATIC_ELSE
     {
@@ -120,21 +120,21 @@ PRIVATE(MODULE) ::layer4_collector_sleep FUNCTION()
       VAR request [2]I32;
       request[0] := milliseconds / 1000;
       request[1] := (milliseconds % 1000) * 1000000;
-      syscall::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request[0]<-)), @rem none);
+      system::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request[0]<-)), @rem none);
     }
   }
   STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
     VAR milliseconds I64 := allocator_collector_period_milliseconds;
-    VAR request syscall::timespec64;
+    VAR request system::timespec64;
     request.seconds := milliseconds / 1000;
     request.nanoseconds := (milliseconds % 1000) * 1000000;
-    VAR none MUT->syscall::timespec64;
-    syscall::hosted_posix::nanosleep(@request request<-, @remaining none);
+    VAR none MUT->system::timespec64;
+    native_libc::nanosleep(@request request<-, @remaining none);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
-    syscall::windows::sleep(@milliseconds allocator_collector_period_milliseconds);
+    system::windows::sleep(@milliseconds allocator_collector_period_milliseconds);
   }
 }
 
@@ -231,10 +231,10 @@ PRIVATE(MODULE) ::layer4_collector_start FUNCTION(): BOOL
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     VAR identifier U32;
-    VAR handle ADDRESS := syscall::windows::create_thread(@attributes NULL, @stack_size 0,
+    VAR handle ADDRESS := system::windows::create_thread(@attributes NULL, @stack_size 0,
       @start layer4_collector_entry<-, @argument NULL, @creation_flags 0, @thread_id identifier<-);
     IF (handle!?) { RETURN FALSE; }
-    syscall::windows::close_handle(@handle handle);
+    system::windows::close_handle(@handle handle);
     RETURN TRUE;
   }
   STATIC_ELSE STATIC_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC)

@@ -16,10 +16,10 @@ IMPORT io;
   path[8] := 111;
   path[9] := 0;
 
-  VAR descriptor I32 := syscall::linux::open(
+  VAR descriptor I32 := system::linux::open(
     @path path[& 0],
-    @mode syscall::linux::file_mode::rusr,
-    @flags syscall::linux::open_flags::rdwr
+    @mode system::linux::file_mode::rusr,
+    @flags system::linux::open_flags::rdwr
   );
   TEST_ASSERT(descriptor >= 0);
 
@@ -51,11 +51,11 @@ IMPORT io;
   TEST_ASSERT(owned_file.close());
   TEST_ASSERT(owned_file.is_open() == FALSE);
 
-  VAR destructor_flags syscall::linux::open_flags := syscall::linux::rdonly;
-  VAR destructor_descriptor I32 := syscall::linux::open(
+  VAR destructor_flags system::linux::open_flags := system::linux::rdonly;
+  VAR destructor_descriptor I32 := system::linux::open(
     @path path[& 0],
     @flags destructor_flags,
-    @mode syscall::linux::file_mode::rusr
+    @mode system::linux::file_mode::rusr
   );
   TEST_ASSERT(destructor_descriptor >= 0);
   {
@@ -64,7 +64,7 @@ IMPORT io;
     );
     TEST_ASSERT(destructor_file.is_open());
   }
-  TEST_ASSERT(syscall::linux::close(@fd destructor_descriptor) != 0);
+  TEST_ASSERT(system::linux::close(@fd destructor_descriptor) != 0);
 }
 
 ::filesystem_windows_read_write_test INCLUDE_IF(OS_IS_WINDOWS) UNIT_TEST

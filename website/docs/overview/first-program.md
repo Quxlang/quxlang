@@ -41,7 +41,7 @@ first-bundle/
     │   └── sources/
     │       └── main.qxs
     ├── runtime/
-    ├── syscall/
+    ├── system/
     ├── posix/
     ├── std/
     ├── io/
@@ -54,7 +54,7 @@ the root of the repository checkout, create the bundle.
 
 ```sh
 mkdir -p first-bundle/modules/app/sources
-for module in runtime syscall posix std io net; do
+for module in runtime system posix std io net; do
   cp -R "quxlang/tests/testdata/testbundle/modules/$module" first-bundle/modules/
 done
 ```
@@ -73,7 +73,7 @@ targets:
     backend: llvm
     modules:
       RUNTIME: {source: runtime}
-      syscall: {source: syscall}
+      system: {source: system}
       posix: {source: posix}
       std: {source: std}
       io: {source: io}

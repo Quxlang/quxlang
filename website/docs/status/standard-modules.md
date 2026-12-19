@@ -34,7 +34,7 @@ statements in the module sources.
 | [`json`](../standard-modules/json/index.md) | `json` | Document and writer | UTF-8 JSON |
 | [`xml`](../standard-modules/xml/index.md) | `xml` | Reader and writer | UTF-8 XML 1.0 subset |
 | `posix` | `posix` | Declarations of POSIX threading procedures | FreeBSD, OpenBSD, macOS and Linux x64 with the `glibc` environment |
-| `syscall` | `syscall` | Operating-system call interfaces | Target-restricted; one namespace for each operating system |
+| `system` | `system` | Operating-system call interfaces | Target-restricted; one namespace for each operating system |
 | `RUNTIME` | `runtime` | Program startup, allocation, exception unwinding, thread runtime, CPU detection, unit-test and benchmark drivers | Implemented for every target in the test bundle |
 
 Every target of the test bundle maps these modules.
@@ -78,7 +78,7 @@ program that does not call the function compiles.
 | FreeBSD | `pthread_create` and `pthread_join` from `libthr` |
 | OpenBSD | `pthread_create` and `pthread_join` from `libpthread` |
 | macOS | `pthread_create` and `pthread_join` from `/usr/lib/libSystem.B.dylib` |
-| Windows | `CreateThread`, through `syscall::windows::create_thread` |
+| Windows | `CreateThread`, through `system::windows::create_thread` |
 
 `std::ordering_mutex` uses `std::thin_mutex` on FreeBSD, OpenBSD and Linux with
 the `static` environment. Other platforms use a native mutex. The native mutex
@@ -167,16 +167,16 @@ are part of the unit-test suite of every target in the test bundle.
 | `native_condition_storage` and the `pthread_cond_*` procedures | macOS on x64 and ARM64 |
 | `sched_yield` | FreeBSD, OpenBSD and macOS |
 
-### Module `syscall`
+### Module `system`
 
 | Namespace or declaration group | Availability |
 | --- | --- |
-| `syscall::linux` (system calls, futex, `futex_waitv`, `epoll`, `io_uring`, sockets, clocks) | Linux |
-| `syscall::bsd` (libc procedures, kqueue, sockets, clocks) | FreeBSD and OpenBSD |
-| `syscall::hosted_posix` (alias for `bsd` or `macos`) | FreeBSD, OpenBSD and macOS |
-| `syscall::macos` (system interfaces, asynchronous I/O control blocks, sockets, clocks) | macOS |
-| `syscall::windows` (kernel interfaces, sockets, socket extensions) | Windows |
-| `syscall::windows::native_mutex_storage` and the critical-section procedures | Windows x64 |
+| `system::linux` (system calls, futex, `futex_waitv`, `epoll`, `io_uring`, sockets, clocks) | Linux |
+| `system::freebsd` (libc procedures, kqueue, sockets, clocks) | FreeBSD |
+| `system::openbsd` (libc procedures, kqueue, sockets, clocks) | OpenBSD |
+| `system::macos` (system interfaces, asynchronous I/O control blocks, sockets, clocks) | macOS |
+| `system::windows` (kernel interfaces, sockets, socket extensions) | Windows |
+| `system::windows::native_mutex_storage` and the critical-section procedures | Windows x64 |
 | Socket address structures | Linux, FreeBSD, OpenBSD and macOS |
 
 ### Module `RUNTIME`

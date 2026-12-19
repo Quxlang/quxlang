@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 IMPORT std;
 
@@ -503,7 +503,7 @@ PRIVATE(MODULE)
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     VAR thread_id U32;
-    VAR handle ADDRESS := syscall::windows::create_thread(
+    VAR handle ADDRESS := system::windows::create_thread(
       @attributes NULL,
       @stack_size 0,
       @start thread_hosted_windows_entry<-,
@@ -512,8 +512,8 @@ PRIVATE(MODULE)
       @thread_id thread_id<-
     );
     TEST_ASSERT(handle??);
-    TEST_ASSERT(syscall::windows::wait_for_single_object(@handle handle, @milliseconds 4294967295) == 0);
-    TEST_ASSERT(syscall::windows::close_handle(@handle handle) != 0);
+    TEST_ASSERT(system::windows::wait_for_single_object(@handle handle, @milliseconds 4294967295) == 0);
+    TEST_ASSERT(system::windows::close_handle(@handle handle) != 0);
   }
   TEST_ASSERT(result == 97);
 }

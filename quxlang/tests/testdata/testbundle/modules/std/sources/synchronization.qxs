@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 IMPORT posix;
 
 
@@ -14,11 +14,11 @@ PRIVATE(MODULE)
   {
     STATIC_IF(OS_IS_LINUX)
     {
-      syscall::linux::futex_wake(@address IBC_GETADDR(@PTR state), @count 1);
+      system::linux::futex_wake(@address IBC_GETADDR(@PTR state), @count 1);
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::wake_by_address_single(@address IBC_GETADDR(@PTR state));
+      system::windows::wake_by_address_single(@address IBC_GETADDR(@PTR state));
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
@@ -34,11 +34,11 @@ PRIVATE(MODULE)
   {
     STATIC_IF(OS_IS_LINUX)
     {
-      syscall::linux::futex_wake(@address IBC_GETADDR(@PTR state), @count 2147483647);
+      system::linux::futex_wake(@address IBC_GETADDR(@PTR state), @count 2147483647);
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::wake_by_address_all(@address IBC_GETADDR(@PTR state));
+      system::windows::wake_by_address_all(@address IBC_GETADDR(@PTR state));
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
@@ -123,7 +123,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
-      syscall::os_unfair_lock_lock(@native_mutex .atomic_state<-);
+      system::os_unfair_lock_lock(@native_mutex .atomic_state<-);
     }
     STATIC_ELSE
     {
@@ -144,7 +144,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
-      RETURN syscall::os_unfair_lock_trylock(@native_mutex .atomic_state<-);
+      RETURN system::os_unfair_lock_trylock(@native_mutex .atomic_state<-);
     }
     STATIC_ELSE
     {
@@ -172,7 +172,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
-      syscall::os_unfair_lock_unlock(@native_mutex .atomic_state<-);
+      system::os_unfair_lock_unlock(@native_mutex .atomic_state<-);
     }
     STATIC_ELSE
     {
@@ -190,7 +190,7 @@ DOC <$
   {
     .thin INCLUDE_IF((OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD) VAR thin_mutex;
     .glibc_native INCLUDE_IF(ENVIRONMENT_IS_GLIBC) VAR posix::native_mutex_storage;
-    .windows_native INCLUDE_IF(OS_IS_WINDOWS) VAR syscall::windows::native_mutex_storage;
+    .windows_native INCLUDE_IF(OS_IS_WINDOWS) VAR system::windows::native_mutex_storage;
     .macos_native INCLUDE_IF(OS_IS_MACOS) VAR posix::native_mutex_storage;
   }
 
@@ -214,7 +214,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::initialize_critical_section(@native_mutex .windows_native<-);
+      system::windows::initialize_critical_section(@native_mutex .windows_native<-);
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
@@ -252,7 +252,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::delete_critical_section(@native_mutex .windows_native<-);
+      system::windows::delete_critical_section(@native_mutex .windows_native<-);
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
@@ -289,7 +289,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::enter_critical_section(@native_mutex .windows_native<-);
+      system::windows::enter_critical_section(@native_mutex .windows_native<-);
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {
@@ -327,7 +327,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      RETURN syscall::windows::try_enter_critical_section(
+      RETURN system::windows::try_enter_critical_section(
         @native_mutex .windows_native<-
       );
     }
@@ -367,7 +367,7 @@ DOC <$
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::leave_critical_section(@native_mutex .windows_native<-);
+      system::windows::leave_critical_section(@native_mutex .windows_native<-);
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS)
     {

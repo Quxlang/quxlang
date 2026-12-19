@@ -468,7 +468,7 @@ DOC <$ A pending result rearms the registration, and a finished result ends it. 
 {
   VAR descriptor io::io_descriptor_ref := open_counter(1);
   TEST_ASSERT(descriptor.is_valid());
-  DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+  DEFER { system::linux::close(@fd descriptor.native_handle()); }
   VAR operation waiter;
   operation.watched := descriptor;
   operation.wanted := io::epoll_events::readable;
@@ -491,7 +491,7 @@ DOC <$ A reader and a writer share one descriptor, and each receives only the co
 {
   VAR descriptor io::io_descriptor_ref := open_counter(0);
   TEST_ASSERT(descriptor.is_valid());
-  DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+  DEFER { system::linux::close(@fd descriptor.native_handle()); }
   VAR reader waiter;
   reader.watched := descriptor;
   reader.wanted := io::epoll_events::readable;

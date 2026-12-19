@@ -36,9 +36,13 @@ file completions.
 {
   .context VAR MUT->VOID;
   .deliver VAR CONST->PROCEDURE(@context MUT->VOID,
-    @event CONST->syscall::hosted_posix::kernel_event);
+    @event CONST->io::kqueue_event);
 }
 ```
+
+`io::kqueue_event` aliases the target’s native event record,
+`system::freebsd::kernel_event`, `system::openbsd::kernel_event`, or
+`system::macos::kernel_event`.
 
 A target identifies the receiver of the events of one operation. The operation
 embeds the target at a stable address and assigns both fields before the first
@@ -59,7 +63,7 @@ available only on macOS.
 | `io::kqueue_transfer_error(@event event)` | The `errno` of a completed file transfer, or zero on success. |
 | `io::kqueue_transfer_size(@event event)` | The byte count of a successful file transfer. |
 
-Each function accepts `CONST& syscall::hosted_posix::kernel_event`. A receiver applies
+Each function accepts `CONST& io::kqueue_event`. A receiver applies
 the function that corresponds to the registration it made.
 
 ## Descriptor readiness
@@ -172,7 +176,7 @@ call.
     .target.deliver := on_event<-;
   }
 
-  ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+  ::on_event FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
   {
     VAR self := context AS REINTERPRET MUT->wake;
     self->.count++;

@@ -143,13 +143,13 @@ conditions, which are evaluated in the listed order:
 | --- | --- | --- |
 | `(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD` | A `thin_mutex` | The corresponding `thin_mutex` member function |
 | `ENVIRONMENT_IS_GLIBC` | `posix::native_mutex_storage` | `pthread_mutex_init`, `pthread_mutex_destroy`, `pthread_mutex_lock`, `pthread_mutex_trylock`, `pthread_mutex_unlock` with symbol version `GLIBC_2.2.5` |
-| `OS_IS_WINDOWS` | `syscall::windows::native_mutex_storage` | `InitializeCriticalSection`, `DeleteCriticalSection`, `EnterCriticalSection`, `TryEnterCriticalSection`, `LeaveCriticalSection` from `kernel32` |
+| `OS_IS_WINDOWS` | `system::windows::native_mutex_storage` | `InitializeCriticalSection`, `DeleteCriticalSection`, `EnterCriticalSection`, `TryEnterCriticalSection`, `LeaveCriticalSection` from `kernel32` |
 | `OS_IS_MACOS` | `posix::native_mutex_storage` | The `pthread_mutex_*` functions from `/usr/lib/libSystem.B.dylib` |
 | Any other target | None | Every member function is `UNIMPLEMENTED`. |
 
 Module `posix` declares the glibc bindings only when
 `OS_IS_LINUX && ARCH_IS_X64 && ENVIRONMENT_IS_GLIBC` holds and the macOS bindings
-only when `OS_IS_MACOS && (ARCH_IS_X64 || ARCH_IS_ARM64)` holds. Module `syscall`
+only when `OS_IS_MACOS && (ARCH_IS_X64 || ARCH_IS_ARM64)` holds. Module `system`
 declares the Windows critical-section bindings only when `ARCH_IS_X64` holds.
 
 | Member | Description |

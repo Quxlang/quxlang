@@ -1,13 +1,13 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
   DOC <$ Waits for a synchronous socket operation's readiness without consuming data. $>
   ::wait_socket INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@handle native_socket_ref, @writing BOOL)
   {
-    VAR descriptor syscall::poll_descriptor;
+    VAR descriptor system::poll_descriptor;
     descriptor.descriptor := handle;
     descriptor.events := 1;
     IF (writing) { descriptor.events := 4; }
@@ -16,10 +16,10 @@ PRIVATE(MODULE)
       VAR status I32;
       STATIC_IF(OS_IS_LINUX)
       {
-        status := syscall::linux::ppoll(@descriptors descriptor<-, @count 1,
+        status := system::linux::ppoll(@descriptors descriptor<-, @count 1,
           @timeout NULL, @signal_mask NULL, @signal_size 0);
       }
-      STATIC_ELSE { status := syscall::hosted_posix::poll(@descriptors descriptor<-, @count 1, @timeout -1); }
+      STATIC_ELSE { status := native_socket_calls::poll(@descriptors descriptor<-, @count 1, @timeout -1); }
       IF (status > 0) { RETURN; }
       VAR failure error := translate_socket_error(@code socket_failure_code(@status status AS I64));
       IF (failure != error::interrupted) { THROW failure; }
@@ -38,11 +38,11 @@ PRIVATE(MODULE)
     VAR status I32;
     STATIC_IF(OS_IS_LINUX)
     {
-      status := syscall::linux::get_socket_option(@socket handle, @level socket_option_level, @option syscall::linux::socket_error_option, @value code<-, @length length<-);
+      status := system::linux::get_socket_option(@socket handle, @level socket_option_level, @option system::linux::socket_error_option, @value code<-, @length length<-);
     }
     STATIC_ELSE
     {
-      status := syscall::hosted_posix::get_socket_option(@socket handle, @level 65535, @option 4103, @value code<-, @length length<-);
+      status := native_socket_calls::get_socket_option(@socket handle, @level 65535, @option 4103, @value code<-, @length length<-);
     }
     IF (status != 0) { THROW translate_socket_error(@code socket_failure_code(@status status AS I64)); }
     IF (code != 0) { THROW translate_socket_error(@code code AS I64); }

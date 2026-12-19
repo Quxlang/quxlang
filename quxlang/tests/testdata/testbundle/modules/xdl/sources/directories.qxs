@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT dynamic;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 {
@@ -17,9 +17,9 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 
   ::open_directory FUNCTION(%path CONST=>>BYTE) NOEXCEPT: MUT->directory
   {
-    VAR flags := syscall::linux::open_flags::directory #|| syscall::linux::open_flags::cloexec #||
-      syscall::linux::open_flags::nonblock;
-    VAR descriptor := open_file(% [path, flags, syscall::linux::file_mode::rusr]);
+    VAR flags := system::linux::open_flags::directory #|| system::linux::open_flags::cloexec #||
+      system::linux::open_flags::nonblock;
+    VAR descriptor := open_file(% [path, flags, system::linux::file_mode::rusr]);
     IF (descriptor < 0) {
       RETURN NULL;
     }
@@ -27,7 +27,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     TRY {
       NEW TO(result);
     } CATCH UNWIND_OUT_OF_MEMORY {
-      syscall::linux::close(@fd descriptor);
+      system::linux::close(@fd descriptor);
       error_number := linux_error::out_of_memory;
       RETURN NULL;
     }
@@ -49,7 +49,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 
   ::rewind_directory FUNCTION(%handle MUT->directory) NOEXCEPT
   {
-    IF (seek(% [(handle->.descriptor), 0, syscall::linux::seek_whence::set]) == 0) {
+    IF (seek(% [(handle->.descriptor), 0, system::linux::seek_whence::set]) == 0) {
       handle->.offset := 0;
       handle->.size := 0;
     }
@@ -59,7 +59,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
   {
     VAR start := IBC_GETADDR(@PTR handle->.entries[&0]);
     IF (handle->.offset == handle->.size) {
-      VAR count := status(syscall::linux::directory_entries(@descriptor handle->.descriptor,
+      VAR count := status(system::linux::directory_entries(@descriptor handle->.descriptor,
         @output start, @size handle->.entries.SIZE() AS CHECKED U32));
       IF (count <= 0) {
         RETURN NULL;

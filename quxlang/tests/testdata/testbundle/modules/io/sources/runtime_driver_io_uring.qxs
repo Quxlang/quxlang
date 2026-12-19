@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Counts live io_uring scheduler workers. Each worker occupies one role. $>
 ::runtime_worker_counts INCLUDE_IF(OS_IS_LINUX) STRUCT
@@ -30,7 +30,7 @@ PRIVATE(MODULE)
     .seconds VAR I32;
     .nanoseconds VAR I32;
   }
-  ::uring_poll_timeout INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X86 == FALSE) ALIAS syscall::timespec64;
+  ::uring_poll_timeout INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X86 == FALSE) ALIAS system::timespec64;
 
   DOC <$ Stores terminal failures for the suffix that the kernel rejected. The producer publishes the count
     after withdrawing the entries. The sole consumer clears it after delivering all notifications. $>
@@ -181,7 +181,7 @@ PRIVATE(MODULE)
       VAR entry IBC MUT& io_uring_submission_entry := .processor.ring.submission_entry(@tail tail);
       entry := io_uring_submission_entry();
       entry.opcode := 51; // IORING_OP_FUTEX_WAIT
-      entry.descriptor := 2; // FUTEX2_SIZE_U32, shared key matching syscall::linux::futex_wake.
+      entry.descriptor := 2; // FUTEX2_SIZE_U32, shared key matching system::linux::futex_wake.
       entry.address.value := IBC_GETADDR(@PTR .generation<-);
       entry.offset := expected AS U64;
       entry.address_3 := 4294967295; // FUTEX_BITSET_MATCH_ANY
@@ -197,14 +197,14 @@ PRIVATE(MODULE)
       LOOP WHILE(.processor.dispatch_completions(@maximum 1, @notify probe) == 0) DO { .processor.wait(); };
       IF (result == uring_wake_would_block) { RETURN TRUE; }
       // EINVAL, EOPNOTSUPP, ENOSYS, EPERM or EACCES indicate an unavailable operation.
-      IF (result == -22 || result == (0 AS I32) - syscall::linux::error_unsupported_operation ||
-          result == (0 AS I32) - syscall::linux::error_unimplemented || result == -1 || result == -13) { RETURN FALSE; }
+      IF (result == -22 || result == (0 AS I32) - system::linux::error_unsupported_operation ||
+          result == (0 AS I32) - system::linux::error_unimplemented || result == -1 || result == -13) { RETURN FALSE; }
       THROW io_uring_error::initialization_failed;
     }
 
     .open_wake_counter FUNCTION() MUT
     {
-      VAR descriptor io_descriptor_ref :(@native_handle syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec));
+      VAR descriptor io_descriptor_ref :(@native_handle system::linux::eventfd2(@initial 0, @flags system::linux::nonblocking_close_on_exec));
       IF (descriptor.is_valid() == FALSE) { THROW io_uring_error::initialization_failed; }
       .wake_counter := file(@native_ref file_ref(@descriptor descriptor));
     }
@@ -214,7 +214,7 @@ PRIVATE(MODULE)
       .generation.ADD#ATOMIC_SEQCST(1);
       IF (.driver->.futex_wait)
       {
-        IF (syscall::linux::futex_wake(@address IBC_GETADDR(@PTR .generation<-), @count 1) < 0)
+        IF (system::linux::futex_wake(@address IBC_GETADDR(@PTR .generation<-), @count 1) < 0)
         { THROW io_uring_error::wait_failed; }
         RETURN;
       }
@@ -222,7 +222,7 @@ PRIVATE(MODULE)
       VAR bytes CONST=>>BYTE := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR increment<-));
       LOOP DO
       {
-        VAR result := syscall::linux::write(@fd .wake_counter.reference().descriptor.native_handle(),
+        VAR result := system::linux::write(@fd .wake_counter.reference().descriptor.native_handle(),
           @buffer bytes, @count SIZEOF(U64)) AS PARTIAL I32;
         IF (result == SIZEOF(U64) || result == uring_wake_would_block) { RETURN; }
         IF (result != uring_interrupted_result) { PANIC "Cannot signal the io_uring scheduler wake counter."; }
@@ -235,7 +235,7 @@ PRIVATE(MODULE)
       VAR bytes MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR count<-));
       LOOP DO
       {
-        VAR result := syscall::linux::read(@fd .wake_counter.reference().descriptor.native_handle(),
+        VAR result := system::linux::read(@fd .wake_counter.reference().descriptor.native_handle(),
           @buffer bytes, @count SIZEOF(U64)) AS PARTIAL I32;
         IF (result == SIZEOF(U64) || result == uring_wake_would_block) { RETURN; }
         IF (result != uring_interrupted_result) { PANIC "Cannot read the io_uring scheduler wake counter."; }
@@ -261,7 +261,7 @@ PRIVATE(MODULE)
     .reaper VAR MUT->uring_worker;
     .next_sample VAR U64;
     DOC <$ Only the elected reaper uses this array. Slot zero is its optional eventfd. $>
-    .descriptors VAR std::dynarr#(syscall::poll_descriptor);
+    .descriptors VAR std::dynarr#(system::poll_descriptor);
 
     .CONSTRUCTOR FUNCTION(@entries U32, @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()),
       @allow_futex BOOL DEFAULT(TRUE), @cooperative BOOL DEFAULT(FALSE))
@@ -476,13 +476,13 @@ PRIVATE(MODULE)
       };
     }
 
-    .poll_descriptors FUNCTION(@worker MUT->uring_worker, @descriptors MUT->syscall::poll_descriptor,
+    .poll_descriptors FUNCTION(@worker MUT->uring_worker, @descriptors MUT->system::poll_descriptor,
       @count SZ, @timeout ADDRESS) MUT
     {
       descriptors->.descriptor := -1;
       IF (.futex_wait == FALSE) { descriptors->.descriptor := worker->.wake_counter.reference().descriptor.native_handle(); }
       descriptors->.events := uring_wait_readable;
-      VAR ready := syscall::linux::ppoll(@descriptors descriptors, @count count, @timeout timeout, @signal_mask NULL, @signal_size 0);
+      VAR ready := system::linux::ppoll(@descriptors descriptors, @count count, @timeout timeout, @signal_mask NULL, @signal_size 0);
       IF (ready == uring_interrupted_result) { RETURN; }
       IF (ready < 0) { PANIC "Cannot wait for io_uring rings."; }
       IF (ready > 0 && descriptors->.returned_events != 0) { worker->.read_signal(); }
@@ -512,7 +512,7 @@ PRIVATE(MODULE)
         {
           VAR ring := .workers[index];
           IF (ring != worker && ring->.activation.LOAD#ATOMIC_ACQUIRE() != uring_unowned) { CONTINUE; }
-          VAR descriptor MUT& syscall::poll_descriptor := .descriptors[count];
+          VAR descriptor MUT& system::poll_descriptor := .descriptors[count];
           descriptor.descriptor := ring->.processor.ring.descriptor;
           descriptor.events := uring_wait_readable;
           count++;
@@ -544,7 +544,7 @@ PRIVATE(MODULE)
       }
       IF (reaping) { .wait_as_reaper(@worker worker, @observed observed); RETURN; }
       IF (.futex_wait) { worker->.processor.wait(); RETURN; }
-      VAR descriptors [2]syscall::poll_descriptor;
+      VAR descriptors [2]system::poll_descriptor;
       descriptors[1].descriptor := worker->.processor.ring.descriptor;
       descriptors[1].events := uring_wait_readable;
       .poll_descriptors(@worker worker, @descriptors descriptors[0]<-, @count 2, @timeout NULL);

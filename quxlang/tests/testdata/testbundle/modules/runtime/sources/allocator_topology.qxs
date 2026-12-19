@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ The allocator records the runtime topology used by transfer stores. $>
 PRIVATE(MODULE) ::allocator_host_core_count VAR SZ := 1;
@@ -61,11 +61,11 @@ DOC <$ The topology reader reads one Linux attribute without allocating temporar
 PRIVATE(MODULE) ::allocator_read_system_file INCLUDE_IF(OS_IS_LINUX)
   FUNCTION(@path CONST=>>BYTE, @buffer MUT=>>BYTE, @capacity SZ): SZ
 {
-  VAR descriptor I32 := syscall::linux::open(@path path, @flags syscall::linux::rdonly,
-    @mode syscall::linux::file_mode::rusr);
+  VAR descriptor I32 := system::linux::open(@path path, @flags system::linux::rdonly,
+    @mode system::linux::file_mode::rusr);
   IF (descriptor < 0) { RETURN 0; }
-  VAR size SZ := syscall::linux::read(@fd descriptor, @buffer buffer, @count capacity);
-  syscall::linux::close(@fd descriptor);
+  VAR size SZ := system::linux::read(@fd descriptor, @buffer buffer, @count capacity);
+  system::linux::close(@fd descriptor);
   IF (size > capacity) { RETURN 0; }
   RETURN size;
 }
@@ -173,7 +173,7 @@ PRIVATE(MODULE) ::macos_processor_count INCLUDE_IF(OS_IS_MACOS) FUNCTION(@text S
   VAR value [4]BYTE ALIGN(4);
   VAR size SZ := 4;
   VAR null_pointer CONST->VOID;
-  IF (syscall::macos::sysctlbyname(@name name[& 0], @old_value value[& 0], @old_size size<-,
+  IF (system::macos::sysctlbyname(@name name[& 0], @old_value value[& 0], @old_size size<-,
     @new_value null_pointer, @new_size 0) == 0 && size == 4)
   {
     VAR cores U32 := IBC_LOAD#U32(@ADDR IBC_GETADDR(@PTR value[0]<-));
@@ -193,14 +193,14 @@ DOC <$ Returns the logical processor count reported by the operating system, or 
 DOC <$ Returns the number of active logical processors across Windows processor groups. $>
 ::native_thread_count INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): SZ
 {
-  VAR count := syscall::windows::get_active_processor_count(@group 65535);
+  VAR count := system::windows::get_active_processor_count(@group 65535);
   IF (count == 0) { RETURN 1; }
   RETURN count AS SZ;
 }
 
 ::native_thread_count INCLUDE_IF(OS_IS_BSD) FUNCTION(): SZ
 {
-  VAR processors := syscall::bsd::system_configuration(@name syscall::bsd::online_processors);
+  VAR processors := native_libc::system_configuration(@name native_libc::online_processors);
   IF (processors <= 0) {
     RETURN 1;
   }
@@ -213,7 +213,7 @@ DOC <$ Returns the physical core count reported by Windows, or one when the quer
 ::native_core_count INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): SZ
 {
   VAR size U32 := 0;
-  syscall::windows::get_logical_processor_information_ex(@relationship 0, @buffer NULL, @length size<-);
+  system::windows::get_logical_processor_information_ex(@relationship 0, @buffer NULL, @length size<-);
   IF (size >= 8)
   {
     VAR bytes SZ := size AS SZ;
@@ -221,7 +221,7 @@ DOC <$ Returns the physical core count reported by Windows, or one when the quer
     IF (mapping??)
     {
       VAR cores SZ := 0;
-      IF (syscall::windows::get_logical_processor_information_ex(@relationship 0, @buffer mapping, @length size<-) != 0
+      IF (system::windows::get_logical_processor_information_ex(@relationship 0, @buffer mapping, @length size<-) != 0
         && size <= bytes)
       {
         VAR offset SZ := 0;

@@ -3,7 +3,7 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT io;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::file_header_size STATIC SZ := 16;
 ::convolution_radius STATIC SZ := 3;
@@ -24,18 +24,18 @@ DOC <$ Opens one input file for reading on the target operating system. $>
   VAR descriptor I32 := 0 - 1;
   STATIC_IF(OS_IS_LINUX)
   {
-    descriptor := syscall::linux::open(
+    descriptor := system::linux::open(
       @path path,
-      @flags syscall::linux::rdonly,
-      @mode syscall::linux::file_mode::rusr
+      @flags system::linux::rdonly,
+      @mode system::linux::file_mode::rusr
     );
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    descriptor := syscall::macos::open(
+    descriptor := system::macos::open(
       @path path,
-      @flags syscall::macos::rdonly,
-      @mode syscall::macos::file_mode::rusr
+      @flags system::macos::rdonly,
+      @mode system::macos::file_mode::rusr
     );
   }
   STATIC_ELSE
@@ -51,25 +51,25 @@ DOC <$ Opens one output file for replacement on the target operating system. $>
   VAR descriptor I32 := 0 - 1;
   STATIC_IF(OS_IS_LINUX)
   {
-    VAR flags syscall::linux::open_flags := syscall::linux::open_flags::wronly;
-    flags #||= syscall::linux::open_flags::creat;
-    flags #||= syscall::linux::open_flags::trunc;
-    VAR mode syscall::linux::file_mode := syscall::linux::file_mode::rusr;
-    mode #||= syscall::linux::file_mode::wusr;
-    mode #||= syscall::linux::file_mode::rgrp;
-    mode #||= syscall::linux::file_mode::roth;
-    descriptor := syscall::linux::open(@path path, @flags flags, @mode mode);
+    VAR flags system::linux::open_flags := system::linux::open_flags::wronly;
+    flags #||= system::linux::open_flags::creat;
+    flags #||= system::linux::open_flags::trunc;
+    VAR mode system::linux::file_mode := system::linux::file_mode::rusr;
+    mode #||= system::linux::file_mode::wusr;
+    mode #||= system::linux::file_mode::rgrp;
+    mode #||= system::linux::file_mode::roth;
+    descriptor := system::linux::open(@path path, @flags flags, @mode mode);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    VAR flags syscall::macos::open_flags := syscall::macos::open_flags::wronly;
-    flags #||= syscall::macos::open_flags::creat;
-    flags #||= syscall::macos::open_flags::trunc;
-    VAR mode syscall::macos::file_mode := syscall::macos::file_mode::rusr;
-    mode #||= syscall::macos::file_mode::wusr;
-    mode #||= syscall::macos::file_mode::rgrp;
-    mode #||= syscall::macos::file_mode::roth;
-    descriptor := syscall::macos::open(@path path, @flags flags, @mode mode);
+    VAR flags system::macos::open_flags := system::macos::open_flags::wronly;
+    flags #||= system::macos::open_flags::creat;
+    flags #||= system::macos::open_flags::trunc;
+    VAR mode system::macos::file_mode := system::macos::file_mode::rusr;
+    mode #||= system::macos::file_mode::wusr;
+    mode #||= system::macos::file_mode::rgrp;
+    mode #||= system::macos::file_mode::roth;
+    descriptor := system::macos::open(@path path, @flags flags, @mode mode);
   }
   STATIC_ELSE
   {
@@ -84,18 +84,18 @@ DOC <$ Seeks one descriptor to its end and returns the resulting offset. $>
   VAR result SZ := (0 AS SZ) #!!;
   STATIC_IF(OS_IS_LINUX)
   {
-    result := syscall::linux::lseek(
+    result := system::linux::lseek(
       @fd fd,
       @offset 0,
-      @whence syscall::linux::seek_whence::end
+      @whence system::linux::seek_whence::end
     );
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    VAR macos_result I64 := syscall::macos::lseek(
+    VAR macos_result I64 := system::macos::lseek(
       @fd fd,
       @offset 0,
-      @whence syscall::macos::seek_whence::end
+      @whence system::macos::seek_whence::end
     );
     IF (macos_result >= 0)
     {
@@ -115,18 +115,18 @@ DOC <$ Seeks one descriptor to its beginning and returns the resulting offset. $
   VAR result SZ := (0 AS SZ) #!!;
   STATIC_IF(OS_IS_LINUX)
   {
-    result := syscall::linux::lseek(
+    result := system::linux::lseek(
       @fd fd,
       @offset 0,
-      @whence syscall::linux::seek_whence::set
+      @whence system::linux::seek_whence::set
     );
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    VAR macos_result I64 := syscall::macos::lseek(
+    VAR macos_result I64 := system::macos::lseek(
       @fd fd,
       @offset 0,
-      @whence syscall::macos::seek_whence::set
+      @whence system::macos::seek_whence::set
     );
     IF (macos_result >= 0)
     {
@@ -146,11 +146,11 @@ DOC <$ Maps anonymous storage for one complete image file. $>
   VAR result ADDRESS;
   STATIC_IF(OS_IS_LINUX)
   {
-    result := syscall::linux::mmap_anonymous_private(@size size);
+    result := system::linux::mmap_anonymous_private(@size size);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    result := syscall::macos::mmap_anonymous_private(@size size);
+    result := system::macos::mmap_anonymous_private(@size size);
   }
   STATIC_ELSE
   {
@@ -165,11 +165,11 @@ DOC <$ Unmaps storage previously returned by map_file_storage. $>
   VAR result I32 := 0 - 1;
   STATIC_IF(OS_IS_LINUX)
   {
-    result := syscall::linux::munmap(@addr address, @len size);
+    result := system::linux::munmap(@addr address, @len size);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    result := syscall::macos::munmap(@address address, @size size);
+    result := system::macos::munmap(@address address, @size size);
   }
   STATIC_ELSE
   {

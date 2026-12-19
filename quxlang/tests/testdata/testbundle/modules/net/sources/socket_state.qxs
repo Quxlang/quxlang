@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -112,7 +112,7 @@ PRIVATE(MODULE)
   DOC <$ Provides sockaddr_storage and its length for typed native socket interfaces. $>
   ::encoded_endpoint STRUCT
   {
-    .address VAR syscall::socket_address_storage;
+    .address VAR system::socket_address_storage;
     .length VAR U32;
 
     .CONSTRUCTOR FUNCTION() {}
@@ -172,23 +172,23 @@ PRIVATE(MODULE)
   {
     STATIC_IF(OS_IS_WINDOWS)
     {
-      IF (syscall::windows::socket_close(@socket handle) != 0)
-      { RETURN syscall::windows::socket_last_error() AS I64; }
-      syscall::windows::socket_cleanup();
+      IF (system::windows::socket_close(@socket handle) != 0)
+      { RETURN system::windows::socket_last_error() AS I64; }
+      system::windows::socket_cleanup();
       RETURN 0;
     }
     STATIC_ELSE STATIC_IF(OS_IS_LINUX)
     {
-      VAR status I32 := syscall::linux::close(@fd handle);
+      VAR status I32 := system::linux::close(@fd handle);
       RETURN 0 - (status AS I64);
     }
     STATIC_ELSE
     {
-      IF (syscall::hosted_posix::close(@fd handle) == 0)
+      IF (native_socket_calls::close(@fd handle) == 0)
       {
         RETURN 0;
       }
-      RETURN syscall::hosted_posix::errno_location()-> AS I64;
+      RETURN native_socket_calls::errno_location()-> AS I64;
     }
   }
 

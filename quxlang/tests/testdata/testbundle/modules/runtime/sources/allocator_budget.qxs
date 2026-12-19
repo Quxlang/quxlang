@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$
   The allocator derives its memory budget from physical memory. On BSD, the
@@ -92,7 +92,7 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_MACOS) FUNCTION
   VAR value [8]BYTE ALIGN(8);
   VAR size SZ := 8;
   VAR null_pointer CONST->VOID;
-  IF (syscall::macos::sysctlbyname(@name name[& 0], @old_value value[& 0], @old_size size<-,
+  IF (system::macos::sysctlbyname(@name name[& 0], @old_value value[& 0], @old_size size<-,
     @new_value null_pointer, @new_size 0) == 0 && size == 8)
   { RETURN IBC_LOAD#U64(@ADDR IBC_GETADDR(@PTR value[0]<-)); }
   RETURN 0;
@@ -100,16 +100,16 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_MACOS) FUNCTION
 
 PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
-  VAR status syscall::windows::memory_status_ex;
-  status.length := CELLSIZEOF(syscall::windows::memory_status_ex) AS PARTIAL U32;
-  IF (syscall::windows::global_memory_status_ex(@status status<-) != 0) { RETURN status.total_physical; }
+  VAR status system::windows::memory_status_ex;
+  status.length := CELLSIZEOF(system::windows::memory_status_ex) AS PARTIAL U32;
+  IF (system::windows::global_memory_status_ex(@status status<-) != 0) { RETURN status.total_physical; }
   RETURN 0;
 }
 
 PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_BSD) FUNCTION(): U64
 {
-  VAR pages := syscall::bsd::system_configuration(@name syscall::bsd::physical_pages);
-  VAR bytes := syscall::bsd::system_configuration(@name syscall::bsd::page_size);
+  VAR pages := native_libc::system_configuration(@name native_libc::physical_pages);
+  VAR bytes := native_libc::system_configuration(@name native_libc::page_size);
   IF (pages <= 0 || bytes <= 0) {
     RETURN 0;
   }
@@ -124,7 +124,7 @@ PRIVATE(MODULE) ::allocator_detect_memory_bytes INCLUDE_IF(OS_IS_BSD == FALSE &&
 DOC <$ A finite BSD data limit bounds allocator quotas even when physical memory detection fails. $>
 PRIVATE(MODULE) ::allocator_bsd_memory_budget INCLUDE_IF(OS_IS_BSD) FUNCTION(@physical_bytes U64, @data_limit U64): U64
 {
-  IF (data_limit == syscall::bsd::unlimited_resource) {
+  IF (data_limit == native_libc::unlimited_resource) {
     RETURN physical_bytes;
   }
   // Zero denotes an unknown memory size to the quota calculations.
@@ -169,8 +169,8 @@ PRIVATE(MODULE) ::allocator_budget_process_start FUNCTION()
   allocator_host_memory_bytes := allocator_detect_memory_bytes();
   VAR budget_bytes U64 := allocator_host_memory_bytes;
   STATIC_IF(OS_IS_BSD) {
-    VAR limit syscall::bsd::resource_limit;
-    IF (syscall::bsd::get_resource_limit(@resource syscall::bsd::data_size_limit, @limit limit<-) == 0) {
+    VAR limit native_libc::resource_limit;
+    IF (native_libc::get_resource_limit(@resource native_libc::data_size_limit, @limit limit<-) == 0) {
       budget_bytes := allocator_bsd_memory_budget(@physical_bytes budget_bytes, @data_limit limit.current);
     }
   }
@@ -218,8 +218,8 @@ PRIVATE(MODULE) ::allocator_memory_budget_test INCLUDE_IF(ARCH_IS_LAYOUTLESS == 
     TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 4294967296, @data_limit 134217728) == 134217728);
     TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 134217728, @data_limit 4294967296) == 134217728);
     TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 0, @data_limit 134217728) == 134217728);
-    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 134217728, @data_limit syscall::bsd::unlimited_resource) == 134217728);
-    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 0, @data_limit syscall::bsd::unlimited_resource) == 0);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 134217728, @data_limit native_libc::unlimited_resource) == 134217728);
+    TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 0, @data_limit native_libc::unlimited_resource) == 0);
     TEST_ASSERT(allocator_bsd_memory_budget(@physical_bytes 4294967296, @data_limit 0) == 1);
   }
   VAR text STRING_CONSTANT := "MemTotal: 1048576 kB\n";
@@ -239,8 +239,8 @@ DOC <$ The soft data limit bounds the initialized BSD cache quotas. $>
 PRIVATE(MODULE) ::allocator_bsd_data_limit_test INCLUDE_IF(OS_IS_BSD) UNIT_TEST
 {
   allocator_process_start();
-  VAR limit syscall::bsd::resource_limit;
-  TEST_ASSERT(syscall::bsd::get_resource_limit(@resource syscall::bsd::data_size_limit, @limit limit<-) == 0);
+  VAR limit native_libc::resource_limit;
+  TEST_ASSERT(native_libc::get_resource_limit(@resource native_libc::data_size_limit, @limit limit<-) == 0);
   TEST_ASSERT(limit.current <= limit.maximum);
   TEST_ASSERT(allocator_retained_region_bytes_limit <= limit.current / allocator_retained_region_memory_divisor);
   TEST_ASSERT(allocator_purged_region_bytes_limit <= limit.current / allocator_purged_region_memory_divisor);

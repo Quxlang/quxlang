@@ -1,25 +1,32 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  ::native_libc INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::native_libc INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::native_libc INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+}
 
 ::write_bytes FUNCTION(@fd I32, @begin CONST =>> BYTE, @end CONST =>> BYTE)
 {
   STATIC_IF(OS_IS_LINUX)
   {
-    syscall::linux::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
+    system::linux::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    syscall::hosted_posix::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
+    native_libc::write(@fd fd, @buffer begin, @count end - begin AS ASSUME SZ);
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     VAR kind I32 := 0 - 11;
     IF (fd == 2) { kind := 0 - 12; }
-    VAR handle ADDRESS := syscall::windows::get_std_handle(@kind kind);
+    VAR handle ADDRESS := system::windows::get_std_handle(@kind kind);
     VAR written U32 := 0;
-    VAR overlapped MUT->syscall::windows::overlapped;
-    syscall::windows::write_file(
+    VAR overlapped MUT->system::windows::overlapped;
+    system::windows::write_file(
       @handle handle,
       @buffer begin,
       @count (end - begin AS ASSUME SZ) AS PARTIAL U32,
@@ -78,15 +85,15 @@ IMPORT syscall;
 {
   STATIC_IF(OS_IS_LINUX)
   {
-    syscall::linux::exit_group(@code code);
+    system::linux::exit_group(@code code);
   }
   STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    syscall::hosted_posix::exit(@code code);
+    native_libc::exit(@code code);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
-    syscall::windows::exit_process(@code code);
+    system::windows::exit_process(@code code);
   }
   STATIC_IF(ARCH_IS_JVM)
   {

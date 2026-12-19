@@ -1,10 +1,30 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT syscall;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  ::native_libc INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::native_libc INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::native_libc INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+}
 
 ::kqueue_processor_tests INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) NAMESPACE
 {
+  DOC <$ A callback accepts the target operating system's native event record directly. $>
+  ::native_event_type STATIC_TEST
+  {
+    STATIC_IF(OS_IS_MACOS) {
+      TEST_ASSERT(SAME_TYPES(io::kqueue_event, system::macos::kernel_event));
+    }
+    STATIC_IF(OS_IS_FREEBSD) {
+      TEST_ASSERT(SAME_TYPES(io::kqueue_event, system::freebsd::kernel_event));
+    }
+    STATIC_IF(OS_IS_OPENBSD) {
+      TEST_ASSERT(SAME_TYPES(io::kqueue_event, system::openbsd::kernel_event));
+    }
+  }
 
   DOC <$ Records the events that the processor delivers to one target. $>
   ::recorder STRUCT ROOTED
@@ -22,7 +42,7 @@ IMPORT syscall;
       .target.deliver := on_event<-;
     }
 
-    ::on_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_event FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR record := context AS REINTERPRET MUT->recorder;
       record->.deliveries++;
@@ -36,7 +56,7 @@ IMPORT syscall;
   }
 
   DOC <$ Two receivers throw distinct values so a batch can report its first exception after delivering the remaining events. $>
-  ::record_throwing_delivery FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+  ::record_throwing_delivery FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
   {
     VAR calls := context AS REINTERPRET MUT->SZ;
     calls-> := calls-> + 1;
@@ -81,8 +101,8 @@ IMPORT syscall;
   ::multiple_readers UNIT_TEST
   {
     VAR handles [2]I32;
-    TEST_ASSERT(syscall::hosted_posix::pipe(@descriptors handles[&0]) == 0);
-    DEFER { syscall::hosted_posix::close(@fd handles[1]); syscall::hosted_posix::close(@fd handles[0]); }
+    TEST_ASSERT(native_libc::pipe(@descriptors handles[&0]) == 0);
+    DEFER { native_libc::close(@fd handles[1]); native_libc::close(@fd handles[0]); }
     VAR descriptor io::io_descriptor_ref :(@native_handle handles[0]);
     VAR processor io::kqueue_processor;
     VAR first recorder;
@@ -91,7 +111,7 @@ IMPORT syscall;
     processor.watch_readable(@descriptor descriptor, @target second.target);
     TEST_ASSERT(processor.process_events(@maximum 2) == 0);
     VAR byte [1]BYTE;
-    TEST_ASSERT(syscall::hosted_posix::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
+    TEST_ASSERT(native_libc::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
     TEST_ASSERT(deliver(@processor processor, @count 2) == 2);
     TEST_ASSERT(first.deliveries == 1 && second.deliveries == 1);
     TEST_ASSERT(first.identifier == handles[0] AS ASSUME U64 && second.identifier == first.identifier);
@@ -103,10 +123,10 @@ IMPORT syscall;
   ::persistent_descriptor_reuse INCLUDE_IF(OS_IS_BSD) UNIT_TEST
   {
     VAR handles [2]I32;
-    TEST_ASSERT(syscall::bsd::pipe(@descriptors handles[&0]) == 0);
+    TEST_ASSERT(native_libc::pipe(@descriptors handles[&0]) == 0);
     DEFER {
-      syscall::bsd::close(@fd handles[1]);
-      syscall::bsd::close(@fd handles[0]);
+      native_libc::close(@fd handles[1]);
+      native_libc::close(@fd handles[0]);
     }
     VAR descriptor io::io_descriptor_ref :(@native_handle handles[0]);
     VAR processor io::kqueue_processor;
@@ -126,7 +146,7 @@ IMPORT syscall;
     }
     TEST_ASSERT(missing);
     VAR byte [1]BYTE;
-    TEST_ASSERT(syscall::bsd::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
+    TEST_ASSERT(native_libc::write(@fd handles[1], @buffer byte[&0], @count 1) == 1);
     TEST_ASSERT(deliver(@processor processor, @count 1) == 1);
     TEST_ASSERT(previous.deliveries == 0 && current.deliveries == 1);
     TEST_ASSERT(current.identifier == handles[0] AS ASSUME U64);
@@ -155,10 +175,10 @@ IMPORT syscall;
     VAR pattern STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(path.SIZE() - 1) DO { path[index] := pattern.BEGIN()[index]; };
-    VAR handle I32 := syscall::hosted_posix::create_temporary_file(@path path[&0]);
+    VAR handle I32 := system::macos::create_temporary_file(@path path[&0]);
     TEST_ASSERT(handle >= 0);
-    DEFER { syscall::hosted_posix::close(@fd handle); }
-    TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0);
+    DEFER { system::macos::close(@fd handle); }
+    TEST_ASSERT(system::macos::unlink(@path path[&0]) == 0);
     VAR descriptor io::io_descriptor_ref :(@native_handle handle);
     VAR processor io::kqueue_processor;
     VAR data [2]BYTE;

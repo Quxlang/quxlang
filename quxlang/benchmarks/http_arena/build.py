@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 REPOSITORY = ROOT.parents[2]
 STANDARD = REPOSITORY / "quxlang/tests/testdata/testbundle/modules"
 MODULES = (
-    "syscall", "posix", "runtime", "std", "io", "compress", "net", "crypto",
+    "system", "posix", "runtime", "std", "io", "compress", "net", "crypto",
     "tls", "quic", "http", "protobuf", "grpc", "json", "xml",
 )
 

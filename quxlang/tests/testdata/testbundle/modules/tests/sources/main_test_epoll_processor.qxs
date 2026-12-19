@@ -2,15 +2,15 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::epoll_processor_tests INCLUDE_IF(OS_IS_LINUX) NAMESPACE
 {
   DOC <$ Creates a nonblocking close-on-exec event counter. A nonzero counter is readable, and every counter in these tests is writable. $>
   ::open_counter FUNCTION(@ARG:initial U32): io::io_descriptor_ref
   {
-    VAR close_on_exec_and_nonblocking I32 := syscall::linux::nonblocking_close_on_exec;
-    RETURN io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial initial, @flags close_on_exec_and_nonblocking));
+    VAR close_on_exec_and_nonblocking I32 := system::linux::nonblocking_close_on_exec;
+    RETURN io::io_descriptor_ref(@native_handle system::linux::eventfd2(@initial initial, @flags close_on_exec_and_nonblocking));
   }
 
   DOC <$ Adds one to an event counter, which makes the counter readable. $>
@@ -18,7 +18,7 @@ IMPORT syscall;
   {
     VAR increment U64 := 1;
     VAR bytes CONST=>>BYTE := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR increment<-));
-    RETURN syscall::linux::write(@fd descriptor.native_handle(), @buffer bytes, @count 8) == 8;
+    RETURN system::linux::write(@fd descriptor.native_handle(), @buffer bytes, @count 8) == 8;
   }
 
   DOC <$ Records notifications and returns pending for the configured number of notifications before it finishes. $>
@@ -98,7 +98,7 @@ IMPORT syscall;
   {
     VAR processor io::epoll_processor;
     VAR counter io::io_descriptor_ref := open_counter(0);
-    DEFER { syscall::linux::close(@fd counter.native_handle()); }
+    DEFER { system::linux::close(@fd counter.native_handle()); }
     VAR reader waiter;
     reader.watched := counter;
     reader.wanted := io::epoll_events::readable;
@@ -157,7 +157,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR operation waiter;
     operation.watched := descriptor;
     operation.wanted := io::epoll_events::readable;
@@ -180,7 +180,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR first waiter;
     first.watched := descriptor;
     first.wanted := io::epoll_events::readable;
@@ -191,7 +191,7 @@ IMPORT syscall;
     processor.add(first);
     TEST_ASSERT(processor.process_events(@maximum 8, @timeout_milliseconds 1000) == 1);
     TEST_ASSERT(first.count == 1 && processor.pending_count() == 0);
-    TEST_ASSERT(syscall::linux::epoll_ctl(@queue processor.poll_descriptor().native_handle(),
+    TEST_ASSERT(system::linux::epoll_ctl(@queue processor.poll_descriptor().native_handle(),
       @operation 2, @descriptor descriptor.native_handle(), @event NULL) == -2);
     processor.add(second);
     TEST_ASSERT(processor.pending_count() == 1);
@@ -206,7 +206,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(0);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR operation direction_switcher;
     operation.watched := descriptor;
     operation.wanted := io::epoll_events::writable;
@@ -226,7 +226,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR operation waiter;
     operation.watched := descriptor;
     operation.wanted := io::epoll_events::readable;
@@ -236,7 +236,7 @@ IMPORT syscall;
     TEST_ASSERT(processor.pending_count() == 0);
     TEST_ASSERT(processor.process_events(@maximum 8) == 0);
     TEST_ASSERT(operation.count == 0);
-    TEST_ASSERT(syscall::linux::epoll_ctl(@queue processor.poll_descriptor().native_handle(),
+    TEST_ASSERT(system::linux::epoll_ctl(@queue processor.poll_descriptor().native_handle(),
       @operation 2, @descriptor descriptor.native_handle(), @event NULL) == -2);
     processor.add(operation);
     TEST_ASSERT(processor.process_events(@maximum 8, @timeout_milliseconds 1000) == 1);
@@ -248,10 +248,10 @@ IMPORT syscall;
   {
     VAR first_descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(first_descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd first_descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd first_descriptor.native_handle()); }
     VAR second_descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(second_descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd second_descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd second_descriptor.native_handle()); }
     VAR processor io::epoll_processor;
     VAR first canceller;
     VAR second canceller;
@@ -277,7 +277,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR processor io::epoll_processor;
     VAR operation self_canceller;
     operation.watched := descriptor;
@@ -294,10 +294,10 @@ IMPORT syscall;
   {
     VAR first_descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(first_descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd first_descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd first_descriptor.native_handle()); }
     VAR second_descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(second_descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd second_descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd second_descriptor.native_handle()); }
     VAR first waiter;
     first.watched := first_descriptor;
     first.wanted := io::epoll_events::readable;
@@ -321,7 +321,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(0);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR reader waiter;
     reader.watched := descriptor;
     reader.wanted := io::epoll_events::readable;
@@ -349,7 +349,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(0);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR first waiter;
     first.watched := descriptor;
     first.wanted := io::epoll_events::readable;
@@ -379,7 +379,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR processor io::epoll_processor;
     VAR first canceller;
     VAR second canceller;
@@ -404,7 +404,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(1);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR first_group waiter_group;
     VAR second_group waiter_group;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(32) DO
@@ -475,9 +475,9 @@ IMPORT syscall;
     first.entered := entered<-;
     second.entered := entered<-;
     first.watched := open_counter(1);
-    DEFER { syscall::linux::close(@fd first.watched.native_handle()); }
+    DEFER { system::linux::close(@fd first.watched.native_handle()); }
     second.watched := open_counter(1);
-    DEFER { syscall::linux::close(@fd second.watched.native_handle()); }
+    DEFER { system::linux::close(@fd second.watched.native_handle()); }
     TEST_ASSERT(first.watched.is_valid() && second.watched.is_valid());
     VAR processor io::concurrent_epoll_processor;
     processor.add(first);
@@ -495,7 +495,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(0);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR inner io::epoll_processor;
     VAR outer io::epoll_processor;
     VAR reader waiter;
@@ -546,7 +546,7 @@ IMPORT syscall;
   {
     VAR descriptor io::io_descriptor_ref := open_counter(0);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::linux::close(@fd descriptor.native_handle()); }
+    DEFER { system::linux::close(@fd descriptor.native_handle()); }
     VAR processor io::epoll_processor;
     VAR reader waiter;
     reader.watched := descriptor;

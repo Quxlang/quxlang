@@ -11,7 +11,7 @@ import yaml
 
 DIRECTORY = Path(__file__).resolve().parent
 BUNDLE = DIRECTORY.parent / "testdata/testbundle"
-MODULES = ("RUNTIME", "syscall", "posix", "std", "io", "compress", "png", "dynamic", "xdl", "offscreen")
+MODULES = ("RUNTIME", "system", "posix", "std", "io", "compress", "png", "dynamic", "xdl", "offscreen")
 
 
 def prepare_bundle(source, configuration, selected):

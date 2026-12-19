@@ -1,10 +1,10 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ The hosted POSIX targets resolve these procedures through the native system library. $>
-::hosted_posix INCLUDE_IF(OS_IS_MACOS) ALIAS macos;
-::hosted_posix INCLUDE_IF(OS_IS_BSD) ALIAS bsd;
+DOC <$ Each BSD target exposes its native libc bindings under its operating system name. $>
+::freebsd INCLUDE_IF(OS_IS_FREEBSD) ALIAS bsd_bindings;
+::openbsd INCLUDE_IF(OS_IS_OPENBSD) ALIAS bsd_bindings;
 
-::bsd INCLUDE_IF(OS_IS_BSD) NAMESPACE
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
 {
   ::exit EXTERN_PROCEDURE["libc":"_exit"] CALLABLE CALLCONV CCALL(@code I32);
 

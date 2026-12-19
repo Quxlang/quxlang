@@ -40,7 +40,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     bundle = work / 'bundle'
     standard = REPOSITORY / 'quxlang/tests/testdata/testbundle/modules'
-    for name in ('std', 'runtime', 'syscall', 'posix', 'io'):
+    for name in ('std', 'runtime', 'system', 'posix', 'io'):
         shutil.copytree(standard / name, bundle / 'modules' / name, dirs_exist_ok=True)
     shutil.copytree(ROOT / 'modules/main', bundle / 'modules/main', dirs_exist_ok=True)
     config = (ROOT / 'qxcbuild.yml').read_text().replace('benchmark: "::allocations"', 'benchmark: "::dynamic_arrays"')

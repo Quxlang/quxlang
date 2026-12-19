@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 IMPORT posix;
 
 DOC <$
@@ -128,12 +128,12 @@ DOC <$
       {
         STATIC_IF(OS_IS_LINUX)
         {
-          syscall::linux::futex_wait(@address IBC_GETADDR(@PTR .state<-), @expected 2, @timeout NULL);
+          system::linux::futex_wait(@address IBC_GETADDR(@PTR .state<-), @expected 2, @timeout NULL);
         }
         STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
         {
           VAR compared I32 := 2;
-          syscall::windows::wait_on_address(
+          system::windows::wait_on_address(
             @address IBC_GETADDR(@PTR .state<-),
             @compare_address compared<-,
             @address_size SIZEOF(I32),
@@ -165,11 +165,11 @@ DOC <$
     .state.STORE#ATOMIC_RELEASE(0);
     STATIC_IF(OS_IS_LINUX)
     {
-      syscall::linux::futex_wake(@address IBC_GETADDR(@PTR .state<-), @count 1);
+      system::linux::futex_wake(@address IBC_GETADDR(@PTR .state<-), @count 1);
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      syscall::windows::wake_by_address_single(@address IBC_GETADDR(@PTR .state<-));
+      system::windows::wake_by_address_single(@address IBC_GETADDR(@PTR .state<-));
     }
     STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
     {
@@ -285,18 +285,18 @@ PRIVATE(MODULE) ::layer5_map_region FUNCTION(@bytes SZ, @reserve_only BOOL DEFAU
   VAR mapping_address ADDRESS;
   STATIC_IF(OS_IS_LINUX)
   {
-    mapping_address := syscall::linux::mmap_anonymous_private(@size mapping_size);
+    mapping_address := system::linux::mmap_anonymous_private(@size mapping_size);
   }
   STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    mapping_address := syscall::hosted_posix::mmap_anonymous_private(@size mapping_size);
+    mapping_address := native_libc::mmap_anonymous_private(@size mapping_size);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
     VAR requested_address ADDRESS := NULL;
     VAR allocation_type U32 := 8192; // MEM_RESERVE
     IF (reserve_only == FALSE) { allocation_type := allocation_type #|| 4096; } // MEM_COMMIT
-    mapping_address := syscall::windows::virtual_alloc(
+    mapping_address := system::windows::virtual_alloc(
       @address requested_address,
       @size mapping_size,
       @allocation_type allocation_type,
@@ -311,12 +311,12 @@ PRIVATE(MODULE) ::layer5_activate_region FUNCTION(@address ADDRESS, @bytes SZ, @
 {
   STATIC_IF(OS_IS_WINDOWS) {
     // MEM_COMMIT leaves the reservation outside this interval untouched.
-    RETURN syscall::windows::virtual_alloc(@address address, @size bytes, @allocation_type 4096, @protect 4)??;
+    RETURN system::windows::virtual_alloc(@address address, @size bytes, @allocation_type 4096, @protect 4)??;
   }
   STATIC_IF(OS_IS_MACOS) {
     IF (discarded) {
-      RETURN syscall::macos::madvise(@address address, @size bytes,
-        @advice syscall::macos::memory_advice::resume_use) == 0;
+      RETURN system::macos::madvise(@address address, @size bytes,
+        @advice system::macos::memory_advice::resume_use) == 0;
     }
   }
   RETURN TRUE;
@@ -330,17 +330,17 @@ PRIVATE(MODULE) ::layer5_discard_region FUNCTION(@address ADDRESS, @bytes SZ): B
 {
   STATIC_IF(OS_IS_WINDOWS) {
     // MEM_DECOMMIT releases the commit charge and preserves the address range.
-    RETURN syscall::windows::virtual_free(@address address, @size bytes, @free_type 16384) != 0;
+    RETURN system::windows::virtual_free(@address address, @size bytes, @free_type 16384) != 0;
   }
   STATIC_IF(OS_IS_MACOS) {
-    RETURN syscall::macos::madvise(@address address, @size bytes,
-      @advice syscall::macos::memory_advice::mark_reusable) == 0;
+    RETURN system::macos::madvise(@address address, @size bytes,
+      @advice system::macos::memory_advice::mark_reusable) == 0;
   }
   STATIC_IF(OS_IS_BSD) {
-    syscall::bsd::madvise(@address address, @size bytes, @advice syscall::bsd::release_lazily);
+    native_libc::madvise(@address address, @size bytes, @advice native_libc::release_lazily);
   }
   STATIC_IF(OS_IS_LINUX) {
-    syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately);
+    system::linux::madvise(@addr address, @len bytes, @advice system::linux::memory_advice::discard_immediately);
   }
   RETURN FALSE;
 }
@@ -352,15 +352,15 @@ PRIVATE(MODULE) ::layer5_unmap_region FUNCTION(@address ADDRESS, @bytes SZ)
   VAR succeeded BOOL := FALSE;
   STATIC_IF(OS_IS_LINUX)
   {
-    succeeded := syscall::linux::munmap(@addr address, @len mapping_size) == 0;
+    succeeded := system::linux::munmap(@addr address, @len mapping_size) == 0;
   }
   STATIC_IF(OS_IS_MACOS || OS_IS_BSD)
   {
-    succeeded := syscall::hosted_posix::munmap(@address address, @size mapping_size) == 0;
+    succeeded := native_libc::munmap(@address address, @size mapping_size) == 0;
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
-    succeeded := syscall::windows::virtual_free(@address address, @size 0, @free_type 32768) != 0;
+    succeeded := system::windows::virtual_free(@address address, @size 0, @free_type 32768) != 0;
   }
   IF (succeeded == FALSE)
   {
@@ -395,19 +395,19 @@ PRIVATE(MODULE) ::layer5_purge_region FUNCTION(@address ADDRESS, @bytes SZ)
   STATIC_IF(OS_IS_LINUX)
   {
     // Kernels without lazy release reject that advice; immediate discard is supported by every kernel.
-    IF (syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::release_lazily) != 0)
-    { syscall::linux::madvise(@addr address, @len bytes, @advice syscall::linux::memory_advice::discard_immediately); }
+    IF (system::linux::madvise(@addr address, @len bytes, @advice system::linux::memory_advice::release_lazily) != 0)
+    { system::linux::madvise(@addr address, @len bytes, @advice system::linux::memory_advice::discard_immediately); }
   }
   STATIC_IF(OS_IS_BSD) {
-    syscall::bsd::madvise(@address address, @size bytes, @advice syscall::bsd::release_lazily);
+    native_libc::madvise(@address address, @size bytes, @advice native_libc::release_lazily);
   }
   STATIC_IF(OS_IS_MACOS)
   {
-    syscall::macos::madvise(@address address, @size bytes, @advice syscall::macos::memory_advice::release_lazily);
+    system::macos::madvise(@address address, @size bytes, @advice system::macos::memory_advice::release_lazily);
   }
   STATIC_IF(OS_IS_WINDOWS)
   {
-    syscall::windows::virtual_alloc(@address address, @size bytes, @allocation_type 524288, @protect 4);
+    system::windows::virtual_alloc(@address address, @size bytes, @allocation_type 524288, @protect 4);
   }
 }
 

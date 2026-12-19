@@ -50,8 +50,8 @@ VAR span I32 := geometry::distance(
 Qualification can continue through multiple namespace, type, or enum owners:
 
 ```quxlang
-VAR flags syscall::linux::open_flags :=
-  syscall::linux::open_flags::rdonly;
+VAR flags system::linux::open_flags :=
+  system::linux::open_flags::rdonly;
 ```
 
 The same separator is used for several kinds of symbolic ownership. The kind of

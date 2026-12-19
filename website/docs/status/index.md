@@ -21,7 +21,7 @@ a feature, target, or facility is available, and under which restrictions.
 | [Targets](targets.md) | Platform, CPU, binary-format, and environment combinations; the level at which the test bundle exercises each combination; planned and reserved targets and output kinds |
 | [Backends](backends.md) | The LLVM backend and the experimental Cortado backend; language features that are unavailable or behave differently on the Cortado backend and on layoutless targets; build types |
 | [Language Features](language-features.md) | One status entry for each language reference page; individual forms that are reserved, parsed without an implementation, or restricted to particular targets |
-| [Standard Modules](standard-modules.md) | Platform availability of the facilities in the `std`, `io`, and `net` modules and in the supporting `posix`, `syscall`, and `RUNTIME` modules |
+| [Standard Modules](standard-modules.md) | Platform availability of the facilities in the `std`, `io`, and `net` modules and in the supporting `posix`, `system`, and `RUNTIME` modules |
 | [Known Issues](known-issues.md) | Tests annotated `KNOWN_BROKEN` or `KNOWN_FAILING`, and other verified defects and limitations |
 
 ## Status vocabulary

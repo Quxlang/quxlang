@@ -1,17 +1,17 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 ::a_getpid_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
-    VAR pid I32 := syscall::linux::getpid();
+    VAR pid I32 := system::linux::getpid();
     TEST_ASSERT(pid > 0);
 }
 
 ::b_kill_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
-    VAR pid I32 := syscall::linux::getpid();
-    VAR res I32 := syscall::linux::kill(@pid pid, @sig 0);
+    VAR pid I32 := system::linux::getpid();
+    VAR res I32 := system::linux::kill(@pid pid, @sig 0);
     TEST_ASSERT(res == 0);
 }
 
@@ -42,7 +42,7 @@ IMPORT syscall;
     }
     
     VAR rem [16]BYTE;
-    VAR res I32 := syscall::linux::nanosleep(
+    VAR res I32 := system::linux::nanosleep(
         @req req[& 0],
         @rem rem[& 0]
     );
@@ -52,7 +52,7 @@ IMPORT syscall;
 ::d_mmap_anon_test INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
 {
     VAR size SZ := 4096;
-    VAR address ADDRESS := syscall::linux::mmap_anonymous_private(@size size);
+    VAR address ADDRESS := system::linux::mmap_anonymous_private(@size size);
     TEST_ASSERT(address??);
     VAR bytes =>>BYTE := BEGIN_MULTI_ALLOC_REGION
       address SIZE size TO =>>BYTE;
@@ -61,7 +61,7 @@ IMPORT syscall;
     TEST_ASSERT(bytes-> == 123);
 
     address := END_MULTI_ALLOC_REGION bytes SIZE size;
-    VAR res I32 := syscall::linux::munmap(@addr address, @len size);
+    VAR res I32 := system::linux::munmap(@addr address, @len size);
     TEST_ASSERT(res == 0);
 }
 
@@ -71,13 +71,13 @@ IMPORT syscall;
     path[0] := 46; // .
     path[1] := 0;  // \0
 
-    VAR flags syscall::linux::open_flags := syscall::linux::rdonly;
-    VAR mode syscall::linux::file_mode := syscall::linux::file_mode::rusr;
+    VAR flags system::linux::open_flags := system::linux::rdonly;
+    VAR mode system::linux::file_mode := system::linux::file_mode::rusr;
     
-    VAR fd I32 := syscall::linux::open(@path path[& 0], @flags flags, @mode mode);
+    VAR fd I32 := system::linux::open(@path path[& 0], @flags flags, @mode mode);
     TEST_ASSERT(fd >= 0);
 
-    VAR res I32 := syscall::linux::close(@fd fd);
+    VAR res I32 := system::linux::close(@fd fd);
     TEST_ASSERT(res == 0);
 }
 
@@ -88,13 +88,13 @@ IMPORT syscall;
     path[0] := 47; path[1] := 100; path[2] := 101; path[3] := 118; path[4] := 47;
     path[5] := 110; path[6] := 117; path[7] := 108; path[8] := 108; path[9] := 0;
 
-    VAR flags syscall::linux::open_flags := syscall::linux::rdonly;
-    VAR mode syscall::linux::file_mode := syscall::linux::file_mode::rusr;
+    VAR flags system::linux::open_flags := system::linux::rdonly;
+    VAR mode system::linux::file_mode := system::linux::file_mode::rusr;
     
-    VAR fd I32 := syscall::linux::open(@path path[& 0], @flags flags, @mode mode);
+    VAR fd I32 := system::linux::open(@path path[& 0], @flags flags, @mode mode);
     TEST_ASSERT(fd >= 0);
 
-    VAR res I32 := syscall::linux::close(@fd fd);
+    VAR res I32 := system::linux::close(@fd fd);
     TEST_ASSERT(res == 0);
 }
 
@@ -105,18 +105,18 @@ IMPORT syscall;
     path[0] := 47; path[1] := 100; path[2] := 101; path[3] := 118; path[4] := 47;
     path[5] := 110; path[6] := 117; path[7] := 108; path[8] := 108; path[9] := 0;
 
-    VAR flags syscall::linux::open_flags := syscall::linux::rdonly;
-    VAR mode syscall::linux::file_mode := syscall::linux::file_mode::rusr;
+    VAR flags system::linux::open_flags := system::linux::rdonly;
+    VAR mode system::linux::file_mode := system::linux::file_mode::rusr;
     
-    VAR fd I32 := syscall::linux::open(@path path[& 0], @flags flags, @mode mode);
+    VAR fd I32 := system::linux::open(@path path[& 0], @flags flags, @mode mode);
     TEST_ASSERT(fd >= 0);
 
     VAR read_buf [5]BYTE;
-    VAR read_bytes SZ := syscall::linux::read(@fd fd, @buffer read_buf[& 0], @count 1);
+    VAR read_bytes SZ := system::linux::read(@fd fd, @buffer read_buf[& 0], @count 1);
     // /dev/null read returns 0
     TEST_ASSERT(read_bytes == 0);
 
-    VAR res I32 := syscall::linux::close(@fd fd);
+    VAR res I32 := system::linux::close(@fd fd);
     TEST_ASSERT(res == 0);
 }
 
@@ -126,21 +126,21 @@ IMPORT syscall;
     path[0] := 46; // .
     path[1] := 0;
 
-    VAR flags syscall::linux::open_flags := syscall::linux::rdonly;
-    VAR mode syscall::linux::file_mode := syscall::linux::file_mode::rusr;
+    VAR flags system::linux::open_flags := system::linux::rdonly;
+    VAR mode system::linux::file_mode := system::linux::file_mode::rusr;
     
-    VAR fd I32 := syscall::linux::open(@path path[& 0], @flags flags, @mode mode);
+    VAR fd I32 := system::linux::open(@path path[& 0], @flags flags, @mode mode);
     TEST_ASSERT(fd >= 0);
 
-    VAR pos SZ := syscall::linux::lseek(@fd fd, @offset 0, @whence syscall::linux::seek_whence::set);
+    VAR pos SZ := system::linux::lseek(@fd fd, @offset 0, @whence system::linux::seek_whence::set);
     TEST_ASSERT(pos == 0);
 
-    VAR res I32 := syscall::linux::close(@fd fd);
+    VAR res I32 := system::linux::close(@fd fd);
     TEST_ASSERT(res == 0);
 }
 
 DOC <$ The test verifies the native storage size required by the Windows memory-status API. $>
 ::windows_memory_status_abi_layout_test INCLUDE_IF(OS_IS_WINDOWS) DUAL_TEST
 {
-  TEST_ASSERT(CELLSIZEOF(syscall::windows::memory_status_ex) == 64);
+  TEST_ASSERT(CELLSIZEOF(system::windows::memory_status_ex) == 64);
 }

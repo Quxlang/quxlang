@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ An observation covers one directory and the normal filesystem operations on its
   immediate children. The object detects changes conservatively. An unavailable notification
@@ -20,7 +20,7 @@ DOC <$ An observation covers one directory and the normal filesystem operations 
       .queue.close();
       VAR path := posix_path(directory);
       // IN_CLOEXEC | IN_NONBLOCK
-      VAR descriptor := syscall::linux::inotify_init1(@flags syscall::linux::nonblocking_close_on_exec);
+      VAR descriptor := system::linux::inotify_init1(@flags system::linux::nonblocking_close_on_exec);
       IF (descriptor < 0) {
         RETURN FALSE;
       }
@@ -31,7 +31,7 @@ DOC <$ An observation covers one directory and the normal filesystem operations 
       VAR writes U32 := (2 AS U32) #|| 4 #|| 8;
       // IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF
       VAR changes U32 := (64 AS U32) #|| 128 #|| 256 #|| 512 #|| 1024 #|| 2048;
-      VAR watch := syscall::linux::inotify_add_watch(@descriptor descriptor, @path path[&0],
+      VAR watch := system::linux::inotify_add_watch(@descriptor descriptor, @path path[&0],
         @mask directory_flags #|| writes #|| changes);
       IF (watch < 0) {
         RETURN FALSE;

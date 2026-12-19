@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -9,10 +9,10 @@ PRIVATE(MODULE)
     FUNCTION(@port ADDRESS, @descriptor io_descriptor_ref, @completion_key UINTPTR): U32
   {
     IF (descriptor.is_valid() == FALSE) { RETURN 6; } // ERROR_INVALID_HANDLE
-    VAR bound ADDRESS := syscall::windows::create_io_completion_port(@file_handle descriptor.native_handle(),
+    VAR bound ADDRESS := system::windows::create_io_completion_port(@file_handle descriptor.native_handle(),
       @existing_completion_port port, @completion_key completion_key, @concurrent_threads 0);
     IF (bound??) { RETURN 0; }
-    VAR code U32 := syscall::windows::get_last_error();
+    VAR code U32 := system::windows::get_last_error();
     IF (code == 87) { RETURN 0; } // Repeated association under the caller's same-port and key contract.
     RETURN code;
   }

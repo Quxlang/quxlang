@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$
   Connects a TCP socket to an endpoint through the io_uring of an async_runtime. The runtime uses io_uring. The socket and the
@@ -35,7 +35,7 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     entry.descriptor := .socket;
     entry.opcode := 16; // IORING_OP_CONNECT
@@ -116,11 +116,11 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     entry.descriptor := .socket;
     entry.opcode := 13; // IORING_OP_ACCEPT
-    entry.operation_flags := syscall::linux::nonblocking_close_on_exec AS ASSUME U32; // SOCK_NONBLOCK | SOCK_CLOEXEC
+    entry.operation_flags := system::linux::nonblocking_close_on_exec AS ASSUME U32; // SOCK_NONBLOCK | SOCK_CLOEXEC
   }
 
   DOC <$ Receives the completion of the request on the consumer thread. An interrupted request is submitted again. $>
@@ -223,7 +223,7 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     entry.descriptor := .socket;
     entry.opcode := 27; // IORING_OP_RECV
@@ -317,7 +317,7 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     entry.descriptor := .socket;
     entry.opcode := 26; // IORING_OP_SEND, with MSG_NOSIGNAL for a write
@@ -347,7 +347,7 @@ DOC <$
     IF (.socket < 0) { THROW error::closed; }
     IF (.size == 0) { RETURN TRUE; }
     IF (.completion.runtime().batching_uring_submissions() == FALSE || .completion.runtime().try_immediate_operation()) {
-      VAR transferred := syscall::linux::send_to(@socket .socket, @buffer .data, @count .size AS SZ,
+      VAR transferred := system::linux::send_to(@socket .socket, @buffer .data, @count .size AS SZ,
         @flags 16448, @address NULL, @length 0); // MSG_DONTWAIT | MSG_NOSIGNAL
       IF (transferred >= 0) {
         .size := transferred AS CHECKED U32;
@@ -409,10 +409,10 @@ DOC <$
     .socket VAR I32;
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
-    .destination VAR syscall::socket_address_storage;
+    .destination VAR system::socket_address_storage;
     .bytes VAR io::buffer_const_ref;
-    .vector VAR syscall::datagram_vector;
-    .message VAR syscall::datagram_message;
+    .vector VAR system::datagram_vector;
+    .message VAR system::datagram_message;
   }
 
   DOC <$ Describes the operation without starting it. $>
@@ -425,7 +425,7 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     .vector.address := IBC_GETADDR(@PTR .bytes.data);
     .vector.length := .bytes.size;
@@ -459,7 +459,7 @@ DOC <$
     IF (.socket < 0) { THROW error::closed; }
     IF (.bytes.size > 2147483647) { THROW error::message_too_large; }
     IF (.completion.runtime().try_immediate_operation()) {
-      VAR sent := syscall::linux::send_to(@socket .socket, @buffer .bytes.data, @count .bytes.size,
+      VAR sent := system::linux::send_to(@socket .socket, @buffer .bytes.data, @count .bytes.size,
         @flags 16448, @address .destination<-, @length .message.name_length); // MSG_DONTWAIT | MSG_NOSIGNAL
       IF (sent >= 0) {
         .bytes.size := sent AS CHECKED SZ;
@@ -522,8 +522,8 @@ DOC <$
     DOC <$ Stores the errno of a failed request, or zero. $>
     .failure VAR U32;
     .source VAR internet_address_storage;
-    .vector VAR syscall::datagram_vector;
-    .message VAR syscall::datagram_message;
+    .vector VAR system::datagram_vector;
+    .message VAR system::datagram_message;
   }
 
   DOC <$ Describes the operation without starting it. $>
@@ -539,7 +539,7 @@ DOC <$
   }
 
   DOC <$ Encodes the request. The processor calls prepare during submission. $>
-  .prepare FUNCTION(@entry MUT& syscall::linux::io_uring_submission_entry) MUT
+  .prepare FUNCTION(@entry MUT& system::linux::io_uring_submission_entry) MUT
   {
     entry.descriptor := .socket;
     // Each submission restores the capacity that a previous attempt replaced with the source length.
@@ -568,7 +568,7 @@ DOC <$
     IF (.socket < 0) { THROW error::closed; }
     .message.name_length := SIZEOF(internet_address_storage) AS CHECKED U32;
     IF (.completion.runtime().try_immediate_operation()) {
-      VAR received := syscall::linux::receive_message(@socket .socket, @message .message<-, @flags 64); // MSG_DONTWAIT
+      VAR received := system::linux::receive_message(@socket .socket, @message .message<-, @flags 64); // MSG_DONTWAIT
       IF (received >= 0) {
         .vector.length := received AS CHECKED SZ;
         RETURN TRUE;

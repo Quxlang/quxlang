@@ -1,13 +1,13 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
   DOC <$ Encodes a registration address in the complete eight-byte kernel key used for completion and cancellation. $>
-  ::uring_submission_key INCLUDE_IF(OS_IS_LINUX) FUNCTION(@identity ADDRESS): syscall::linux::io_uring_address
+  ::uring_submission_key INCLUDE_IF(OS_IS_LINUX) FUNCTION(@identity ADDRESS): system::linux::io_uring_address
   {
-    VAR key syscall::linux::io_uring_address;
+    VAR key system::linux::io_uring_address;
     key.value := identity;
     RETURN key;
   }
@@ -16,9 +16,9 @@ PRIVATE(MODULE)
   ::map_uring_region INCLUDE_IF(OS_IS_LINUX) FUNCTION(@descriptor I32, @size SZ, @offset SZ): ADDRESS
   {
     STATIC_IF(SIZEOF(UINTPTR) == 4) { offset := offset / 4096; }
-    VAR address ADDRESS := syscall::linux::mmap(@addr NULL, @len size,
-      @prot syscall::linux::prot_flags::read #|| syscall::linux::prot_flags::write,
-      @flags syscall::linux::mmap_flags::shared, @fd descriptor, @off offset);
+    VAR address ADDRESS := system::linux::mmap(@addr NULL, @len size,
+      @prot system::linux::prot_flags::read #|| system::linux::prot_flags::write,
+      @flags system::linux::mmap_flags::shared, @fd descriptor, @off offset);
     VAR first_error ADDRESS := (NULL AS ADDRESS) - (4095 AS SZ);
     IF (address >= first_error) { THROW io_uring_error::initialization_failed; }
     RETURN address;
@@ -34,7 +34,7 @@ PRIVATE(MODULE)
   DOC <$ Stores the raw Linux EINTR result for interrupted system calls. $>
   ::uring_interrupted_result STATIC I32 := -4;
   DOC <$ Stores the raw Linux ETIME result for expired completion waits. $>
-  ::uring_timeout_result INCLUDE_IF(OS_IS_LINUX) STATIC I32 := (0 AS I32) - syscall::linux::error_timer_expired;
+  ::uring_timeout_result INCLUDE_IF(OS_IS_LINUX) STATIC I32 := (0 AS I32) - system::linux::error_timer_expired;
   DOC <$ Selects direct submission queue indexing on kernels that support IORING_SETUP_NO_SQARRAY. $>
   ::uring_no_submission_array STATIC U32 := 65536;
   DOC <$ Allows the submitting task to process completions on its next kernel transition.
@@ -50,7 +50,7 @@ PRIVATE(MODULE)
       .supports_current_position VAR BOOL;
       .ring VAR ADDRESS;
       .ring_size VAR SZ;
-      .submission_entries VAR IBC MUT=>>syscall::linux::io_uring_submission_entry;
+      .submission_entries VAR IBC MUT=>>system::linux::io_uring_submission_entry;
       .submission_head VAR IBC MUT->ATOMIC#U32;
       .submission_tail VAR IBC MUT->ATOMIC#U32;
       .submission_flags VAR IBC MUT->ATOMIC#U32;
@@ -58,7 +58,7 @@ PRIVATE(MODULE)
       .completion_head VAR IBC MUT->ATOMIC#U32;
       .completion_tail VAR IBC MUT->ATOMIC#U32;
       .completion_mask VAR U32;
-      .completion_entries VAR IBC MUT=>>syscall::linux::io_uring_completion_entry;
+      .completion_entries VAR IBC MUT=>>system::linux::io_uring_completion_entry;
 
       DOC <$ Releases both mappings and the descriptor after construction failure or quiescent destruction. Every acquired resource is released once. $>
       .release FUNCTION() MUT
@@ -66,16 +66,16 @@ PRIVATE(MODULE)
         VAR failed BOOL;
         IF (.submission_entries??)
         {
-          failed := syscall::linux::munmap(@addr IBC_GETADDR(@PTR .submission_entries),
+          failed := system::linux::munmap(@addr IBC_GETADDR(@PTR .submission_entries),
             @len ((.submission_mask + 1) AS SZ) * SIZEOF(io_uring_submission_entry)) != 0;
         }
         IF (.ring != NULL)
         {
-          IF (syscall::linux::munmap(@addr .ring, @len .ring_size) != 0) { failed := TRUE; }
+          IF (system::linux::munmap(@addr .ring, @len .ring_size) != 0) { failed := TRUE; }
         }
         IF (.descriptor >= 0)
         {
-          IF (syscall::linux::close(@fd .descriptor) != 0) { failed := TRUE; }
+          IF (system::linux::close(@fd .descriptor) != 0) { failed := TRUE; }
         }
         IF (failed) { THROW io_uring_error::resource_release_failed; }
       }
@@ -88,7 +88,7 @@ PRIVATE(MODULE)
       .descriptor := -1;
       VAR initialized BOOL;
       DEFER { IF (initialized == FALSE) { .release(); } }
-      VAR parameters syscall::linux::io_uring_parameters;
+      VAR parameters system::linux::io_uring_parameters;
       VAR flags U32 := 8; // IORING_SETUP_CQSIZE
       IF (single_issuer) { flags := flags #|| 4096; }
       VAR optional := uring_no_submission_array;
@@ -96,10 +96,10 @@ PRIVATE(MODULE)
         optional := optional #|| uring_cooperative_flags;
       }
       LOOP DO {
-        parameters := syscall::linux::io_uring_parameters();
+        parameters := system::linux::io_uring_parameters();
         parameters.flags := flags #|| optional;
         parameters.completion_entries := completion_entries;
-        .descriptor := syscall::linux::io_uring_setup(@entries submission_entries, @parameters parameters<-);
+        .descriptor := system::linux::io_uring_setup(@entries submission_entries, @parameters parameters<-);
         IF (.descriptor != -22 || optional == 0) {
           BREAK;
         }
@@ -116,7 +116,7 @@ PRIVATE(MODULE)
       .supports_current_position := (parameters.features #&& 8) != 0; // IORING_FEAT_RW_CUR_POS
 
       .ring_size := (parameters.completion_offsets.completions AS SZ)
-        + (parameters.completion_entries AS SZ) * SIZEOF(syscall::linux::io_uring_completion_entry);
+        + (parameters.completion_entries AS SZ) * SIZEOF(system::linux::io_uring_completion_entry);
       IF ((parameters.flags #&& uring_no_submission_array) == 0)
       {
         VAR array_end SZ := (parameters.submission_offsets.array AS SZ) + (parameters.submission_entries AS SZ) * SIZEOF(U32);
@@ -124,7 +124,7 @@ PRIVATE(MODULE)
       }
       .submission_mask := parameters.submission_entries - 1;
       .ring := map_uring_region(@descriptor .descriptor, @size .ring_size, @offset 0);
-      .submission_entries := IBC_PUN#(IBC MUT=>>syscall::linux::io_uring_submission_entry)(
+      .submission_entries := IBC_PUN#(IBC MUT=>>system::linux::io_uring_submission_entry)(
         @ADDR map_uring_region(@descriptor .descriptor,
           @size (parameters.submission_entries AS SZ) * SIZEOF(io_uring_submission_entry), @offset 268435456));
 
@@ -140,7 +140,7 @@ PRIVATE(MODULE)
       .completion_head := uring_field#(IBC MUT->ATOMIC#U32)(@ring .ring, @offset parameters.completion_offsets.head);
       .completion_tail := uring_field#(IBC MUT->ATOMIC#U32)(@ring .ring, @offset parameters.completion_offsets.tail);
       .completion_mask := parameters.completion_entries - 1;
-      .completion_entries := uring_field#(IBC MUT=>>syscall::linux::io_uring_completion_entry)(
+      .completion_entries := uring_field#(IBC MUT=>>system::linux::io_uring_completion_entry)(
         @ring .ring, @offset parameters.completion_offsets.completions);
       initialized := TRUE;
     }
@@ -188,7 +188,7 @@ PRIVATE(MODULE)
     {
       LOOP WHILE (remaining != 0) DO
       {
-        VAR result I32 := syscall::linux::io_uring_enter(@descriptor .descriptor,
+        VAR result I32 := system::linux::io_uring_enter(@descriptor .descriptor,
           @submission_count remaining, @minimum_completion_count 0, @flags 0,
           @signal_mask NULL, @signal_mask_size 0);
         IF (result == (remaining AS CHECKED I32)) {
@@ -255,7 +255,7 @@ PRIVATE(MODULE)
       VAR count SZ := .completion_count(@head head, @maximum maximum);
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
       {
-        VAR entry syscall::linux::io_uring_completion_entry := .completion_entries[(head #&& .completion_mask) AS SZ];
+        VAR entry system::linux::io_uring_completion_entry := .completion_entries[(head #&& .completion_mask) AS SZ];
         head := head + 1;
         VAR completion io_uring_completion_result;
         completion.result := entry.result;
@@ -270,8 +270,8 @@ PRIVATE(MODULE)
     DOC <$ Waits for minimum completions without submitting entries or dispatching callbacks. A negative timeout_nanoseconds waits indefinitely. FALSE denotes timeout or signal interruption. The caller serializes waits with completion processing. $>
     .wait FUNCTION(@minimum U32 DEFAULT(1), @timeout_nanoseconds I64 DEFAULT(-1)) MUT: BOOL
     {
-      VAR timeout syscall::timespec64;
-      VAR arguments syscall::linux::io_uring_wait_arguments;
+      VAR timeout system::timespec64;
+      VAR arguments system::linux::io_uring_wait_arguments;
       VAR flags U32 := 1;
       VAR address CONST=>>BYTE;
       VAR size SZ;
@@ -282,9 +282,9 @@ PRIVATE(MODULE)
         arguments.timeout.value := IBC_GETADDR(@PTR timeout<-);
         address := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR arguments<-));
         flags := flags #|| 8;
-        size := SIZEOF(syscall::linux::io_uring_wait_arguments);
+        size := SIZEOF(system::linux::io_uring_wait_arguments);
       }
-      VAR result I32 := syscall::linux::io_uring_enter(@descriptor .descriptor,
+      VAR result I32 := system::linux::io_uring_enter(@descriptor .descriptor,
         @submission_count 0, @minimum_completion_count minimum, @flags flags,
         @signal_mask address, @signal_mask_size size);
       IF (result == uring_timeout_result || result == uring_interrupted_result) { RETURN FALSE; }
@@ -295,7 +295,7 @@ PRIVATE(MODULE)
     DOC <$ Registers a borrowed eventfd for completion notifications observed by other threads. Registration changes require exclusive processor access. $>
     .register_completion_event FUNCTION(@descriptor I32) MUT
     {
-      IF (syscall::linux::io_uring_register(@descriptor .descriptor, @operation 4,
+      IF (system::linux::io_uring_register(@descriptor .descriptor, @operation 4,
         @argument IBC_GETADDR(@PTR descriptor<-), @count 1) < 0)
       { THROW io_uring_error::registration_failed; }
     }
@@ -303,7 +303,7 @@ PRIVATE(MODULE)
     DOC <$ Removes the completion eventfd registration under exclusive processor access. $>
     .unregister_completion_event FUNCTION() MUT
     {
-      IF (syscall::linux::io_uring_register(@descriptor .descriptor, @operation 5,
+      IF (system::linux::io_uring_register(@descriptor .descriptor, @operation 5,
         @argument NULL, @count 0) < 0) { THROW io_uring_error::registration_failed; }
     }
   }

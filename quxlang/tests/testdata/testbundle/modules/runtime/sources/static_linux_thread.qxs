@@ -414,7 +414,7 @@ DOC <$ Allocates and initializes one independent PT_TLS image. Returns false if 
     @left layout_size,
     @right static_linux_tls_alignment - 1
   );
-  VAR mapping_address ADDRESS := syscall::linux::mmap_anonymous_private(
+  VAR mapping_address ADDRESS := system::linux::mmap_anonymous_private(
     @size mapping_size
   );
   IF ((mapping_address??) == FALSE)
@@ -472,7 +472,7 @@ DOC <$ Releases one PT_TLS backing mapping after its thread has exited. $>
   FUNCTION(@block MUT& static_linux_tls_block)
 {
   VAR address ADDRESS := IBC_GETADDR(@PTR block.mapping.storage);
-  IF (syscall::linux::munmap(@addr address, @len block.mapping.size) != 0)
+  IF (system::linux::munmap(@addr address, @len block.mapping.size) != 0)
   {
     PANIC "Static Linux failed to release a thread TLS mapping.";
   }
@@ -493,18 +493,18 @@ DOC <$ Allocates a 2 MiB downward-growing stack behind one guard page. Returns f
     @left page_size,
     @right static_linux_stack_size
   );
-  VAR address ADDRESS := syscall::linux::mmap_anonymous_private(@size mapping_size);
+  VAR address ADDRESS := system::linux::mmap_anonymous_private(@size mapping_size);
   IF ((address??) == FALSE)
   {
     RETURN FALSE;
   }
-  IF (syscall::linux::mprotect(
+  IF (system::linux::mprotect(
     @addr address,
     @len page_size,
-    @prot syscall::linux::none
+    @prot system::linux::none
   ) != 0)
   {
-    syscall::linux::munmap(@addr address, @len mapping_size);
+    system::linux::munmap(@addr address, @len mapping_size);
     RETURN FALSE;
   }
 
@@ -518,7 +518,7 @@ DOC <$ Unmaps one static-Linux backing mapping. $>
   FUNCTION(@mapping MUT& static_linux_mapping)
 {
   VAR address ADDRESS := IBC_GETADDR(@PTR mapping.storage);
-  IF (syscall::linux::munmap(@addr address, @len mapping.size) != 0)
+  IF (system::linux::munmap(@addr address, @len mapping.size) != 0)
   {
     PANIC "Static Linux failed to release a thread mapping.";
   }
@@ -534,7 +534,7 @@ DOC <$ Waits until the kernel clears a static thread's child-tid word. $>
   VAR observed_tid I32 := child_tid.LOAD#ATOMIC_ACQUIRE();
   LOOP WHILE (observed_tid != 0) DO
   {
-    syscall::linux::futex_wait(
+    system::linux::futex_wait(
       @address IBC_GETADDR(@PTR child_tid<-),
       @expected observed_tid, @timeout NULL
     );

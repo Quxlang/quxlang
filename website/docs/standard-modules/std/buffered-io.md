@@ -36,7 +36,7 @@ File transfers propagate `io::operation_cancelled` on native cancellation and `i
 
 1. Returns a file reference that borrows descriptor 1.
 2. Returns a file reference for the handle that
-   `syscall::windows::get_std_handle(@kind -11)` returns.
+   `system::windows::get_std_handle(@kind -11)` returns.
 
 **Return value**: A non-owning [`io::file_ref`](../io/file-ref.md). The
 reference does not close the stream when the reference is destroyed.
@@ -56,7 +56,7 @@ targets.
 
 1. Returns a file reference that borrows descriptor 0.
 2. Returns a file reference for the handle that
-   `syscall::windows::get_std_handle(@kind -10)` returns.
+   `system::windows::get_std_handle(@kind -10)` returns.
 
 **Return value**: A non-owning [`io::file_ref`](../io/file-ref.md).
 

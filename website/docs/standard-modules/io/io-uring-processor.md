@@ -21,7 +21,7 @@ Linux backend of `io::async_runtime`.
   initialization_failed, resource_release_failed, queue_full,
   submission_failed, registration_failed, wait_failed, invalid_submission
 ];
-::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux::io_uring_submission_entry;
 ::io_uring_completion_result STRUCT
 ::io_uring_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 ::io_uring_submission_id STRUCT
@@ -370,20 +370,20 @@ converts to the reference at the call of `enqueue` or `enqueue_cancel`.
 ## `io::io_uring_submission_entry`
 
 ```quxlang
-::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux::io_uring_submission_entry;
 ```
 
-The alias names the 64-byte native submission entry layout that the `syscall`
+The alias names the 64-byte native submission entry layout that the `system`
 module declares, with the following fields:
 
 | Field | Type | Field | Type |
 | --- | --- | --- | --- |
 | `opcode` | `U8` | `operation_flags` | `U32` |
-| `flags` | `U8` | `user_data` | `syscall::linux::io_uring_address` |
+| `flags` | `U8` | `user_data` | `system::linux::io_uring_address` |
 | `priority` | `U16` | `buffer_index` | `U16` |
 | `descriptor` | `I32` | `personality` | `U16` |
 | `offset` | `U64` | `splice_descriptor` | `I32` |
-| `address` | `syscall::linux::io_uring_address` | `address_3` | `U64` |
+| `address` | `system::linux::io_uring_address` | `address_3` | `U64` |
 | `length` | `U32` | `reserved` | `U64` |
 
 The processor reserves `user_data`. A default-initialized entry has opcode

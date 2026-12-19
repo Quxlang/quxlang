@@ -64,7 +64,7 @@ def prepare_executables(executables, execute):
 
 def counter_description():
     """Returns the native timestamp source recorded by both implementations."""
-    return 'CLOCK_MONOTONIC nanoseconds via Linux syscall' if platform.machine() == 'x86_64' else 'CNTVCT_EL0 with ISB'
+    return 'CLOCK_MONOTONIC nanoseconds via Linux system' if platform.machine() == 'x86_64' else 'CNTVCT_EL0 with ISB'
 
 
 def add_cpp_build_arguments(parser):
@@ -123,7 +123,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     bundle = work / "bundle"
     standard = REPOSITORY / "quxlang/tests/testdata/testbundle/modules"
-    for name in ("std", "runtime", "syscall", "posix", "io"):
+    for name in ("std", "runtime", "system", "posix", "io"):
         shutil.copytree(standard / name, bundle / "modules" / name, dirs_exist_ok=True)
     shutil.copytree(ROOT / "modules/main", bundle / "modules/main", dirs_exist_ok=True)
     config = (ROOT / "qxcbuild.yml").read_text()

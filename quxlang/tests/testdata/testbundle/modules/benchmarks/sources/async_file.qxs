@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::async_files INCLUDE_IF(OS_IS_MACOS || OS_IS_LINUX) NAMESPACE
 {
@@ -21,14 +21,14 @@ IMPORT syscall;
         VAR path [32]BYTE;
         VAR length SZ := (name.END() - name.BEGIN()) AS ASSUME SZ;
         LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO { path[index] := name.BEGIN()[index]; };
-        native := syscall::macos::create_temporary_file(@path path[&0]);
+        native := system::macos::create_temporary_file(@path path[&0]);
         IF (native < 0) { THROW (1 AS I32); }
-        IF (syscall::macos::unlink(@path path[&0]) != 0) { syscall::macos::close(@fd native); THROW (2 AS I32); }
+        IF (system::macos::unlink(@path path[&0]) != 0) { system::macos::close(@fd native); THROW (2 AS I32); }
       }
       STATIC_ELSE
       {
         VAR name STRING_CONSTANT := "quxlang-async-file\0";
-        native := syscall::linux::memfd_create(@name name.BEGIN(), @flags 1);
+        native := system::linux::memfd_create(@name name.BEGIN(), @flags 1);
         IF (native < 0) { THROW (1 AS I32); }
       }
       VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));

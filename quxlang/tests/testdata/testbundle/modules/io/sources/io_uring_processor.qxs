@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Reports standalone io_uring setup, submission, waiting, and resource failures. $>
 ::io_uring_error ENUM
@@ -9,8 +9,8 @@ DOC <$ Reports standalone io_uring setup, submission, waiting, and resource fail
   submission_failed, registration_failed, wait_failed, invalid_submission
 ];
 
-DOC <$ Uses the native 64-byte submission layout declared by the syscall module. $>
-::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux::io_uring_submission_entry;
+DOC <$ Uses the native 64-byte submission layout declared by the system module. $>
+::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux::io_uring_submission_entry;
 
 DOC <$ Carries one signed kernel result, all completion flags, and the terminal status of its submission. $>
 ::io_uring_completion_result STRUCT

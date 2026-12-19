@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ This target supports loading native ELF shared objects in a static process. $>
 ::supports_loading STATIC BOOL := OS_IS_LINUX && ENVIRONMENT_IS_STATIC && (ARCH_IS_ARM64 || ARCH_IS_X64);
@@ -82,7 +82,7 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
   .DESTRUCTOR FUNCTION()
   {
     IF (.storage??) {
-      syscall::linux::munmap(@addr .storage, @len .size);
+      system::linux::munmap(@addr .storage, @len .size);
     }
   }
 
@@ -98,7 +98,7 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
     IF (image.alignment > .page_size) {
       .size := .size +? (image.alignment - .page_size);
     }
-    .storage := syscall::linux::mmap_anonymous_private(@size .size);
+    .storage := system::linux::mmap_anonymous_private(@size .size);
     IF (.storage!?) {
       THROW load_error("Cannot allocate ELF mapping");
     }
@@ -113,9 +113,9 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
     }
   }
 
-  .protect FUNCTION(@address ADDRESS, @size SZ, @flags syscall::linux::prot_flags) CONST
+  .protect FUNCTION(@address ADDRESS, @size SZ, @flags system::linux::prot_flags) CONST
   {
-    IF (syscall::linux::mprotect(@addr address, @len size, @prot flags) != 0) {
+    IF (system::linux::mprotect(@addr address, @len size, @prot flags) != 0) {
       THROW load_error("Cannot protect ELF mapping");
     }
   }
@@ -124,7 +124,7 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
     pages stay inaccessible while indirect function resolvers execute. $>
   .activate FUNCTION(@image CONST& elf_image) CONST
   {
-    .protect(@address .storage, @size .size, @flags syscall::linux::none);
+    .protect(@address .storage, @size .size, @flags system::linux::none);
     VAR previous_end SZ;
     VAR valid_read_only := image.read_only.size == 0;
     LOOP VALUE(index SZ) FROM(0) UNTIL(image.loads.size()) DO {
@@ -134,9 +134,9 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
         THROW load_error("ELF segments share a protection page");
       }
       previous_end := load.address + load.size;
-      VAR flags := syscall::linux::prot_flags::read;
+      VAR flags := system::linux::prot_flags::read;
       IF ((load.flags #&& program::write) != 0) {
-        flags #||= syscall::linux::prot_flags::write;
+        flags #||= system::linux::prot_flags::write;
         // PT_GNU_RELRO may include padding to the end of the last writable page.
         IF (image.read_only.size != 0 && load.contains(@address image.read_only.address, @size 1)) {
           VAR last := image.read_only.address + image.read_only.size - 1;
@@ -144,7 +144,7 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
         }
       }
       IF ((load.flags #&& program::execute) != 0) {
-        flags #||= syscall::linux::prot_flags::exec;
+        flags #||= system::linux::prot_flags::exec;
       }
       .protect(@address .base + start, @size previous_end - start, @flags flags);
     }
@@ -162,7 +162,7 @@ PRIVATE(MODULE) ::mapping INCLUDE_IF(supports_loading) STRUCT ROOTED
       start -= start % .page_size;
       end -= end % .page_size;
       IF (end > start) {
-        .protect(@address .base + start, @size end - start, @flags syscall::linux::prot_flags::read);
+        .protect(@address .base + start, @size end - start, @flags system::linux::prot_flags::read);
       }
     }
   }

@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -229,7 +229,7 @@ PRIVATE(MODULE)
       processor.enqueue(@operation rejected[index]);
     }
     VAR descriptor := processor.ring.descriptor;
-    VAR submitted := syscall::linux::io_uring_enter(@descriptor descriptor, @submission_count 1,
+    VAR submitted := system::linux::io_uring_enter(@descriptor descriptor, @submission_count 1,
       @minimum_completion_count 0, @flags 0, @signal_mask NULL, @signal_mask_size 0);
     TEST_ASSERT(submitted == 1);
     processor.ring.descriptor := -1;
@@ -306,9 +306,9 @@ PRIVATE(MODULE)
     DEFER { DELETE driver; }
     VAR scheduler std::cort_scheduler :(@wake_context NULL, @wake NULL);
     driver->.attach(@scheduler scheduler);
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
+    VAR descriptor I32 := system::linux::eventfd2(@initial 0, @flags system::linux::descriptor_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
-    DEFER { syscall::linux::close(@fd descriptor); }
+    DEFER { system::linux::close(@fd descriptor); }
     VAR poll poll_after_completion;
     poll.driver := driver;
     poll.descriptor := descriptor;
@@ -326,12 +326,12 @@ PRIVATE(MODULE)
     {
       // Release the poll before reporting a missed cancellation.
       VAR value U64 := 1;
-      TEST_ASSERT(syscall::linux::write(@fd descriptor,
+      TEST_ASSERT(system::linux::write(@fd descriptor,
         @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR value<-)), @count 8) == 8);
     }
     poll.finished.acquire();
     TEST_ASSERT(cancel.result == 0);
-    TEST_ASSERT(poll.result == (0 AS I32) - syscall::linux::error_cancelled); // ECANCELED
+    TEST_ASSERT(poll.result == (0 AS I32) - system::linux::error_cancelled); // ECANCELED
   }
 
   DOC <$ Records the delivery order of no-op completions on a single dispatcher. The final callback stops the dispatcher. $>
@@ -471,9 +471,9 @@ PRIVATE(MODULE)
     IF (allow_futex == FALSE) { TEST_ASSERT(driver.futex_wait == FALSE); }
 
     VAR operation pending_worker_poll;
-    operation.descriptor := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
+    operation.descriptor := system::linux::eventfd2(@initial 0, @flags system::linux::descriptor_close_on_exec);
     TEST_ASSERT(operation.descriptor >= 0);
-    DEFER { syscall::linux::close(@fd operation.descriptor); }
+    DEFER { system::linux::close(@fd operation.descriptor); }
     VAR threads std::dynarr#std::thread;
     DEFER
     {
@@ -512,7 +512,7 @@ PRIVATE(MODULE)
     {
       release.release(@count count);
       VAR one U64 := 1;
-      syscall::linux::write(@fd operation.descriptor, @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR one<-)), @count 8);
+      system::linux::write(@fd operation.descriptor, @buffer IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR one<-)), @count 8);
       operation.completed.acquire();
       scheduler.drain();
       TEST_ASSERT(operation.result > 0);

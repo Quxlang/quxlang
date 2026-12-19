@@ -1,7 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
 
 DOC <$ Reads at the descriptor's current position. The descriptor and destination outlive completion. $>
 ::file_stream_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS file_stream_transfer#(@writing FALSE);
@@ -65,7 +64,7 @@ PRIVATE(MODULE)
         operation->.completion.finish();
       }
 
-      ::on_ready INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+      ::on_ready INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@context MUT->VOID, @event CONST->kqueue_event)
       {
         VAR code := kqueue_readiness_error(@event event->);
         IF (code == 0) { run(@context context); RETURN; }

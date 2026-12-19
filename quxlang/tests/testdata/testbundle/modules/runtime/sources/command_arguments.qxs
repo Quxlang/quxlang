@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -14,26 +14,26 @@ PRIVATE(MODULE)
     .CONSTRUCTOR FUNCTION()
     {
       VAR count I32;
-      VAR arguments := syscall::windows::command_line_to_argv_w(@command syscall::windows::get_command_line_w(), @count count<-);
+      VAR arguments := system::windows::command_line_to_argv_w(@command system::windows::get_command_line_w(), @count count<-);
       IF (arguments!?) {
-        THROW syscall::windows::get_last_error();
+        THROW system::windows::get_last_error();
       }
       DEFER {
-        syscall::windows::local_free(@memory IBC_GETADDR(@PTR arguments));
+        system::windows::local_free(@memory IBC_GETADDR(@PTR arguments));
       }
       .entries.reserve(count AS CHECKED SZ);
       LOOP VALUE(index SZ) FROM(0) UNTIL(count AS CHECKED SZ) DO {
-        VAR length := syscall::windows::wide_char_to_multi_byte(@code_page 65001, @flags 0,
+        VAR length := system::windows::wide_char_to_multi_byte(@code_page 65001, @flags 0,
           @input arguments[index], @input_size -1, @output NULL, @output_size 0, @replacement NULL, @used_replacement NULL);
         IF (length == 0) {
-          THROW syscall::windows::get_last_error();
+          THROW system::windows::get_last_error();
         }
         VAR bytes std::dynarr#BYTE;
         bytes.resize(length AS CHECKED SZ);
-        VAR written := syscall::windows::wide_char_to_multi_byte(@code_page 65001, @flags 0,
+        VAR written := system::windows::wide_char_to_multi_byte(@code_page 65001, @flags 0,
           @input arguments[index], @input_size -1, @output bytes[&0], @output_size length, @replacement NULL, @used_replacement NULL);
         IF (written == 0) {
-          THROW syscall::windows::get_last_error();
+          THROW system::windows::get_last_error();
         }
         .entries.push_back(MOVE(bytes));
       }

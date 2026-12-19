@@ -1,15 +1,17 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
   DOC <$ The socket_kind type identifies a socket's transport contract. $>
   ::socket_kind ENUM [connection, listener, datagram];
-  ::native_socket_calls INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux;
-  ::native_socket_calls INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) ALIAS syscall::hosted_posix;
-  ::native_socket_calls INCLUDE_IF(OS_IS_WINDOWS) ALIAS syscall::windows;
+  ::native_socket_calls INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux;
+  ::native_socket_calls INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::native_socket_calls INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::native_socket_calls INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+  ::native_socket_calls INCLUDE_IF(OS_IS_WINDOWS) ALIAS system::windows;
 
   DOC <$ A reader that treats a reset as terminal input receives an empty prefix.
     The default policy reports a reset to the caller. $>

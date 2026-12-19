@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$
   Reads from a file at a byte offset through an async_runtime on a kqueue target. A kernel
@@ -28,7 +28,7 @@ DOC <$
     .outcome VAR transfer_result;
 
     DOC <$ Receives the completion event of a transfer that the kernel performed. $>
-    ::on_event INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_event INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->system::macos::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_file_read;
       operation->.outcome.error := kqueue_transfer_error(@event event->);
@@ -131,7 +131,7 @@ DOC <$
     .outcome VAR transfer_result;
 
     DOC <$ Receives the completion event of a transfer that the kernel performed. $>
-    ::on_event INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->syscall::macos::kernel_event)
+    ::on_event INCLUDE_IF(OS_IS_MACOS) FUNCTION(@context MUT->VOID, @event CONST->system::macos::kernel_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_file_write;
       operation->.outcome.error := kqueue_transfer_error(@event event->);

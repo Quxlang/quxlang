@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::io_uring_processor_tests INCLUDE_IF(OS_IS_LINUX) NAMESPACE
 {
@@ -93,9 +93,9 @@ IMPORT syscall;
   DOC <$ A multishot registration survives intermediate updates and cancellation produces separate terminal notifications. $>
   ::multishot UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec);
+    VAR descriptor I32 := system::linux::eventfd2(@initial 0, @flags system::linux::nonblocking_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
-    DEFER { syscall::linux::close(@fd descriptor); }
+    DEFER { system::linux::close(@fd descriptor); }
     VAR processor io::io_uring_processor;
     VAR poll operation;
     poll.poll := TRUE;
@@ -104,28 +104,28 @@ IMPORT syscall;
     VAR identity := processor.enqueue(@operation poll);
     processor.flush();
     VAR counter U64 := 1;
-    TEST_ASSERT(syscall::linux::write(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
+    TEST_ASSERT(system::linux::write(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
     receive(@processor processor);
     TEST_ASSERT(poll.notifications != 0 && poll.final_notifications == 0);
-    TEST_ASSERT(syscall::linux::read(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
+    TEST_ASSERT(system::linux::read(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
     counter := 1;
-    TEST_ASSERT(syscall::linux::write(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
+    TEST_ASSERT(system::linux::write(@fd descriptor, @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8);
     receive(@processor processor);
     TEST_ASSERT(poll.notifications >= 2 && poll.final_notifications == 0);
     processor.enqueue_cancel(@submission identity, @notification cancelled);
     processor.flush();
     LOOP WHILE(processor.pending_count() != 0) DO { receive(@processor processor); };
     TEST_ASSERT(poll.final_notifications == 1);
-    TEST_ASSERT(poll.last_result == (0 AS I32) - syscall::linux::error_cancelled);
+    TEST_ASSERT(poll.last_result == (0 AS I32) - system::linux::error_cancelled);
     TEST_ASSERT(cancelled.final_notifications == 1 && cancelled.last_result == 0);
   }
 
   DOC <$ Completion notification signals a registered eventfd independently of callback dispatch. $>
   ::completion_event UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
   {
-    VAR descriptor I32 := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec);
+    VAR descriptor I32 := system::linux::eventfd2(@initial 0, @flags system::linux::nonblocking_close_on_exec);
     TEST_ASSERT(descriptor >= 0);
-    DEFER { syscall::linux::close(@fd descriptor); }
+    DEFER { system::linux::close(@fd descriptor); }
     VAR processor io::io_uring_processor;
     processor.register_completion_event(@descriptor descriptor);
     VAR item operation;
@@ -136,7 +136,7 @@ IMPORT syscall;
     VAR received BOOL;
     AUTO observe := -<
     {
-      received := syscall::linux::read(@fd descriptor,
+      received := system::linux::read(@fd descriptor,
         @buffer IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR counter<-)), @count 8) == 8;
     };
     VAR observer std::thread := std::thread(observe);

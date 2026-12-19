@@ -37,7 +37,7 @@ Blocking and wake-up use one address-wait mechanism for each operating system:
 
 | Condition | Wait | Wake |
 | --- | --- | --- |
-| `OS_IS_LINUX` | `syscall::linux::futex_wait` | `syscall::linux::futex_wake` |
+| `OS_IS_LINUX` | `system::linux::futex_wait` | `system::linux::futex_wake` |
 | `OS_IS_WINDOWS` | `WaitOnAddress` with an infinite timeout | `WakeByAddressSingle` and `WakeByAddressAll` |
 | `OS_IS_MACOS` | `RUNTIME_MODULE::wait_at_u32_address` | `RUNTIME_MODULE::notify_one_at_address` and `RUNTIME_MODULE::notify_all_at_address` |
 
@@ -65,7 +65,7 @@ the output.
 | | Any other target | Every member function is `UNIMPLEMENTED`. |
 | `ordering_mutex` | `(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) || OS_IS_BSD` | A contained `thin_mutex` |
 | | `ENVIRONMENT_IS_GLIBC` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `OS_IS_LINUX && ARCH_IS_X64 && ENVIRONMENT_IS_GLIBC` holds. |
-| | `OS_IS_WINDOWS` | `CRITICAL_SECTION`. Module `syscall` declares the required bindings only when `ARCH_IS_X64` holds. |
+| | `OS_IS_WINDOWS` | `CRITICAL_SECTION`. Module `system` declares the required bindings only when `ARCH_IS_X64` holds. |
 | | `OS_IS_MACOS` | `pthread_mutex_t`. Module `posix` declares the required bindings only when `ARCH_IS_X64` or `ARCH_IS_ARM64` holds. |
 | | Any other target | Every member function is `UNIMPLEMENTED`. |
 | `unfair_mutex` | `OS_IS_LINUX`, `OS_IS_BSD`, `OS_IS_WINDOWS`, or `OS_IS_MACOS` | One `ATOMIC#I32` with address waits |

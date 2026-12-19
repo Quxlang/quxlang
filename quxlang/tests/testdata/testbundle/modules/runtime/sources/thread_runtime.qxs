@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 ::THREAD_DESTRUCTOR_NODE STRUCT
 {
@@ -107,7 +107,7 @@ PRIVATE(MODULE)
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       ASSERT(thread_exit_slot_initialized, "Thread exit slot is not initialized.");
-      IF (syscall::windows::fls_set_value(
+      IF (system::windows::fls_set_value(
         @index thread_exit_slot,
         @state IBC_GETADDR(@PTR state<-)
       ) == 0)
@@ -134,7 +134,7 @@ PRIVATE(MODULE)
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      IF (syscall::windows::fls_set_value(@index thread_exit_slot, @state NULL) == 0)
+      IF (system::windows::fls_set_value(@index thread_exit_slot, @state NULL) == 0)
       {
         PANIC "FlsSetValue failed while disarming Quxlang TLS teardown.";
       }
@@ -159,7 +159,7 @@ PRIVATE(MODULE)
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
-    thread_exit_slot := syscall::windows::fls_alloc(@callback thread_exit_callback<-);
+    thread_exit_slot := system::windows::fls_alloc(@callback thread_exit_callback<-);
     IF (thread_exit_slot == 4294967295)
     {
       PANIC "FlsAlloc failed for Quxlang TLS teardown.";

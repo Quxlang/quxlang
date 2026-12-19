@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 IMPORT posix;
 
 DOC <$
@@ -10,7 +10,7 @@ DOC <$
   1-byte, 2-byte, 4-byte and 8-byte values.
   Returns false for unsupported sizes or platforms, null or misaligned addresses,
   or an operating-system failure. Having no waiters is successful.
-  Linux uses the shared futex key, matching syscall::linux::futex_wait.
+  Linux uses the shared futex key, matching system::linux::futex_wait.
   The other systems use process-local address waits.
   The caller must publish the new atomic value before notifying.
   $>
@@ -38,21 +38,21 @@ DOC <$
 
   STATIC_IF(OS_IS_LINUX)
   {
-    RETURN syscall::linux::futex_wake(@address address, @count 2147483647) >= 0;
+    RETURN system::linux::futex_wake(@address address, @count 2147483647) >= 0;
   }
   STATIC_ELSE STATIC_IF(OS_IS_BSD) {
-    RETURN syscall::bsd::wake_at_address(@address address, @count 2147483647);
+    RETURN native_libc::wake_at_address(@address address, @count 2147483647);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    VAR status I32 := syscall::macos::wake_by_address_all(@address address, @size size, @flags 0);
+    VAR status I32 := system::macos::wake_by_address_all(@address address, @size size, @flags 0);
     // Darwin reports ENOENT when no thread is waiting at this address.
-    RETURN status == 0 || syscall::macos::error_number()-> == 2;
+    RETURN status == 0 || system::macos::error_number()-> == 2;
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     // The Windows wake API has no failure result.
-    syscall::windows::wake_by_address_all(@address address);
+    system::windows::wake_by_address_all(@address address);
     RETURN TRUE;
   }
   STATIC_ELSE
@@ -68,7 +68,7 @@ DOC <$
   1-byte, 2-byte, 4-byte and 8-byte values.
   Returns false for unsupported sizes, null or misaligned addresses,
   or an operating-system failure. Having no waiters is successful.
-  Linux uses the shared futex key, matching syscall::linux::futex_wait.
+  Linux uses the shared futex key, matching system::linux::futex_wait.
   The other systems use process-local address waits.
   The caller must publish the new atomic value before notifying.
   $>
@@ -99,21 +99,21 @@ DOC <$
 
   STATIC_IF(OS_IS_LINUX)
   {
-    RETURN syscall::linux::futex_wake(@address address, @count 1) >= 0;
+    RETURN system::linux::futex_wake(@address address, @count 1) >= 0;
   }
   STATIC_ELSE STATIC_IF(OS_IS_BSD) {
-    RETURN syscall::bsd::wake_at_address(@address address, @count 1);
+    RETURN native_libc::wake_at_address(@address address, @count 1);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS)
   {
-    VAR status I32 := syscall::macos::wake_by_address_any(@address address, @size size, @flags 0);
+    VAR status I32 := system::macos::wake_by_address_any(@address address, @size size, @flags 0);
     // Darwin reports ENOENT when no thread is waiting at this address.
-    RETURN status == 0 || syscall::macos::error_number()-> == 2;
+    RETURN status == 0 || system::macos::error_number()-> == 2;
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
   {
     // The Windows wake API has no failure result.
-    syscall::windows::wake_by_address_single(@address address);
+    system::windows::wake_by_address_single(@address address);
     RETURN TRUE;
   }
   STATIC_ELSE
@@ -134,36 +134,36 @@ DOC <$
     RETURN;
   }
   STATIC_IF(OS_IS_LINUX) {
-    VAR duration syscall::linux::futex_timeout;
-    VAR timeout CONST->syscall::linux::futex_timeout;
+    VAR duration system::linux::futex_timeout;
+    VAR timeout CONST->system::linux::futex_timeout;
     IF (milliseconds != 4294967295) {
       duration.seconds := (milliseconds / 1000) AS CHECKED I32;
       duration.nanoseconds := ((milliseconds % 1000) * 1000000) AS CHECKED I32;
       timeout := duration<-;
     }
-    syscall::linux::futex_wait(@address address, @expected expected AS PARTIAL I32, @timeout timeout);
+    system::linux::futex_wait(@address address, @expected expected AS PARTIAL I32, @timeout timeout);
   }
   STATIC_ELSE STATIC_IF(OS_IS_BSD) {
-    VAR duration syscall::timespec64;
-    VAR timeout CONST->syscall::timespec64;
+    VAR duration system::timespec64;
+    VAR timeout CONST->system::timespec64;
     IF (milliseconds != 4294967295) {
       duration.seconds := (milliseconds / 1000) AS I64;
       duration.nanoseconds := ((milliseconds % 1000) * 1000000) AS I64;
       timeout := duration<-;
     }
-    syscall::bsd::wait_at_address(@address address, @expected expected, @timeout timeout);
+    native_libc::wait_at_address(@address address, @expected expected, @timeout timeout);
   }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS) {
     IF (milliseconds == 4294967295) {
-      syscall::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
+      system::macos::wait_on_address(@address address, @value expected AS U64, @size SIZEOF(U32), @flags 0);
     } ELSE {
-      syscall::macos::wait_on_address_with_timeout(@address address, @value expected AS U64, @size SIZEOF(U32),
+      system::macos::wait_on_address_with_timeout(@address address, @value expected AS U64, @size SIZEOF(U32),
         @flags 0, @clock 32, @nanoseconds (milliseconds AS U64) * 1000000);
     }
   }
   STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) {
     VAR compared I32 := expected AS PARTIAL I32;
-    syscall::windows::wait_on_address(@address address, @compare_address compared<-,
+    system::windows::wait_on_address(@address address, @compare_address compared<-,
       @address_size SIZEOF(U32), @milliseconds milliseconds);
   }
   STATIC_ELSE { UNIMPLEMENTED; }
@@ -172,8 +172,8 @@ DOC <$
 DOC <$ Gives runnable threads an opportunity to complete contended operations. $>
 ::yield_thread_execution FUNCTION()
 {
-  STATIC_IF(OS_IS_LINUX) { syscall::linux::sched_yield(); }
+  STATIC_IF(OS_IS_LINUX) { system::linux::sched_yield(); }
   STATIC_ELSE STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { posix::sched_yield(); }
-  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { syscall::windows::switch_to_thread(); }
+  STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) { system::windows::switch_to_thread(); }
   STATIC_ELSE { UNIMPLEMENTED; }
 }

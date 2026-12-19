@@ -2,7 +2,6 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
 
 DOC <$
   Connects a TCP socket to an endpoint through an async_runtime on macOS. The
@@ -24,7 +23,7 @@ DOC <$
     .destination VAR endpoint;
 
     DOC <$ Reads the outcome of the nonblocking connect after the socket becomes writable. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_connect;
       TRY
@@ -115,7 +114,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_accept;
       VAR finished BOOL := TRUE;
@@ -212,7 +211,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_read;
       VAR finished BOOL := TRUE;
@@ -311,7 +310,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_write;
       VAR finished BOOL := TRUE;
@@ -407,7 +406,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_send;
       VAR finished BOOL := TRUE;
@@ -502,7 +501,7 @@ DOC <$
     }
 
     DOC <$ Continues the operation after a readiness event. The operation either completes or registers another wait. $>
-    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::on_ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR operation := context AS REINTERPRET MUT->kqueue_socket_receive;
       VAR finished BOOL := TRUE;

@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::runtime_operation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
 {
@@ -12,9 +12,9 @@ IMPORT syscall;
     VAR name STRING_CONSTANT := "/tmp/quxlang-io-XXXXXX";
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
-    VAR native I32 := syscall::hosted_posix::create_temporary_file(@path path[&0]);
+    VAR native I32 := native_libc::create_temporary_file(@path path[&0]);
     TEST_ASSERT(native >= 0);
-    TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0);
+    TEST_ASSERT(native_libc::unlink(@path path[&0]) == 0);
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
 
@@ -22,7 +22,7 @@ IMPORT syscall;
   ::temporary_file INCLUDE_IF(OS_IS_LINUX) FUNCTION(): io::file
   {
     VAR name STRING_CONSTANT := "quxlang-runtime\0";
-    VAR native I32 := syscall::linux::memfd_create(@name name.BEGIN(), @flags 1);
+    VAR native I32 := system::linux::memfd_create(@name name.BEGIN(), @flags 1);
     TEST_ASSERT(native >= 0);
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
@@ -165,10 +165,10 @@ IMPORT syscall;
     VAR limit U32;
     VAR length SZ := SIZEOF(U32);
     VAR name STRING_CONSTANT := "kern.aioprocmax\0";
-    TEST_ASSERT(syscall::macos::sysctlbyname(@name name.BEGIN(),
+    TEST_ASSERT(system::macos::sysctlbyname(@name name.BEGIN(),
       @old_value IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR limit<-)), @old_size length<-,
       @new_value NULL, @new_size 0) == 0);
-    VAR held std::dynarr#syscall::macos::async_control_block;
+    VAR held std::dynarr#system::macos::async_control_block;
     held.resize((limit AS SZ) + 1);
     VAR scratch [1]BYTE;
     VAR accepted SZ;
@@ -176,19 +176,19 @@ IMPORT syscall;
     {
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(accepted) DO
       {
-        LOOP WHILE(syscall::macos::aio_return(@control held[index]<-) < 0 && syscall::macos::errno_location()-> == 36) DO
+        LOOP WHILE(system::macos::aio_return(@control held[index]<-) < 0 && system::macos::errno_location()-> == 36) DO
         { RUNTIME_MODULE::yield_thread_execution(); };
       };
     }
     LOOP WHILE(accepted < held.size()) DO
     {
-      VAR control MUT& syscall::macos::async_control_block := held[accepted];
+      VAR control MUT& system::macos::async_control_block := held[accepted];
       control.descriptor := descriptor.native_handle();
       control.buffer := scratch[&0];
       control.byte_count := 1;
       control.offset := 1;
-      IF (syscall::macos::aio_read(@control control<-) != 0)
-      { TEST_ASSERT(syscall::macos::errno_location()-> == 35); BREAK; }
+      IF (system::macos::aio_read(@control control<-) != 0)
+      { TEST_ASSERT(system::macos::errno_location()-> == 35); BREAK; }
       accepted++;
     };
     TEST_ASSERT(accepted < held.size());
@@ -343,7 +343,7 @@ IMPORT syscall;
     .interest FUNCTION() CONST NOEXCEPT: io::epoll_events { RETURN io::epoll_events::readable; }
     .notify FUNCTION(@events io::epoll_events) MUT NOEXCEPT: io::operation_status
     {
-      syscall::linux::close(@fd .watched.native_handle());
+      system::linux::close(@fd .watched.native_handle());
       RETURN io::operation_status::pending;
     }
     .rearm_failed FUNCTION() MUT NOEXCEPT { .failed.set_value(); }
@@ -373,16 +373,16 @@ IMPORT syscall;
     TEST_ASSERT(runtime.io_uring_worker_counts().has_value() == FALSE);
     // EFD_NONBLOCK | EFD_CLOEXEC. A nonzero counter is readable at once.
     VAR closing closing_waiter;
-    closing.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags syscall::linux::nonblocking_close_on_exec));
+    closing.watched := io::io_descriptor_ref(@native_handle system::linux::eventfd2(@initial 1, @flags system::linux::nonblocking_close_on_exec));
     TEST_ASSERT(closing.watched.is_valid());
     VAR failed := closing.failed.get_future();
     runtime.watch_epoll(closing);
     failed.get();
 
     VAR later notified_waiter;
-    later.watched := io::io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 1, @flags syscall::linux::nonblocking_close_on_exec));
+    later.watched := io::io_descriptor_ref(@native_handle system::linux::eventfd2(@initial 1, @flags system::linux::nonblocking_close_on_exec));
     TEST_ASSERT(later.watched.is_valid());
-    DEFER { syscall::linux::close(@fd later.watched.native_handle()); }
+    DEFER { system::linux::close(@fd later.watched.native_handle()); }
     VAR notified := later.notified.get_future();
     runtime.watch_epoll(later);
     notified.get();

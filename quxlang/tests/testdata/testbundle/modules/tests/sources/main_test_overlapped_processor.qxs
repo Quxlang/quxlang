@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::overlapped_processor_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 {
@@ -93,28 +93,28 @@ IMPORT syscall;
   ::positioned_transfers UNIT_TEST
   {
     VAR processor io::overlapped_processor;
-    VAR name std::string := std::fmt#("quxlang-overlapped-{process_id}.tmp")(@process_id syscall::windows::get_current_process_id());
+    VAR name std::string := std::fmt#("quxlang-overlapped-{process_id}.tmp")(@process_id system::windows::get_current_process_id());
     VAR path [64]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(name.size()) DO { path[index] := name[index]; };
-    VAR handle ADDRESS := syscall::windows::create_file_a(@path path[&0],
+    VAR handle ADDRESS := system::windows::create_file_a(@path path[&0],
       @desired_access 3221225472, @share_mode 0, @security_attributes NULL, @creation_disposition 1,
       @flags 1140850688, @template_file NULL); // CREATE_NEW, FILE_FLAG_OVERLAPPED | FILE_FLAG_DELETE_ON_CLOSE
     VAR descriptor io::io_descriptor_ref :(@native_handle handle);
     TEST_ASSERT(descriptor.is_valid());
-    DEFER { syscall::windows::close_handle(@handle handle); }
+    DEFER { system::windows::close_handle(@handle handle); }
     VAR binding := processor.associate(@descriptor descriptor);
     VAR borrowed := descriptor;
     VAR repeated := processor.associate(@descriptor borrowed);
     VAR rejected BOOL;
 
     VAR item operation;
-    AUTO reject := -< [] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32 = 5;
+    AUTO reject := -< [] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32 = 5;
     rejected := FALSE;
     TRY { binding.submit(@request item.request, @start reject); }
     CATCH failure CONST& io::overlapped_error { rejected := failure.code == 5; }
     TEST_ASSERT(rejected && processor.pending_count() == 0 && item.count == 0);
 
-    AUTO fail := -< [] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32 { THROW (27 AS I32); };
+    AUTO fail := -< [] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32 { THROW (27 AS I32); };
     rejected := FALSE;
     TRY { binding.submit(@request item.request, @start fail); }
     CATCH failure CONST& I32 { rejected := failure == 27; }
@@ -123,11 +123,11 @@ IMPORT syscall;
     VAR data [3]BYTE;
     data[0] := 9; data[1] := 25; data[2] := 64;
     VAR dispatched_during_write SZ;
-    AUTO write := -< [data, processor, dispatched_during_write] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+    AUTO write := -< [data, processor, dispatched_during_write] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32
     {
       VAR code U32;
-      IF (syscall::windows::write_file(@handle handle, @buffer data[&0], @count 3, @transferred NULL, @overlapped overlapped) == 0)
-      { code := syscall::windows::get_last_error(); }
+      IF (system::windows::write_file(@handle handle, @buffer data[&0], @count 3, @transferred NULL, @overlapped overlapped) == 0)
+      { code := system::windows::get_last_error(); }
       IF (code == 0 || code == 997)
       { dispatched_during_write := processor.process_completions(@maximum 1, @timeout_milliseconds -1); }
       RETURN code;
@@ -138,22 +138,22 @@ IMPORT syscall;
     TEST_ASSERT(item.count == 1 && item.result.transferred == 3 && item.result.error == 0);
 
     VAR readback [5]BYTE;
-    AUTO read := -< [readback] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+    AUTO read := -< [readback] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32
     {
-      IF (syscall::windows::read_file(@handle handle, @buffer readback[&0],
+      IF (system::windows::read_file(@handle handle, @buffer readback[&0],
         @count 5, @transferred NULL, @overlapped overlapped) != 0) { RETURN 0; }
-      RETURN syscall::windows::get_last_error();
+      RETURN system::windows::get_last_error();
     };
     VAR first_wake operation;
     VAR middle_wake operation;
     VAR final_wake operation;
     VAR another operation;
     VAR second_buffer [3]BYTE;
-    AUTO another_read := -< [second_buffer] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+    AUTO another_read := -< [second_buffer] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32
     {
-      IF (syscall::windows::read_file(@handle handle, @buffer second_buffer[&0], @count 3,
+      IF (system::windows::read_file(@handle handle, @buffer second_buffer[&0], @count 3,
         @transferred NULL, @overlapped overlapped) != 0) { RETURN 0; }
-      RETURN syscall::windows::get_last_error();
+      RETURN system::windows::get_last_error();
     };
     processor.post(@request first_wake.request, @transferred 11);
     repeated.submit(@request item.request, @start read);
@@ -182,31 +182,31 @@ IMPORT syscall;
   {
     VAR processor io::overlapped_processor;
     VAR startup [64]U64;
-    TEST_ASSERT(syscall::windows::socket_startup(@version 514, @data IBC_GETADDR(@PTR startup[&0])) == 0);
-    DEFER { syscall::windows::socket_cleanup(); }
-    VAR socket UINTPTR := syscall::windows::socket(@family 2, @kind 2, @protocol 17, @information NULL, @group 0, @flags 1);
+    TEST_ASSERT(system::windows::socket_startup(@version 514, @data IBC_GETADDR(@PTR startup[&0])) == 0);
+    DEFER { system::windows::socket_cleanup(); }
+    VAR socket UINTPTR := system::windows::socket(@family 2, @kind 2, @protocol 17, @information NULL, @group 0, @flags 1);
     TEST_ASSERT(socket != (0 AS UINTPTR) #!!);
-    DEFER { syscall::windows::socket_close(@socket socket); }
-    VAR address syscall::socket_address_storage;
+    DEFER { system::windows::socket_close(@socket socket); }
+    VAR address system::socket_address_storage;
     VAR bytes MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR address<-));
     bytes[0] := 2; bytes[4] := 127; bytes[7] := 1; // AF_INET, loopback, ephemeral port.
-    TEST_ASSERT(syscall::windows::bind(@socket socket, @address address<-, @length 16) == 0);
+    TEST_ASSERT(system::windows::bind(@socket socket, @address address<-, @length 16) == 0);
     VAR binding := processor.associate(@descriptor io::io_descriptor_ref(@native_handle (NULL AS ADDRESS) + socket));
     VAR item operation;
     VAR payload BYTE;
-    VAR buffer syscall::windows::socket_buffer;
+    VAR buffer system::windows::socket_buffer;
     buffer.length := 1;
     buffer.data := IBC_GETADDR(@PTR payload<-);
     VAR flags U32;
     VAR canceled BOOL;
     VAR dispatched_during_receive SZ;
     AUTO receive := -< [buffer, flags, canceled, binding, item, processor, dispatched_during_receive]
-      (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+      (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32
     {
-      VAR status I32 := syscall::windows::socket_receive(@socket handle - (NULL AS ADDRESS),
+      VAR status I32 := system::windows::socket_receive(@socket handle - (NULL AS ADDRESS),
         @buffers buffer<-, @count 1, @transferred NULL, @flags flags<-, @overlapped overlapped, @completion NULL);
       VAR code U32;
-      IF (status != 0) { code := syscall::windows::socket_last_error() AS ASSUME U32; }
+      IF (status != 0) { code := system::windows::socket_last_error() AS ASSUME U32; }
       IF (code == 997)
       {
         canceled := binding.cancel(@request item.request);

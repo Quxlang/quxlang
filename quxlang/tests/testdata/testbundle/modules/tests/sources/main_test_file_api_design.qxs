@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::file_api_design NAMESPACE
 {
@@ -180,7 +180,7 @@ IMPORT syscall;
   ::nonblocking_pipe_read INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    TEST_ASSERT(system::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
@@ -206,10 +206,10 @@ IMPORT syscall;
   ::short_write_contract INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
+    TEST_ASSERT(system::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0); // O_NONBLOCK
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
-    VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ; // F_GETPIPE_SZ
+    VAR capacity := system::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ; // F_GETPIPE_SZ
     TEST_ASSERT(capacity > 0);
     VAR payload io::buffer;
     payload.resize(capacity * 2);
@@ -246,7 +246,7 @@ IMPORT syscall;
   DOC <$ An intercepted blocking file read releases the sole scheduler worker until its native transfer completes. $>
   ::interception_preserves_scheduling INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
   {
-    VAR native := syscall::linux::eventfd2(@initial 0, @flags syscall::linux::descriptor_close_on_exec);
+    VAR native := system::linux::eventfd2(@initial 0, @flags system::linux::descriptor_close_on_exec);
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
     VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
@@ -370,10 +370,10 @@ IMPORT syscall;
       LOOP VALUE(scenario) FROM(0 AS SZ) UNTIL(3) DO
       {
         VAR descriptors [2]I32;
-        TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 0) == 0);
+        TEST_ASSERT(system::linux::make_pipe(@descriptors descriptors[&0], @flags 0) == 0);
         VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
         VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
-        VAR capacity := syscall::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ;
+        VAR capacity := system::linux::fcntl(@socket descriptors[1], @command 1032, @argument 0) AS CHECKED SZ;
         VAR requested := capacity * 2;
         VAR sent := requested;
         IF (scenario != 0) { sent -= 1; }
@@ -433,7 +433,7 @@ IMPORT syscall;
   ::buffered_partial_read INCLUDE_IF(OS_IS_LINUX && ARCH_IS_X64) UNIT_TEST
   {
     VAR descriptors [2]I32;
-    TEST_ASSERT(syscall::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);
+    TEST_ASSERT(system::linux::make_pipe(@descriptors descriptors[&0], @flags 2048) == 0);
     VAR input io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[0])));
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR bytes [3]BYTE :[65, 66, 10];

@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Reports failures from the Linux epoll processor. $>
 ::epoll_error INCLUDE_IF(OS_IS_LINUX) ENUM
@@ -75,7 +75,7 @@ PRIVATE(MODULE)
   DOC <$ Stores the native EPOLLONESHOT mask, which disarms a kernel registration when the kernel reports it. $>
   ::epoll_one_shot STATIC U32 := 1073741824;
   DOC <$ Stores the native EPOLL_CLOEXEC flag. $>
-  ::epoll_close_on_exec INCLUDE_IF(OS_IS_LINUX) STATIC I32 := syscall::linux::descriptor_close_on_exec;
+  ::epoll_close_on_exec INCLUDE_IF(OS_IS_LINUX) STATIC I32 := system::linux::descriptor_close_on_exec;
   DOC <$ Stores the raw Linux ENOENT result for a descriptor without a kernel registration. $>
   ::epoll_missing_result STATIC I32 := -2;
   DOC <$ Stores the raw Linux EBADF result for a closed descriptor. $>
@@ -92,25 +92,25 @@ PRIVATE(MODULE)
 
     .CONSTRUCTOR FUNCTION()
     {
-      .descriptor := io_descriptor_ref(@native_handle syscall::linux::epoll_create1(@flags epoll_close_on_exec));
+      .descriptor := io_descriptor_ref(@native_handle system::linux::epoll_create1(@flags epoll_close_on_exec));
       IF (.descriptor.is_valid() == FALSE) { THROW epoll_error::initialization_failed; }
     }
     .DESTRUCTOR FUNCTION()
     {
-      IF (syscall::linux::close(@fd .descriptor.native_handle()) < 0) { PANIC "Cannot close an epoll descriptor."; }
+      IF (system::linux::close(@fd .descriptor.native_handle()) < 0) { PANIC "Cannot close an epoll descriptor."; }
     }
 
     DOC <$ Applies a native registration change and returns the Linux status code. $>
-    .control FUNCTION(@operation I32, @target io_descriptor_ref, @event CONST->syscall::linux::epoll_event) CONST: I32
+    .control FUNCTION(@operation I32, @target io_descriptor_ref, @event CONST->system::linux::epoll_event) CONST: I32
     {
-      RETURN syscall::linux::epoll_ctl(@queue .descriptor.native_handle(),
+      RETURN system::linux::epoll_ctl(@queue .descriptor.native_handle(),
         @operation operation, @descriptor target.native_handle(), @event event);
     }
 
     DOC <$ Arms a descriptor with a generation that identifies this set of interests in future kernel events. $>
     .arm FUNCTION(@operation I32, @target io_descriptor_ref, @flags U32, @generation U32) CONST: I32
     {
-      VAR event syscall::linux::epoll_event;
+      VAR event system::linux::epoll_event;
       event.events := flags;
       event.data[0] := target.native_handle() AS PARTIAL U32;
       event.data[1] := generation;
@@ -126,9 +126,9 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Transfers at most maximum events. A timeout or signal interruption returns an empty batch. $>
-    .wait FUNCTION(@events MUT->syscall::linux::epoll_event, @maximum I32, @timeout_milliseconds I32) CONST: SZ
+    .wait FUNCTION(@events MUT->system::linux::epoll_event, @maximum I32, @timeout_milliseconds I32) CONST: SZ
     {
-      VAR count I32 := syscall::linux::epoll_wait(@queue .descriptor.native_handle(),
+      VAR count I32 := system::linux::epoll_wait(@queue .descriptor.native_handle(),
         @event events, @maximum maximum, @timeout timeout_milliseconds);
       IF (count == epoll_interrupted_result) { RETURN 0; }
       IF (count < 0) { THROW epoll_error::wait_failed; }
@@ -150,15 +150,15 @@ PRIVATE(MODULE)
     .attach FUNCTION(@queue CONST& linux_epoll_queue) MUT
     {
       // EFD_NONBLOCK | EFD_CLOEXEC
-      VAR counter io_descriptor_ref := io_descriptor_ref(@native_handle syscall::linux::eventfd2(@initial 0, @flags syscall::linux::nonblocking_close_on_exec));
+      VAR counter io_descriptor_ref := io_descriptor_ref(@native_handle system::linux::eventfd2(@initial 0, @flags system::linux::nonblocking_close_on_exec));
       IF (counter.is_valid() == FALSE) { THROW epoll_error::initialization_failed; }
-      VAR event syscall::linux::epoll_event;
+      VAR event system::linux::epoll_event;
       // EPOLLIN | EPOLLET
       event.events := 2147483649;
       event.data[0] := (0 AS U32) #!!;
       IF (queue.control(@operation epoll_control_add, @target counter, @event event<-) != 0)
       {
-        syscall::linux::close(@fd counter.native_handle());
+        system::linux::close(@fd counter.native_handle());
         THROW epoll_error::initialization_failed;
       }
       .descriptor := counter;
@@ -169,7 +169,7 @@ PRIVATE(MODULE)
     {
       IF (.descriptor.is_valid())
       {
-        IF (syscall::linux::close(@fd .descriptor.native_handle()) < 0) { PANIC "Cannot close an epoll wake descriptor."; }
+        IF (system::linux::close(@fd .descriptor.native_handle()) < 0) { PANIC "Cannot close an epoll wake descriptor."; }
       }
     }
 
@@ -180,7 +180,7 @@ PRIVATE(MODULE)
       VAR bytes CONST=>>BYTE := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR increment<-));
       LOOP DO
       {
-        VAR count I32 := syscall::linux::write(@fd .descriptor.native_handle(), @buffer bytes, @count 8) AS PARTIAL I32;
+        VAR count I32 := system::linux::write(@fd .descriptor.native_handle(), @buffer bytes, @count 8) AS PARTIAL I32;
         IF (count == 8) { RETURN; }
         IF (count != epoll_interrupted_result) { PANIC "Cannot signal an epoll wake descriptor."; }
       };
@@ -519,7 +519,7 @@ DOC <$
     VAR transferred SZ;
     VAR notified SZ;
     VAR rearm_failed BOOL;
-    VAR batch [epoll_batch_capacity]syscall::linux::epoll_event;
+    VAR batch [epoll_batch_capacity]system::linux::epoll_event;
     LOOP WHILE(transferred < maximum) DO
     {
       VAR capacity SZ := maximum - transferred;
@@ -529,7 +529,7 @@ DOC <$
       VAR index SZ;
       LOOP WHILE(index < count) DO
       {
-        VAR event CONST& syscall::linux::epoll_event := batch[index];
+        VAR event CONST& system::linux::epoll_event := batch[index];
         index++;
         notified := notified + .dispatch(@access access, @descriptor io_descriptor_ref(@native_handle event.data[0] AS PARTIAL I32),
           @generation event.data[1],

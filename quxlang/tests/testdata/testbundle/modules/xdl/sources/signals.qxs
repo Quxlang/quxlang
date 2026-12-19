@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT dynamic;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 {
@@ -38,7 +38,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
       bits := IBC_LOAD#U64(@ADDR requested) #&& application_signals;
       requested := IBC_GETADDR(@PTR bits<-);
     }
-    RETURN 0 - syscall::linux::signal_mask(@operation operation, @requested requested,
+    RETURN 0 - system::linux::signal_mask(@operation operation, @requested requested,
       @previous previous, @size SIZEOF(U64));
   }
 

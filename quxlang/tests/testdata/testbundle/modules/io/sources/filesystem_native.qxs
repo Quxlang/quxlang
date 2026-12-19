@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -21,10 +21,10 @@ PRIVATE(MODULE)
     STATIC_ELSE
     {
       VAR outcome transfer_result;
-      VAR event ADDRESS := syscall::windows::create_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
-      IF (event == NULL) { outcome.error := syscall::windows::get_last_error(); RETURN outcome; }
-      DEFER { syscall::windows::close_handle(@handle event); }
-      VAR request syscall::windows::overlapped;
+      VAR event ADDRESS := system::windows::create_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
+      IF (event == NULL) { outcome.error := system::windows::get_last_error(); RETURN outcome; }
+      DEFER { system::windows::close_handle(@handle event); }
+      VAR request system::windows::overlapped;
       request.offset := offset AS PARTIAL U32;
       request.offset_high := (offset #-- 32) AS ASSUME U32;
       // The low bit suppresses completion-port delivery for this synchronous call.
@@ -33,24 +33,24 @@ PRIVATE(MODULE)
       VAR accepted I32;
       STATIC_IF(writing)
       {
-        accepted := syscall::windows::write_file(@handle descriptor.native_handle(), @buffer buffer.data,
+        accepted := system::windows::write_file(@handle descriptor.native_handle(), @buffer buffer.data,
           @count windows_transfer_size(@size buffer.size), @transferred transferred<-, @overlapped request<-);
       }
       STATIC_ELSE
       {
-        accepted := syscall::windows::read_file(@handle descriptor.native_handle(), @buffer buffer.data,
+        accepted := system::windows::read_file(@handle descriptor.native_handle(), @buffer buffer.data,
           @count windows_transfer_size(@size buffer.size), @transferred transferred<-, @overlapped request<-);
       }
       VAR code U32;
       IF (accepted == 0)
       {
-        code := syscall::windows::get_last_error();
+        code := system::windows::get_last_error();
         IF (code == 997)
         {
-          accepted := syscall::windows::get_overlapped_result(@handle descriptor.native_handle(), @overlapped request<-,
+          accepted := system::windows::get_overlapped_result(@handle descriptor.native_handle(), @overlapped request<-,
             @transferred transferred<-, @wait 1);
           IF (accepted != 0) { code := 0; }
-          ELSE { code := syscall::windows::get_last_error(); }
+          ELSE { code := system::windows::get_last_error(); }
         }
       }
       outcome.succeeded := code == 0;
@@ -72,7 +72,7 @@ PRIVATE(MODULE)
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I32 := syscall::linux::pread64(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I32 := system::linux::pread64(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset) AS PARTIAL I32;
       IF (count >= 0)
       {
@@ -96,7 +96,7 @@ PRIVATE(MODULE)
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I32 := syscall::linux::pwrite64(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I32 := system::linux::pwrite64(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset) AS PARTIAL I32;
       IF (count >= 0)
       {
@@ -123,7 +123,7 @@ PRIVATE(MODULE)
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I64 := syscall::hosted_posix::pread(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I64 := native_posix_calls::pread(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset AS ASSUME I64);
       IF (count >= 0)
       {
@@ -131,7 +131,7 @@ PRIVATE(MODULE)
         outcome.size := count AS ASSUME SZ;
         RETURN outcome;
       }
-      VAR code I32 := syscall::hosted_posix::errno_location()->;
+      VAR code I32 := native_posix_calls::errno_location()->;
       IF (code != 4) // EINTR
       {
         outcome.error := code AS ASSUME U32;
@@ -148,7 +148,7 @@ PRIVATE(MODULE)
     VAR length SZ := posix_transfer_size(@size buffer.size) AS SZ;
     LOOP WHILE(TRUE) DO
     {
-      VAR count I64 := syscall::hosted_posix::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
+      VAR count I64 := native_posix_calls::pwrite(@descriptor descriptor, @buffer buffer.data, @count length,
         @offset offset AS ASSUME I64);
       IF (count >= 0)
       {
@@ -156,7 +156,7 @@ PRIVATE(MODULE)
         outcome.size := count AS ASSUME SZ;
         RETURN outcome;
       }
-      VAR code I32 := syscall::hosted_posix::errno_location()->;
+      VAR code I32 := native_posix_calls::errno_location()->;
       IF (code != 4) // EINTR
       {
         outcome.error := code AS ASSUME U32;

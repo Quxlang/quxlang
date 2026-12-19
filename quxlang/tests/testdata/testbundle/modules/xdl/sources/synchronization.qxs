@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT dynamic;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 {
@@ -30,7 +30,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
       }
       VAR identity I32;
       IF (.kind != 0) {
-        identity := syscall::linux::gettid();
+        identity := system::linux::gettid();
         IF (.owner->.LOAD#ATOMIC_RELAXED() == identity) {
           IF (.kind == 2) {
             IF (blocking) {
@@ -60,7 +60,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     .release FUNCTION(): I32
     {
       IF (.kind != 0) {
-        IF (.owner->.LOAD#ATOMIC_RELAXED() != syscall::linux::gettid()) {
+        IF (.owner->.LOAD#ATOMIC_RELAXED() != system::linux::gettid()) {
           RETURN linux_error::permission_denied;
         }
         .depth-> -= 1;
@@ -194,14 +194,14 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
   DOC <$ The default pthread condition clock is CLOCK_REALTIME. The native
     condition wait takes relative milliseconds. Rounding up prevents a
     sub-millisecond deadline from expiring early. $>
-  ::condition_timed_wait FUNCTION(%address ADDRESS, %lock ADDRESS, %deadline CONST->syscall::timespec64) NOEXCEPT: I32
+  ::condition_timed_wait FUNCTION(%address ADDRESS, %lock ADDRESS, %deadline CONST->system::timespec64) NOEXCEPT: I32
   {
     IF (deadline->.nanoseconds < 0 || deadline->.nanoseconds >= 1000000000) {
       RETURN linux_error::invalid_argument;
     }
     VAR clock := IBC_LOAD#I32(@ADDR address + clock_offset);
-    VAR now syscall::timespec64;
-    VAR result := syscall::linux::clock_gettime(@clock clock, @output now<-);
+    VAR now system::timespec64;
+    VAR result := system::linux::clock_gettime(@clock clock, @output now<-);
     IF (result < 0) {
       RETURN 0 - result;
     }
@@ -217,7 +217,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     VAR condition := IBC_PUN#(MUT->std::condition_variable)(@ADDR address);
     VAR mutex mutex_view :(lock);
     condition->.wait(@locked_mutex mutex, @timeout_milliseconds timeout);
-    result := syscall::linux::clock_gettime(@clock clock, @output now<-);
+    result := system::linux::clock_gettime(@clock clock, @output now<-);
     IF (result < 0) {
       RETURN 0 - result;
     }

@@ -2,14 +2,14 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 IMPORT io;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
   ::ipv4_fragmentation_option INCLUDE_IF(OS_IS_MACOS) STATIC I32 := 28;
   ::ipv4_fragmentation_option INCLUDE_IF(OS_IS_FREEBSD) STATIC I32 := 67;
   ::socket_send_flags INCLUDE_IF(OS_IS_MACOS) STATIC I32 := 0;
-  ::socket_send_flags INCLUDE_IF(OS_IS_BSD) STATIC I32 := syscall::bsd::no_signal;
+  ::socket_send_flags INCLUDE_IF(OS_IS_BSD) STATIC I32 := native_socket_calls::no_signal;
   ::ipv6_fragmentation_option INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STATIC I32 := 62;
   ::prevent_fragmentation_value INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STATIC I32 := 1;
   ::socket_option_level INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STATIC I32 := 65535;
@@ -115,7 +115,7 @@ PRIVATE(MODULE)
   DOC <$ The socket_failure_code function returns a failing native call's positive error number. $>
   ::socket_failure_code INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@status I64): I64
   {
-    RETURN syscall::hosted_posix::errno_location()-> AS I64;
+    RETURN native_socket_calls::errno_location()-> AS I64;
   }
 
   DOC <$ The invalid_socket_handle function returns the target's invalid socket value. $>
@@ -136,12 +136,12 @@ PRIVATE(MODULE)
     }
     VAR handle native_socket_ref := invalid_socket_handle();
     STATIC_IF(OS_IS_BSD) {
-      native_kind := native_kind #|| syscall::bsd::socket_flags;
+      native_kind := native_kind #|| native_socket_calls::socket_flags;
     }
-    handle := syscall::hosted_posix::socket(@family family, @kind native_kind, @protocol protocol);
+    handle := native_socket_calls::socket(@family family, @kind native_kind, @protocol protocol);
     IF (handle < 0)
     {
-      THROW translate_socket_error(@code syscall::hosted_posix::errno_location()-> AS I64);
+      THROW translate_socket_error(@code native_socket_calls::errno_location()-> AS I64);
     }
     STATIC_IF(OS_IS_MACOS) {
       VAR ready BOOL;
@@ -152,12 +152,12 @@ PRIVATE(MODULE)
           close_native_socket(@handle handle);
         }
       }
-      IF (syscall::hosted_posix::fcntl(@socket handle, @command 2, @argument 1) < 0)
+      IF (system::macos::fcntl(@socket handle, @command 2, @argument 1) < 0)
       {
-        THROW translate_socket_error(@code syscall::hosted_posix::errno_location()-> AS I64);
+        THROW translate_socket_error(@code system::macos::errno_location()-> AS I64);
       }
-      IF (syscall::hosted_posix::fcntl(@socket handle, @command 4, @argument 4) < 0)
-      { THROW translate_socket_error(@code syscall::hosted_posix::errno_location()-> AS I64); }
+      IF (system::macos::fcntl(@socket handle, @command 4, @argument 4) < 0)
+      { THROW translate_socket_error(@code system::macos::errno_location()-> AS I64); }
       VAR code I64 := set_socket_integer_option(@handle handle, @level 65535, @option 4130, @value 1);
       IF (code != 0)
       {
@@ -173,7 +173,7 @@ PRIVATE(MODULE)
   {
     VAR destination encoded_endpoint := encoded_endpoint(@endpoint endpoint);
     VAR status I32;
-    status := syscall::hosted_posix::connect(@socket handle, @address destination.address<-, @length destination.length);
+    status := native_socket_calls::connect(@socket handle, @address destination.address<-, @length destination.length);
     IF (status != 0)
     {
       VAR code I64 := socket_failure_code(@status status AS I64);
@@ -191,9 +191,9 @@ PRIVATE(MODULE)
   {
     VAR accepted native_socket_ref := invalid_socket_handle();
     STATIC_IF(OS_IS_BSD) {
-      accepted := syscall::bsd::accept_with_flags(@socket handle, @address NULL, @length NULL, @flags syscall::bsd::socket_flags);
+      accepted := native_socket_calls::accept_with_flags(@socket handle, @address NULL, @length NULL, @flags native_socket_calls::socket_flags);
     } STATIC_ELSE {
-      accepted := syscall::macos::accept(@socket handle, @address NULL, @length NULL);
+      accepted := system::macos::accept(@socket handle, @address NULL, @length NULL);
     }
     IF (accepted < 0)
     {
@@ -205,9 +205,9 @@ PRIVATE(MODULE)
     VAR connection tcp_connection :(@reference tcp_connection_ref(@handle accepted));
     STATIC_IF(OS_IS_MACOS) {
       // Darwin inherits O_NONBLOCK and SO_NOSIGPIPE from the listener. FD_CLOEXEC belongs to the new descriptor.
-      IF (syscall::hosted_posix::fcntl(@socket accepted, @command 2, @argument 1) < 0)
+      IF (system::macos::fcntl(@socket accepted, @command 2, @argument 1) < 0)
       {
-        THROW translate_socket_error(@code syscall::hosted_posix::errno_location()-> AS I64);
+        THROW translate_socket_error(@code system::macos::errno_location()-> AS I64);
       }
     }
     result := MOVE(connection);
@@ -216,14 +216,14 @@ PRIVATE(MODULE)
 
   DOC <$ Performs one native stream transfer and preserves the native error indication. $>
   ::transfer_tcp_prefix INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) TEMPLATE(@writing VALUE BOOL)
-    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO): syscall::signed_byte_count
+    FUNCTION(@handle native_socket_ref, @buffer CONST& AUTO): system::signed_byte_count
   {
     VAR count := socket_transfer_size(@size buffer.size) AS SZ;
     STATIC_IF (writing) {
-      RETURN syscall::hosted_posix::send(@socket handle, @buffer buffer.data, @count count,
+      RETURN native_socket_calls::send(@socket handle, @buffer buffer.data, @count count,
         @flags socket_send_flags);
     } STATIC_ELSE {
-      RETURN syscall::hosted_posix::receive(@socket handle, @buffer buffer.data, @count count,
+      RETURN native_socket_calls::receive(@socket handle, @buffer buffer.data, @count count,
         @flags 0);
     }
   }
@@ -239,8 +239,8 @@ PRIVATE(MODULE)
     VAR encoded encoded_endpoint := encoded_endpoint(@endpoint destination);
     LOOP WHILE(TRUE) DO
     {
-      VAR transferred syscall::signed_byte_count;
-      transferred := syscall::hosted_posix::send_to(@socket handle, @buffer buffer.data, @count buffer.size, @flags socket_send_flags,
+      VAR transferred system::signed_byte_count;
+      transferred := native_socket_calls::send_to(@socket handle, @buffer buffer.data, @count buffer.size, @flags socket_send_flags,
         @destination encoded.address<-, @length encoded.length);
       IF (transferred >= 0)
       {
@@ -267,16 +267,16 @@ PRIVATE(MODULE)
     LOOP WHILE(TRUE) DO
     {
       VAR source internet_address_storage;
-      VAR transferred syscall::signed_byte_count;
-      VAR vector syscall::datagram_vector;
+      VAR transferred system::signed_byte_count;
+      VAR vector system::datagram_vector;
       vector.address := IBC_GETADDR(@PTR receive_buffer.data);
       vector.length := socket_transfer_size(@size receive_buffer.size) AS SZ;
-      VAR message syscall::datagram_message;
+      VAR message system::datagram_message;
       message.name := IBC_GETADDR(@PTR source<-);
       message.name_length := SIZEOF(internet_address_storage) AS CHECKED U32;
       message.vectors := IBC_GETADDR(@PTR vector<-);
       message.vector_count := 1;
-      transferred := syscall::hosted_posix::receive_message(@socket handle, @message message<-, @flags 0);
+      transferred := native_socket_calls::receive_message(@socket handle, @message message<-, @flags 0);
       IF (transferred >= 0)
       {
         result.size := transferred AS CHECKED SZ;

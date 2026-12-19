@@ -29,7 +29,7 @@ complexity and target restrictions.
 | [`json`](json/index.md) | JSON document traversal, number tokens and incremental serialization |
 | [`xml`](xml/index.md) | XML events, attributes, character data and incremental serialization |
 
-The modules `RUNTIME`, `syscall`, and `posix` supply the runtime contracts and operating-system
+The modules `RUNTIME`, `system`, and `posix` supply the runtime contracts and operating-system
 bindings on which the documented modules depend. Their declarations are implementation
 interfaces and have no reference pages. [Runtime Module
 Contracts](../reference/runtime-module-contracts.md) specifies the declarations that the compiler
@@ -44,7 +44,7 @@ A source file then imports the module by its logical name.
 ```yaml
 modules:
   RUNTIME: {source: runtime}
-  syscall: {source: syscall}
+  system: {source: system}
   posix: {source: posix}
   std: {source: std}
   io: {source: io}

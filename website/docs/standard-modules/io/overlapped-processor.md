@@ -19,7 +19,7 @@ packet.
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT syscall;
+IMPORT system;
 
 ::write_result INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
@@ -33,11 +33,11 @@ IMPORT syscall;
   @file io::overlapped_handle_ref, @request MUT& io::overlapped_request,
   @data CONST=>>BYTE, @size U32, @offset U64)
 {
-  AUTO write := -< [=data, =size] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): U32
+  AUTO write := -< [=data, =size] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): U32
   {
-    IF (syscall::windows::write_file(@handle handle, @buffer data,
+    IF (system::windows::write_file(@handle handle, @buffer data,
       @count size, @transferred NULL, @overlapped overlapped) != 0) { RETURN 0; }
-    RETURN syscall::windows::get_last_error();
+    RETURN system::windows::get_last_error();
   };
   file.submit(@request request, @start write, @offset offset);
 }
@@ -90,7 +90,7 @@ one submission or post may use a request at a time.
 
 `overlapped_handle_ref::submit(@request MUT& overlapped_request, @start AUTO& AUTO,
 @offset U64 DEFAULT(0))` clears the native `OVERLAPPED`, fills its 64-bit byte
-offset, and calls `start(@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped)`
+offset, and calls `start(@handle ADDRESS, @overlapped MUT->system::windows::overlapped)`
 on the submitting thread. The callable issues exactly one native operation
 using that handle and pointer. It preserves the null event and enables
 completion-port delivery. Its return value is a `U32` Windows error code.

@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Carries the Windows system error code from a failed completion-port operation. $>
 ::overlapped_error INCLUDE_IF(OS_IS_WINDOWS) STRUCT
@@ -47,7 +47,7 @@ DOC <$ Holds the native OVERLAPPED at a stable address and binds its completion 
   PRIVATE(MODULE)
   {
     // Windows returns the address of this first field with each completion packet.
-    .native VAR syscall::windows::overlapped;
+    .native VAR system::windows::overlapped;
     .operation VAR overlapped_operation_ref;
     .issue VAR windows_completion_issue;
 
@@ -59,7 +59,7 @@ DOC <$ Holds the native OVERLAPPED at a stable address and binds its completion 
       VAR completion overlapped_completion_result;
       completion.transferred := transferred;
       VAR status I32 := .native.internal AS PARTIAL I32;
-      IF (status < 0) { completion.error := syscall::windows::nt_status_to_dos_error(@status status); }
+      IF (status < 0) { completion.error := system::windows::nt_status_to_dos_error(@status status); }
       VAR operation overlapped_operation_ref := .operation AS MUT& overlapped_operation_ref;
       operation.on_notify(@completion completion);
       RETURN TRUE;
@@ -67,8 +67,8 @@ DOC <$ Holds the native OVERLAPPED at a stable address and binds its completion 
   }
 
   DOC <$ Returns the OVERLAPPED header for inspection during terminal notification. $>
-  .native_header FUNCTION() MUT: MUT->syscall::windows::overlapped
-  { RETURN .native<- AS MUT->syscall::windows::overlapped; }
+  .native_header FUNCTION() MUT: MUT->system::windows::overlapped
+  { RETURN .native<- AS MUT->system::windows::overlapped; }
 
   DOC <$ Binds the receiver for the lifetime of this reusable request. $>
   .CONSTRUCTOR FUNCTION(@operation overlapped_operation_ref) :> .operation:(@OTHER operation) {}
@@ -106,7 +106,7 @@ DOC <$ Borrows an open overlapped handle and the processor to which Windows boun
   .submit FUNCTION(@request MUT& overlapped_request, @start AUTO& AUTO, @offset U64 DEFAULT(0)) CONST
   {
     VAR starter := start<-;
-    VAR issue := -< [=starter] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+    VAR issue := -< [=starter] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): BOOL
     {
       VAR code U32 := (starter->)(@handle handle, @overlapped overlapped);
       IF (code != 0 && code != windows_io_pending) { THROW overlapped_error(@code code); }
@@ -118,9 +118,9 @@ DOC <$ Borrows an open overlapped handle and the processor to which Windows boun
   DOC <$ Calls start with an initialized OVERLAPPED. Start returns TRUE after native acceptance, returns FALSE for a terminal result without a packet, or throws before acceptance. An accepted request receives one notification after start returns. $>
   .issue FUNCTION(@request MUT& overlapped_request, @start AUTO& AUTO, @offset U64 DEFAULT(0)) CONST: BOOL
   {
-    VAR native MUT& syscall::windows::overlapped := request.native AS MUT& syscall::windows::overlapped;
+    VAR native MUT& system::windows::overlapped := request.native AS MUT& system::windows::overlapped;
     VAR issue MUT& windows_completion_issue := request.issue AS MUT& windows_completion_issue;
-    native := syscall::windows::overlapped();
+    native := system::windows::overlapped();
     native.offset := offset AS PARTIAL U32;
     native.offset_high := (offset #-- 32) AS ASSUME U32;
     issue.state.STORE#ATOMIC_RELAXED(1);
@@ -135,9 +135,9 @@ DOC <$ Borrows an open overlapped handle and the processor to which Windows boun
   DOC <$ Requests cancellation of I/O issued with this handle and request. FALSE means Windows found no pending I/O to cancel. The completion determines the outcome. The caller coordinates cancellation with request reuse. $>
   .cancel FUNCTION(@request MUT& overlapped_request) CONST: BOOL
   {
-    IF (syscall::windows::cancel_io_ex(@handle .handle,
-      @overlapped request.native<- AS MUT->syscall::windows::overlapped) != 0) { RETURN TRUE; }
-    VAR code U32 := syscall::windows::get_last_error();
+    IF (system::windows::cancel_io_ex(@handle .handle,
+      @overlapped request.native<- AS MUT->system::windows::overlapped) != 0) { RETURN TRUE; }
+    VAR code U32 := system::windows::get_last_error();
     IF (code == windows_io_not_found) { RETURN FALSE; }
     THROW overlapped_error(@code code);
   }
@@ -156,16 +156,16 @@ PRIVATE(MODULE)
     DOC <$ Opens a port with the specified Windows concurrency limit. $>
     .CONSTRUCTOR FUNCTION(@concurrency U32)
     {
-      .handle := syscall::windows::create_io_completion_port(
+      .handle := system::windows::create_io_completion_port(
         @file_handle (NULL AS ADDRESS) - (1 AS SZ), @existing_completion_port NULL,
         @completion_key 0, @concurrent_threads concurrency);
-      IF (.handle!?) { THROW overlapped_error(@code syscall::windows::get_last_error()); }
+      IF (.handle!?) { THROW overlapped_error(@code system::windows::get_last_error()); }
     }
 
     DOC <$ Closes the drained port. $>
     .DESTRUCTOR FUNCTION()
     {
-      IF (syscall::windows::close_handle(@handle .handle) == 0) { PANIC "Cannot close an I/O completion port."; }
+      IF (system::windows::close_handle(@handle .handle) == 0) { PANIC "Cannot close an I/O completion port."; }
     }
 
     DOC <$ Associates an open descriptor with this port using completion key zero under the descriptor's same-port precondition. $>
@@ -175,38 +175,38 @@ PRIVATE(MODULE)
     }
 
     DOC <$ Posts a completed request with the supplied byte count. $>
-    .post FUNCTION(@native MUT->syscall::windows::overlapped, @transferred U32) CONST
+    .post FUNCTION(@native MUT->system::windows::overlapped, @transferred U32) CONST
     {
       native->.internal := 0;
-      IF (syscall::windows::post_queued_completion_status(@completion_port .handle,
+      IF (system::windows::post_queued_completion_status(@completion_port .handle,
         @transferred transferred, @completion_key 0, @overlapped native) == 0)
-      { THROW overlapped_error(@code syscall::windows::get_last_error()); }
+      { THROW overlapped_error(@code system::windows::get_last_error()); }
     }
 
     DOC <$ Releases a request after its starter returns. If a consumer already dequeued the packet, the port requeues it with its byte count and native status. $>
-    .finish_issue FUNCTION(@issue MUT& windows_completion_issue, @native MUT->syscall::windows::overlapped) CONST
+    .finish_issue FUNCTION(@issue MUT& windows_completion_issue, @native MUT->system::windows::overlapped) CONST
     {
       VAR previous U64 := issue.state.EXCHANGE#ATOMIC_ACQREL(0);
       IF (previous == 1) { RETURN; }
-      IF (syscall::windows::post_queued_completion_status(@completion_port .handle,
+      IF (system::windows::post_queued_completion_status(@completion_port .handle,
         @transferred (previous - 2) AS ASSUME U32, @completion_key 0, @overlapped native) == 0)
       { PANIC "Cannot requeue an accepted Windows I/O completion."; }
     }
 
     DOC <$ Fills the supplied batch with at most maximum packets and returns the number removed from the port. $>
     .dequeue FUNCTION(@maximum SZ, @timeout_milliseconds I32,
-        @batch MUT& [overlapped_batch_capacity]syscall::windows::overlapped_entry) CONST: SZ
+        @batch MUT& [overlapped_batch_capacity]system::windows::overlapped_entry) CONST: SZ
     {
       IF (maximum == 0) { RETURN 0; }
       IF (maximum > batch.SIZE()) { maximum := batch.SIZE(); }
       VAR timeout U32 := timeout_milliseconds AS PARTIAL U32;
       IF (timeout_milliseconds < 0) { timeout := (0 AS U32) #!!; }
       VAR removed U32;
-      IF (syscall::windows::get_queued_completion_status_ex(@completion_port .handle,
+      IF (system::windows::get_queued_completion_status_ex(@completion_port .handle,
         @entries batch[0]<-, @capacity maximum AS ASSUME U32, @removed removed<-,
         @milliseconds timeout, @alertable 0) == 0)
       {
-        VAR code U32 := syscall::windows::get_last_error();
+        VAR code U32 := system::windows::get_last_error();
         IF (code == windows_wait_timeout) { RETURN 0; }
         THROW overlapped_error(@code code);
       }
@@ -248,7 +248,7 @@ DOC <$ Owns one Windows I/O completion port. Producers issue native I/O on assoc
     VAR issue MUT& windows_completion_issue := request.issue AS MUT& windows_completion_issue;
     issue.state.STORE#ATOMIC_RELAXED(0);
     .outstanding.ADD#ATOMIC_RELAXED(1);
-    TRY { .port.post(@native request.native<- AS MUT->syscall::windows::overlapped, @transferred transferred); }
+    TRY { .port.post(@native request.native<- AS MUT->system::windows::overlapped, @transferred transferred); }
     CATCH DEFAULT { .outstanding.SUBTRACT#ATOMIC_RELAXED(1); RETHROW; }
   }
 
@@ -258,7 +258,7 @@ DOC <$ Owns one Windows I/O completion port. Producers issue native I/O on assoc
   DOC <$ Dispatches up to maximum packets on the calling thread. The first dequeue uses timeout_milliseconds. Zero polls the port, and a negative timeout waits indefinitely. Subsequent dequeues poll. $>
   .process_completions FUNCTION(@maximum SZ, @timeout_milliseconds I32 DEFAULT(0)) MUT: SZ
   {
-    VAR batch [overlapped_batch_capacity]syscall::windows::overlapped_entry;
+    VAR batch [overlapped_batch_capacity]system::windows::overlapped_entry;
     VAR delivered SZ;
     VAR remaining SZ := maximum;
     LOOP WHILE(remaining != 0) DO
@@ -268,7 +268,7 @@ DOC <$ Owns one Windows I/O completion port. Producers issue native I/O on assoc
       VAR completed SZ;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
       {
-        VAR entry CONST& syscall::windows::overlapped_entry := batch[index];
+        VAR entry CONST& system::windows::overlapped_entry := batch[index];
         VAR request := IBC_PUN#(MUT->overlapped_request)(@ADDR IBC_GETADDR(@PTR entry.overlapped));
         IF (request->.dispatch(@transferred entry.transferred)) { completed++; }
       };

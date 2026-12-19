@@ -1,7 +1,14 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT syscall;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  ::native_libc INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::native_libc INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::native_libc INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+}
 
 DOC <$ Reports failure of the operating system's cryptographic random source. $>
 ::entropy_failure STRUCT
@@ -13,7 +20,7 @@ DOC <$ Fills the output with cryptographic randomness. A failure invalidates the
 {
   VAR offset SZ;
   LOOP WHILE (offset < output.size) DO {
-    VAR count := syscall::linux::getrandom(@output output.data[&offset], @length output.size - offset, @flags 0);
+    VAR count := system::linux::getrandom(@output output.data[&offset], @length output.size - offset, @flags 0);
     IF (count == (0 AS SZ) - 4) {
       CONTINUE;
     }
@@ -33,7 +40,7 @@ DOC <$ The getentropy function accepts up to 256 bytes per invocation. $>
     IF (count > 256) {
       count := 256;
     }
-    IF (syscall::hosted_posix::getentropy(@output output.data[&offset], @length count) != 0) {
+    IF (native_libc::getentropy(@output output.data[&offset], @length count) != 0) {
       THROW entropy_failure();
     }
     offset += count;
@@ -43,7 +50,7 @@ DOC <$ The getentropy function accepts up to 256 bytes per invocation. $>
 DOC <$ Obtains fresh bytes from the Windows process random source. $>
 ::secure_random INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@output io::buffer_ref)
 {
-  IF (output.size != 0 && syscall::windows::process_random(@output output.data, @length output.size) == 0) {
+  IF (output.size != 0 && system::windows::process_random(@output output.data, @length output.size) == 0) {
     THROW entropy_failure();
   }
 }

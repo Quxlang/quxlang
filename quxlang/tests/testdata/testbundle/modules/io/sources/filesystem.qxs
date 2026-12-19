@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ An I/O operation completed as cancelled. $>
 ::operation_cancelled STRUCT {}
@@ -21,7 +21,7 @@ DOC <$ Identifies a terminal native cancellation status for the current platform
 ::is_cancelled_status FUNCTION(@code U32): BOOL
 {
   STATIC_IF(OS_IS_WINDOWS) { RETURN code == 995; } // ERROR_OPERATION_ABORTED
-  STATIC_ELSE STATIC_IF(OS_IS_LINUX) { RETURN code == (syscall::linux::error_cancelled AS ASSUME U32); } // ECANCELED
+  STATIC_ELSE STATIC_IF(OS_IS_LINUX) { RETURN code == (system::linux::error_cancelled AS ASSUME U32); } // ECANCELED
   STATIC_ELSE STATIC_IF(OS_IS_MACOS) { RETURN code == 89; }
   STATIC_ELSE STATIC_IF(OS_IS_FREEBSD) { RETURN code == 85; }
   STATIC_ELSE STATIC_IF(OS_IS_OPENBSD) { RETURN code == 88; } // ECANCELED
@@ -75,7 +75,7 @@ PRIVATE(MODULE)
   DOC <$ Recovers the errno value from the raw result of a failed Linux transfer, which is its negation. $>
   ::posix_transfer_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
   DOC <$ Reads the errno value that the C library recorded for the calling thread's failed transfer. $>
-  ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@size SZ): U32 { RETURN syscall::hosted_posix::errno_location()-> AS ASSUME U32; }
+  ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@size SZ): U32 { RETURN native_posix_calls::errno_location()-> AS ASSUME U32; }
 }
 
 DOC <$
@@ -301,7 +301,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
-    outcome.size := posix_filesystem::read(
+    outcome.size := native_posix_calls::read(
       @fd .descriptor.native_handle(),
       @buffer buffer.data,
       @count buffer.size
@@ -319,7 +319,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   PRIVATE(MODULE) .native_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@buffer CONST& buffer_const_ref) CONST: transfer_result
   {
     VAR outcome transfer_result;
-    outcome.size := posix_filesystem::write(
+    outcome.size := native_posix_calls::write(
       @fd .descriptor.native_handle(),
       @buffer buffer.data,
       @count buffer.size
@@ -339,7 +339,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     $>
   .close INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): BOOL
   {
-    RETURN posix_filesystem::close(@fd .descriptor.native_handle()) == 0;
+    RETURN native_posix_calls::close(@fd .descriptor.native_handle()) == 0;
   }
 
   DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
@@ -347,8 +347,8 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
-    VAR overlapped MUT->syscall::windows::overlapped;
-    outcome.succeeded := syscall::windows::read_file(
+    VAR overlapped MUT->system::windows::overlapped;
+    outcome.succeeded := system::windows::read_file(
       @handle .descriptor.native_handle(),
       @buffer buffer.data,
       @count windows_transfer_size(@size buffer.size),
@@ -357,7 +357,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     ) != 0;
     IF (outcome.succeeded == FALSE)
     {
-      VAR code := syscall::windows::get_last_error();
+      VAR code := system::windows::get_last_error();
       IF (code == 38 || code == 109) { outcome.succeeded := TRUE; }
       ELSE { outcome.error := code; }
     }
@@ -370,15 +370,15 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   {
     VAR outcome transfer_result;
     VAR transferred U32 := 0;
-    VAR overlapped MUT->syscall::windows::overlapped;
-    outcome.succeeded := syscall::windows::write_file(
+    VAR overlapped MUT->system::windows::overlapped;
+    outcome.succeeded := system::windows::write_file(
       @handle .descriptor.native_handle(),
       @buffer buffer.data,
       @count windows_transfer_size(@size buffer.size),
       @transferred transferred<-,
       @overlapped overlapped
     ) != 0;
-    IF (outcome.succeeded == FALSE) { outcome.error := syscall::windows::get_last_error(); }
+    IF (outcome.succeeded == FALSE) { outcome.error := system::windows::get_last_error(); }
     outcome.size := transferred AS SZ;
     RETURN outcome;
   }
@@ -388,7 +388,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
     $>
   .close INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): BOOL
   {
-    RETURN syscall::windows::close_handle(@handle .descriptor.native_handle()) != 0;
+    RETURN system::windows::close_handle(@handle .descriptor.native_handle()) != 0;
   }
 
   DOC <$ The read fills the selected destination or throws unexpected_eof at early EOF. The function returns VOID. $>
@@ -886,17 +886,19 @@ DOC <$
 
 PRIVATE(MODULE)
 {
-  ::posix_filesystem INCLUDE_IF(OS_IS_LINUX) ALIAS syscall::linux;
-  ::posix_filesystem INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) ALIAS syscall::hosted_posix;
+  ::native_posix_calls INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux;
+  ::native_posix_calls INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::native_posix_calls INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::native_posix_calls INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
 
-  ::open_read_only_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::rdonly;
-  ::open_read_only_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::read_only;
-  ::open_read_write_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::rdwr;
-  ::open_read_write_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::read_write;
-  ::open_create_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::creat;
-  ::open_create_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::create;
-  ::open_truncate_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::trunc;
-  ::open_truncate_flag INCLUDE_IF(OS_IS_BSD) STATIC posix_filesystem::open_flags := posix_filesystem::open_flags::truncate;
+  ::open_read_only_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::rdonly;
+  ::open_read_only_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::read_only;
+  ::open_read_write_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::rdwr;
+  ::open_read_write_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::read_write;
+  ::open_create_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::creat;
+  ::open_create_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::create;
+  ::open_truncate_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::trunc;
+  ::open_truncate_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::truncate;
 
   DOC <$ Linux returns the negated errno from open. The C library records errno on the calling thread. $>
   ::posix_open_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@result I32): I32
@@ -906,7 +908,7 @@ PRIVATE(MODULE)
 
   ::posix_open_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32): I32
   {
-    RETURN syscall::hosted_posix::errno_location()->;
+    RETURN native_posix_calls::errno_location()->;
   }
 
   DOC <$ Produces a terminated native pathname after rejecting embedded null bytes. $>
@@ -930,25 +932,25 @@ PRIVATE(MODULE)
     Creation permissions are read/write for all users, restricted by the process umask.
     $>
   ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
-    FUNCTION(@path CONST& std::string, @flags posix_filesystem::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
+    FUNCTION(@path CONST& std::string, @flags native_posix_calls::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
   {
     VAR native_path := posix_path(path);
     VAR descriptor I32;
     STATIC_IF(OS_IS_BSD) {
-      descriptor := posix_filesystem::open(
+      descriptor := native_posix_calls::open(
         @path native_path[&0],
-        @flags flags #|| posix_filesystem::close_on_exec,
-        @mode posix_filesystem::file_mode::read_user #|| posix_filesystem::file_mode::write_user
-          #|| posix_filesystem::file_mode::read_group #|| posix_filesystem::file_mode::write_group
-          #|| posix_filesystem::file_mode::read_other #|| posix_filesystem::file_mode::write_other
+        @flags flags #|| native_posix_calls::close_on_exec,
+        @mode native_posix_calls::file_mode::read_user #|| native_posix_calls::file_mode::write_user
+          #|| native_posix_calls::file_mode::read_group #|| native_posix_calls::file_mode::write_group
+          #|| native_posix_calls::file_mode::read_other #|| native_posix_calls::file_mode::write_other
       );
     } STATIC_ELSE {
-      descriptor := posix_filesystem::open(
+      descriptor := native_posix_calls::open(
         @path native_path[&0],
-        @flags flags #|| posix_filesystem::open_flags::cloexec,
-        @mode posix_filesystem::file_mode::rusr #|| posix_filesystem::file_mode::wusr
-          #|| posix_filesystem::file_mode::rgrp #|| posix_filesystem::file_mode::wgrp
-          #|| posix_filesystem::file_mode::roth #|| posix_filesystem::file_mode::woth
+        @flags flags #|| native_posix_calls::open_flags::cloexec,
+        @mode native_posix_calls::file_mode::rusr #|| native_posix_calls::file_mode::wusr
+          #|| native_posix_calls::file_mode::rgrp #|| native_posix_calls::file_mode::wgrp
+          #|| native_posix_calls::file_mode::roth #|| native_posix_calls::file_mode::woth
       );
     }
     IF (descriptor < 0) {

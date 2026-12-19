@@ -1,7 +1,10 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 IMPORT std;
+
+DOC <$ The event record follows the target operating system's kevent layout. $>
+::kqueue_event INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) ALIAS native_posix_calls::kernel_event;
 
 DOC <$ Carries the errno reported by a queue operation. $>
 ::kqueue_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT
@@ -16,7 +19,7 @@ DOC <$ Reports whether the running Darwin kernel supports file completions deliv
   VAR release [256]BYTE; // Darwin SYS_NMLN
   VAR length SZ := release.SIZE();
   VAR name STRING_CONSTANT := "kern.osrelease\0";
-  IF (syscall::macos::sysctlbyname(@name name.BEGIN(), @old_value release[&0], @old_size length<-,
+  IF (system::macos::sysctlbyname(@name name.BEGIN(), @old_value release[&0], @old_size length<-,
     @new_value NULL, @new_size 0) != 0) { RETURN FALSE; }
   VAR major U32;
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(length) DO
@@ -40,11 +43,11 @@ DOC <$
   .context VAR MUT->VOID;
   PRIVATE(MODULE) .watch_descriptor INCLUDE_IF(OS_IS_BSD) VAR I32;
   PRIVATE(MODULE) .source_descriptor INCLUDE_IF(OS_IS_BSD) VAR I32;
-  .deliver VAR CONST->PROCEDURE(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event);
+  .deliver VAR CONST->PROCEDURE(@context MUT->VOID, @event CONST->kqueue_event);
 }
 
 DOC <$ Returns the errno that a readiness event reports, or zero for an event without EV_ERROR. $>
-::kqueue_readiness_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@event CONST& syscall::hosted_posix::kernel_event): U32
+::kqueue_readiness_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@event CONST& kqueue_event): U32
 {
   IF ((event.flags #&& 16384) == 0) { RETURN 0; } // EV_ERROR carries errno in data.
   VAR number I64 := event.data;
@@ -52,17 +55,17 @@ DOC <$ Returns the errno that a readiness event reports, or zero for an event wi
 }
 
 DOC <$ Returns the errno of a completed file transfer, or zero on success. $>
-::kqueue_transfer_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& syscall::hosted_posix::kernel_event): U32
+::kqueue_transfer_error INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& system::macos::kernel_event): U32
 { RETURN event.extensions[0] AS PARTIAL U32; }
 
 DOC <$ Returns the byte count of a successful file transfer. $>
-::kqueue_transfer_size INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& syscall::hosted_posix::kernel_event): SZ
+::kqueue_transfer_size INCLUDE_IF(OS_IS_MACOS) FUNCTION(@event CONST& system::macos::kernel_event): SZ
 { RETURN event.extensions[1]; }
 
 DOC <$ Holds a reusable Darwin aiocb at a stable address. Each simultaneously pending transfer requires a separate request. $>
 ::kqueue_transfer_request INCLUDE_IF(OS_IS_MACOS) STRUCT ROOTED
 {
-  PRIVATE(MODULE) { .control VAR syscall::macos::async_control_block; }
+  PRIVATE(MODULE) { .control VAR system::macos::async_control_block; }
 }
 
 PRIVATE(MODULE)
@@ -85,17 +88,17 @@ DOC <$
     .descriptor VAR I32;
 
     DOC <$ Applies one change without consuming any pending events and returns its errno. $>
-    .change FUNCTION(@event CONST& syscall::hosted_posix::kernel_event) CONST: I32
+    .change FUNCTION(@event CONST& kqueue_event) CONST: I32
     {
-      IF (syscall::hosted_posix::kevent(@queue_descriptor .descriptor, @change_list event<-,
+      IF (native_posix_calls::kevent(@queue_descriptor .descriptor, @change_list event<-,
         @change_count 1, @event_list NULL, @event_count 0, @timeout NULL) == 0) { RETURN 0; }
-      RETURN syscall::hosted_posix::errno_location()->;
+      RETURN native_posix_calls::errno_location()->;
     }
 
     DOC <$ Adds or removes a readiness registration. Distinct targets can monitor the same descriptor and filter. $>
     .watch FUNCTION(@descriptor io_descriptor_ref, @filter I16, @flags U16, @target MUT& kqueue_target) CONST
     {
-      VAR event syscall::hosted_posix::kernel_event;
+      VAR event kqueue_event;
       VAR handle := descriptor.native_handle();
       STATIC_IF(OS_IS_BSD) {
         // A BSD kqueue keys a watch by descriptor and filter. A private duplicate
@@ -106,9 +109,9 @@ DOC <$
           }
           // Zero denotes an inactive persistent watch. The source may itself be zero.
           target.source_descriptor := handle;
-          handle := syscall::bsd::fcntl(@socket handle, @command syscall::bsd::duplicate_close_on_exec, @argument 1);
+          handle := native_posix_calls::fcntl(@socket handle, @command native_posix_calls::duplicate_close_on_exec, @argument 1);
           IF (handle < 0) {
-            THROW kqueue_error(@code syscall::bsd::errno_location()->);
+            THROW kqueue_error(@code native_posix_calls::errno_location()->);
           }
           IF ((flags #&& 16) == 0) {
             target.watch_descriptor := handle;
@@ -134,7 +137,7 @@ DOC <$
         VAR removed := code == 0 && (flags #&& 2) != 0;
         IF (failed_add || removed) {
           target.watch_descriptor := 0;
-          syscall::bsd::close(@fd handle);
+          native_posix_calls::close(@fd handle);
         }
       }
       IF (code != 0) { THROW kqueue_error(@code code); }
@@ -144,7 +147,7 @@ DOC <$
     .prepare INCLUDE_IF(OS_IS_MACOS) FUNCTION(@request MUT& kqueue_transfer_request, @descriptor io_descriptor_ref,
       @buffer CONST& AUTO, @offset U64, @target MUT& kqueue_target) CONST
     {
-      VAR control MUT& syscall::macos::async_control_block := request.control;
+      VAR control MUT& system::macos::async_control_block := request.control;
       control.descriptor := descriptor.native_handle();
       control.offset := offset AS ASSUME I64;
       // Darwin aiocb uses one mutable pointer field for both transfer directions.
@@ -160,19 +163,19 @@ DOC <$
   DOC <$ The constructor opens a close-on-exec kqueue for readiness notifications. $>
   .CONSTRUCTOR FUNCTION()
   {
-    .descriptor := syscall::hosted_posix::kqueue();
+    .descriptor := native_posix_calls::kqueue();
     IF (.descriptor == 0)
     {
       // Darwin requires a strictly positive kqueue descriptor for SIGEV_KEVENT.
-      DEFER { syscall::hosted_posix::close(@fd 0); }
-      .descriptor := syscall::hosted_posix::kqueue();
-      IF (.descriptor < 0) { THROW kqueue_error(@code syscall::hosted_posix::errno_location()->); }
+      DEFER { native_posix_calls::close(@fd 0); }
+      .descriptor := native_posix_calls::kqueue();
+      IF (.descriptor < 0) { THROW kqueue_error(@code native_posix_calls::errno_location()->); }
     }
-    IF (.descriptor < 0) { THROW kqueue_error(@code syscall::hosted_posix::errno_location()->); }
-    IF (syscall::hosted_posix::fcntl(@socket .descriptor, @command 2, @argument 1) < 0)
+    IF (.descriptor < 0) { THROW kqueue_error(@code native_posix_calls::errno_location()->); }
+    IF (native_posix_calls::fcntl(@socket .descriptor, @command 2, @argument 1) < 0)
     {
-      VAR code I32 := syscall::hosted_posix::errno_location()->;
-      syscall::hosted_posix::close(@fd .descriptor);
+      VAR code I32 := native_posix_calls::errno_location()->;
+      native_posix_calls::close(@fd .descriptor);
       THROW kqueue_error(@code code);
     }
   }
@@ -180,7 +183,7 @@ DOC <$
   DOC <$ Closes the owned descriptor. $>
   .DESTRUCTOR FUNCTION()
   {
-    IF (syscall::hosted_posix::close(@fd .descriptor) != 0) { PANIC "Cannot close a kqueue."; }
+    IF (native_posix_calls::close(@fd .descriptor) != 0) { PANIC "Cannot close a kqueue."; }
   }
 
   DOC <$ Delivers one event to the target when the descriptor becomes readable. The descriptor and the target outlive the delivery. Several targets may wait on one descriptor. $>
@@ -205,8 +208,8 @@ DOC <$
     @buffer CONST& buffer_ref, @offset U64, @target MUT& kqueue_target) CONST: I32
   {
     .prepare(@request request, @descriptor descriptor, @buffer buffer, @offset offset, @target target);
-    IF (syscall::macos::aio_read(@control request.control<-) == 0) { RETURN 0; }
-    RETURN syscall::hosted_posix::errno_location()->;
+    IF (system::macos::aio_read(@control request.control<-) == 0) { RETURN 0; }
+    RETURN system::macos::errno_location()->;
   }
 
   DOC <$ Installs an edge-triggered read watch identified by the stable target address. $>
@@ -225,8 +228,8 @@ DOC <$
     @buffer CONST& buffer_const_ref, @offset U64, @target MUT& kqueue_target) CONST: I32
   {
     .prepare(@request request, @descriptor descriptor, @buffer buffer, @offset offset, @target target);
-    IF (syscall::macos::aio_write(@control request.control<-) == 0) { RETURN 0; }
-    RETURN syscall::hosted_posix::errno_location()->;
+    IF (system::macos::aio_write(@control request.control<-) == 0) { RETURN 0; }
+    RETURN system::macos::errno_location()->;
   }
 
   DOC <$
@@ -237,22 +240,22 @@ DOC <$
   .raise FUNCTION(@target MUT& kqueue_target) CONST
   {
     VAR address := IBC_GETADDR(@PTR target<-);
-    VAR event syscall::hosted_posix::kernel_event;
+    VAR event kqueue_event;
     event.identifier := address - (NULL AS ADDRESS);
-    event.filter := syscall::hosted_posix::user_event_filter;
+    event.filter := native_posix_calls::user_event_filter;
     event.flags := 33; // EV_ADD | EV_CLEAR
     event.user_data := address;
     STATIC_IF(OS_IS_BSD) {
       // A new FreeBSD registration requires a separate trigger. On both BSDs
       // EV_CLEAR on an existing registration cancels a simultaneous trigger.
-      VAR changes [2]syscall::bsd::kernel_event;
+      VAR changes [2]kqueue_event;
       changes[0] := event;
       changes[1] := event;
       changes[1].flags := 0;
       changes[1].filter_flags := 16777216; // NOTE_TRIGGER
-      IF (syscall::bsd::kevent(@queue_descriptor .descriptor, @change_list changes[0]<-,
+      IF (native_posix_calls::kevent(@queue_descriptor .descriptor, @change_list changes[0]<-,
         @change_count 2, @event_list NULL, @event_count 0, @timeout NULL) != 0) {
-        THROW kqueue_error(@code syscall::bsd::errno_location()->);
+        THROW kqueue_error(@code native_posix_calls::errno_location()->);
       }
     } STATIC_ELSE {
       event.filter_flags := 16777216; // NOTE_TRIGGER
@@ -269,13 +272,13 @@ DOC <$
     $>
   .process_events FUNCTION(@maximum SZ, @timeout_milliseconds I32 DEFAULT(0)) CONST: SZ
   {
-    VAR batch [kqueue_batch_capacity]syscall::hosted_posix::kernel_event;
+    VAR batch [kqueue_batch_capacity]kqueue_event;
     VAR delivered SZ;
     LOOP WHILE(delivered < maximum) DO
     {
       VAR capacity SZ := maximum - delivered;
       IF (capacity > kqueue_batch_capacity) { capacity := kqueue_batch_capacity; }
-      VAR timeout syscall::timespec64;
+      VAR timeout system::timespec64;
       VAR timeout_pointer CONST->VOID;
       IF (timeout_milliseconds >= 0)
       {
@@ -283,24 +286,24 @@ DOC <$
         timeout.nanoseconds := ((timeout_milliseconds % 1000) AS I64) * 1000000;
         timeout_pointer := timeout<- AS REINTERPRET CONST->VOID;
       }
-      VAR count I32 := syscall::hosted_posix::kevent(@queue_descriptor .descriptor,
+      VAR count I32 := native_posix_calls::kevent(@queue_descriptor .descriptor,
         @change_list NULL, @change_count 0, @event_list batch[0]<-, @event_count capacity AS ASSUME I32,
         @timeout timeout_pointer);
       IF (count < 0)
       {
-        VAR code I32 := syscall::hosted_posix::errno_location()->;
+        VAR code I32 := native_posix_calls::errno_location()->;
         IF (code == 4) { BREAK; } // EINTR
         THROW kqueue_error(@code code);
       }
       VAR first_exception EXCEPTION_PTR;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count AS ASSUME SZ) DO
       {
-        VAR event MUT& syscall::hosted_posix::kernel_event := batch[index];
+        VAR event MUT& kqueue_event := batch[index];
         VAR target MUT->kqueue_target := IBC_PUN#(MUT->kqueue_target)(@ADDR event.user_data);
         STATIC_IF(OS_IS_BSD) {
           IF (event.filter == -1 || event.filter == -2) {
             IF ((event.flags #&& 16) != 0) {
-              syscall::bsd::close(@fd event.identifier AS ASSUME I32);
+              native_posix_calls::close(@fd event.identifier AS ASSUME I32);
             }
             event.identifier := target->.source_descriptor AS ASSUME U64;
           }

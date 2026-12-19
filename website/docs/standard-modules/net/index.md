@@ -47,9 +47,9 @@ socket ownership, endpoint conversion, and portable error reporting.
 [Socket operations](socket-operations.md#platform-implementations) ·
 [`net::error`](error.md)
 
-The native socket procedures and ABI structures are declared in the `syscall`
-module, in the namespaces `syscall::linux`, `syscall::bsd`, `syscall::macos`, and
-`syscall::windows`. The `net` module implements resource ownership, endpoint
+The native socket procedures and ABI structures are declared in the `system`
+module, in the namespaces `system::linux`, `system::freebsd`, `system::openbsd`, `system::macos`, and
+`system::windows`. The `net` module implements resource ownership, endpoint
 conversion, and error translation on top of them.
 
 ## Resource types

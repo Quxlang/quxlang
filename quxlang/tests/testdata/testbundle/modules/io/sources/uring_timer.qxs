@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -11,7 +11,7 @@ PRIVATE(MODULE)
   ::uring_timer INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
     .completion VAR operation_completion;
-    .expires VAR syscall::timespec64;
+    .expires VAR system::timespec64;
     .elapsed VAR BOOL;
 
     .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @time U64)

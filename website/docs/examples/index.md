@@ -53,7 +53,7 @@ and an empty application module.
 
 ```sh
 mkdir -p example-bundle/modules/app/sources
-for module in runtime syscall posix std io net; do
+for module in runtime system posix std io net; do
   cp -R "quxlang/tests/testdata/testbundle/modules/$module" example-bundle/modules/
 done
 ```
@@ -73,7 +73,7 @@ targets:
     backend: llvm
     modules:
       RUNTIME: {source: runtime}
-      syscall: {source: syscall}
+      system: {source: system}
       posix: {source: posix}
       std: {source: std}
       io: {source: io}

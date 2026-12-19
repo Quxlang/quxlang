@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE)
 {
@@ -154,7 +154,7 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
       control_ref.published.STORE#ATOMIC_RELEASE(TRUE);
-      control_ref.native_handle := syscall::windows::create_thread(
+      control_ref.native_handle := system::windows::create_thread(
         @attributes NULL,
         @stack_size 0,
         @start native_thread_entry<-,
@@ -287,11 +287,11 @@ DOC <$ Owns one native thread and joins it before releasing its control block. $
     }
     STATIC_ELSE STATIC_IF(OS_IS_WINDOWS)
     {
-      IF (syscall::windows::wait_for_single_object(@handle control_ref.native_handle, @milliseconds 4294967295) != 0)
+      IF (system::windows::wait_for_single_object(@handle control_ref.native_handle, @milliseconds 4294967295) != 0)
       {
         PANIC "WaitForSingleObject failed while joining a thread.";
       }
-      IF (syscall::windows::close_handle(@handle control_ref.native_handle) == 0)
+      IF (system::windows::close_handle(@handle control_ref.native_handle) == 0)
       {
         PANIC "CloseHandle failed after joining a thread.";
       }

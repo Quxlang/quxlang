@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::io_runtime_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
 {
@@ -102,11 +102,11 @@ IMPORT syscall;
     VAR path [23]BYTE;
     LOOP VALUE(index) FROM(0 AS SZ) UNTIL(22) DO { path[index] := name.BEGIN()[index]; };
     VAR native I32;
-    STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { native := syscall::hosted_posix::create_temporary_file(@path path[&0]); }
-    STATIC_ELSE { native := syscall::linux::memfd_create(@name path[&0], @flags 1); }
+    STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { native := native_libc::create_temporary_file(@path path[&0]); }
+    STATIC_ELSE { native := system::linux::memfd_create(@name path[&0], @flags 1); }
     TEST_ASSERT(native >= 0);
     VAR file io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
-    STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { TEST_ASSERT(syscall::hosted_posix::unlink(@path path[&0]) == 0); }
+    STATIC_IF(OS_IS_MACOS || OS_IS_BSD) { TEST_ASSERT(native_libc::unlink(@path path[&0]) == 0); }
     VAR bytes [4]BYTE;
     bytes[0] := 17;
     bytes[1] := 29;

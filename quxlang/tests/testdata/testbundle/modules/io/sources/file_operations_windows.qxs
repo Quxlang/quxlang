@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Issues a positioned read on an overlapped file. The descriptor and buffer storage outlive completion. $>
 ::overlapped_file_read INCLUDE_IF(OS_IS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
@@ -25,12 +25,12 @@ DOC <$ Issues a positioned read on an overlapped file. The descriptor and buffer
   {
     IF (.offset > 9223372036854775807) { .outcome.error := 87; RETURN TRUE; }
     VAR operation := THIS<-;
-    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): BOOL
     {
-      IF (syscall::windows::read_file(@handle handle, @buffer operation->.buffer.data,
+      IF (system::windows::read_file(@handle handle, @buffer operation->.buffer.data,
         @count windows_transfer_size(@size operation->.buffer.size), @transferred NULL, @overlapped overlapped) != 0)
       { RETURN TRUE; }
-      VAR code U32 := syscall::windows::get_last_error();
+      VAR code U32 := system::windows::get_last_error();
       IF (code == windows_io_pending) { RETURN TRUE; }
       IF (code == 38 || code == 109) { operation->.outcome.succeeded := TRUE; RETURN FALSE; }
       operation->.outcome.error := code;
@@ -88,12 +88,12 @@ DOC <$ Issues a positioned write on an overlapped file. The descriptor and buffe
   {
     IF (.offset > 9223372036854775807) { .outcome.error := 87; RETURN TRUE; }
     VAR operation := THIS<-;
-    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->syscall::windows::overlapped): BOOL
+    VAR issue := -< [=operation] (@handle ADDRESS, @overlapped MUT->system::windows::overlapped): BOOL
     {
-      IF (syscall::windows::write_file(@handle handle, @buffer operation->.buffer.data,
+      IF (system::windows::write_file(@handle handle, @buffer operation->.buffer.data,
         @count windows_transfer_size(@size operation->.buffer.size), @transferred NULL, @overlapped overlapped) != 0)
       { RETURN TRUE; }
-      VAR code U32 := syscall::windows::get_last_error();
+      VAR code U32 := system::windows::get_last_error();
       IF (code == windows_io_pending) { RETURN TRUE; }
       operation->.outcome.error := code;
       RETURN FALSE;

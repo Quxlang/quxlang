@@ -1,12 +1,12 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::linux_vdso INCLUDE_IF(OS_IS_LINUX && ENVIRONMENT_IS_STATIC) NAMESPACE
 {
   DOC <$ Linux supplies an optional clock entry point through the virtual dynamic shared
     object (vDSO). The runtime resolves the versioned address during process startup. $>
-  ::clock_query ALIAS CONST->PROCEDURE CCALL NOEXCEPT(@clock I32, @output MUT->syscall::timespec64: I32);
+  ::clock_query ALIAS CONST->PROCEDURE CCALL NOEXCEPT(@clock I32, @output MUT->system::timespec64: I32);
   ::clock_gettime VAR clock_query;
 
   DOC <$ The program table locates the load bias and the dynamic table in the vDSO. $>
@@ -197,13 +197,13 @@ PRIVATE(MODULE)
 {
   DOC <$ Reads a Linux clock using the native time64 interface. An unavailable or
     unsuccessful vDSO call falls back to the corresponding system call. $>
-  ::linux_time INCLUDE_IF(OS_IS_LINUX) FUNCTION(@clock I32, @output MUT->syscall::timespec64): I32
+  ::linux_time INCLUDE_IF(OS_IS_LINUX) FUNCTION(@clock I32, @output MUT->system::timespec64): I32
   {
     STATIC_IF (ENVIRONMENT_IS_STATIC) {
       IF (linux_vdso::clock_gettime?? && linux_vdso::clock_gettime(@clock clock, @output output) == 0) {
         RETURN 0;
       }
     }
-    RETURN syscall::linux::clock_gettime(@clock clock, @output output);
+    RETURN system::linux::clock_gettime(@clock clock, @output output);
   }
 }

@@ -10,19 +10,24 @@ DOC <$ The BSD family predicate identifies exactly the two configured BSD platfo
     TEST_ASSERT(BINARY_ELF && BACKEND_LLVM);
     TEST_ASSERT((OS_IS_MACOS || OS_IS_LINUX || OS_IS_WINDOWS) == FALSE);
     TEST_ASSERT(SIZEOF(timespec64) == 16);
-    TEST_ASSERT(SIZEOF(bsd::resource_limit) == 16);
+  }
+  STATIC_IF(OS_IS_FREEBSD) {
+    TEST_ASSERT(SIZEOF(freebsd::resource_limit) == 16);
+  }
+  STATIC_IF(OS_IS_OPENBSD) {
+    TEST_ASSERT(SIZEOF(openbsd::resource_limit) == 16);
   }
 }
 
 ::bsd_clock_and_memory INCLUDE_IF(OS_IS_BSD) UNIT_TEST
 {
   VAR timestamp timespec64;
-  TEST_ASSERT(bsd::clock_gettime(@clock bsd::monotonic_clock, @output timestamp<-) == 0);
+  TEST_ASSERT(bsd_bindings::clock_gettime(@clock bsd_bindings::monotonic_clock, @output timestamp<-) == 0);
   TEST_ASSERT(timestamp.seconds >= 0 && timestamp.nanoseconds >= 0 && timestamp.nanoseconds < 1000000000);
-  VAR page := bsd::system_configuration(@name bsd::page_size);
+  VAR page := bsd_bindings::system_configuration(@name bsd_bindings::page_size);
   TEST_ASSERT(page > 0);
-  VAR mapping := bsd::mmap_anonymous_private(@size page AS CHECKED SZ);
+  VAR mapping := bsd_bindings::mmap_anonymous_private(@size page AS CHECKED SZ);
   TEST_ASSERT(mapping??);
   TEST_ASSERT(IBC_LOAD#U32(@ADDR mapping) == 0);
-  TEST_ASSERT(bsd::munmap(@address mapping, @size page AS CHECKED SZ) == 0);
+  TEST_ASSERT(bsd_bindings::munmap(@address mapping, @size page AS CHECKED SZ) == 0);
 }

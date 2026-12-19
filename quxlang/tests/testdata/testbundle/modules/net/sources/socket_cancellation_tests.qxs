@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
+IMPORT system;
 
 ::socket_cancellation_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS) NAMESPACE
 {
@@ -54,7 +54,7 @@ IMPORT syscall;
 
   ::cancel_pending_receive INCLUDE_IF(OS_IS_WINDOWS)
     FUNCTION(@runtime MUT& io::async_runtime, @socket socket_operation_handle): BOOL
-  { RETURN syscall::windows::cancel_io_ex(@handle socket.native_handle(), @overlapped NULL) != 0; }
+  { RETURN system::windows::cancel_io_ex(@handle socket.native_handle(), @overlapped NULL) != 0; }
 
   ::observed_receive INCLUDE_IF(OS_IS_LINUX || OS_IS_WINDOWS) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {

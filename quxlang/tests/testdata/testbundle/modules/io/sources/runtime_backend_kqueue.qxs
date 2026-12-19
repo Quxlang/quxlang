@@ -1,7 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
-IMPORT syscall;
 
 DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
 ::kqueue_read_watch INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
@@ -22,7 +21,7 @@ DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The
       .target.deliver := dispatch<-;
     }
 
-    ::dispatch FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::dispatch FUNCTION(@context MUT->VOID, @event CONST->kqueue_event)
     {
       VAR watch := context AS REINTERPRET MUT->kqueue_read_watch;
       watch->.access.lock();
@@ -51,7 +50,7 @@ PRIVATE(MODULE)
     .native_aio INCLUDE_IF(OS_IS_MACOS) VAR BOOL;
 
     DOC <$ The wake event carries no work. Its delivery returns a worker from its wait. $>
-    ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event) {}
+    ::ignore_event FUNCTION(@context MUT->VOID, @event CONST->kqueue_event) {}
 
     .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ DEFAULT(2),
       @workers SZ DEFAULT(RUNTIME_MODULE::native_thread_count()), @cooperative BOOL DEFAULT(FALSE))

@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 
-IMPORT syscall;
+IMPORT system;
 
 DOC <$ Borrows the process standard output descriptor. $>
 ::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
@@ -22,14 +22,14 @@ DOC <$ Returns the process standard output handle. $>
 ::standard_output INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(): io::file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle syscall::windows::get_std_handle(@kind -11)));
+  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -11)));
 }
 
 DOC <$ Returns the process standard input handle. $>
 ::standard_input INCLUDE_IF(OS_IS_WINDOWS)
   FUNCTION(): io::file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle syscall::windows::get_std_handle(@kind -10)));
+  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -10)));
 }
 
 DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures by exception. $>

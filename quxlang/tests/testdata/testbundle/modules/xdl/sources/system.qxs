@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT dynamic;
 IMPORT io;
-IMPORT syscall;
+IMPORT system;
 
 PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 {
@@ -60,7 +60,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     IF (key == 83 || key == 84) { // Processor count visible to the caller.
       VAR mask [128]BYTE;
       VAR address := IBC_GETADDR(@PTR mask[&0]);
-      VAR size := status(syscall::linux::sched_getaffinity(@thread 0, @size mask.SIZE(), @mask address));
+      VAR size := status(system::linux::sched_getaffinity(@thread 0, @size mask.SIZE(), @mask address));
       IF (size < 0) {
         RETURN -1;
       }
@@ -75,7 +75,7 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
   ::system_call FUNCTION(%number SZ, %first SZ, %second SZ, %third SZ, %fourth SZ,
     %fifth SZ, %sixth SZ) NOEXCEPT: I64
   {
-    VAR result := syscall::linux::invoke(@number number, @first first, @second second,
+    VAR result := system::linux::invoke(@number number, @first first, @second second,
       @third third, @fourth fourth, @fifth fifth, @sixth sixth);
     IF (result < 0 && result >= -4095) {
       error_number := (0 - result) AS CHECKED I32;
@@ -86,12 +86,12 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 
   ::yield_thread FUNCTION() NOEXCEPT: I32
   {
-    RETURN status(syscall::linux::sched_yield());
+    RETURN status(system::linux::sched_yield());
   }
 
   ::process_id FUNCTION() NOEXCEPT: I32
   {
-    RETURN syscall::linux::getpid();
+    RETURN system::linux::getpid();
   }
 
   ::page_size FUNCTION() NOEXCEPT: I32
@@ -101,10 +101,10 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
 
   DOC <$ Linux represents a failed mapping by a negative error number.
     The C interface returns MAP_FAILED and stores the number in errno. $>
-  ::map_pages FUNCTION(%address ADDRESS, %length SZ, %protection syscall::linux::prot_flags,
-    %flags syscall::linux::mmap_flags, %descriptor I32, %offset SZ) NOEXCEPT: ADDRESS
+  ::map_pages FUNCTION(%address ADDRESS, %length SZ, %protection system::linux::prot_flags,
+    %flags system::linux::mmap_flags, %descriptor I32, %offset SZ) NOEXCEPT: ADDRESS
   {
-    VAR result := syscall::linux::mmap(@addr address, @len length, @prot protection, @flags flags,
+    VAR result := system::linux::mmap(@addr address, @len length, @prot protection, @flags flags,
       @fd descriptor, @off offset);
     VAR zero ADDRESS;
     VAR error := zero - result;
@@ -115,43 +115,43 @@ PRIVATE(MODULE) ::abi INCLUDE_IF(dynamic::supports_loading) NAMESPACE
     RETURN result;
   }
 
-  ::protect_pages FUNCTION(%address ADDRESS, %length SZ, %protection syscall::linux::prot_flags) NOEXCEPT: I32
+  ::protect_pages FUNCTION(%address ADDRESS, %length SZ, %protection system::linux::prot_flags) NOEXCEPT: I32
   {
-    RETURN status(syscall::linux::mprotect(@addr address, @len length, @prot protection));
+    RETURN status(system::linux::mprotect(@addr address, @len length, @prot protection));
   }
 
   ::unmap_pages FUNCTION(%address ADDRESS, %length SZ) NOEXCEPT: I32
   {
-    RETURN status(syscall::linux::munmap(@addr address, @len length));
+    RETURN status(system::linux::munmap(@addr address, @len length));
   }
 
   DOC <$ POSIX_MADV_DONTNEED preserves page contents. glibc accepts the hint
     without issuing the Linux operation that discards anonymous pages. $>
-  ::advise_pages FUNCTION(%address ADDRESS, %length SZ, %advice syscall::linux::memory_advice) NOEXCEPT: I32
+  ::advise_pages FUNCTION(%address ADDRESS, %length SZ, %advice system::linux::memory_advice) NOEXCEPT: I32
   {
-    IF (advice == syscall::linux::memory_advice::discard_immediately) {
+    IF (advice == system::linux::memory_advice::discard_immediately) {
       RETURN 0;
     }
-    IF (advice != syscall::linux::memory_advice::normal && advice != syscall::linux::memory_advice::random &&
-        advice != syscall::linux::memory_advice::sequential && advice != syscall::linux::memory_advice::needed_soon) {
+    IF (advice != system::linux::memory_advice::normal && advice != system::linux::memory_advice::random &&
+        advice != system::linux::memory_advice::sequential && advice != system::linux::memory_advice::needed_soon) {
       RETURN linux_error::invalid_argument;
     }
-    RETURN 0 - syscall::linux::madvise(@addr address, @len length, @advice advice);
+    RETURN 0 - system::linux::madvise(@addr address, @len length, @advice advice);
   }
 
-  ::time FUNCTION(%clock I32, %output MUT->syscall::timespec64) NOEXCEPT: I32
+  ::time FUNCTION(%clock I32, %output MUT->system::timespec64) NOEXCEPT: I32
   {
-    RETURN status(syscall::linux::clock_gettime(@clock clock, @output output));
+    RETURN status(system::linux::clock_gettime(@clock clock, @output output));
   }
 
   ::file_status FUNCTION(%descriptor I32, %output ADDRESS) NOEXCEPT: I32
   {
-    RETURN status(syscall::linux::fstat(@descriptor descriptor, @status output));
+    RETURN status(system::linux::fstat(@descriptor descriptor, @status output));
   }
 
-  ::seek FUNCTION(%descriptor I32, %offset SZ, %whence syscall::linux::seek_whence) NOEXCEPT: I64
+  ::seek FUNCTION(%descriptor I32, %offset SZ, %whence system::linux::seek_whence) NOEXCEPT: I64
   {
-    VAR result := syscall::linux::lseek(@fd descriptor, @offset offset, @whence whence) AS PARTIAL I64;
+    VAR result := system::linux::lseek(@fd descriptor, @offset offset, @whence whence) AS PARTIAL I64;
     IF (result < 0) {
       error_number := (0 - result) AS CHECKED I32;
       RETURN -1;

@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT syscall;
+IMPORT system;
 
 ::macos_arm64_capabilities VAR [16]BYTE;
 ::macos_arm64_capabilities_size VAR SZ;
@@ -27,7 +27,7 @@ DOC <$
 
     macos_arm64_capabilities_size := 16;
     VAR null_pointer CONST->VOID;
-    VAR status I32 := syscall::macos::sysctlbyname(
+    VAR status I32 := system::macos::sysctlbyname(
       @name sysctl_name[& 0],
       @old_value macos_arm64_capabilities[& 0],
       @old_size macos_arm64_capabilities_size<-,

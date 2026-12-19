@@ -78,7 +78,7 @@ compatibility modes of the corresponding 64-bit kernels.
 | `windows-x64` | `stepping-demo.exe` (`Release`) | `tests.exe` (`Development`) | None |
 | `macos-arm64` | `stepping-demo`, `integer-blur` (`Release`) | `tests` (`Development`) | `benchmarks` suite, `benchmark-numeric` and `benchmark-copy` executables (`Release`) |
 
-The RISC-V unit-test suites select the modules `RUNTIME`, `std`, `syscall`,
+The RISC-V unit-test suites select the modules `RUNTIME`, `std`, `system`,
 `posix`, `io`, `compress`, `png`, `dynamic`, `xdl`, `net`, `crypto`, `tls`, `quic`,
 `http`, `protobuf`, `grpc`, `json`, `xml` and `tests`.
 

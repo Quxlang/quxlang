@@ -2,7 +2,6 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT std;
-IMPORT syscall;
 
 DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one persistent kqueue registration. The reader permits one outstanding read. The socket and runtime outlive the reader. $>
 ::kqueue_tcp_reader INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
@@ -18,7 +17,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
     .readable VAR BOOL;
     .status VAR U32;
 
-    ::ready FUNCTION(@context MUT->VOID, @event CONST->syscall::hosted_posix::kernel_event)
+    ::ready FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
     {
       VAR reader := context AS REINTERPRET MUT->kqueue_tcp_reader;
       reader->.mutex.lock();
