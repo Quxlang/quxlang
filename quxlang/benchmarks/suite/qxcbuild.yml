@@ -1,0 +1,56 @@
+# quxlang/run_bundle.sh supplies the shared modules from the test bundle.
+targets:
+  linux-x64:
+    platform: linux
+    cpu: x64
+    backend: llvm
+    modules: &benchmark_modules
+      system: {source: system}
+      posix: {source: posix}
+      RUNTIME: {source: runtime}
+      std: {source: std}
+      io: {source: io}
+      net: {source: net}
+      benchmarks: {source: benchmarks}
+      benchmark_files: {source: benchmark_files}
+  macos-arm64:
+    macho_config:
+      minimum_os_version: "14.4"
+    platform: macos
+    cpu: ARM64
+    backend: llvm
+    modules: *benchmark_modules
+
+outputs:
+  linux-x64/benchmarks:
+    target: linux-x64
+    type: benchmark_suite
+    build_type: Release
+    benchmark_modules: [benchmarks]
+
+  linux-x64/benchmark-copy:
+    target: linux-x64
+    type: benchmark_executable
+    build_type: Release
+    main_module: benchmark_files
+    benchmark: "::copy"
+
+  macos-arm64/benchmarks:
+    target: macos-arm64
+    type: benchmark_suite
+    build_type: Release
+    benchmark_modules: [benchmarks]
+
+  macos-arm64/benchmark-numeric:
+    target: macos-arm64
+    type: benchmark_executable
+    build_type: Release
+    main_module: benchmarks
+    benchmark: "::namespace_case::numeric"
+
+  macos-arm64/benchmark-copy:
+    target: macos-arm64
+    type: benchmark_executable
+    build_type: Release
+    main_module: benchmark_files
+    benchmark: "::copy"

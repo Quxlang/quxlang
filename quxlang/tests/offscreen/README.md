@@ -33,7 +33,7 @@ The verifier writes both images to `tmp/offscreen/output/linux-arm64/`.
 
 The equivalent x86-64 target and output directory use `linux-x64`. The
 build accepts both names in a single invocation and uses the settings
-from the compiler test bundle. The executable, container and shared objects
+from the [program bundle](../testdata/programs/qxcbuild.yml). The executable, container and shared objects
 must have matching architectures.
 
 The Docker image contains Debian 12 Chromium's SwiftShader driver and
@@ -131,7 +131,7 @@ water triangles follow the solid geometry. The build compiles `shadow.vert`,
 `.spv` file with `spirv-val`. Both camera projections use `camera.glsl`.
 
 The Quxlang code in
-[`landscape.qxs`](../testdata/testbundle/modules/offscreen_main/sources/landscape.qxs)
+[`landscape.qxs`](../testdata/programs/modules/offscreen_main/sources/landscape.qxs)
 uploads the vertices and records three draws in one command buffer.
 
 1. The depth pass renders the solids from the light into a 2048 × 2048

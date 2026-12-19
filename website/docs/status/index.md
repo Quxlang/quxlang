@@ -55,7 +55,8 @@ sources are used, in descending order of authority.
    identify forms that the compiler rejects.
 2. **Test bundle.** The bundle at `quxlang/tests/testdata/testbundle` contains
    the standard modules and the language tests. Its `qxcbuild.yml` file defines
-   the targets and outputs that the project builds. The project rules require
+   one unit-test suite per target. The [program and benchmark bundles](targets.md#configured-outputs)
+   define additional outputs. The project rules require
    the complete bundle to compile for every configured target.
 3. **Test annotations.** `KNOWN_BROKEN`, `KNOWN_BROKEN_IF`, `KNOWN_FAILING`, and
    `KNOWN_FAILING_IF` mark tests that do not pass. `INCLUDE_IF` conditions

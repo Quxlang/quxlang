@@ -13,7 +13,8 @@ The terms Checked, Built, and Executed are defined in the
 
 The test bundle (`quxlang/tests/testdata/testbundle/qxcbuild.yml`) configures
 fifteen targets. Every configured target uses the LLVM backend. Each target is
-Built, and each target configures at least one `unit_test_suite` output.
+Built. Each target defines one `unit_test_suite` output at `<target>/test_suite`
+with the default `Development` build type.
 
 | Bundle target | Platform | CPU | Binary format | Environment | Checked by CTest | Unit-test suite | Recorded execution |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -60,29 +61,38 @@ compatibility modes of the corresponding 64-bit kernels.
 
 ## Configured outputs
 
-| Bundle target | Executables | Unit-test suites | Benchmark outputs |
-| --- | --- | --- | --- |
-| `linux-x64` | `helloworld` (`Release`), `offscreen` (`quick`) | `tests` (`quick`) | `benchmarks` suite, `benchmark-copy` executable (`Release`) |
-| `linux-x64-glibc` | None | `tests` (`quick`) | None |
-| `linux-x86` | `thread-smoke` | `tests` (`quick`) | None |
-| `linux-arm64` | `helloworld` (`quick`), `helloworld.dbg` (`Debug`), `offscreen` (`quick`) | `tests` (`quick`) | None |
-| `linux-arm32` | `helloworld` (`quick`) | `tests` (`quick`) | None |
-| `linux-riscv32` | `helloworld` (`Quick`), `helloworld.dbg` (`Debug`), `helloworld.release` (`Release`), `stepping-demo` (`Release`) | `tests` (`Quick`), `tests.release` (`Release`) | None |
-| `linux-riscv64` | `helloworld` (`Quick`), `helloworld.dbg` (`Debug`), `helloworld.release` (`Release`), `stepping-demo` (`Release`) | `tests` (`Quick`), `tests.release` (`Release`) | None |
-| `linux-z-arch` | None | `tests` (`Development`, the default build type) | None |
-| `linux-powerpc64le` | `argv-case` (`quick`) | `tests` (`quick`) | None |
-| `linux-sparc64` | `argv-case` (`quick`) | `tests` (`quick`) | None |
-| `linux-loongarch64` | `argv-case` (`quick`) | `tests` (`quick`) | None |
-| `freebsd-x64` | `argv-case` (`quick`) | `tests` (`quick`) | None |
-| `openbsd-x64` | `argv-case` (`quick`) | `tests` (`quick`) | None |
-| `windows-x64` | `stepping-demo.exe` (`Release`) | `tests.exe` (`Development`) | None |
-| `macos-arm64` | `stepping-demo`, `integer-blur` (`Release`) | `tests` (`Development`) | `benchmarks` suite, `benchmark-numeric` and `benchmark-copy` executables (`Release`) |
+The command `qxc build quxlang/tests/testdata/testbundle tmp/tests macos-arm64`
+writes the suite to `tmp/tests/output/macos-arm64/test_suite`. The same naming
+rule applies to every target, including `windows-x64`.
 
 The RISC-V unit-test suites select the modules `RUNTIME`, `std`, `system`,
 `posix`, `io`, `compress`, `png`, `dynamic`, `xdl`, `net`, `crypto`, `tls`, `quic`,
 `http`, `protobuf`, `grpc`, `json`, `xml` and `tests`.
 
-The separate `helloworld.dbg` executable on ARM64 and both RISC-V targets
+The program bundle at `quxlang/tests/testdata/programs` contains the standalone
+executables and the two RISC-V Release suites. The benchmark bundle at
+`quxlang/benchmarks/suite` contains the Release benchmark outputs. The
+`quxlang/run_bundle.sh` script assembles each bundle with the shared modules
+and invokes the compiler selected by `QXC`, which defaults to `qxc` on the
+search path.
+
+```sh
+quxlang/run_bundle.sh build quxlang/tests/testdata/programs tmp/programs linux-arm64
+quxlang/run_bundle.sh build quxlang/benchmarks/suite tmp/benchmarks macos-arm64
+```
+
+| Targets | Program outputs | Benchmark outputs |
+| --- | --- | --- |
+| `linux-x64` | `helloworld`, `offscreen` | `benchmarks`, `benchmark-copy` |
+| `linux-x86` | `thread-smoke` | None |
+| `linux-arm64` | `helloworld`, `helloworld.dbg`, `offscreen` | None |
+| `linux-arm32` | `helloworld` | None |
+| `linux-riscv32`, `linux-riscv64` | `helloworld`, `helloworld.dbg`, `helloworld.release`, `stepping-demo`, `tests.release` | None |
+| `linux-powerpc64le`, `linux-sparc64`, `linux-loongarch64`, `freebsd-x64`, `openbsd-x64` | `argv-case` | None |
+| `windows-x64` | `stepping-demo.exe` | None |
+| `macos-arm64` | `stepping-demo` | `benchmarks`, `benchmark-numeric`, `benchmark-copy` |
+
+The `helloworld.dbg` executable on ARM64 and both RISC-V targets
 exercises a failing assertion. The fixture compares the zero-initialized
 thread-local variable `bif` with 5. The Debug build reports the assertion
 failure and exits with status 1.
@@ -122,7 +132,6 @@ operations on signed and unsigned 64-bit operands.
 
 ### Linux ARM64
 
-The `linux-arm64` target is Built with the `quick` and `Debug` build types.
 The optional `quxlang_static_gtests` CTest executable, which registers each
 static test of the `tests` module as an individual test case, evaluates the
 tests for the `linux-arm64` target. The executable is registered only when
@@ -208,10 +217,6 @@ PE linker accepts x86, x64, and ARM64 machine types. The runtime module in the
 test bundle supplies the `PROGRAM_START` and `CHECK_STACK` assembly procedures
 for x64 only, so x64 is the only Windows CPU with a complete startup path.
 
-The `windows-x64` target is the only bundle target that configures explicit
-CPU steppings: x86-64 feature levels 1 through 4 and one AMD-specific
-stepping tuned for Zen 1.
-
 Windows executables are produced by cross-compilation. The Reference states
 that Windows execution remains unverified. The PE linker rejects optional
 imports (`Optional Windows imports are not supported by static PE import
@@ -252,15 +257,15 @@ implementation of any item in this table.
 | --- | --- | --- |
 | `executable` | Implemented | Linked for Linux ELF, macOS Mach-O, and Windows PE. |
 | `unit_test_suite` | Implemented | Built for every target in the test bundle. |
-| `benchmark_suite` | Implemented | Built by the test bundle for `linux-x64` and `macos-arm64`. |
-| `benchmark_executable` | Implemented | Built by the test bundle for `linux-x64` and `macos-arm64`. |
+| `benchmark_suite` | Implemented | Built by the benchmark bundle for `linux-x64` and `macos-arm64`. |
+| `benchmark_executable` | Implemented | Built by the benchmark bundle for `linux-x64` and `macos-arm64`. |
 | `shared_library` | Reserved syntax | The configuration loader accepts the value. The LLVM backend rejects the output with `LLVM output kind is not supported`. |
 | `static_library` | Reserved syntax | Same behavior as `shared_library`. |
 | `image` | Reserved syntax | Same behavior as `shared_library`. |
 
 The `qxcbuild.yml` reference specifies the `executable` and `unit_test_suite`
-kinds. The benchmark kinds are accepted by the loader and used by the test
-bundle. The Reference does not specify them.
+kinds. The benchmark kinds are accepted by the loader and used by the
+benchmark bundle. The Reference does not specify them.
 
 ## Unwind formats
 

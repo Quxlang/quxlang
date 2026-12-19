@@ -184,12 +184,12 @@ these restrictions.
 
 ## Implemented features without a reference page
 
-The test bundle uses the following features, and the Reference contains no
-page that specifies them.
+The following features have implementations without a corresponding
+Reference page.
 
 | Feature | Evidence |
 | --- | --- |
-| `BENCHMARK` declarations with `BENCHMARK_LOOP` and `ONESHOT` bodies, and the output kinds `benchmark_suite` and `benchmark_executable` | The `benchmarks` and `benchmark_files` modules of the test bundle; four benchmark outputs for `macos-arm64` and two for `linux-x64` |
+| `BENCHMARK` declarations with `BENCHMARK_LOOP` and `ONESHOT` bodies, and the output kinds `benchmark_suite` and `benchmark_executable` | The `benchmarks` and `benchmark_files` modules in `quxlang/benchmarks/suite` define three outputs for `macos-arm64` and two for `linux-x64`. |
 | Test annotations `KNOWN_BROKEN`, `KNOWN_BROKEN_IF`, `KNOWN_FAILING`, and `KNOWN_FAILING_IF` | 320 annotated test declarations in the test bundle |
 | Command-line options of a unit-test suite: `--list-tests`, `--test-filter=PATTERN`, `--include-failing-tests`, and `--help` | `UNIT_TEST_MAIN` in the runtime module |
 | The `--debug-timing` option of `qxc build` and `qxc check` | Usage text of the compiler |

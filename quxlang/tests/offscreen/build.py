@@ -10,7 +10,8 @@ import yaml
 
 
 DIRECTORY = Path(__file__).resolve().parent
-BUNDLE = DIRECTORY.parent / "testdata/testbundle"
+PROGRAMS = DIRECTORY.parent / "testdata/programs"
+SHARED_MODULES = DIRECTORY.parent / "testdata/testbundle/modules"
 MODULES = ("RUNTIME", "system", "posix", "std", "io", "compress", "png", "dynamic", "xdl", "offscreen")
 
 
@@ -20,13 +21,14 @@ def prepare_bundle(source, configuration, selected):
     outputs = {}
     modules = source / "modules"
     shutil.copytree(DIRECTORY / "abi", modules / "abi")
+    shutil.copytree(PROGRAMS / "modules/offscreen_main", modules / "offscreen_main")
     for name in selected:
         target = configuration["targets"][name]
         target["modules"] = {key: target["modules"][key] for key in MODULES}
         for module in target["modules"].values():
             path = module["source"]
             if not (modules / path).exists():
-                shutil.copytree(BUNDLE / "modules" / path, modules / path)
+                shutil.copytree(SHARED_MODULES / path, modules / path)
         target["modules"]["abi"] = {"source": "abi"}
         targets[name] = target
         for executable in ("offscreen", "abi"):
@@ -46,7 +48,7 @@ def prepare_bundle(source, configuration, selected):
 
 
 def main():
-    configuration = yaml.safe_load((BUNDLE / "qxcbuild.yml").read_text())
+    configuration = yaml.safe_load((PROGRAMS / "qxcbuild.yml").read_text())
     supported = [name for name, target in configuration["targets"].items() if "offscreen" in target["modules"]]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("targets", nargs="+", choices=supported)

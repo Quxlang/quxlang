@@ -43,9 +43,9 @@ outputs, the LLVM backend lowers each procedure into a separate LLVM module,
 applies the ThinLTO pre-link pipeline at `O3`, links the modules, and applies
 the full LTO pipeline at `O3`.
 
-The test bundle builds outputs with the `Development`, `Debug`, `Quick`, and
-`Release` build types. The remaining build types are accepted by the
-configuration loader and are not built by the test bundle.
+The test bundle uses the default `Development` build type for every target.
+The [program bundle](targets.md#configured-outputs) also exercises `Debug`,
+`Quick`, and `Release`. The benchmark bundle uses `Release`.
 
 ### Restrictions of the LLVM backend
 
