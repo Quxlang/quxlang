@@ -111,17 +111,16 @@ to the `RECEIVER` field of its argument pack.
 `CO_FUNCTUM_CALL` executes as a synchronous `FUNCTION` and returns an awaitable.
 The coroutine implicitly awaits that result through `CO_AWAIT`. The awaiter's
 result determines the call expression's value and reference category. Each
-explicit argument expression executes once, and argument temporaries and borrowed
-operands survive the await. An inherited hook participates in interception. A
+explicit argument expression executes once, and argument temporaries and operands passed by reference survive the await. An inherited hook participates in interception. A
 present hook with an incompatible or inaccessible signature is a compilation error.
 Lifecycle operations, synchronous compiler-generated operations, `BIND_CALL`,
 `RUN`, `GO`, and synchronous hook bodies use their respective invocation protocols.
 
 `SUSPEND_NEVER#T` is a compiler builtin. An ordinary call returning this type produces a wrapper that can be passed by value and participates in overload resolution as `SUSPEND_NEVER#T`. The expression `SUSPEND_NEVER(val)` deduces the payload from the value type of `val`. In a function declared to return `SUSPEND_NEVER#T`, `RETURN SUSPEND_NEVER(val);` initializes the declared payload type. For example, an integer literal can initialize an `I32` payload. `IS_SUSPEND_NEVER(DECLTYPE(val))` tests whether the declared type is a specialization of the builtin.
 
-An owned wrapper contains one payload of type `T`. A reference payload preserves its borrow, and `SUSPEND_NEVER#VOID` has no payload.
+An owned wrapper contains one payload of type `T`. A reference payload refers to the original object, and `SUSPEND_NEVER#VOID` has no payload.
 
-`UNWRAP(wrapper)` consumes an owned wrapper and transfers its payload without invoking a copy or move constructor. `wrapper.UNWRAP()` borrows the payload of a value wrapper with the receiver's qualification. For a reference payload, both forms return the original reference. A direct cast, such as `wrapper AS I32`, obtains the value. Awaiting an immediate result delivers the payload without a suspension point. Eligible cooperative cancellation checks run before the call hook and after delivery. Construction, mandatory cleanup and completion delivery retain their shielding.
+`UNWRAP(wrapper)` consumes an owned wrapper and transfers its payload without invoking a copy or move constructor. `wrapper.UNWRAP()` references the payload of a value wrapper with the receiver's qualification. For a reference payload, both forms return the original reference. A direct cast, such as `wrapper AS I32`, obtains the value. Awaiting an immediate result delivers the payload without a suspension point. Eligible cooperative cancellation checks run before the call hook and after delivery. Construction, mandatory cleanup and completion delivery retain their shielding.
 
 When `CO_FUNCTUM_CALL` is absent, the following rules apply.
 
@@ -137,7 +136,7 @@ Each explicit argument expression executes once. The descriptor retains a bound
 receiver, including its virtual dispatch behavior. Parameter conversions and
 default argument evaluation occur when the hook invokes or captures the
 descriptor. The hook can defer the invocation or replace its result. Argument
-temporaries and borrowed operands remain alive through the await.
+temporaries and operands passed by reference remain alive through the await.
 
 A controller without `CO_FUNCTION_CALL` executes ordinary function calls directly.
 A present hook with an incompatible signature is a compilation error. Compiler

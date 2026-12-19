@@ -32,11 +32,11 @@ A composite field can own a value or refer to an existing object:
 ```quxlang
 VAR amount I32 := 12;
 AUTO record := :{
-  .borrowed = amount;
+  .linked = amount;
   .owned = amount AS I32;
 };
 
-record.borrowed := 20;
+record.linked := 20;
 ASSERT(amount == 20);
 ASSERT(record.owned == 12);
 ```

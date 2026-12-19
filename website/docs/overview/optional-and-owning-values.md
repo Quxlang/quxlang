@@ -40,7 +40,7 @@ IMPORT std;
 ```
 
 A move transfers ownership and empties the source. Destruction deletes the
-owned object. `get()` borrows the raw pointer; `release()` transfers deletion
+owned object. `get()` returns the raw pointer; `release()` transfers deletion
 responsibility to the caller. Both types support `value->.field` when their
 contained object has fields.
 

@@ -70,7 +70,7 @@ struct atomic_mixed_shared_state
 
 };
 
-/** Borrows shared arrays and owns one worker's pre-generated input. */
+/** References shared arrays and owns one worker's pre-generated input. */
 struct atomic_mixed_worker_state
 {
     std::vector< std::uint32_t > sequence;

@@ -3,7 +3,7 @@ LANGUAGE QUXLANG EN 0.0;
 IMPORT io;
 IMPORT std;
 
-DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one persistent kqueue registration. The reader permits one outstanding read. The socket and runtime outlive the reader. $>
+DOC <$ References a TCP connection and its runtime for a sequence of reads on one persistent kqueue registration. The reader permits one outstanding read. The socket and runtime outlive the reader. $>
 ::kqueue_tcp_reader INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
@@ -71,7 +71,7 @@ DOC <$ Borrows a TCP connection and its runtime for a sequence of reads on one p
   { RETURN kqueue_reader_operation(@reader THIS, @buffer_ref bytes, @request io::transfer_count(@read_count read_count), @partial TRUE); }
 }
 
-DOC <$ The complete borrowed read resumes with VOID after applying the optional output-count contract. $>
+DOC <$ The complete read into a caller-provided buffer resumes with VOID after applying the optional output-count contract. $>
 ::kqueue_complete_read_operation INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)

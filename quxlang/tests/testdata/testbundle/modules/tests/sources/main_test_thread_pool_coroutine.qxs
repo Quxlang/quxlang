@@ -215,10 +215,10 @@ IMPORT std;
   {
     VAR value I32 := 40;
     VAR copied := GO increment(@value value);
-    VAR borrowed := GO set_value(@value reference);
+    VAR update := GO set_value(@value reference);
     value := -100;
-    TEST_ASSERT(SAME_TYPES(DECLTYPE(borrowed), std::future#VOID));
-    AWAIT(borrowed);
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(update), std::future#VOID));
+    AWAIT(update);
     RETURN AWAIT(copied);
   }
 
@@ -317,7 +317,7 @@ IMPORT std;
     RETURN AWAIT(result);
   }
 
-  DOC <$ GO preserves a member function's borrowed receiver and default arguments. $>
+  DOC <$ GO preserves a member function's receiver reference and default arguments. $>
   ::member_function UNIT_TEST
   {
     VAR runtime std::thread_pool_cort_runtime;

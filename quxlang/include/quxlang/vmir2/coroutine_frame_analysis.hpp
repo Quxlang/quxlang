@@ -40,7 +40,7 @@ namespace quxlang::vmir2
         std::uint64_t size = 0;
         std::uint64_t alignment = 1;
         std::vector< coroutine_lifetime_event > events;
-        /// True only when events cover every required use, borrow, and lifetime exit on every path.
+        /// True only when events cover every required use, alias, and lifetime exit on every path.
         bool lifetime_complete = false;
         /// Stable-address objects must occupy their final storage throughout the required lifetime.
         bool requires_stable_address = true;

@@ -497,19 +497,19 @@ State:
 Fusion operations use the declaration-order ordinal of a UNION option or VARIANT alternative. They do not expose the backend's physical discriminator representation.
 
 ### `fusion_active_index` (FUSION_ACTIVE_INDEX)
-- Borrows `subject` and outputs its active ordinal into `result`.
+- References `subject` and outputs its active ordinal into `result`.
 - A valueless fusion produces the reserved ordinal immediately after the declared alternatives, allowing `tablebranch` to select its default target.
 
 ### `fusion_has_alternative` (FUSION_HAS_ALTERNATIVE)
-- Borrows `subject` and outputs whether its active ordinal equals `alternative`.
+- References `subject` and outputs whether its active ordinal equals `alternative`.
 - A valueless fusion produces false.
 
 ### `fusion_is_valueless` (FUSION_IS_VALUELESS)
-- Borrows `subject` and outputs whether it is valueless.
+- References `subject` and outputs whether it is valueless.
 - A `NEVER_VALUELESS` layout always produces false.
 
 ### `fusion_storage_ref` (FUSION_STORAGE_REF)
-- Borrows `subject` and outputs a fresh, one-shot reference to its payload storage.
+- References `subject` and outputs a fresh, one-shot reference to its payload storage.
 - The result is consumed by storage lifetime/projection instructions.
 - A direct dead NEW output slot may be projected before the tag is published.
 - During inline alternative replacement, an empty payload region may be projected for the replacement alternative while the old tag remains published.
@@ -526,7 +526,7 @@ Fusion operations use the declaration-order ordinal of a UNION option or VARIANT
 - Clears the opaque payload pointer of boxed fusions.
 
 ### `fusion_swap_boxed_state` (FUSION_SWAP_BOXED_STATE)
-- Borrows two references to the same boxed fusion type and exchanges their opaque payload pointer and discriminator.
+- Takes two references to the same boxed fusion type and exchanges their opaque payload pointer and discriminator.
 - Invalid for inline fusions.
 
 ---

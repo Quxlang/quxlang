@@ -55,9 +55,9 @@ The forms have three lifetime policies:
 
 | Form | Evaluation temporaries retained through the specialized region |
 | --- | --- |
-| `VISIT variable;` | The borrowed variable reference only |
+| `VISIT variable;` | The variable reference only |
 | `VISIT expression AS name;` | The exact final temporary variant, when temporary, and its payload reference |
-| `VISIT variable { ... }` | The borrowed variable reference only |
+| `VISIT variable { ... }` | The variable reference only |
 | `VISIT expression AS name { ... }` | Every temporary created while evaluating the expression |
 | `VISIT EXTEND expression AS name;` | Every temporary created while evaluating the expression |
 

@@ -30,7 +30,7 @@ CDATA sections. The end of the document requires one complete root element.
 | `attribute_name(index)`, `attribute_value(index)` | Name or decoded value in source order, starting at zero. |
 | `attribute(name)` | The value of the named attribute. |
 
-All returned byte ranges borrow the current event until the next call to
+All returned byte ranges reference the current event until the next call to
 `next()`. The reader and writer grow their stacks with the number of open
 elements. Both index the current start tag's attribute names in an AVL tree.
 Named lookup and duplicate detection use a logarithmic number of name
@@ -43,7 +43,7 @@ comparisons. The reader provides constant-time indexed access in source order.
 .CONSTRUCTOR FUNCTION(@output MUT& io::byte_writer)
 ```
 
-The writer borrows an [`io::byte_writer`](../io/byte-streams.md).
+The writer references an [`io::byte_writer`](../io/byte-streams.md).
 End tags reuse the opening names stored in the output. The caller must
 keep that output intact until `finish()`.
 `start(name)` opens an element. `attribute(@name name, @value value)`

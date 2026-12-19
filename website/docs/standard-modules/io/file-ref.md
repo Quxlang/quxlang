@@ -2,7 +2,7 @@
 
 Module `io` · source file `filesystem.qxs`
 
-`io::file_ref` borrows an open file. Copies refer to the same resource, and destruction does not close it. [`io::file`](file.md) supplies automatic ownership. The reference stores a native descriptor on Linux, FreeBSD, OpenBSD, macOS and Windows, or a Java `RandomAccessFile` object on JVM targets. Neither native file type stores an asynchronous runtime.
+`io::file_ref` references an open file. Copies refer to the same resource, and destruction does not close it. [`io::file`](file.md) supplies automatic ownership. The reference stores a native descriptor on Linux, FreeBSD, OpenBSD, macOS and Windows, or a Java `RandomAccessFile` object on JVM targets. Neither native file type stores an asynchronous runtime.
 
 ## Declaration
 
@@ -15,14 +15,14 @@ Module `io` · source file `filesystem.qxs`
 
 | Member | Contract |
 | --- | --- |
-| `descriptor` | Borrows the native descriptor on native targets. |
+| `descriptor` | References the native descriptor on native targets. |
 | `CONSTRUCTOR()` | Creates an empty reference. |
-| `CONSTRUCTOR(@descriptor io_descriptor_ref)` | Borrows a native descriptor. |
+| `CONSTRUCTOR(@descriptor io_descriptor_ref)` | References a native descriptor. |
 | `is_valid() CONST: BOOL` | Reports whether the stored reference is nonempty. |
 | `read_bytes` | Completes the requested destination or reports EOF according to the output-count contract. |
-| `read_bytes_partial` | Reads one available prefix into borrowed or newly allocated storage. |
-| `write_bytes` | Writes the complete borrowed or owned source range. |
-| `write_bytes_partial` | Writes one prefix of a borrowed or owned source range. |
+| `read_bytes_partial` | Reads one available prefix into caller-provided or newly allocated storage. |
+| `write_bytes` | Writes the complete source range from a view or an owned buffer. |
+| `write_bytes_partial` | Writes a prefix of the source range from a view or an owned buffer. |
 | `close(): BOOL` | Closes the referenced resource. |
 
 ### `descriptor`
@@ -52,19 +52,19 @@ The following declarations show the parameter forms. Read options accept an opti
 
 | Form | Storage ownership | Result |
 | --- | --- | --- |
-| `read_bytes(@buffer_ref view, ...)` | Borrows the destination. | `VOID`; the optional `@read_count` receives the transferred count. |
+| `read_bytes(@buffer_ref view, ...)` | References the destination. | `VOID`; the optional `@read_count` receives the transferred count. |
 | `read_bytes(@max_bytes size, ...)` | Allocates a new destination. | Buffer containing at most `size` bytes. |
 | `read_bytes(@exact_bytes size, ...)` | Allocates a new destination. | Buffer containing the completed prefix, subject to the EOF contract. |
-| `write_bytes(@buffer_ref view, ...)` | Borrows a constant source range. | The source range size after complete transfer. |
+| `write_bytes(@buffer_ref view, ...)` | References a constant source range. | The source range size after complete transfer. |
 | `write_bytes(@buffer bytes, ...)` | Accepts the source by value. | The buffer size after complete transfer. |
-| `write_bytes_partial(@buffer_ref view, ...)` | Borrows a constant source range. | Byte count from one transfer. |
+| `write_bytes_partial(@buffer_ref view, ...)` | References a constant source range. | Byte count from one transfer. |
 | `write_bytes_partial(@buffer bytes, ...)` | Accepts the source by value. | Byte count from one transfer. |
 
-A read never accepts an owned `@buffer` argument. An allocating read requires either `@max_bytes` or `@exact_bytes`. Both count arguments together are invalid. A borrowed read without a size uses the full destination range. `@max_bytes` selects the smaller of the specified size and the available storage. `@exact_bytes` requires sufficient storage for the specified size. Every `read_bytes` form repeats successful short transfers until the selected destination is filled or EOF is reached.
+A read never accepts an owned `@buffer` argument. An allocating read requires either `@max_bytes` or `@exact_bytes`. Both count arguments together are invalid. A read into a caller-provided buffer without a size uses the full destination range. `@max_bytes` selects the smaller of the specified size and the available storage. `@exact_bytes` requires sufficient storage for the specified size. Every `read_bytes` form repeats successful short transfers until the selected destination is filled or EOF is reached.
 
-Without `@read_count`, EOF before completion throws `io::unexpected_eof`. With `@read_count WRITE& SZ`, EOF permits a successful short result, and the output receives the total number of bytes read. A borrowed `read_bytes` returns `VOID` whether or not the output is present. The output is assigned on successful completion, including complete reads and zero-length requests. Its value is unspecified after any other failure. Supplying `@read_count` changes EOF handling for both size forms, including `@exact_bytes`; it does not permit completion after a short transfer while more input may arrive.
+Without `@read_count`, EOF before completion throws `io::unexpected_eof`. With `@read_count WRITE& SZ`, EOF permits a successful short result, and the output receives the total number of bytes read. A `read_bytes` call with `@buffer_ref` returns `VOID` whether or not the output is present. The output is assigned on successful completion, including complete reads and zero-length requests. Its value is unspecified after any other failure. Supplying `@read_count` changes EOF handling for both size forms, including `@exact_bytes`; it does not permit completion after a short transfer while more input may arrive.
 
-`read_bytes_partial` provides the same borrowed and allocating parameter forms, with and without `@read_count`, but completes after one native transfer. Its borrowed form returns `SZ`; its allocating form returns `buffer`. A successful short prefix is permitted. A zero-byte transfer on a nonempty destination indicates EOF and throws `io::unexpected_eof` unless `@read_count` is present. Buffered input uses this family to return available data without waiting to fill its read-ahead storage.
+`read_bytes_partial` provides the same `@buffer_ref` and allocating parameter forms, with and without `@read_count`, but completes after one native transfer. Its `@buffer_ref` form returns `SZ`; its allocating form returns `buffer`. A successful short prefix is permitted. A zero-byte transfer on a nonempty destination indicates EOF and throws `io::unexpected_eof` unless `@read_count` is present. Buffered input uses this family to return available data without waiting to fill its read-ahead storage.
 
 ```quxlang
 VAR count SZ;
@@ -76,11 +76,11 @@ VAR bytes := file.read_bytes(@max_bytes 4096, @read_count count);
 
 Reads require a mutable `buffer_ref`. Writes accept `buffer_const_ref`, including references to constant storage. A mutable `buffer_ref` implicitly converts to a constant reference to the same range.
 
-The `@buffer_ref` parameter is passed by value. The referenced bytes remain caller-owned, and changes to the internal range do not change the caller's view. Borrowed storage remains valid through completion. Passing an owned buffer to a write copies or moves it according to the argument expression; the operation retains that buffer through completion.
+The `@buffer_ref` parameter is passed by value. The referenced bytes remain caller-owned, and changes to the internal range do not change the caller's view. Caller-provided storage remains valid through completion. Passing an owned buffer to a write copies or moves it according to the argument expression; the operation retains that buffer through completion.
 
 On native targets, `@position U64` selects an absolute byte position in a seekable file. The supported range is zero through `2⁶³ − 1`. Each successive transfer requests the specified position plus the completed byte count. The equivalent `@offset` spelling remains available. A call accepts at most one of these arguments. Omitting both uses the shared file cursor. POSIX positioned transfers preserve the cursor. Linux writes to a descriptor opened with `O_APPEND` append to the file even when a position is supplied. Windows positioned calls require an overlapped handle to preserve the cursor. Synchronous Windows handles follow the operating system's file-position semantics. Cursor calls on Windows require synchronous handles.
 
-A complete write that makes no progress throws `io::incomplete_write`. An exact read larger than a borrowed destination throws `io::invalid_transfer_size` before I/O. A zero-length request completes without issuing a transfer.
+A complete write that makes no progress throws `io::incomplete_write`. An exact read larger than a caller-provided destination throws `io::invalid_transfer_size` before I/O. A zero-length request completes without issuing a transfer.
 
 Native cancellation throws `io::operation_cancelled`. Other native failures throw `io::transfer_failure`, whose `code` contains the platform diagnostic. A failed complete transfer can leave a completed prefix in the destination or file. The exception does not roll back that prefix. JVM I/O exceptions propagate from Java.
 
@@ -97,7 +97,7 @@ An ordinary call executes synchronously and returns its completed result. Within
 
 The runtime owns backend selection and awaitable construction. File members have no runtime-taking factory overloads or controller-specific coroutine declarations. An ordinary synchronous helper's body is not recursively intercepted. Composite asynchronous algorithms must execute as coroutines or have an explicit runtime adaptation.
 
-The resource, borrowed storage, and any `@read_count` destination remain valid through completion. The output count may be accessed after the call resumes or its future becomes ready; concurrent access while the read is pending is invalid. Windows asynchronous positioned transfers require a handle opened with `FILE_FLAG_OVERLAPPED` and compatible completion-port association. [Runtime contract](async-runtime.md#scheduling-and-shutdown)
+The resource, caller-provided storage, and any `@read_count` destination remain valid through completion. The output count may be accessed after the call resumes or its future becomes ready; concurrent access while the read is pending is invalid. Windows asynchronous positioned transfers require a handle opened with `FILE_FLAG_OVERLAPPED` and compatible completion-port association. [Runtime contract](async-runtime.md#scheduling-and-shutdown)
 
 ### `close`
 
@@ -105,7 +105,7 @@ The resource, borrowed storage, and any `@read_count` destination remain valid t
 .close FUNCTION(): BOOL
 ```
 
-The member closes the referenced resource and returns the native success indication. Every outstanding operation must complete before closure. Other borrowed references become unusable even though their stored native values remain unchanged.
+The member closes the referenced resource and returns the native success indication. Every outstanding operation must complete before closure. Other non-owning references become unusable even though their stored native values remain unchanged.
 
 ## JVM targets
 
@@ -116,7 +116,7 @@ The JVM declaration stores `.random_access_file VAR ~> java_random_access_file` 
 ## Example
 
 The program writes six bytes to the standard output descriptor of a POSIX
-process through a borrowed reference and then attempts the same write through
+process through a non-owning reference and then attempts the same write through
 an empty reference.
 
 ```quxlang

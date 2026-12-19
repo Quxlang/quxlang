@@ -35,7 +35,7 @@ identity across concurrent handshakes.
 .close FUNCTION() ASYNC MUT
 ```
 
-The stream borrows the connected TCP socket. Its owner keeps the socket
+The stream references the connected TCP socket. Its owner keeps the socket
 alive through shutdown. A coroutine performs a single handshake and
 serializes access to the stream. The buffers passed to each operation
 must remain valid across suspension.
@@ -88,7 +88,7 @@ connection without sending an alert.
 The constructor consumes a complete ClientHello and writes the ServerHello
 and the encrypted-flight plaintext into two initially empty writers.
 Nonempty `parameters` select the QUIC handshake and supply the local
-transport parameters. `peer_parameters` borrows the ClientHello.
+transport parameters. `peer_parameters` references the ClientHello.
 The exchange exposes the negotiated `suite` and separate client and
 server handshake and application traffic secrets. The transport calls
 `verify_finished` on the complete client Finished before accepting

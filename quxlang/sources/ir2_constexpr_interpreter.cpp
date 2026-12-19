@@ -317,9 +317,9 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
         struct_subobject_id previous_active_polymorphic_subobject;
 
         std::map< local_index, std::shared_ptr< local > > local_values;
-        /** Identifies borrowed storage projections retained after this activation exits. */
+        /** Identifies storage projections retained after this activation exits. */
         std::set< local_index > persistent_storage_slots;
-        /// Assigns cleanup of a borrowed subobject to the current activation.
+        /// Assigns cleanup of a referenced subobject to the current activation.
         std::set< local_index > owned_subobject_slots;
         /// Identifies aliases backed by retained typed storage, independently of cleanup ownership.
         std::set< local_index > retained_storage_slots;
@@ -727,7 +727,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     void exec_instr_val(vmir2::struct_phase_enter const& instruction);
     void exec_instr_val(vmir2::struct_phase_leave const& instruction);
     void exec_instr_val(vmir2::begin_destruction const& instruction);
-    /** Publishes a completed borrowed destination without constructing its object again. */
+    /** Publishes a completed destination without constructing its object again. */
     /** Publishes a partial aggregate after every represented child has completed initialization. */
     void complete_partial_initialization(std::shared_ptr< local > const& object);
     /** Retires logical construction aliases after ownership transfers to their aggregate. */
@@ -1287,10 +1287,10 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             object = object->stored_object;
         frame.storage_origins[slot] = origin;
     }
-    bool const retired_borrow = lifetime.stage == slot_stage::dead && binding != frame.ir3->retained_bindings.end() &&
+    bool const retired_alias = lifetime.stage == slot_stage::dead && binding != frame.ir3->retained_bindings.end() &&
         binding->second.kind != retained_storage_kind::object;
     bool const rolled_back_construction = lifetime.stage == slot_stage::dead && lifetime.construction_pending;
-    if ((!object && (retired_borrow || rolled_back_construction)) || (lifetime.destruction_started && (!object || object->stage == slot_stage::dead)))
+    if ((!object && (retired_alias || rolled_back_construction)) || (lifetime.destruction_started && (!object || object->stage == slot_stage::dead)))
     {
         frame.local_values[slot] = object;
         frame.retained_storage_slots.insert(slot);
@@ -1308,7 +1308,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     if (lifetime.persistent_storage) frame.persistent_storage_slots.insert(slot);
     if (lifetime.owns_subobject_lifetime) frame.owned_subobject_slots.insert(slot);
     if (lifetime.construction_pending) frame.pending_construction_slots.insert(slot);
-    // A borrowed retained view exposes storage without replacing the physical owner's cleanup state.
+    // A retained view exposes storage without replacing the physical owner's cleanup state.
     if (lifetime.persistent_storage && lifetime.is_projection) return;
     object->dtor = lifetime.nontrivial_dtor;
     object->lifecycle_phase = lifetime.lifecycle_phase;
@@ -7173,10 +7173,10 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         state_map const state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
         std::map< local_index, retained_storage_binding >::const_iterator const binding = frame.ir3->retained_bindings.find(elt.of);
-        bool const retired_borrow = state.contains(elt.of) && state.at(elt.of).stage == slot_stage::dead &&
+        bool const retired_alias = state.contains(elt.of) && state.at(elt.of).stage == slot_stage::dead &&
             binding != frame.ir3->retained_bindings.end() && binding->second.kind != retained_storage_kind::object;
         bool const rolled_back_construction = state.contains(elt.of) && state.at(elt.of).stage == slot_stage::dead && state.at(elt.of).construction_pending;
-        if (!state.contains(elt.of) || (!state.at(elt.of).destruction_started && !retired_borrow && !rolled_back_construction))
+        if (!state.contains(elt.of) || (!state.at(elt.of).destruction_started && !retired_alias && !rolled_back_construction))
             throw constexpr_logic_execution_error("ending a lifetime requires an existing object or accepted destruction");
     }
     for (local_index alias : aliases)

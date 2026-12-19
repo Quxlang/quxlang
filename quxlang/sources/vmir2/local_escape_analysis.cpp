@@ -1,16 +1,16 @@
 // Copyright 2026 Ryan P. Nicholl, rnicholl@protonmail.com
 
-#include <quxlang/vmir2/local_borrow_analysis.hpp>
+#include <quxlang/vmir2/local_escape_analysis.hpp>
 
 #include <quxlang/vmir2/local_operands.hpp>
 #include <quxlang/manipulators/typeutils.hpp>
 
 #include <type_traits>
 
-auto quxlang::vmir2::analyze_local_borrows(functanoid_routine3 const& routine,
-    std::map< type_symbol, invocation_borrow_summary > const& calls, std::uint64_t* remaining_work, std::uint64_t maximum_alias_edges) -> local_borrow_analysis
+auto quxlang::vmir2::analyze_local_escapes(functanoid_routine3 const& routine,
+    std::map< type_symbol, invocation_escape_summary > const& calls, std::uint64_t* remaining_work, std::uint64_t maximum_alias_edges) -> local_escape_analysis
 {
-    local_borrow_analysis result;
+    local_escape_analysis result;
     /** Stops an optional proof before it exceeds its deterministic work allowance. */
     struct budget_exhaustion {};
     auto spend = [&](std::uint64_t amount)
@@ -146,7 +146,7 @@ auto quxlang::vmir2::analyze_local_borrows(functanoid_routine3 const& routine,
                     else if constexpr (std::is_same_v< operation, invoke >)
                     {
                         spend(1);
-                        std::map< type_symbol, invocation_borrow_summary >::const_iterator summary = calls.find(value.what);
+                        std::map< type_symbol, invocation_escape_summary >::const_iterator summary = calls.find(value.what);
                         auto named_nonescaping = [&](std::string const& name)
                         {
                             spend(1);
@@ -163,7 +163,7 @@ auto quxlang::vmir2::analyze_local_borrows(functanoid_routine3 const& routine,
                         }
                         instatype parameters = value.what.template as< instanciation_reference >().params;
                         expand_pack_parameters(parameters);
-                        auto borrowed_address = [&](local_index local)
+                        auto record_address_use = [&](local_index local)
                         {
                             spend(1);
                             addressed.at(local) = true;
@@ -177,7 +177,7 @@ auto quxlang::vmir2::analyze_local_borrows(functanoid_routine3 const& routine,
                         {
                             spend(1);
                             std::optional< type_symbol > runtime = parameter_runtime_type(parameter);
-                            if (runtime.has_value() && (runtime->type_is< nvalue_slot >() || runtime->type_is< dvalue_slot >())) borrowed_address(local);
+                            if (runtime.has_value() && (runtime->type_is< nvalue_slot >() || runtime->type_is< dvalue_slot >())) record_address_use(local);
                         };
                         std::size_t positional = 0;
                         for (parameter_instantiation const& parameter : parameters.positional)
@@ -198,7 +198,7 @@ auto quxlang::vmir2::analyze_local_borrows(functanoid_routine3 const& routine,
                             if (parameter_runtime_type(type).has_value() && !named_nonescaping(parameter.first)) parameter_address(value.args.named.at(parameter.first), type);
                         }
                         std::map< std::string, local_index >::const_iterator output = value.args.named.find("RETURN");
-                        if (output != value.args.named.end() && !named_nonescaping("RETURN")) borrowed_address(output->second);
+                        if (output != value.args.named.end() && !named_nonescaping("RETURN")) record_address_use(output->second);
                     }
                     else if constexpr (std::is_same_v< operation, store_to_ref >) unknown_use(value.from_value);
                     else if constexpr (std::is_same_v< operation, compare_exchange >) unknown_use(value.desired_value);

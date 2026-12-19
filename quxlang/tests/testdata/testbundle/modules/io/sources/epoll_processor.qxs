@@ -26,7 +26,7 @@ DOC <$ States whether an operation requires a further notification. $>
 ::operation_status ENUM [ pending, finished ];
 
 DOC <$
-  Borrows one operation that waits for descriptor readiness. The operation occupies a
+  References one operation that waits for descriptor readiness. The operation occupies a
   stable address from registration until its notification returns finished or its
   registration is removed or receives a terminal rearm failure.
   $>
@@ -187,7 +187,7 @@ PRIVATE(MODULE)
     }
   }
 
-  DOC <$ Retains one borrowed operation and its position among the registrations of its descriptor. $>
+  DOC <$ Retains one caller-owned operation and its position among the registrations of its descriptor. $>
   ::epoll_registration INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .operation VAR epoll_operation_ref;
@@ -245,7 +245,7 @@ PRIVATE(MODULE)
 }
 
 DOC <$
-  Owns a Linux epoll instance that delivers readiness notifications to borrowed operations.
+  Owns a Linux epoll instance that delivers readiness notifications to caller-owned operations.
   A descriptor carries any number of outstanding registrations, which share one one-shot
   kernel registration armed with the union of their interests. Notification order
   among registrations of the same descriptor is unspecified.
@@ -490,7 +490,7 @@ DOC <$
     .release(@registration target, @access access);
   }
 
-  DOC <$ Borrows the processor descriptor for polling by an external event loop. $>
+  DOC <$ Returns the processor descriptor for polling by an external event loop. $>
   .poll_descriptor FUNCTION() CONST: io_descriptor_ref { RETURN .queue.descriptor; }
 
   DOC <$ Returns the current number of outstanding registrations. $>

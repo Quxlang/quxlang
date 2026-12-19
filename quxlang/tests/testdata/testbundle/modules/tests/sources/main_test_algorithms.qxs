@@ -15,7 +15,7 @@ IMPORT std;
     }
   }
 
-  DOC <$ A borrowed predicate can suspend through both range and iterator overloads. $>
+  DOC <$ A predicate passed by reference can suspend through both range and iterator overloads. $>
   ::async_search FUNCTION() ASYNC: BOOL
   {
     VAR values [4]I32 :[1, 2, 3, 4];
@@ -44,7 +44,7 @@ IMPORT std;
     runtime.drain();
   }
 
-  DOC <$ Searches arrays and dynamic arrays through borrowed range and iterator forms. $>
+  DOC <$ Searches arrays and dynamic arrays through range and iterator forms. $>
   ::basic_search DUAL_TEST
   {
     VAR values [4]I32 :[3, 1, 4, 1];
@@ -127,7 +127,7 @@ IMPORT std;
     { COMPILATION_ERROR "This test value supports equality only."; }
   }
 
-  DOC <$ Confirms projection, heterogeneous lookup, const access, and borrowed callable state. $>
+  DOC <$ Confirms projection, heterogeneous lookup, const access, and callable state passed by reference. $>
   ::projection_and_callbacks DUAL_TEST
   {
     VAR records [3]record;
@@ -413,7 +413,7 @@ IMPORT std;
     .remaining VAR MUT->I32;
     DOC <$ Makes a default-construction requirement a compilation failure. $>
     .CONSTRUCTOR FUNCTION() { COMPILATION_ERROR "A tracked value requires explicit arguments."; }
-    DOC <$ Starts one live payload and borrows its counters. $>
+    DOC <$ Starts one live payload and references its counters. $>
     .CONSTRUCTOR FUNCTION(@key I32, @live MUT& I32, @remaining MUT& I32)
     { .key := key; .live := live<-; .remaining := remaining<-; live++; }
     DOC <$ Starts one moved payload, or throws at the requested operation. $>
@@ -616,7 +616,7 @@ IMPORT std;
     .END FUNCTION() MUT: MUT=>>I32 { .ends++; RETURN .last; }
   }
 
-  DOC <$ Preserves private callable types and evaluates each borrowed boundary once. $>
+  DOC <$ Preserves private callable types and evaluates each range boundary once. $>
   ::private_callbacks_and_boundaries DUAL_TEST
   {
     VAR values [2]I32 :[1, 2];
@@ -652,11 +652,11 @@ IMPORT std;
   DOC <$ Produces an owning temporary for lifetime-contract rejection tests. $>
   ::temporary_values FUNCTION(): std::dynarr#I32 { VAR values std::dynarr#I32; RETURN values; }
 
-  DOC <$ Rejects borrowed algorithm calls on owning temporaries. $>
+  DOC <$ Rejects range algorithm calls on owning temporaries. $>
   ::temporary_range STATIC_TEST EXPECT_COMPILATION_FAILURE
   { std::find(@range temporary_values(), @value 3); }
 
-  DOC <$ Rejects a coroutine specialization that would borrow an owning temporary range. $>
+  DOC <$ Rejects a coroutine specialization that would take a reference to an owning temporary range. $>
   ::temporary_range_coroutine STATIC_TEST EXPECT_COMPILATION_FAILURE
   {
     VAR rejected := std::find#(@range TEMP& std::dynarr#I32, @value I32,
@@ -664,11 +664,11 @@ IMPORT std;
     TEST_ASSERT(SIZEOF(rejected::FRAME_TYPE) > 0);
   }
 
-  DOC <$ Rejects two temporary ranges in a borrowed algorithm call. $>
+  DOC <$ Rejects two temporary ranges in a range algorithm call. $>
   ::two_temporary_ranges STATIC_TEST EXPECT_COMPILATION_FAILURE
   { std::equal(@range1 temporary_values(), @range2 temporary_values()); }
 
-  DOC <$ Rejects temporary range-view objects as specified by the borrowing contract. $>
+  DOC <$ Rejects temporary range-view objects as specified by the range lifetime contract. $>
   ::temporary_view STATIC_TEST EXPECT_COMPILATION_FAILURE
   { VAR values [2]I32; std::find(@range std::subrange(@first values.BEGIN(), @last values.END()), @value 3); }
 

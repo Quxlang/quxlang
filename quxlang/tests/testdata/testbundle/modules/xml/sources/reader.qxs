@@ -16,7 +16,7 @@ PRIVATE(MODULE)
   }
 }
 
-DOC <$ A pull reader over borrowed UTF-8 XML 1.0 input. Names retain their lexical prefixes. DTDs are unsupported. $>
+DOC <$ A pull reader over caller-provided UTF-8 XML 1.0 input. Names retain their lexical prefixes. DTDs are unsupported. $>
 ::reader STRUCT ROOTED
 {
   PRIVATE(CLASS)
@@ -278,13 +278,13 @@ DOC <$ A pull reader over borrowed UTF-8 XML 1.0 input. Names retain their lexic
     RETURN event::text;
   }
 
-  DOC <$ Borrows the element name or processing instruction target from the input. $>
+  DOC <$ Returns a view of the element name or processing instruction target from the input. $>
   .name FUNCTION() CONST: io::buffer_const_ref
   {
     RETURN .current_name;
   }
 
-  DOC <$ Borrows the current text, comment, or instruction data until the next call to next. $>
+  DOC <$ Returns a view of the current text, comment, or instruction data. The view is valid until the next call to next. $>
   .text FUNCTION() CONST: io::buffer_const_ref
   {
     IF (.attributes.empty() == FALSE) {
@@ -306,7 +306,7 @@ DOC <$ A pull reader over borrowed UTF-8 XML 1.0 input. Names retain their lexic
     RETURN .attributes[index].name;
   }
 
-  DOC <$ Borrows a decoded attribute value until the next call to next. $>
+  DOC <$ Returns a view of a decoded attribute value. The view is valid until the next call to next. $>
   .attribute_value FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
   {
     IF (index >= .attributes.size()) {

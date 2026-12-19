@@ -2,7 +2,7 @@
 
 Module `compress` · source files `gzip.qxs`, `zlib.qxs`, `deflate.qxs` and `crc32.qxs`
 
-The `compress` module encodes a borrowed [byte range](../io/buffer-ref.md)
+The `compress` module encodes a [byte range](../io/buffer-ref.md)
 as a gzip member or a zlib stream. Both encoders append to an
 [`io::byte_writer`](../io/byte-streams.md#iobyte_writer) and preserve the
 existing output. The input must occupy storage independent of the writer.

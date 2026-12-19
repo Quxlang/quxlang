@@ -5,7 +5,7 @@
 #include <quxlang/data/coroutine_types.hpp>
 #include <quxlang/manipulators/typeutils.hpp>
 #include <quxlang/vmir2/coroutine_vmir_analysis.hpp>
-#include <quxlang/vmir2/local_borrow_analysis.hpp>
+#include <quxlang/vmir2/local_escape_analysis.hpp>
 
 #include <algorithm>
 #include <stdexcept>
@@ -136,7 +136,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
         remaining_work -= amount;
         return true;
     };
-    std::map< type_symbol, vmir2::invocation_borrow_summary > call_summaries;
+    std::map< type_symbol, vmir2::invocation_escape_summary > call_summaries;
     std::set< type_symbol > inspected_calls;
     std::uint64_t summary_entries = 0;
     // One callee's scratch and all retained parameter summaries fit a linear allowance.
@@ -156,13 +156,13 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
             if (builtin == builtin_function_kind::not_builtin || builtin == builtin_function_kind::builtin_intrinsic) continue;
             vmir2::functanoid_routine3 const& callee = co_await rpnx::querygraph::request< vm_procedure3_query >(callable);
             if (callee.local_types.size() > memory_limit) continue;
-            vmir2::local_borrow_analysis borrows = vmir2::analyze_local_borrows(callee, {}, &remaining_work, memory_limit);
-            if (!borrows.complete)
+            vmir2::local_escape_analysis escapes = vmir2::analyze_local_escapes(callee, {}, &remaining_work, memory_limit);
+            if (!escapes.complete)
             {
                 summary_exhausted = true;
                 break;
             }
-            vmir2::invocation_borrow_summary summary;
+            vmir2::invocation_escape_summary summary;
             bool complete = true;
             for (std::size_t position = 0; position < callee.parameters.positional.size(); ++position)
             {
@@ -172,7 +172,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
                     break;
                 }
                 ++summary_entries;
-                if (!borrows.escaped_values.at(callee.parameters.positional[position].local_index)) summary.nonescaping_positional.insert(position);
+                if (!escapes.escaped_values.at(callee.parameters.positional[position].local_index)) summary.nonescaping_positional.insert(position);
             }
             for (std::pair< std::string const, vmir2::routine_parameter > const& parameter : callee.parameters.named)
             {
@@ -182,7 +182,7 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
                     break;
                 }
                 ++summary_entries;
-                if (!borrows.escaped_values.at(parameter.second.local_index)) summary.nonescaping_named.insert(parameter.first);
+                if (!escapes.escaped_values.at(parameter.second.local_index)) summary.nonescaping_named.insert(parameter.first);
             }
             if (complete) call_summaries.emplace(invocation.what, std::move(summary));
         }
@@ -190,13 +190,13 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
     }
     if (!call_summaries.empty())
     {
-        vmir2::local_borrow_analysis refined = vmir2::analyze_local_borrows(routine, call_summaries, &remaining_work, memory_limit);
+        vmir2::local_escape_analysis refined = vmir2::analyze_local_escapes(routine, call_summaries, &remaining_work, memory_limit);
         if (refined.complete && spend_summary(selected.statistics.input_size))
         {
             for (std::size_t index = 0; index < logical.input.objects.size(); ++index)
             {
                 vmir2::local_index local(index);
-                if (local == routine.coroutine->frame || local == routine.coroutine->controller || logical.borrowed_locals.contains(local)) continue;
+                if (local == routine.coroutine->frame || local == routine.coroutine->controller || logical.local_aliases.contains(local)) continue;
                 logical.input.objects[index].lifetime_complete = !refined.escaped_storage[index];
             }
             selected = vmir2::analyze_coroutine_frame(logical.input);
@@ -212,9 +212,9 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
         if (!selected.objects[index].offset.has_value()) continue;
         vmir2::local_index local(index);
         type_symbol payload = routine.local_types[index].type;
-        if (logical.borrowed_parameters.contains(local))
+        if (logical.indirect_parameters.contains(local))
         {
-            type_symbol const& formal_type = logical.borrowed_parameters.at(local);
+            type_symbol const& formal_type = logical.indirect_parameters.at(local);
             type_symbol target = formal_type.type_is< nvalue_slot >() ? formal_type.as< nvalue_slot >().target : formal_type.as< dvalue_slot >().target;
             payload = ptrref_type{.target = std::move(target), .ptr_class = pointer_class::ref, .qual = qualifier::mut};
         }
@@ -249,8 +249,8 @@ rpnx::querygraph::coroutine< quxlang::coroutine_frame_spec > quxlang::coroutine_
     coroutine_frame_info output;
     output.fields.push_back({.name = "__CONTINUATION", .type = continuation_type, .minimum_alignment = continuation_placement.alignment});
     output.layout_fields.push_back({.name = "__CONTINUATION", .type = continuation_type, .declaration_ordinal = 0, .offset = 0});
-    output.borrowed_locals = std::move(logical.borrowed_locals);
-    output.borrowed_parameters = std::move(logical.borrowed_parameters);
+    output.local_aliases = std::move(logical.local_aliases);
+    output.indirect_parameters = std::move(logical.indirect_parameters);
     for (std::size_t index = 0; index < physical.objects.size(); ++index)
     {
         vmir2::coroutine_object_placement const& placement = physical.objects[index];

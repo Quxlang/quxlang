@@ -185,9 +185,9 @@ namespace quxlang::llvm_backend
 
     /** Indexes immutable compiler metadata without copying its payload. */
     template < typename Value >
-    using llvm_borrowed_type_map = std::map< type_symbol, std::reference_wrapper< Value const > >;
+    using llvm_type_reference_map = std::map< type_symbol, std::reference_wrapper< Value const > >;
 
-    /** Synchronous LLVM input view; all borrowed payloads must outlive backend generation. */
+    /** The referenced payloads must outlive synchronous LLVM code generation. */
     struct llvm_compilable_unit
     {
         /// Emits alias metadata for ordinary typed memory accesses.
@@ -239,13 +239,13 @@ namespace quxlang::llvm_backend
         unit_test_object_emission unit_test_objects = unit_test_object_emission::external_declarations;
         /// Requests compiler-generated DETECT_CPU_ARCHINFO, PICK_STEPPING, and STEPPING_COUNT definitions.
         std::optional< cpu_stepping_support > stepping_support;
-        /** Borrows source records for the duration of synchronous backend generation. */
+        /** References source records for the duration of synchronous backend generation. */
         vmir2::source_index const* source_index = nullptr;
-        llvm_borrowed_type_map< vmir2::functanoid_routine3 > inlinable_functions;
+        llvm_type_reference_map< vmir2::functanoid_routine3 > inlinable_functions;
         /// Selected callable ABI surfaces for asm procedures, keyed by the concrete called functanoid symbol.
-        llvm_borrowed_type_map< asm_callable > asm_callable_interfaces;
+        llvm_type_reference_map< asm_callable > asm_callable_interfaces;
         /// Asm procedure bodies, keyed by the declaration symbol that owns the emitted machine-code label.
-        llvm_borrowed_type_map< asm_procedure > asm_functions;
+        llvm_type_reference_map< asm_procedure > asm_functions;
         /// Runtime procedure instantiations needed by lowering, keyed by abstract runtime role.
         std::map<runtime_procedure_reference, type_symbol> runtime_procedures;
         std::map<type_symbol, std::string> procedure_linksymbols;
@@ -257,21 +257,21 @@ namespace quxlang::llvm_backend
         std::map<type_symbol, type_symbol> object_reference_types;
         /// Minimum byte alignments for emitted global objects.
         std::map< type_symbol, std::uint64_t > object_reference_alignments;
-        llvm_borrowed_type_map< antestatal_value > antestatal_constants;
+        llvm_type_reference_map< antestatal_value > antestatal_constants;
         /// Dense canonical type ordinals shared by every component of one linked output.
         rpnx::cow< std::map< type_symbol, std::uint64_t > > type_index_ordinals;
         std::map<type_symbol, initialization_type> global_init_types;
-        llvm_borrowed_type_map< std::vector< interface_slot > > interface_slots;
-        llvm_borrowed_type_map< enum_info > enum_infos;
-        llvm_borrowed_type_map< flagset_info > flagset_infos;
+        llvm_type_reference_map< std::vector< interface_slot > > interface_slots;
+        llvm_type_reference_map< enum_info > enum_infos;
+        llvm_type_reference_map< flagset_info > flagset_infos;
         /// Struct types whose lifetimes may transfer by copying their storage bytes.
         std::set< type_symbol > trivially_relocatable_types;
-        llvm_borrowed_type_map< struct_layout > struct_layouts;
-        llvm_borrowed_type_map< struct_runtime_info > struct_runtime_infos;
-        llvm_borrowed_type_map< union_info > union_infos;
-        llvm_borrowed_type_map< variant_info > variant_infos;
-        llvm_borrowed_type_map< fusion_layout > fusion_layouts;
-        llvm_borrowed_type_map< class_placement_info > type_placements;
+        llvm_type_reference_map< struct_layout > struct_layouts;
+        llvm_type_reference_map< struct_runtime_info > struct_runtime_infos;
+        llvm_type_reference_map< union_info > union_infos;
+        llvm_type_reference_map< variant_info > variant_infos;
+        llvm_type_reference_map< fusion_layout > fusion_layouts;
+        llvm_type_reference_map< class_placement_info > type_placements;
     };
 
     /// Returns true when a type symbol names the requested builtin object.

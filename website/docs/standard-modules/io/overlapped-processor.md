@@ -63,7 +63,7 @@ processor.process_completions(@maximum 1, @timeout_milliseconds -1);
 | Member | Contract |
 | --- | --- |
 | `CONSTRUCTOR(@concurrency U32 DEFAULT(0))` | Creates the port. The concurrency value limits the number of active consumer threads. Zero selects the Windows default based on the system processor count. |
-| `associate(@descriptor CONST& io_descriptor_ref): overlapped_handle_ref` | Establishes the native association and returns a copyable reference that borrows the handle and processor. |
+| `associate(@descriptor CONST& io_descriptor_ref): overlapped_handle_ref` | Establishes the native association and returns a copyable reference to the handle and processor. |
 | `post(@request MUT& overlapped_request, @transferred U32 DEFAULT(0))` | Queues one successful notification with the specified byte count. A producer can wake a waiting consumer with this method. |
 | `process_completions(@maximum SZ, @timeout_milliseconds I32 DEFAULT(0)): SZ` | Dequeues and dispatches at most `maximum` packets on the calling thread. The result is the number of notifications delivered. |
 | `pending_count(): SZ` | Returns an advisory count that includes submissions in progress and all requests in batches whose notifications have yet to finish. |
@@ -74,7 +74,7 @@ An associated handle must support overlapped I/O. A file is opened with
 to be clear so the port receives a packet on immediate success. Each operation issued on the handle that can
 generate a packet for this port must use a request submitted through its
 binding. Every submission requires the handle to be unassociated or already associated with this processor and its completion key. The returned
-`overlapped_handle_ref` borrows the native handle and the processor, both of
+`overlapped_handle_ref` references the native handle and the processor, both of
 which must outlive its submissions. The owner waits for outstanding I/O before
 closing the handle. Opening a new handle permits association with a different
 port. [Descriptor ownership and closure](io-descriptor-ref.md) · [Windows handle association](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport) · [Windows completion modes](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfilecompletionnotificationmodes)

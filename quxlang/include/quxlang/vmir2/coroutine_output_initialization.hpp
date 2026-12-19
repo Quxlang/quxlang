@@ -23,7 +23,7 @@ namespace quxlang::vmir2
     {
       public:
         /** Registers output roots and statically selected struct ownership edges. */
-        coroutine_output_initialization(functanoid_routine3 const& routine, std::map< local_index, type_symbol > const& borrowed_parameters);
+        coroutine_output_initialization(functanoid_routine3 const& routine, std::map< local_index, type_symbol > const& indirect_parameters);
 
         /** Checks one completion snapshot with one visit per previously unseen radix node. */
         bool completed(state_map const& state);

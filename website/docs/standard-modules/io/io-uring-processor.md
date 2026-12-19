@@ -5,7 +5,7 @@ Module `io` · source file `io_uring_processor.qxs`
 `io::io_uring_processor` owns one Linux io_uring: the ring descriptor, the
 shared submission and completion ring mapping, and the submission entry
 mapping. The processor queues prepared submission entries, submits them in
-batches, and dispatches completion records to borrowed operation objects on the
+batches, and dispatches completion records to caller-owned operation objects on the
 thread that asks for them. The processor is independent of
 [`io::async_runtime`](async-runtime.md), coroutine controllers, and futures; it
 starts no thread and performs no internal locking. The processor is available
@@ -31,7 +31,7 @@ Linux backend of `io::async_runtime`.
 | Entity | Description |
 | --- | --- |
 | [`io::io_uring_processor`](#member-summary) | Owner of the ring. |
-| [`io::io_uring_operation_ref`](#ioio_uring_operation_ref) | Borrowed interface of an operation object. |
+| [`io::io_uring_operation_ref`](#ioio_uring_operation_ref) | Non-owning interface of an operation object. |
 | [`io::io_uring_submission_entry`](#ioio_uring_submission_entry) | The native submission entry layout. |
 | [`io::io_uring_completion_result`](#ioio_uring_completion_result) | One notification delivered to an operation. |
 | [`io::io_uring_submission_id`](#ioio_uring_submission_id) | Identity of a live submission, used for cancellation. |
@@ -163,8 +163,8 @@ The processor then overwrites all eight bytes of `user_data` with the new
 registration's key and queues the entry. Cancellation uses the same key on
 every target. A subsequent call to [`flush`](#flush) submits the entry to the kernel.
 
-**Parameters**: `operation` borrows the operation object. The registration
-keeps the borrowed reference until the final notification of the submission.
+**Parameters**: `operation` references the operation object. The registration
+keeps the reference until the final notification of the submission.
 
 **Return value**: the identity of the new submission.
 
@@ -194,7 +194,7 @@ Queues an asynchronous cancellation request for the submission that
 own registration.
 
 **Parameters**: `submission` is a live identity that this processor returned.
-`notification` borrows the object that receives the result of the cancellation
+`notification` references the object that receives the result of the cancellation
 request; its `prepare` function is not called.
 
 **Return value**: the identity of the cancellation request.
@@ -328,7 +328,7 @@ notification has not finished. Cancellation requests are included.
 
 Registers the eventfd `descriptor` with the ring. The kernel signals the
 eventfd when it posts completion records, so a thread other than the consumer
-can observe the eventfd without consuming records. The processor borrows the
+can observe the eventfd without consuming records. The processor references the
 descriptor and does not close it.
 
 **Exceptions**: a rejected registration throws

@@ -14,7 +14,7 @@ PRIVATE(MODULE)
   ::file_write_partial_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.write_bytes_partial; }
   ::file_write_partial_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.write_bytes_partial; }
 
-  DOC <$ Borrows the native descriptor without transferring resource ownership. $>
+  DOC <$ Returns the native descriptor. The caller retains ownership of the resource. $>
   ::file_descriptor INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@receiver CONST& file_ref): io_descriptor_ref
   { RETURN receiver.descriptor; }
   ::file_descriptor INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@receiver CONST& file): io_descriptor_ref

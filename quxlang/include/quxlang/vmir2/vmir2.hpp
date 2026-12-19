@@ -320,7 +320,7 @@ namespace quxlang
             QUXLANG_WITH_SOURCE_LOCATION_METADATA(begin_destruction, of);
         };
 
-        /** Publishes successful construction performed through a borrowed destination. */
+        /** Publishes successful construction performed through a destination reference. */
         struct complete_initialization
         {
             local_index of;
@@ -1002,7 +1002,7 @@ namespace quxlang
         {
             local_index value_index;
             local_index reference_index;
-            /// Borrows allocated object storage without requiring its lifetime to have begun.
+            /// References allocated object storage without requiring its lifetime to have begun.
             bool storage_only = false;
 
             QUXLANG_WITH_SOURCE_LOCATION_METADATA(make_reference, value_index, reference_index, storage_only);
@@ -1999,7 +1999,7 @@ namespace quxlang
         /** Binds a retained typed-storage payload and restores subobjects in parent-before-child order. */
         struct storage_rebind
         {
-            /// References typed storage containing the payload or the payload's borrowed destination directly.
+            /// References typed storage containing the payload or the payload's destination directly.
             local_index on_storage;
             local_index target_value;
             slot_stage stage = slot_stage::full;

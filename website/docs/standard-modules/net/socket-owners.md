@@ -138,7 +138,7 @@ performs no native call.
 **Return value**: a copy of the owned reference. The owner retains the closing
 obligation. A closed owner returns an invalid reference.
 
-The returned reference borrows the socket. The owner closes the socket or transfers that obligation through `release()`. Borrowed copies retain their native value after closure.
+The returned reference refers to the socket. The owner closes the socket or transfers that obligation through `release()`. Copies retain their native value after closure.
 
 ### `is_open`
 
@@ -206,11 +206,11 @@ Calls [`bind`](socket-references.md#bind) of the owned reference.
 ## Stability during coroutine operations
 
 The coroutine forms of `connect`, `accept`, `read`, `write`, `send`, and
-`receive` borrow the owner. The caller keeps the owner open and at a stable
+`receive` reference the owner. The caller keeps the owner open and at a stable
 address until the call returns. The calling frame holds the native operation
 on FreeBSD, OpenBSD, macOS and Windows or its future on Linux.
 
-The `async_` members submit a borrowed socket descriptor. The owner can move
+The `async_` members submit a non-owning socket descriptor. The owner can move
 while the future is pending. Its socket and the referenced buffers must stay
 alive through completion. Moving the owner preserves the native socket and its completion-port association.
 [Socket operations](socket-operations.md#lifetime-and-concurrency-contract)

@@ -22,7 +22,7 @@ namespace quxlang
             struct_direct_bases_query, struct_field_list_query, union_info_query, variant_info_query >;
     };
 
-    /** Traverses owned subobjects and active-alternative possibilities without following borrowed types. */
+    /** Traverses owned subobjects and active-alternative possibilities without following pointers or references. */
     auto type_has_coroutine_lifecycle_impl(type_symbol input) -> rpnx::querygraph::coroutine< type_has_coroutine_lifecycle_spec >;
 }
 

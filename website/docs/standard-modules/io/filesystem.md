@@ -1,12 +1,56 @@
 # Path-based file opening
 
-Module `io` · source files `filesystem.qxs` and `windows_filesystem.qxs`
+Module `io` · source files `path.qxs`, `filesystem.qxs` and `windows_filesystem.qxs`
 
 The functions `io::open_read`, `io::open_read_write`, and `io::open_replace`
 open a file that a path names and return an [`io::file`](file.md) that owns the
 resulting native file. The functions differ in the access mode and in the
 treatment of an absent or existing file. `io::create_temporary_path` creates an
 empty temporary file on JVM targets and returns its path.
+
+## Path types
+
+`io::posix_path` and `io::windows_path` are distinct owning types available on
+every target. Each type interprets paths using its own syntax, independently
+of the host and target. `io::native_path` aliases `io::windows_path` for a
+Windows compilation target and `io::posix_path` for every other target.
+
+```quxlang
+VAR source io::posix_path := "src";
+VAR output io::windows_path := "C:\\build";
+VAR input_name := source.join("main.qxs");
+VAR output_name := output.join("main.exe");
+```
+
+The example produces `src/main.qxs` and `C:\build\main.exe` on every target.
+Default construction produces an empty path. Construction from a string
+constant or a `std::string` preserves the supplied bytes. Equality compares
+those bytes, including letter case and separator spelling. Path operations
+preserve `.` and `..` components and perform no filesystem access.
+
+| Operation | Result |
+| --- | --- |
+| `string()` | A `CONST& std::string` referring to the path's stored spelling. |
+| `is_absolute()` | A `BOOL` that indicates whether the path specifies an absolute location. |
+| `filename()` | The final component, or an empty path for a root or a trailing separator. |
+| `parent_path()` | The path after removal of the final component and preceding separators up to the root. A trailing separator denotes an empty final component. |
+| `join(other)` | A new path that combines the two operands according to their shared syntax. An empty operand contributes no components. |
+
+`filename()`, `parent_path()` and `join(other)` return the receiver's path type.
+A root is its own parent. The file functions accept the spelling returned by
+`string()`, for example `io::open_read(@path input_name.string())`.
+
+POSIX paths recognize only `/` as a separator. A leading `/` makes a path
+absolute. Windows paths recognize both `/` and `\`. A Windows volume consists
+of a drive letter followed by a colon or a UNC server and share. A rooted
+drive path such as `C:\src` and a complete UNC share such as `\\server\share`
+are absolute. Both `C:src` and `\src` depend on a current directory or drive.
+
+In `join(other)`, an operand with its own volume replaces the receiver.
+A leading separator without a volume retains only the receiver's volume.
+Otherwise, the operation inserts the type's `preferred_separator` (`/` for
+POSIX and `\` for Windows) between nonempty operands unless the receiver
+ends in a separator or consists of a drive letter and colon alone.
 
 ## Function summary
 

@@ -932,7 +932,7 @@ namespace quxlang::llvm_backend::detail
                 quxlang::struct_runtime_info const& complete_runtime = runtime_entry.second.get();
                 for (quxlang::struct_phase_descriptor_group const& group : complete_runtime.descriptor_groups)
                 {
-                    quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const active_runtime = input.struct_runtime_infos.find(group.phase.active_type);
+                    quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const active_runtime = input.struct_runtime_infos.find(group.phase.active_type);
                     if (active_runtime == input.struct_runtime_infos.end())
                     {
                         throw quxlang::compiler_bug("Runtime phase active type has no backend information: " + quxlang::to_string(group.phase.active_type));
@@ -2162,7 +2162,7 @@ namespace quxlang::llvm_backend::detail
 
         auto nominal_integer_bit_width(quxlang::type_symbol const& type) const -> std::optional< unsigned >
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
             if (enum_iter != input.enum_infos.end())
             {
                 if (enum_iter->second.get().format.bit_width > llvm::IntegerType::MAX_INT_BITS)
@@ -2172,7 +2172,7 @@ namespace quxlang::llvm_backend::detail
                 return static_cast< unsigned >(enum_iter->second.get().format.bit_width);
             }
 
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::flagset_info >::const_iterator flagset_iter = input.flagset_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::flagset_info >::const_iterator flagset_iter = input.flagset_infos.find(type);
             if (flagset_iter != input.flagset_infos.end())
             {
                 return static_cast< unsigned >(flagset_iter->second.get().bits);
@@ -2184,13 +2184,13 @@ namespace quxlang::llvm_backend::detail
         /** Returns the byte storage width carried by one nominal integer type. */
         auto nominal_integer_storage_bytes(quxlang::type_symbol const& type) const -> std::optional< std::uint64_t >
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
             if (enum_iter != input.enum_infos.end())
             {
                 return enum_iter->second.get().format.storage_bytes();
             }
 
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::flagset_info >::const_iterator flagset_iter = input.flagset_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::flagset_info >::const_iterator flagset_iter = input.flagset_infos.find(type);
             if (flagset_iter != input.flagset_infos.end())
             {
                 return flagset_iter->second.get().storage_bytes;
@@ -2201,7 +2201,7 @@ namespace quxlang::llvm_backend::detail
 
         auto nominal_integer_is_signed(quxlang::type_symbol const& type) const -> bool
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::enum_info >::const_iterator enum_iter = input.enum_infos.find(type);
             return enum_iter != input.enum_infos.end() && enum_iter->second.get().format.encoding == quxlang::enum_integer_encoding::signed_twos_complement_le;
         }
 
@@ -2270,7 +2270,7 @@ namespace quxlang::llvm_backend::detail
                     pending.push_back(std::move(*atomic_value_type));
                 }
 
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator const struct_iter = input.struct_layouts.find(current);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator const struct_iter = input.struct_layouts.find(current);
                 if (struct_iter != input.struct_layouts.end())
                 {
                     for (quxlang::struct_field_info const& field : struct_iter->second.get().fields)
@@ -2278,7 +2278,7 @@ namespace quxlang::llvm_backend::detail
                         pending.push_back(field.type);
                     }
                 }
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::union_info >::const_iterator const union_iter = input.union_infos.find(current);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::union_info >::const_iterator const union_iter = input.union_infos.find(current);
                 if (union_iter != input.union_infos.end())
                 {
                     for (quxlang::union_option_info const& option : union_iter->second.get().options)
@@ -2286,7 +2286,7 @@ namespace quxlang::llvm_backend::detail
                         pending.push_back(option.type);
                     }
                 }
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::variant_info >::const_iterator const variant_iter = input.variant_infos.find(current);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::variant_info >::const_iterator const variant_iter = input.variant_infos.find(current);
                 if (variant_iter != input.variant_infos.end())
                 {
                     for (quxlang::type_symbol const& alternative : variant_iter->second.get().alternatives)
@@ -2489,7 +2489,7 @@ namespace quxlang::llvm_backend::detail
                 return opaque_pointer_type();
             }
 
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::class_placement_info >::const_iterator placement_iter = input.type_placements.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::class_placement_info >::const_iterator placement_iter = input.type_placements.find(type);
             if (placement_iter == input.type_placements.end())
             {
                 throw quxlang::semantic_compilation_error("Missing type placement for LLVM lowering: " + quxlang::to_string(type));
@@ -3499,7 +3499,7 @@ namespace quxlang::llvm_backend::detail
 
             if (value.type_is< quxlang::antestatal_fusion >())
             {
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::fusion_layout >::const_iterator const layout_iter = input.fusion_layouts.find(type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::fusion_layout >::const_iterator const layout_iter = input.fusion_layouts.find(type);
                 if (layout_iter == input.fusion_layouts.end() || !layout_iter->second.get().is_inline)
                 {
                     throw quxlang::semantic_compilation_error("Antestatal fusion constant requires an inline fusion layout: " + quxlang::to_string(type));
@@ -3562,7 +3562,7 @@ namespace quxlang::llvm_backend::detail
 
             if (value.type_is< quxlang::antestatal_struct >())
             {
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(type);
                 if (layout_iter == input.struct_layouts.end())
                 {
                     throw quxlang::semantic_compilation_error("Missing struct layout for readonly antestatal constant: " + quxlang::to_string(type));
@@ -3639,7 +3639,7 @@ namespace quxlang::llvm_backend::detail
             {
                 quxlang::antestatal_access_field const& field_access = access.get_as< quxlang::antestatal_access_field >();
                 resolved_antestatal_object object = resolve_antestatal_object(field_access.object);
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator const layout = input.struct_layouts.find(object.type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator const layout = input.struct_layouts.find(object.type);
                 if (layout == input.struct_layouts.end())
                 {
                     throw quxlang::semantic_compilation_error("Missing struct layout for nested antestatal field access: " + quxlang::to_string(object.type));
@@ -3682,7 +3682,7 @@ namespace quxlang::llvm_backend::detail
             {
                 quxlang::antestatal_access_fusion_payload const& payload = access.get_as< quxlang::antestatal_access_fusion_payload >();
                 resolved_antestatal_object fusion = resolve_antestatal_object(payload.fusion);
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::fusion_layout >::const_iterator const layout = input.fusion_layouts.find(fusion.type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::fusion_layout >::const_iterator const layout = input.fusion_layouts.find(fusion.type);
                 if (layout == input.fusion_layouts.end() || !layout->second.get().is_inline)
                 {
                     throw quxlang::semantic_compilation_error("Nested antestatal fusion payload access requires an inline fusion layout: " + quxlang::to_string(fusion.type));
@@ -3900,7 +3900,7 @@ namespace quxlang::llvm_backend::detail
 
             if (value.type_is< quxlang::antestatal_fusion >())
             {
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::fusion_layout >::const_iterator const layout_iter = input.fusion_layouts.find(type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::fusion_layout >::const_iterator const layout_iter = input.fusion_layouts.find(type);
                 if (layout_iter == input.fusion_layouts.end() || !layout_iter->second.get().is_inline)
                 {
                     throw quxlang::semantic_compilation_error("Antestatal fusion constant requires an inline fusion layout: " + quxlang::to_string(type));
@@ -3958,7 +3958,7 @@ namespace quxlang::llvm_backend::detail
 
             if (value.type_is< quxlang::antestatal_struct >())
             {
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator const layout_iter = input.struct_layouts.find(type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator const layout_iter = input.struct_layouts.find(type);
                 if (layout_iter == input.struct_layouts.end())
                 {
                     throw quxlang::semantic_compilation_error("Missing struct layout for readonly antestatal constant: " + quxlang::to_string(type));
@@ -4827,7 +4827,7 @@ namespace quxlang::llvm_backend::detail
             }
 
             llvm::Type* storage_type = value_storage_type(target_type);
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::antestatal_value >::const_iterator constant_iter = input.antestatal_constants.find(symbol);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::antestatal_value >::const_iterator constant_iter = input.antestatal_constants.find(symbol);
             llvm::Constant* initializer = nullptr;
             llvm::GlobalValue::LinkageTypes linkage = llvm::GlobalValue::ExternalLinkage;
             if (constant_iter != input.antestatal_constants.end() && input.owns_support_data)
@@ -4909,7 +4909,7 @@ namespace quxlang::llvm_backend::detail
 
         auto get_interface_slots(quxlang::type_symbol const& interface_type) -> std::vector< quxlang::interface_slot > const&
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< std::vector< quxlang::interface_slot > >::const_iterator iter = input.interface_slots.find(interface_type);
+            quxlang::llvm_backend::llvm_type_reference_map< std::vector< quxlang::interface_slot > >::const_iterator iter = input.interface_slots.find(interface_type);
             if (iter == input.interface_slots.end())
             {
                 throw quxlang::semantic_compilation_error("Missing interface slot inventory for LLVM lowering: " + quxlang::to_string(interface_type));
@@ -5197,7 +5197,7 @@ namespace quxlang::llvm_backend::detail
         /** Returns the type of one declaration-order fusion alternative. */
         auto fusion_alternative_type(quxlang::type_symbol const& type, std::uint64_t alternative) const -> quxlang::type_symbol
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::union_info >::const_iterator const union_iter = input.union_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::union_info >::const_iterator const union_iter = input.union_infos.find(type);
             if (union_iter != input.union_infos.end())
             {
                 if (alternative >= union_iter->second.get().options.size())
@@ -5206,7 +5206,7 @@ namespace quxlang::llvm_backend::detail
                 }
                 return union_iter->second.get().options.at(static_cast< std::size_t >(alternative)).type;
             }
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::variant_info >::const_iterator const variant_iter = input.variant_infos.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::variant_info >::const_iterator const variant_iter = input.variant_infos.find(type);
             if (variant_iter != input.variant_infos.end())
             {
                 if (alternative >= variant_iter->second.get().alternatives.size())
@@ -5434,7 +5434,7 @@ namespace quxlang::llvm_backend::detail
         /** Installs one statically known complete-object phase and optionally its owned virtual bases. */
         void install_struct_phase_descriptors(ir_builder_t& ir_builder, quxlang::type_symbol const& complete_type, llvm::Value* complete_pointer, quxlang::struct_phase_kind phase_kind, bool include_virtual_bases)
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(complete_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(complete_type);
             if (runtime == input.struct_runtime_infos.end())
             {
                 return;
@@ -5471,7 +5471,7 @@ namespace quxlang::llvm_backend::detail
             quxlang::vmir2::struct_lifecycle_phase const& phase = state.current_state.at(saved_phase).lifecycle_phase.value();
             quxlang::type_symbol const& slot_type = state.routine->local_types.at(phase.on_value).type;
             quxlang::type_symbol const object_type = quxlang::remove_ref(slot_type);
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(object_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(object_type);
             if (runtime == input.struct_runtime_infos.end() || runtime->second.get().requirements.polymorphism == quxlang::struct_polymorphism_kind::none) return;
             if (phase.subobject_context.has_value())
             {
@@ -5562,7 +5562,7 @@ namespace quxlang::llvm_backend::detail
 
         auto slot_alignment(quxlang::type_symbol const& type) const -> std::uint64_t
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::class_placement_info >::const_iterator iter = input.type_placements.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::class_placement_info >::const_iterator iter = input.type_placements.find(type);
             if (iter != input.type_placements.end())
             {
                 return std::max< std::uint64_t >(iter->second.get().alignment, 1);
@@ -5596,7 +5596,7 @@ namespace quxlang::llvm_backend::detail
 
         auto slot_size(quxlang::type_symbol const& type) const -> std::uint64_t
         {
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::class_placement_info >::const_iterator iter = input.type_placements.find(type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::class_placement_info >::const_iterator iter = input.type_placements.find(type);
             if (iter != input.type_placements.end())
             {
                 return iter->second.get().size;
@@ -5752,7 +5752,7 @@ namespace quxlang::llvm_backend::detail
                 base_type = quxlang::remove_ptr(base_type);
             }
 
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(base_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(base_type);
             if (layout_iter == input.struct_layouts.end())
             {
                 throw quxlang::semantic_compilation_error("Missing struct layout for LLVM lowering: " + quxlang::to_string(base_type));
@@ -6125,7 +6125,7 @@ namespace quxlang::llvm_backend::detail
             llvm::Value* enclosing_group = nullptr;
             llvm::Value* enclosing_pointer = nullptr;
             quxlang::type_symbol const destruction_type = quxlang::remove_ref(slot_type);
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const destruction_runtime = input.struct_runtime_infos.find(destruction_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const destruction_runtime = input.struct_runtime_infos.find(destruction_type);
             bool const is_polymorphic_destructor = destruction_runtime != input.struct_runtime_infos.end() && destruction_runtime->second.get().requirements.polymorphism != quxlang::struct_polymorphism_kind::none;
             std::optional< quxlang::vmir2::destructor_subobject_context > subobject_context;
             if (slot_state != state.current_state.end())
@@ -7000,7 +7000,7 @@ namespace quxlang::llvm_backend::detail
                 quxlang::submember const& member = declaration.get_as< quxlang::submember >();
                 is_struct_constructor = member.name == "CONSTRUCTOR" || member.name == "FULLOBJECT_CONSTRUCTOR" || member.name == "SUBOBJECT_CONSTRUCTOR";
                 constructor_type = member.of;
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const constructor_runtime = input.struct_runtime_infos.find(constructor_type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const constructor_runtime = input.struct_runtime_infos.find(constructor_type);
                 is_polymorphic_constructor = is_struct_constructor && constructor_runtime != input.struct_runtime_infos.end() && constructor_runtime->second.get().requirements.polymorphism != quxlang::struct_polymorphism_kind::none;
             }
             if (is_polymorphic_constructor && this_argument != inst.args.named.end())
@@ -7078,7 +7078,7 @@ namespace quxlang::llvm_backend::detail
             }
             quxlang::type_symbol const& receiver_slot_type = state.routine->local_types.at(local_slot_index(this_argument->second)).type;
             quxlang::type_symbol receiver_type = quxlang::is_ref(receiver_slot_type) ? quxlang::remove_ref(receiver_slot_type) : quxlang::remove_ptr(receiver_slot_type);
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(receiver_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(receiver_type);
             if (runtime == input.struct_runtime_infos.end())
             {
                 throw quxlang::lowering_compilation_error("INVOKE_VIRTUAL is missing runtime information for " + quxlang::to_string(receiver_type));
@@ -7259,7 +7259,7 @@ namespace quxlang::llvm_backend::detail
                     current_type = step.base_type;
                     continue;
                 }
-                quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator const layout = input.struct_layouts.find(current_type);
+                quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator const layout = input.struct_layouts.find(current_type);
                 if (layout == input.struct_layouts.end())
                 {
                     throw quxlang::compiler_bug("INHERITANCE_CAST is missing a layout for " + quxlang::to_string(current_type));
@@ -9514,7 +9514,7 @@ namespace quxlang::llvm_backend::detail
             quxlang::type_symbol const& slot_type = state.routine->local_types.at(instruction.on_value).type;
             quxlang::type_symbol const object_type = quxlang::remove_ref(slot_type);
             llvm::Value* saved_group = llvm::ConstantPointerNull::get(opaque_pointer_type());
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(object_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_runtime_info >::const_iterator const runtime = input.struct_runtime_infos.find(object_type);
             if (runtime != input.struct_runtime_infos.end() && runtime->second.get().requirements.polymorphism != quxlang::struct_polymorphism_kind::none)
             {
                 if (instruction.subobject_context.has_value())
@@ -9562,7 +9562,7 @@ namespace quxlang::llvm_backend::detail
             quxlang::vmir2::struct_init_start const& inst = instruction;
             llvm::Value* base_pointer = value_address(state, builder, inst.on_value);
             quxlang::type_symbol base_type = state.routine->local_types.at(local_slot_index(inst.on_value)).type;
-            quxlang::llvm_backend::llvm_borrowed_type_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(base_type);
+            quxlang::llvm_backend::llvm_type_reference_map< quxlang::struct_layout >::const_iterator layout_iter = input.struct_layouts.find(base_type);
             if (layout_iter == input.struct_layouts.end())
             {
                 throw quxlang::semantic_compilation_error("Missing struct layout for STRUCT_INIT_START on " + quxlang::to_string(base_type));

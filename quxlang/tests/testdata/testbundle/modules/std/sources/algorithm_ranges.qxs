@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ Applies all_of to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to all_of. $>
 ::all_of FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -11,7 +11,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::all_of FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies any_of to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to any_of. $>
 ::any_of FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -22,7 +22,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::any_of FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies none_of to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to none_of. $>
 ::none_of FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -33,7 +33,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::none_of FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies count to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to count. $>
 ::count FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: SZ
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -44,7 +44,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::count FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies count_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to count_if. $>
 ::count_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: SZ
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -55,7 +55,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::count_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies find to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to find. $>
 ::find FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -66,7 +66,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::find FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies find_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to find_if. $>
 ::find_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -77,7 +77,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::find_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies find_if_not to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to find_if_not. $>
 ::find_if_not FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -88,7 +88,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::find_if_not FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies for_each to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to for_each. $>
 ::for_each FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -99,7 +99,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::for_each FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies find_first_of to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to find_first_of. $>
 ::find_first_of FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range1)
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -109,7 +109,7 @@ DOC <$ Applies find_first_of to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO find_first_of;
 }
 
-DOC <$ Applies adjacent_find to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to adjacent_find. $>
 ::adjacent_find FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -120,7 +120,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::adjacent_find FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies search to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to search. $>
 ::search FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: iterator_range#(@iterator algorithm_range_iterator#DECLTYPE(range1), @sentinel algorithm_range_iterator#DECLTYPE(range1))
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -130,7 +130,7 @@ DOC <$ Applies search to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO search;
 }
 
-DOC <$ Applies find_end to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to find_end. $>
 ::find_end FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: iterator_range#(@iterator algorithm_range_iterator#DECLTYPE(range1), @sentinel algorithm_range_iterator#DECLTYPE(range1))
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -140,7 +140,7 @@ DOC <$ Applies find_end to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO find_end;
 }
 
-DOC <$ Applies search_n to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to search_n. $>
 ::search_n FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: iterator_range#(@iterator algorithm_range_iterator#DECLTYPE(range), @sentinel algorithm_range_iterator#DECLTYPE(range))
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -151,7 +151,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::search_n FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies equal to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to equal. $>
 ::equal FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: BOOL
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -161,7 +161,7 @@ DOC <$ Applies equal to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO equal;
 }
 
-DOC <$ Applies mismatch to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to mismatch. $>
 ::mismatch FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2))::RETURN_TYPE
 {
@@ -172,7 +172,7 @@ DOC <$ Applies mismatch to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO mismatch;
 }
 
-DOC <$ Applies lexicographical_compare to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to lexicographical_compare. $>
 ::lexicographical_compare FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: ORDER
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -182,7 +182,7 @@ DOC <$ Applies lexicographical_compare to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO lexicographical_compare;
 }
 
-DOC <$ Applies is_permutation to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_permutation. $>
 ::is_permutation FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: BOOL
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -192,7 +192,7 @@ DOC <$ Applies is_permutation to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO is_permutation;
 }
 
-DOC <$ Applies min_element to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to min_element. $>
 ::min_element FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -203,7 +203,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::min_element FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies max_element to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to max_element. $>
 ::max_element FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -214,7 +214,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::max_element FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies minmax_element to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to minmax_element. $>
 ::minmax_element FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_extrema#(@min algorithm_range_iterator#DECLTYPE(range), @max algorithm_range_iterator#DECLTYPE(range))::RETURN_TYPE
 {
@@ -226,7 +226,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::minmax_element FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies fold_left to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to fold_left. $>
 ::fold_left FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_value_type#(PACK_FIELD_TYPE(options, "initial"))
 {
@@ -238,7 +238,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::fold_left FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies fold_right to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to fold_right. $>
 ::fold_right FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_value_type#(PACK_FIELD_TYPE(options, "initial"))
 {
@@ -250,7 +250,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::fold_right FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to copy. $>
 ::copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -262,7 +262,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies move to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to move. $>
 ::move FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -274,7 +274,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::move FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies copy_backward to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to copy_backward. $>
 ::copy_backward FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output_last"))::RETURN_TYPE
 {
@@ -286,7 +286,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::copy_backward FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies move_backward to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to move_backward. $>
 ::move_backward FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output_last"))::RETURN_TYPE
 {
@@ -298,7 +298,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::move_backward FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies copy_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to copy_if. $>
 ::copy_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -310,7 +310,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::copy_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies remove_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to remove_copy. $>
 ::remove_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -322,7 +322,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::remove_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies remove_copy_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to remove_copy_if. $>
 ::remove_copy_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -334,7 +334,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::remove_copy_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies transform to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to transform. $>
 ::transform FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -346,7 +346,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::transform FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies transform to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to transform. $>
 ::transform FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -357,7 +357,7 @@ DOC <$ Applies transform to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO transform;
 }
 
-DOC <$ Applies fill to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to fill. $>
 ::fill FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -368,7 +368,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::fill FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies generate to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to generate. $>
 ::generate FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -379,7 +379,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::generate FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies replace to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to replace. $>
 ::replace FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -390,7 +390,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::replace FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies replace_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to replace_if. $>
 ::replace_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -401,7 +401,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::replace_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies replace_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to replace_copy. $>
 ::replace_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -413,7 +413,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::replace_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies replace_copy_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to replace_copy_if. $>
 ::replace_copy_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -425,7 +425,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::replace_copy_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies remove to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to remove. $>
 ::remove FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -436,7 +436,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::remove FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies remove_if to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to remove_if. $>
 ::remove_if FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -447,7 +447,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::remove_if FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies unique to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to unique. $>
 ::unique FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -458,7 +458,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::unique FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies unique_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to unique_copy. $>
 ::unique_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -470,7 +470,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::unique_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies reverse to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to reverse. $>
 ::reverse FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -481,7 +481,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::reverse FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies reverse_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to reverse_copy. $>
 ::reverse_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -493,7 +493,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::reverse_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies rotate to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to rotate. $>
 ::rotate FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -504,7 +504,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::rotate FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies rotate_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to rotate_copy. $>
 ::rotate_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -516,7 +516,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::rotate_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies swap_ranges to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to swap_ranges. $>
 ::swap_ranges FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2))::RETURN_TYPE
 {
@@ -527,7 +527,7 @@ DOC <$ Applies swap_ranges to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO swap_ranges;
 }
 
-DOC <$ Applies partition to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to partition. $>
 ::partition FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -538,7 +538,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::partition FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies is_partitioned to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_partitioned. $>
 ::is_partitioned FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -549,7 +549,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::is_partitioned FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies partition_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to partition_copy. $>
 ::partition_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_partition_output#(@in algorithm_range_iterator#DECLTYPE(range), @out_true PACK_FIELD_TYPE(options, "output_true"), @out_false PACK_FIELD_TYPE(options, "output_false"))::RETURN_TYPE
 {
@@ -561,7 +561,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::partition_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies make_heap to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to make_heap. $>
 ::make_heap FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -572,7 +572,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::make_heap FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies push_heap to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to push_heap. $>
 ::push_heap FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -583,7 +583,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::push_heap FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies pop_heap to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to pop_heap. $>
 ::pop_heap FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -594,7 +594,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::pop_heap FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies sort_heap to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to sort_heap. $>
 ::sort_heap FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -605,7 +605,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::sort_heap FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies is_heap_until to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_heap_until. $>
 ::is_heap_until FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -616,7 +616,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::is_heap_until FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies is_heap to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_heap. $>
 ::is_heap FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -627,7 +627,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::is_heap FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies sort to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to sort. $>
 ::sort FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -638,7 +638,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::sort FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies nth_element to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to nth_element. $>
 ::nth_element FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -649,7 +649,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::nth_element FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies partial_sort to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to partial_sort. $>
 ::partial_sort FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -660,7 +660,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::partial_sort FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies partial_sort_copy to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to partial_sort_copy. $>
 ::partial_sort_copy FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
   algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output_first"))::RETURN_TYPE
 {
@@ -672,7 +672,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::partial_sort_copy FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies is_sorted_until to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_sorted_until. $>
 ::is_sorted_until FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -683,7 +683,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::is_sorted_until FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies is_sorted to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to is_sorted. $>
 ::is_sorted FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -694,7 +694,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::is_sorted FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies lower_bound to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to lower_bound. $>
 ::lower_bound FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -705,7 +705,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::lower_bound FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies upper_bound to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to upper_bound. $>
 ::upper_bound FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -716,7 +716,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::upper_bound FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies partition_point to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to partition_point. $>
 ::partition_point FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -727,7 +727,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::partition_point FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies equal_range to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to equal_range. $>
 ::equal_range FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: iterator_range#(@iterator algorithm_range_iterator#DECLTYPE(range), @sentinel algorithm_range_iterator#DECLTYPE(range))
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -738,7 +738,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::equal_range FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies binary_search to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to binary_search. $>
 ::binary_search FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -749,7 +749,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::binary_search FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies merge to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to merge. $>
 ::merge FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -760,7 +760,7 @@ DOC <$ Applies merge to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO merge;
 }
 
-DOC <$ Applies set_union to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to set_union. $>
 ::set_union FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -771,7 +771,7 @@ DOC <$ Applies set_union to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO set_union;
 }
 
-DOC <$ Applies set_intersection to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to set_intersection. $>
 ::set_intersection FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -782,7 +782,7 @@ DOC <$ Applies set_intersection to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO set_intersection;
 }
 
-DOC <$ Applies set_difference to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to set_difference. $>
 ::set_difference FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -793,7 +793,7 @@ DOC <$ Applies set_difference to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO set_difference;
 }
 
-DOC <$ Applies set_symmetric_difference to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to set_symmetric_difference. $>
 ::set_symmetric_difference FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC:
   algorithm_in_in_out#(@in1 algorithm_range_iterator#DECLTYPE(range1), @in2 algorithm_range_iterator#DECLTYPE(range2), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
 {
@@ -804,7 +804,7 @@ DOC <$ Applies set_symmetric_difference to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO set_symmetric_difference;
 }
 
-DOC <$ Applies includes to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to includes. $>
 ::includes FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type), @KWARGS:options ...) AUTOASYNC: BOOL
 {
   STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) ||
@@ -814,7 +814,7 @@ DOC <$ Applies includes to the borrowed range boundaries. $>
   RETURN FORWARD PACK(forwarded_arguments) TO includes;
 }
 
-DOC <$ Applies next_permutation to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to next_permutation. $>
 ::next_permutation FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -825,7 +825,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::next_permutation FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies prev_permutation to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to prev_permutation. $>
 ::prev_permutation FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: BOOL
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -836,7 +836,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::prev_permutation FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies stable_partition to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to stable_partition. $>
 ::stable_partition FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC: algorithm_range_iterator#DECLTYPE(range)
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -847,7 +847,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::stable_partition FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies inplace_merge to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to inplace_merge. $>
 ::inplace_merge FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
@@ -858,7 +858,7 @@ DOC <$ Rejects a temporary range whose storage may expire. $>
 ::inplace_merge FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
 { COMPILATION_ERROR "Algorithm range arguments must be lvalues."; }
 
-DOC <$ Applies stable_sort to the borrowed range boundaries. $>
+DOC <$ Passes the range boundaries to stable_sort. $>
 ::stable_sort FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC
 {
   PACK forwarded_arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);

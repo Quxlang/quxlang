@@ -186,9 +186,9 @@ DOC <$ Public field reflection enumerates direct declarations independently of o
 
   ::reference_record STRUCT
   {
-    .borrowed VAR MUT& I32;
+    .mutable_field VAR MUT& I32;
     .readonly VAR CONST& I32;
-    .CONSTRUCTOR FUNCTION(@value MUT& I32) :> .borrowed:(@OTHER value), .readonly:(@OTHER value)
+    .CONSTRUCTOR FUNCTION(@value MUT& I32) :> .mutable_field:(@OTHER value), .readonly:(@OTHER value)
     {
     }
   }
@@ -198,12 +198,12 @@ DOC <$ Public field reflection enumerates direct declarations independently of o
   {
     VAR number I32 := 3;
     VAR value reference_record :(@value number);
-    TEST_ASSERT(SAME_TYPES(PUBLIC_FIELD_TYPE(reference_record, "borrowed"), MUT& I32));
+    TEST_ASSERT(SAME_TYPES(PUBLIC_FIELD_TYPE(reference_record, "mutable_field"), MUT& I32));
     TEST_ASSERT(SAME_TYPES(PUBLIC_FIELD_TYPE(reference_record, "readonly"), CONST& I32));
-    TEST_ASSERT(SAME_TYPES(TYPEOF(PUBLIC_FIELD_GET(value, 0)), TYPEOF(value.borrowed)));
+    TEST_ASSERT(SAME_TYPES(TYPEOF(PUBLIC_FIELD_GET(value, 0)), TYPEOF(value.mutable_field)));
     VAR constant CONST& reference_record := value;
-    TEST_ASSERT(SAME_TYPES(TYPEOF(PUBLIC_FIELD_GET(constant, 0)), TYPEOF(constant.borrowed)));
-    PUBLIC_FIELD_GET(value, "borrowed") := 19;
+    TEST_ASSERT(SAME_TYPES(TYPEOF(PUBLIC_FIELD_GET(constant, 0)), TYPEOF(constant.mutable_field)));
+    PUBLIC_FIELD_GET(value, "mutable_field") := 19;
     TEST_ASSERT(number == 19);
     TEST_ASSERT(PUBLIC_FIELD_GET(constant, "readonly") == 19);
   }

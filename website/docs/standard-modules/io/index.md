@@ -17,9 +17,10 @@ declarations with the prefix `io::`.
 | --- | --- |
 | [`io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`](buffer-ref.md) | Mutable and constant byte ranges and the outcome of one transfer. |
 | [Byte streams and UTF-8](byte-streams.md) | Sequential field access, reusable output storage and Unicode scalars. |
-| [`io::io_descriptor_ref`](io-descriptor-ref.md) | Borrowed native descriptor or handle. |
+| [`io::io_descriptor_ref`](io-descriptor-ref.md) | Non-owning native descriptor or handle. |
 | [`io::file_ref`](file-ref.md) | Non-owning file reference with read, write, and close operations. |
 | [`io::file`](file.md) | Move-only owner that closes its file. |
+| [`io::posix_path`, `io::windows_path`, `io::native_path`](filesystem.md#path-types) | Lexical path operations with explicit or target-selected syntax. |
 | [Path-based file opening](filesystem.md) | `open_read`, `open_read_write`, `open_replace`, `create_temporary_path`. |
 
 **Runtime for coroutines and futures**

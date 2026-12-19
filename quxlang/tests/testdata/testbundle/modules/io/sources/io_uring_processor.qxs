@@ -20,7 +20,7 @@ DOC <$ Carries one signed kernel result, all completion flags, and the terminal 
   .is_final VAR BOOL;
 }
 
-DOC <$ Borrows an operation at a stable address through its terminal notification. Kernel-referenced buffers satisfy the lifetime requirements of their opcodes and completion flags. $>
+DOC <$ References an operation at a stable address through its terminal notification. Kernel-referenced buffers satisfy the lifetime requirements of their opcodes and completion flags. $>
 ::io_uring_operation_ref INCLUDE_IF(OS_IS_LINUX) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Initializes one entry; the processor supplies user_data. $>
@@ -40,7 +40,7 @@ DOC <$ Identifies a live submission in its originating processor. The identity e
 
 PRIVATE(MODULE)
 {
-  DOC <$ Retains a borrowed operation at a stable address used by kernel completion records. $>
+  DOC <$ Retains a caller-owned operation at a stable address used by kernel completion records. $>
   ::uring_registration INCLUDE_IF(OS_IS_LINUX) STRUCT
   {
     .operation VAR io_uring_operation_ref;
@@ -206,7 +206,7 @@ DOC <$
   DOC <$ Waits for minimum completions without submitting entries or dispatching callbacks. A negative timeout_nanoseconds waits indefinitely. FALSE denotes timeout or signal interruption. The caller serializes waits with completion processing. $>
   .wait FUNCTION(@minimum U32 DEFAULT(1), @timeout_nanoseconds I64 DEFAULT(-1)) MUT: BOOL { RETURN .ring.wait(@minimum minimum, @timeout_nanoseconds timeout_nanoseconds); }
 
-  DOC <$ Registers a borrowed eventfd for completion notifications observed by other threads. Registration changes require exclusive processor access. $>
+  DOC <$ Registers a caller-owned eventfd for completion notifications observed by other threads. Registration changes require exclusive processor access. $>
   .register_completion_event FUNCTION(@descriptor I32) MUT { .ring.register_completion_event(@descriptor descriptor); }
 
   DOC <$ Removes the completion eventfd registration under exclusive processor access. $>

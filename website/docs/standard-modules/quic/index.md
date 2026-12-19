@@ -153,7 +153,7 @@ defines QUIC datagram sizing.
 | Operation | Contract |
 | --- | --- |
 | `read_stream(event)` | Returns `TRUE` for each new contiguous range or stream termination. |
-| `stream_bytes(id)` | Borrows the contiguous received prefix, including previously delivered bytes. |
+| `stream_bytes(id)` | Returns a view of the contiguous received prefix, including previously delivered bytes. |
 | `write_capacity(id)` | Reports the available credit and queue space for an existing writable stream. |
 | `request_write(id)` | Registers one write notification for an existing open send side. An unknown, receive-only or closed stream raises `error::invalid_state`. |
 | `next_writable()` | Consumes a notification and returns its stream ID. The optional is empty when no registered stream can proceed. |
@@ -177,9 +177,9 @@ datagram size. The available space depends on the connection ID and the
 encoded error code. [RFC 9000 section 19.19](https://www.rfc-editor.org/rfc/rfc9000#section-19.19)
 defines the frame.
 
-`stream_event_view` contains `id`, the starting `offset`, borrowed `data`,
+`stream_event_view` contains `id`, the starting `offset`, a `data` view,
 `fin`, `reset` and the reset `code`. A reset reports the final offset.
-The next receive or stream mutation can invalidate borrowed stream bytes.
+The next receive or stream mutation can invalidate views of stream data.
 
 ## Wire encoding and packet protection
 
@@ -191,17 +191,17 @@ a packet number from the truncated value, encoded width and expected
 next number.
 
 `packet_header_view(@datagram bytes, @short_id_length length)` parses one
-packet header. Its ID and token fields borrow the datagram. `size`
+packet header. Its ID and token fields reference the datagram. `size`
 locates the next coalesced packet. `number_offset` locates the protected
 packet number. `packet_key(@secret secret, @suite suite)` derives the
 packet and header protection keys. `open` operates in place and returns
-a `packet_view` with the number, key phase and a borrowed payload.
+a `packet_view` with the number, key phase and a payload view.
 `seal` appends a protected packet, including any required padding.
 
 `reassembly.insert(@offset offset, @data bytes, @limit limit, @fin fin)`
 stores a CRYPTO or STREAM fragment. The limit defaults to the addressable
 range. Each end offset must fit a QUIC integer. The connection supplies
-the negotiated flow-control limit for a stream. `bytes()` borrows the
+the negotiated flow-control limit for a stream. `bytes()` returns a view of the
 contiguous prefix until the next insertion. `extent()` reports the highest
 end offset, including gaps. `complete()` requires a final offset and all
 preceding bytes. Overlapping fragments must agree on each shared byte.

@@ -6,7 +6,7 @@ Module `io` · source file `filesystem.qxs`
 has exclusive responsibility for closing the native file: destruction closes a
 valid owned reference exactly once, a move transfers the responsibility and
 leaves the source closed, and `release` returns the responsibility to the
-caller. `io::file_ref` borrows the native file.
+caller. `io::file_ref` references the native file.
 
 ## Declaration
 
@@ -46,9 +46,9 @@ stored reference is empty).
 
 | Member | Description |
 | --- | --- |
-| [`read_bytes`](file-ref.md#read_bytes-and-write_bytes) | Reads into borrowed storage with a `VOID` result, or allocates and returns a buffer. |
+| [`read_bytes`](file-ref.md#read_bytes-and-write_bytes) | Reads into caller-provided storage with a `VOID` result, or allocates and returns a buffer. |
 | [`read_bytes_partial`](file-ref.md#read_bytes-and-write_bytes) | Reads one available prefix with the same EOF and output-count contract. |
-| [`write_bytes`](file-ref.md#read_bytes-and-write_bytes) | Writes the complete borrowed or owned source range. |
+| [`write_bytes`](file-ref.md#read_bytes-and-write_bytes) | Writes the complete source range from a view or an owned buffer. |
 | [`write_bytes_partial`](file-ref.md#read_bytes-and-write_bytes) | Writes one prefix of the source range and returns its size. |
 
 ## Member functions
@@ -100,8 +100,8 @@ so a file opened in a scope that exits through an exception is closed.
 **Return value**: a copy of the owned reference. The owner retains the closing
 responsibility. A closed owner returns an empty reference.
 
-The returned reference borrows the resource for transfers. The owner retains
-the obligation to close it. A borrowed reference retains its native value after closure. Calling `release()` transfers the closing obligation to the caller.
+The returned reference provides access to the resource for transfers. The owner retains
+the obligation to close it. A non-owning reference retains its native value after closure. Calling `release()` transfers the closing obligation to the caller.
 
 ### `is_open`
 
@@ -126,7 +126,7 @@ owner is closed.
 
 ### `read_bytes` and `write_bytes`
 
-The byte-transfer members provide the [file reference byte-transfer contract](file-ref.md#read_bytes-and-write_bytes). Reads accept either a borrowed destination or a requested allocation size. `read_bytes` fills that range or throws `io::unexpected_eof` at early EOF. Borrowed reads return `VOID`. Supplying `@read_count WRITE& SZ` permits a short EOF result and reports the count. `read_bytes_partial` performs one transfer; a zero-byte EOF result requires the same output argument. Writes accept borrowed constant views or owned source storage. `write_bytes` completes the supplied range, while `write_bytes_partial` permits a short transfer. Writes take their size from the source range. Synchronous calls return completed values. The I/O controller intercepts calls in its coroutines and supplies asynchronous execution with the same result types.
+The byte-transfer members provide the [file reference byte-transfer contract](file-ref.md#read_bytes-and-write_bytes). Reads accept either a caller-provided destination or a requested allocation size. `read_bytes` fills that range or throws `io::unexpected_eof` at early EOF. Reads into caller-provided buffers return `VOID`. Supplying `@read_count WRITE& SZ` permits a short EOF result and reports the count. `read_bytes_partial` performs one transfer; a zero-byte EOF result requires the same output argument. Writes accept constant views or owned source storage. `write_bytes` completes the supplied range, while `write_bytes_partial` permits a short transfer. Writes take their size from the source range. Synchronous calls return completed values. The I/O controller intercepts calls in its coroutines and supplies asynchronous execution with the same result types.
 
 ### `close`
 
@@ -140,7 +140,7 @@ Relinquishes ownership and then closes the native file with
 **Return value**: `TRUE` for a closed owner, without a native call. Otherwise the
 result of the native close.
 
-The owner is closed after the call in every case. Borrowed copies keep their
+The owner is closed after the call in every case. Copies keep their
 stored native values and must be discarded when the file is closed. On
 Windows, moving the owner or calling `release()` transfers the open file with
 its existing completion-port association.
@@ -149,7 +149,7 @@ its existing completion-port association.
 
 Within an I/O coroutine, `file.read_bytes(@position 0, @exact_bytes 16)` produces an `io::buffer` after completion. `GO file.read_bytes(...)` returns a future. An external caller uses the runtime's explicitly named submission functions or launches a coroutine through `ON(runtime) RUN`.
 
-The owner must retain the open file until the operation completes. Borrowed buffer storage must also remain valid. [File call interception](async-runtime.md#file-call-interception)
+The owner must retain the open file until the operation completes. Caller-provided buffer storage must also remain valid. [File call interception](async-runtime.md#file-call-interception)
 
 ## Example
 

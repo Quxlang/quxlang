@@ -23,9 +23,9 @@ namespace quxlang
         std::map< vmir2::local_index, std::size_t > local_fields;
         std::map< vmir2::local_index, std::uint64_t > local_offsets;
         /// Aliases reconstructed from persistent owner and continuation lifetime metadata.
-        std::set< vmir2::local_index > borrowed_locals;
-        /// Original NVALUE/DESTROY formal types whose fields retain borrowed object addresses.
-        std::map< vmir2::local_index, type_symbol > borrowed_parameters;
+        std::set< vmir2::local_index > local_aliases;
+        /// Original NVALUE/DESTROY formal types whose fields retain object addresses.
+        std::map< vmir2::local_index, type_symbol > indirect_parameters;
         /// Completed construction aliases whose addresses outlive the array initializer's current prefix.
         std::set< vmir2::local_index > saved_array_element_addresses;
         std::uint64_t size = 0;
@@ -40,7 +40,7 @@ namespace quxlang
         bool refinement_exhausted = false;
         bool refined_layout_selected = false;
 
-        RPNX_MEMBER_METADATA(coroutine_frame_info, fields, layout_fields, local_fields, local_offsets, borrowed_locals, borrowed_parameters, saved_array_element_addresses, size, alignment,
+        RPNX_MEMBER_METADATA(coroutine_frame_info, fields, layout_fields, local_fields, local_offsets, local_aliases, indirect_parameters, saved_array_element_addresses, size, alignment,
             baseline_size, analysis_input_size, analysis_snapshot_nodes, analysis_snapshot_operands, analysis_alias_work, refinement_limit, refinement_work, refinement_exhausted, refined_layout_selected);
     };
 }

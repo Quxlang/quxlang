@@ -165,9 +165,9 @@ modulo each prime. It blinds each exponent with an independent random
 recombines the residues using the Chinese remainder theorem and checks
 the signature with the public exponent before appending it.
 
-`pem_reader` borrows its input. `read(@label label)` decodes the next
+`pem_reader` references its input. `read(@label label)` decodes the next
 matching block into an owned buffer. `der_field` consumes a tagged
-field from a byte reader and returns its borrowed value.
+field from a byte reader and returns a view of its contents.
 `certificate_public_key` locates the certificate's SubjectPublicKeyInfo.
 Malformed encodings and unsupported keys can throw `crypto::invalid_encoding`,
 `crypto::invalid_key` or a byte reader error. Signing also requires

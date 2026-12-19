@@ -7,7 +7,7 @@ IMPORT std;
 {
   VAR path std::string := "/dev/zero";
   VAR source io::file := io::open_read(@path path);
-  VAR borrowed io::file_ref := source.reference();
+  VAR file_reference io::file_ref := source.reference();
 
   VAR destination io::file := MOVE(source);
   std::printf#("source open after move: {open}\n")(@open source.is_open());
@@ -18,6 +18,6 @@ IMPORT std;
   std::printf#("destination open after release: {open}\n")(@open destination.is_open());
   std::printf#("released reference closes the descriptor: {closed}\n")(@closed released.close());
   // The earlier copy does not observe the close and still stores the closed descriptor value.
-  std::printf#("stale copy reports valid: {valid}\n")(@valid borrowed.is_valid());
+  std::printf#("stale copy reports valid: {valid}\n")(@valid file_reference.is_valid());
   RETURN 0;
 }

@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::delegate_temporary_tests NAMESPACE
 {
-  DOC <$ Borrows a delegate temporary only during construction and records completed-field cleanup. $>
+  DOC <$ References a delegate temporary only during construction and records completed-field cleanup. $>
   ::field STRUCT
   {
     .destroyed VAR MUT->I32;
@@ -49,7 +49,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(destroyed == 21);
   }
 
-  DOC <$ A failing delegate destroys its borrowed temporary and the completed field prefix without running later delegates. $>
+  DOC <$ A failing delegate destroys its temporary passed by reference and the completed field prefix without running later delegates. $>
   ::failed_delegate_cleanup DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR failure I32 := 1;

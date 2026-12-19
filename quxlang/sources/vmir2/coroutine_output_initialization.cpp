@@ -8,11 +8,11 @@
 #include <utility>
 
 quxlang::vmir2::coroutine_output_initialization::coroutine_output_initialization(
-    functanoid_routine3 const& routine, std::map< local_index, type_symbol > const& borrowed_parameters)
+    functanoid_routine3 const& routine, std::map< local_index, type_symbol > const& indirect_parameters)
     : roots_(routine.local_types.size()), members_(routine.local_types.size()), owners_(routine.local_types.size())
 {
     std::vector< local_index > pending;
-    for (std::pair< local_index const, type_symbol > const& parameter : borrowed_parameters)
+    for (std::pair< local_index const, type_symbol > const& parameter : indirect_parameters)
     {
         if (!parameter.second.type_is< nvalue_slot >()) continue;
         roots_.at(parameter.first) = true;

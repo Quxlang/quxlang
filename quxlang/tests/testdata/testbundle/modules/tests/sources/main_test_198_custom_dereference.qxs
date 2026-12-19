@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::custom_dereference_tests NAMESPACE
 {
-  DOC <$ Selects mutable or constant access to borrowed integer storage. $>
+  DOC <$ Selects mutable or constant access to external integer storage. $>
   ::proxy STRUCT
   {
     .pointer VAR MUT->I32;
@@ -28,8 +28,8 @@ LANGUAGE QUXLANG EN 0.0;
     RETURN object;
   }
 
-  DOC <$ An owned temporary wrapper borrows a separately owned integer. $>
-  ::borrowed STRUCT MOVE_ONLY
+  DOC <$ An owned temporary wrapper references a separately owned integer. $>
+  ::integer_view STRUCT MOVE_ONLY
   {
     .lifetime VAR short_circuit_tests::temporary;
     .pointer VAR MUT->I32;
@@ -89,26 +89,26 @@ LANGUAGE QUXLANG EN 0.0;
   }
 
   DOC <$ References and addresses returned through temporary wrappers remain valid for the independently owned target after wrapper destruction. $>
-  ::temporary_borrowed_result DUAL_TEST
+  ::temporary_reference_result DUAL_TEST
   {
     VAR events I32 := 0;
     VAR alive I32 := 0;
     VAR value I32 := 11;
-    VAR selected MUT& I32 := borrowed(@events events, @alive alive, @value value)->;
+    VAR selected MUT& I32 := integer_view(@events events, @alive alive, @value value)->;
     TEST_ASSERT(events == 125);
     TEST_ASSERT(alive == 0);
     TEST_ASSERT(selected<- == value<-);
     selected := 23;
     TEST_ASSERT(value == 23);
     events := 0;
-    VAR address MUT->I32 := (borrowed(@events events, @alive alive, @value value)->)<-;
+    VAR address MUT->I32 := (integer_view(@events events, @alive alive, @value value)->)<-;
     TEST_ASSERT(events == 125);
     TEST_ASSERT(alive == 0);
     TEST_ASSERT(address == value<-);
     address-> := 37;
     TEST_ASSERT(value == 37);
     events := 0;
-    borrowed(@events events, @alive alive, @value value)-> += 2;
+    integer_view(@events events, @alive alive, @value value)-> += 2;
     TEST_ASSERT(value == 39);
     TEST_ASSERT(events == 125);
     TEST_ASSERT(alive == 0);

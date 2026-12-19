@@ -9,7 +9,7 @@
 #include <quxlang/vmir2/lifetime_snapshot_graph.hpp>
 
 #include <quxlang/vmir2/coroutine_output_initialization.hpp>
-#include <quxlang/vmir2/local_borrow_analysis.hpp>
+#include <quxlang/vmir2/local_escape_analysis.hpp>
 
 #include <algorithm>
 
@@ -173,7 +173,7 @@ namespace quxlang::vmir2
         EXPECT_FALSE(analysis.objects.at(4).offset.has_value());
     }
 
-    TEST_F(coroutine_lowering_test, intrinsic_borrows_preserve_activation_local_storage)
+    TEST_F(coroutine_lowering_test, intrinsic_references_preserve_activation_local_storage)
     {
         logical.local_types.push_back({.type = integer});
         logical.local_types.push_back({.type = make_mref(integer)});
@@ -347,7 +347,7 @@ namespace quxlang::vmir2
                 frame.fields.push_back({.name = "__OUTPUT" + std::to_string(index), .type = storage{.storable_types = {make_mref(integer)}}});
             }
             logical.parameters.named.emplace("OUTPUT" + std::to_string(index), routine_parameter{.type = nvalue_slot{.target = integer}, .local_index = local});
-            frame.borrowed_parameters.emplace(local, nvalue_slot{.target = integer});
+            frame.indirect_parameters.emplace(local, nvalue_slot{.target = integer});
         }
         frame.fields.at(1).type = storage{.storable_types = {make_mref(integer)}};
         state_map state;
@@ -356,7 +356,7 @@ namespace quxlang::vmir2
         for (vm_instruction const& instruction : logical.blocks[0].instructions) engine.apply(instruction);
         logical.blocks.resize(1);
         for (std::size_t index = 0; index < returns; ++index) logical.blocks.push_back({.entry_state = state, .terminator = co_complete{}});
-        coroutine_output_initialization validation(logical, frame.borrowed_parameters);
+        coroutine_output_initialization validation(logical, frame.indirect_parameters);
         for (std::size_t index = 0; index < returns; ++index) EXPECT_TRUE(validation.completed(logical.blocks[index + 1].entry_state));
         EXPECT_LT(validation.snapshot_visits(), 8 * (outputs + returns));
         state[local_index(3)].stage = slot_stage::dead;
@@ -445,16 +445,16 @@ namespace quxlang::vmir2
             array_init_element{.initializer = local_index(4), .target = local_index(5)},
             invoke{.what = constructor, .args = {.named = {{"THIS", local_index(5)}}}},
         }});
-        local_borrow_analysis unknown = analyze_local_borrows(routine);
+        local_escape_analysis unknown = analyze_local_escapes(routine);
         EXPECT_TRUE(unknown.escaped_storage.at(1));
         EXPECT_TRUE(unknown.escaped_storage.at(3));
-        invocation_borrow_summary summary{.nonescaping_named = {"THIS"}};
-        local_borrow_analysis bounded = analyze_local_borrows(routine, {{constructor, summary}});
+        invocation_escape_summary summary{.nonescaping_named = {"THIS"}};
+        local_escape_analysis bounded = analyze_local_escapes(routine, {{constructor, summary}});
         EXPECT_FALSE(bounded.escaped_storage.at(1));
         EXPECT_FALSE(bounded.escaped_storage.at(3));
     }
 
-    TEST_F(coroutine_lowering_test, publishing_a_borrowed_pointer_is_an_escape)
+    TEST_F(coroutine_lowering_test, publishing_a_nonowning_pointer_is_an_escape)
     {
         functanoid_routine3 routine;
         type_symbol reference = make_mref(integer);
@@ -462,22 +462,22 @@ namespace quxlang::vmir2
         routine.parameters.named["ARG"] = {.type = reference, .local_index = local_index(1)};
         routine.parameters.named["RETURN"] = {.type = nvalue_slot{.target = reference}, .local_index = local_index(2)};
         routine.blocks.push_back({.instructions = {copy_reference{.from_index = local_index(1), .to_index = local_index(2)}}});
-        local_borrow_analysis result = analyze_local_borrows(routine);
+        local_escape_analysis result = analyze_local_escapes(routine);
         EXPECT_TRUE(result.escaped_values.at(1));
     }
 
-    TEST_F(coroutine_lowering_test, incomplete_borrow_proofs_publish_no_result)
+    TEST_F(coroutine_lowering_test, incomplete_escape_proofs_publish_no_result)
     {
         functanoid_routine3 routine;
         routine.local_types = {{.type = void_type{}}, {.type = integer}, {.type = make_mref(integer)}};
         routine.blocks.push_back({.instructions = {make_reference{.value_index = local_index(1), .reference_index = local_index(2)}}});
         std::uint64_t remaining = 2;
-        local_borrow_analysis exhausted = analyze_local_borrows(routine, {}, &remaining);
+        local_escape_analysis exhausted = analyze_local_escapes(routine, {}, &remaining);
         EXPECT_FALSE(exhausted.complete);
         EXPECT_TRUE(exhausted.escaped_storage.empty());
         EXPECT_TRUE(exhausted.escaped_values.empty());
         remaining = 1000;
-        local_borrow_analysis memory_limited = analyze_local_borrows(routine, {}, &remaining, 0);
+        local_escape_analysis memory_limited = analyze_local_escapes(routine, {}, &remaining, 0);
         EXPECT_FALSE(memory_limited.complete);
         EXPECT_TRUE(memory_limited.escaped_values.empty());
     }

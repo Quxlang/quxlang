@@ -3966,7 +3966,7 @@ TEST(querygraph_queries, vmir_reachable_locals_follow_runtime_constexpr_mode)
               }));
 }
 
-TEST(querygraph_queries, vmir_fusion_inspection_borrows_subject_and_records_layout)
+TEST(querygraph_queries, vmir_fusion_inspection_references_subject_and_records_layout)
 {
     quxlang::type_symbol const fusion = quxlang::subsymbol{
         .of = quxlang::absolute_module_reference{"main"},

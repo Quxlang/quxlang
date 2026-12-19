@@ -7,11 +7,11 @@ DOC <$ The signed element-distance type on targets with 64-bit pointer carriers.
 
 PRIVATE(MODULE)
 {
-  DOC <$ Names the value type that an algorithm owns when it receives a value or a borrowed reference. $>
+  DOC <$ Names the value type that an algorithm owns when it receives a value or a non-owning reference. $>
   ::algorithm_value_type TEMPLATE(@T TYPE AUTO) ALIAS T;
   ::algorithm_value_type TEMPLATE(@T TYPE AUTO& AUTO(value_type)) ALIAS value_type;
 
-  DOC <$ Obtains the initial cursor type from a borrowed range's synchronous BEGIN signature. $>
+  DOC <$ Obtains the initial cursor type from a range's synchronous BEGIN signature. $>
   ::algorithm_range_iterator TEMPLATE(@T TYPE AUTO& AUTO(range_type))
     ALIAS algorithm_value_type#(range_type::.BEGIN#(@THIS T)::RETURN_TYPE);
 
@@ -60,7 +60,7 @@ DOC <$ Compares two values through their three-way ordering operator. $>
   { RETURN left <=> right; }
 }
 
-DOC <$ Borrows the half-open sequence bounded by first and last. $>
+DOC <$ References the half-open sequence bounded by first and last. $>
 ::iterator_range TEMPLATE(@iterator TYPE AUTO, @sentinel TYPE AUTO) STRUCT
 {
   PRIVATE(CLASS)
@@ -77,11 +77,11 @@ DOC <$ Borrows the half-open sequence bounded by first and last. $>
   .END FUNCTION() CONST: sentinel { RETURN .last; }
 }
 
-DOC <$ Deduces a borrowed range from its initial iterator and exclusive boundary. $>
+DOC <$ Deduces a range view from its initial iterator and exclusive boundary. $>
 ::subrange FUNCTION(@first AUTO(iterator_type), @last AUTO(sentinel_type)): iterator_range#(@iterator iterator_type, @sentinel sentinel_type)
 { RETURN iterator_range#(@iterator iterator_type, @sentinel sentinel_type)(@first first, @last last); }
 
-DOC <$ Appends assigned values to a borrowed container through push_back. $>
+DOC <$ Appends assigned values to a caller-provided container through push_back. $>
 ::back_insert_iterator TEMPLATE(@T TYPE AUTO) STRUCT
 {
   PRIVATE(CLASS)
@@ -96,10 +96,10 @@ DOC <$ Appends assigned values to a borrowed container through push_back. $>
     }
     .destination VAR slot;
   }
-  DOC <$ Borrows container for every subsequent assignment. $>
+  DOC <$ Stores a reference to the destination container for subsequent assignments. $>
   .CONSTRUCTOR FUNCTION(@container MUT& T)
   { .destination.container := container<-; }
-  DOC <$ Copies the borrowed destination without appending an element. $>
+  DOC <$ Copies the destination reference without appending an element. $>
   .OPERATOR:= FUNCTION(@OTHER CONST& back_insert_iterator#T) MUT
   { .destination.container := OTHER.destination.container; }
   DOC <$ Returns the assignment slot. $>
@@ -115,22 +115,22 @@ DOC <$ Deduces an output iterator that appends to a mutable container. $>
 { RETURN back_insert_iterator#container_type(@container container); }
 
 DOC <$
-  Borrows count uninitialized T slots. The slots contain no live T objects on
+  The view covers count uninitialized T slots. The slots contain no live T objects on
   entry to an algorithm and must remain alive and disjoint from its elements.
   $>
 ::scratch_ref TEMPLATE(@T TYPE AUTO) STRUCT
 {
-  DOC <$ Names the payload type authorized by each borrowed storage slot. $>
+  DOC <$ Names the payload type authorized by each caller-provided storage slot. $>
   ::element_type ALIAS T;
   PRIVATE(CLASS)
   {
     .storage VAR MUT=>>TYPED_STORAGE(T);
     .count VAR SZ;
   }
-  DOC <$ Borrows storage without starting any payload lifetime. $>
+  DOC <$ References storage without starting any payload lifetime. $>
   .CONSTRUCTOR FUNCTION(@storage MUT=>>TYPED_STORAGE(T), @count SZ)
   { .storage := storage; .count := count; }
-  DOC <$ Returns the borrowed storage pointer. $>
+  DOC <$ Returns the caller-provided storage pointer. $>
   .data FUNCTION() CONST: MUT=>>TYPED_STORAGE(T) { RETURN .storage; }
   DOC <$ Returns the number of available slots. $>
   .size FUNCTION() CONST: SZ { RETURN .count; }

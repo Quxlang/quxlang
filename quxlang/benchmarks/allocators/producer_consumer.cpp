@@ -134,7 +134,7 @@ public:
     }
 };
 
-/** A bounded FIFO of borrowed pointers, including null termination markers. */
+/** A bounded FIFO of non-owning pointers, including null termination markers. */
 template < typename T, std::size_t Capacity >
 class synchronized_pointer_queue
 {

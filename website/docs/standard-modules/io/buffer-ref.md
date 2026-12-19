@@ -17,7 +17,7 @@ completes.
 
 Low-level transfers in the `io` and [`net`](../net/index.md) modules accept a
 `buffer_ref`. `io::transfer_result` reports the outcome of one native file
-transfer. A borrowed `read_bytes` returns `VOID`, and its optional `@read_count` reports the transferred count. An allocating read returns an owned buffer. Writes return byte counts. These operations report failures through exceptions.
+transfer. A `read_bytes` call with `@buffer_ref` returns `VOID`, and its optional `@read_count` reports the transferred count. An allocating read returns an owned buffer. Writes return byte counts. These operations report failures through exceptions.
 
 `io::buffer` owns a dynamic array of bytes. Two owners compare their live
 bytes with [`content_equals`](../std/dynarr.md#content_equals).
@@ -150,7 +150,7 @@ authentication tags uses [`crypto::equal_bytes`](../crypto/index.md).
 pointer-and-size constructor,
 default initialization, and subrange operations have the same range, lifetime,
 and bounds contracts as `buffer_ref`. Subranges retain constant access.
-The `STRING_CONSTANT` constructor borrows the entire literal, including
+The `STRING_CONSTANT` constructor references the entire literal, including
 embedded zeros. The [content comparison](#content_equals) accepts a literal
 through this conversion.
 
@@ -179,7 +179,7 @@ concurrent operations still require appropriate synchronization.
 A default-initialized `transfer_result` has `size` equal to zero and `succeeded`
 equal to `FALSE`.
 
-`require_success()` returns on success. For a native cancellation it throws `io::operation_cancelled`. Other unsuccessful results throw `io::transfer_failure`, whose `code` member preserves the native diagnostic. Native operation objects apply this check on result retrieval. Public borrowed `read_bytes` calls return `VOID`, allocating reads return buffers, and writes return byte counts. These calls expose failures through exceptions.
+`require_success()` returns on success. For a native cancellation it throws `io::operation_cancelled`. Other unsuccessful results throw `io::transfer_failure`, whose `code` member preserves the native diagnostic. Native operation objects apply this check on result retrieval. Public `read_bytes` call with `@buffer_ref` calls return `VOID`, allocating reads return buffers, and writes return byte counts. These calls expose failures through exceptions.
 
 A successful transfer can move fewer bytes than the buffer holds. A successful
 read of zero bytes into a nonempty buffer denotes end of file. A caller that

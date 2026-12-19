@@ -75,7 +75,7 @@ passes independent fields through the parameter ABI without an intermediate
 composite. Nested packs retain their field structure. Expanding a pack containing named
 pack fields supplies those fields to the corresponding named pack parameters.
 
-A bare named pack argument supplies borrowed fields and preserves the caller's
+A bare named pack argument supplies reference fields and preserves the caller's
 pack. `@args FORWARD PACK(arguments)` consumes the caller's pack and transfers
 its owned fields. A fresh pack literal transfers its fields directly. An
 ordinary value cannot bind to a named pack parameter.
@@ -149,9 +149,9 @@ the destination pack's scope. A consumed local name can be declared again.
 | `PACK_FIELD_NAME(pack, index)` | Field name at a canonical ordinal. |
 | `PACK_FIELD_TYPE(pack, selector)` | Declared field type selected by name or ordinal. |
 | `PACK_CONTAINS(pack, name)` | Whether the schema contains the named field. |
-| `PACK_FIELD_GET(pack, selector)` | Ordinary borrowed access to a field selected by name or ordinal. |
+| `PACK_FIELD_GET(pack, selector)` | Access by reference to a field selected by name or ordinal. |
 | `PACK_SIZE(pack)` | Number of fields. |
-| `PACK_ARG(pack, index)` | Ordinary borrowed access to a positional field. |
+| `PACK_ARG(pack, index)` | Access by reference to a positional field. |
 
 Selectors and indices are compile-time values. Field access leaves the pack
 binding available. A nested pack is extracted with `PACK ... EMIT` before its
@@ -176,7 +176,7 @@ supports invocation of stored argument records.
 Each owned field has an independent lifetime. Unconsumed fields are destroyed
 when their owning scope ends. Consuming invocation transfers owned value
 arguments to their parameters and retires the source field bindings after the
-call. A field borrowed during a consuming call is kept alive through the call.
+call. A field passed by reference during a consuming call is kept alive through the call.
 
 A transfer is rejected when an enclosing exception handler's entry state
 requires the transferred source to be live. Pack ownership and field selection

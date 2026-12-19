@@ -22,7 +22,7 @@ and HTTP/2. HTTP/3 uses [QUIC](../quic/index.md) over UDP.
   @accept_http2 BOOL DEFAULT(FALSE)) ASYNC
 ```
 
-`serve` borrows a bound, listening socket and launches one coroutine per
+`serve` references a bound, listening socket and launches one coroutine per
 accepted connection. Each coroutine owns its connected socket. The handler,
 identity and optional [runtime pool](../io/runtime-services.md) must
 outlive the listener operation and all its sessions. The pool distributes
@@ -159,7 +159,7 @@ invocation.
 | `body` | Complete request body after transfer decoding. |
 | `close` | Whether the HTTP/1.1 request asks to close the connection. |
 
-The byte fields of `http::request_view` are borrowed [buffer views](../io/buffer-ref.md).
+The byte fields of `http::request_view` are [buffer views](../io/buffer-ref.md).
 The `authority()` method returns the authority used for routing. For
 an absolute-form target, this is the URI authority. Other targets use
 the Host field. The method raises `http::error::bad_request` if the
@@ -226,7 +226,7 @@ any other coding is zero.
 through 599 and write the representation to `body`.
 
 `set_content_type(value)` copies a media type into the response. An empty
-value selects the default media type. `content_type()` borrows the current
+value selects the default media type. `content_type()` returns a view of the current
 value until the next update or reset. `add_header(@name name, @value value)`
 copies an additional end-to-end field. Invalid names, unsafe values and
 reserved framing fields throw `http::error::invalid_response`. The server

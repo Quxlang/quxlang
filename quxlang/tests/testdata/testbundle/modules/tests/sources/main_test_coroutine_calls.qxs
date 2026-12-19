@@ -266,7 +266,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::type_size FUNCTION(@ARG:source AUTO& AUTO): I32 { RETURN SIZEOF(source) AS I32; }
   ::forward_type_size FUNCTION(@ARG:source AUTO& AUTO): I32 { RETURN type_size(@ARG FORWARD(source)); }
 
-  DOC <$ Borrowed compile-time type symbols preserve forwarding without runtime argument storage. $>
+  DOC <$ Compile-time type symbols preserve forwarding without runtime argument storage. $>
   ::static_symbol_forwarding DUAL_TEST
   {
     TEST_ASSERT(forward_type_size(@ARG I32) == SIZEOF(I32));
@@ -325,7 +325,7 @@ LANGUAGE QUXLANG EN 0.0;
     result := object.increase(@VALUE 9);
   }
 
-  DOC <$ Member coroutine adaptation forwards its borrowed receiver through the invocation argument pack. $>
+  DOC <$ Member coroutine adaptation forwards its receiver reference through the invocation argument pack. $>
   ::member_call_receiver DUAL_TEST
   {
     VAR observed observations;
@@ -362,7 +362,7 @@ LANGUAGE QUXLANG EN 0.0;
     events := events * 10 + 4;
   }
 
-  DOC <$ Coroutine construction receives borrowed destination storage and scope cleanup prefers coroutine destruction. $>
+  DOC <$ Coroutine construction receives caller-provided destination storage and scope cleanup prefers coroutine destruction. $>
   ::construction_and_destruction DUAL_TEST
   {
     VAR observed observations;
@@ -414,7 +414,7 @@ LANGUAGE QUXLANG EN 0.0;
     value.events := events<-;
   }
 
-  DOC <$ An explicitly typed destructor controller constrains specialization independently of its borrowed execution parameter. $>
+  DOC <$ An explicitly typed destructor controller constrains specialization independently of its execution parameter passed by reference. $>
   ::explicit_destructor_controller DUAL_TEST
   {
     VAR observed observations;

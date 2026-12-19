@@ -86,7 +86,7 @@ declaration. Instantiating this operation rejects cleanup that can suspend.
 The controller is external to the frame. The generated frame contains no
 mandatory allocator, controller pointer, scheduler pointer, reference count, or
 virtual dispatch table. Storage allocation belongs to an adapter. The standard
-library supplies a borrowing `std::coroutine_view#descriptor` and an owning
+library supplies a non-owning `std::coroutine_view#descriptor` and an owning
 `std::coroutine_handle#descriptor`; moving the owning handle preserves its frame's
 address. A controller object referenced by a retained awaiter or registration
 must remain alive until those references are retired.
@@ -111,7 +111,7 @@ expose the following members:
 Named and member coroutines are supported. Plain lambdas provide both function
 and coroutine call operators; `-< FUNCTION` provides only the function operator.
 Member frame initialization receives the receiver through `@RECEIVER`, including
-a coroutine lambda's closure. The frame borrows the closure. The closure and the
+a coroutine lambda's closure. The frame references the closure. The closure and the
 objects it captures by reference must be alive at their original addresses until
 the invocation completes or frame destruction finishes. Virtual coroutine
 dispatch and a foreign coroutine ABI are
@@ -281,7 +281,7 @@ CO_FUNCTUM_CALL(@FUNCTUM binding, @ARGUMENTS arguments) -> awaitable
 CO_COROUTINE_CALL(@COROUTINE binding, @ARGUMENTS arguments) -> awaitable
 CO_FUNCTION_CALL(@FUNCTION descriptor, @ARGUMENTS arguments) -> awaitable
 CO_CALL_CTOR(@COROUTINE descriptor, @ARGUMENTS arguments,
-             @DESTINATION borrowed_storage) -> awaitable
+             @DESTINATION destination_storage) -> awaitable
 CO_CALL_DTOR(@COROUTINE descriptor, @ARGUMENTS arguments) -> awaitable
 CO_RUN(@COROUTINE binding, @ARGUMENTS arguments) -> result
 CO_GO(@COROUTINE binding, @ARGUMENTS arguments) -> result
@@ -297,7 +297,7 @@ With no `CO_FUNCTUM_CALL` hook, ordinary coroutine calls select
 `CO_COROUTINE_CALL`. Coroutine construction selects
 `CO_CALL_CTOR`, and coroutine destruction selects `CO_CALL_DTOR`. Each invocation
 implicitly awaits the returned value. The selected hook determines child-controller
-adaptation, frame storage, and ownership. `CO_CALL_CTOR` additionally borrows typed
+adaptation, frame storage, and ownership. `CO_CALL_CTOR` additionally references typed
 destination storage through `@DESTINATION`. Hook selection is static.
 
 `CO_FUNCTUM_CALL` is optional. An ordinary call expression in a coroutine invokes
@@ -314,8 +314,8 @@ An explicitly specialized callable retains that specialization.
 
 The hook is a synchronous `FUNCTION`. Its result is implicitly awaited through
 `CO_AWAIT`, and the awaiter's result determines the call expression's value and
-reference category. Explicit argument expressions execute once, and borrowed
-operands and argument temporaries survive the await. A present hook with an
+reference category. Explicit argument expressions execute once. Operands passed
+by reference and argument temporaries survive the await. A present hook with an
 incompatible or inaccessible signature is a compilation error. Interception
 applies to explicit call expressions and coroutine invocations that otherwise
 use `CO_COROUTINE_CALL`, including overloaded operator invocations. Lifecycle
@@ -343,7 +343,7 @@ Function pointer calls, callable objects, bound methods, explicit specialization
 and calls expanded from packs use this protocol.
 
 A hook may replace the function invocation or retain its arguments in an awaiter
-for deferred execution. Borrowed operands and argument temporaries remain alive
+for deferred execution. Operands passed by reference and argument temporaries remain alive
 through the await. Interception applies to explicit call expressions in the
 coroutine body. Compiler-generated operations, lifecycle calls, `BIND_CALL`
 capture, and calls inside synchronous hook bodies use their existing invocation
@@ -372,11 +372,11 @@ the declared return type. An `AUTO` return type is deduced from the operand befo
 hook adaptation. Coroutine constructors and destructors require `VOID` return
 metadata and cannot supply a return value.
 
-Return, yield, and exception-reporting awaiters complete with `VOID`. A borrowed
-return operand and temporaries created for hook argument adaptation remain alive
+Return, yield, and exception-reporting awaiters complete with `VOID`. A return
+operand passed by reference and temporaries created for hook argument adaptation remain alive
 through transfer and transfer-awaiter cleanup. A by-value hook can consume the
 operand through ordinary parameter ownership. Async-only values require a
-borrowing hook parameter. Failure
+hook parameter passed by reference. Failure
 during later required cleanup enters exception reporting. Failure during
 `CO_EXCEPTION` propagates after mandatory cleanup without recursively reporting
 the new failure through that hook.
@@ -454,7 +454,7 @@ the nominal frame type.
 
 The baseline computes strongly connected components, condenses them into a DAG,
 and assigns deterministic topological ranks. Definitions, uses, construction,
-cleanup, and represented borrow obligations contribute conservative inclusive
+cleanup, and alias lifetime requirements contribute conservative inclusive
 rank intervals. An object is activation-local when its complete required interval
 contains no possible suspension. Equal ranks overlap. Unknown ownership or alias
 evidence widens the interval, potentially to the entire invocation.
@@ -464,7 +464,7 @@ analysis includes initialization-to-first-resume, ordinary jumps, logical resume
 edges, exceptions, cancellation, and cleanup. Completed-frame reuse is a separate
 invocation. Valid `GOTO` statements and irreducible cycles retain these rules.
 
-Optional borrow and placement refinements share a deterministic work allowance
+Optional escape analysis and placement refinements share a deterministic work allowance
 proportional to `N * ceil(log2(N + 1))`, together with a near-linear memory limit.
 Budget exhaustion leaves unfinished proofs unknown and retains a valid
 conservative result. The selected layout is the smaller completed valid layout.

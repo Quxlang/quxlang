@@ -91,9 +91,9 @@ its cleanup. This applies to ordinary scope exit, return, and exception
 unwinding. The join is ready immediately for an empty group. Each launch returns its own
 `std::future#T`, which delivers the child's value or exception when consumed.
 
-The group must outlive submissions to it. Borrowed arguments and receivers
+The group must outlive submissions to it. Arguments and receivers passed by reference
 must outlive the corresponding invocations. Local
-objects borrowed by group members can be declared before the group so their
+objects referenced by group members can be declared before the group so their
 destruction follows the group join.
 
 ## Futures, promises, and tasks
@@ -133,7 +133,7 @@ throwing. `drain()` waits for every submitted invocation and its cleanup.
 Destruction drains work, stops idle workers, and joins all worker threads.
 
 `drain()` and pool destruction run outside that pool's workers. External
-submission cannot overlap destruction. Borrowed arguments and receivers remain
+submission cannot overlap destruction. Arguments and receivers passed by reference remain
 alive until their invocations finish. Passing a temporary to a reference
 parameter does not extend its lifetime. A coroutine waiting on an external promise
 can keep `drain()` pending until that producer completes or is abandoned.
@@ -166,7 +166,7 @@ VAR result I32 := FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(bound)
   TO COMPOSITE_FIELD_GET(bound, "CALLEE");
 ```
 
-A captured call that moves owned arguments is consumed once. Borrowed arguments
+A captured call that moves owned arguments is consumed once. Arguments passed by reference
 must outlive invocation. Coroutine targets and construction or destruction
 destinations are rejected. The selected function's `RETURN_TYPE` metadata names
 its return type. This metadata is available for both function and coroutine

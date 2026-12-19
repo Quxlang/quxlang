@@ -48,20 +48,23 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(present(@argument 0) == TRUE);
   }
 
-  DOC <$ Reference returns identify either the borrowed source or the closure's independently owned value capture. $>
+  DOC <$ Reference returns identify either the external source or the closure's independently owned value capture. $>
   ::reference_return_capture_storage DUAL_TEST
   {
     VAR value I32 := 3;
-    AUTO borrowed := -< [value] NOEXCEPT: MUT& I32 { RETURN value; };
+    AUTO access_value := -< [value] NOEXCEPT: MUT& I32
+    {
+      RETURN value;
+    };
     AUTO owned := -< [=value] NOEXCEPT: MUT& I32 { RETURN value; };
-    VAR external MUT& I32 := borrowed();
+    VAR external MUT& I32 := access_value();
     VAR internal MUT& I32 := owned();
     TEST_ASSERT(external<- == value<-);
     TEST_ASSERT(internal<- != value<-);
     external := 7;
     internal := 11;
     TEST_ASSERT(value == 7);
-    TEST_ASSERT(borrowed() == 7);
+    TEST_ASSERT(access_value() == 7);
     TEST_ASSERT(owned() == 11);
     VAR copied DECLTYPE(owned) := owned;
     copied() := 19;

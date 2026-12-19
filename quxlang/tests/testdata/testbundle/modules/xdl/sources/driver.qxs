@@ -170,7 +170,7 @@ DOC <$ The loader owns libraries in dependency order. One loader may be active
     .directories VAR std::dynarr#std::string;
     .pending VAR std::dynarr#io::buffer_const_ref;
 
-    DOC <$ Each pending name borrows its parent image for the duration of
+    DOC <$ Each pending name references its parent image for the duration of
       the recursive load. A repeated name identifies a dependency cycle. $>
     .load_dependency FUNCTION(@name io::buffer_const_ref) MUT
     {
@@ -274,7 +274,7 @@ DOC <$ The loader owns libraries in dependency order. One loader may be active
   }
 
   DOC <$ Loads a trusted image after its dependencies. The returned reference
-    borrows the mapping until loader destruction. The loader assigns each
+    references the mapping until loader destruction. The loader assigns each
     PT_TLS image a distinct aligned slice of the per-thread reservation. $>
   .load FUNCTION(@image CONST& dynamic::elf_image,
     @source CONST& std::string DEFAULT(std::string())) MUT: CONST& dynamic::library

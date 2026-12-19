@@ -2,7 +2,7 @@
 
 Module `io` · source file `async_runtime.qxs`
 
-`async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, FreeBSD, OpenBSD, macOS and Windows. A caller can start an operation from any thread. Its descriptor and borrowed storage must outlive completion.
+`async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, FreeBSD, OpenBSD, macOS and Windows. A caller can start an operation from any thread. Its descriptor and caller-provided storage must outlive completion.
 
 ## Declaration
 
@@ -21,7 +21,7 @@ A runtime occupies a stable address for the lifetime of its workers and outstand
 
 ## Byte transfers
 
-The runtime exposes explicitly named submission functions. Borrowed ranges pass by value; their backing storage and the descriptor remain valid through completion.
+The runtime exposes explicitly named submission functions. Range views pass by value; their backing storage and the descriptor remain valid through completion.
 
 | Submission | Result |
 | --- | --- |
@@ -35,7 +35,7 @@ The runtime exposes explicitly named submission functions. Borrowed ranges pass 
 | `submit_write_bytes_partial(@descriptor, @buffer_ref, ...)` | `std::future#SZ` |
 | `submit_write_bytes_partial(@descriptor, @buffer, ...)` | `std::future#SZ` |
 
-`submit_write_bytes` completes the entire source range or throws on result retrieval. `submit_write_bytes_partial` performs one transfer and returns the completed prefix size. Both accept `buffer_const_ref` for borrowed sources, including converted mutable views, or an owned buffer. Neither accepts an additional byte count. Subranges select shorter sources.
+`submit_write_bytes` completes the entire source range or throws on result retrieval. `submit_write_bytes_partial` performs one transfer and returns the completed prefix size. Both accept `buffer_const_ref` for caller-provided sources, including converted mutable views, or an owned buffer. Neither accepts an additional byte count. Subranges select shorter sources.
 
 On POSIX, a read from an empty nonblocking pipe stays pending until data arrives or the last writer closes. A write to a full nonblocking pipe stays pending until space becomes available or the pipe reports a terminal error. A partial transfer can complete with the first successful prefix. A complete transfer continues with the remaining range. These rules also apply to file calls intercepted inside a coroutine.
 
@@ -52,9 +52,9 @@ The runtime's `async_controller::CO_FUNCTUM_CALL` intercepts ordinary call expre
 }
 ```
 
-The call expression preserves the synchronous result type: `VOID` for a borrowed read and `io::buffer` for an allocating read. The runtime's awaitable is internal to interception. Ordinary functions that return futures retain those futures as their values; interception does not implicitly unwrap them.
+The call expression preserves the synchronous result type: `VOID` for a read into a caller-provided buffer and `io::buffer` for an allocating read. The runtime's awaitable is internal to interception. Ordinary functions that return futures retain those futures as their values; interception does not implicitly unwrap them.
 
-Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@position 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and borrowed storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
+Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@position 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and caller-provided storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
 
 The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous helper does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
 

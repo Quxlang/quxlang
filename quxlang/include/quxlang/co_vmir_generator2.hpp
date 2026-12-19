@@ -457,7 +457,7 @@ namespace quxlang
         {
             /** Logical coroutine metadata retained until shared frame lowering. */
             std::optional< vmir2::coroutine_body > coroutine;
-            /** Values supplying the execution-only controller and borrowed frame. */
+            /** Values supplying the execution-only controller and frame reference. */
             std::optional< value_index > coroutine_controller;
             std::optional< value_index > coroutine_frame;
             /** Per-invocation cancellation request and delivery state. */
@@ -508,7 +508,7 @@ namespace quxlang
             std::map< std::string, value_index > top_level_lookups;
             std::map< std::string, value_index > top_level_lookups_weak;
             std::map< std::string, value_index > parameter_lookups;
-            /** Owned working values constructed from borrowed generated-lifecycle arguments. */
+            /** Owned working values constructed from generated lifecycle arguments passed by reference. */
             std::map< value_index, value_index > generated_owned_parameters;
             type_symbol context;
             std::optional< instanciation_reference > functanoid_type;
@@ -5302,7 +5302,7 @@ namespace quxlang
                 }
             }
             if (implicit_controller && !coroutine_call_hook.has_value())
-                expression_args.named.emplace("CONTROLLER", coroutine_borrow(bidx, *state.coroutine_controller));
+                expression_args.named.emplace("CONTROLLER", coroutine_argument_reference(bidx, *state.coroutine_controller));
             if (coroutine_call_hook == "CO_COROUTINE_CALL")
                 co_return co_await co_coroutine_call(bidx, what, std::move(expression_args), *coroutine_call_hook, destruction_target, execution);
             if (intercept_function_call && has_implicit_coroutine_controller() &&
@@ -18192,8 +18192,8 @@ namespace quxlang
             this->set_terminator(idx, vmir2::ret());
         }
 
-        /** Borrows runtime values while preserving storage-free compile-time arguments. */
-        auto coroutine_borrow(block_index& block, value_index value) -> value_index
+        /** Creates references to runtime values while preserving storage-free compile-time arguments. */
+        auto coroutine_argument_reference(block_index& block, value_index value) -> value_index
         {
             value_index carrier = genlocal_index(value);
             if (carrier == value_index(0) || state.genvalues.at(carrier).template type_is< codegen_literal >()) return value;
@@ -18206,7 +18206,7 @@ namespace quxlang
         auto co_invoke_coroutine_member(block_index& block, value_index receiver, std::string const& name, codegen_invocation_args arguments,
             std::optional< vmir2::local_index > destruction_target = std::nullopt) -> co_type< value_index >
         {
-            value_index callee = co_await co_generate_dot_access(block, coroutine_borrow(block, receiver), name);
+            value_index callee = co_await co_generate_dot_access(block, coroutine_argument_reference(block, receiver), name);
             codegen_binding const& binding = state.genvalues.at(callee).template get_as< codegen_binding >();
             type_symbol operation = binding.attached_symbol;
             arguments.named["THIS"] = binding.bound_value;
@@ -18363,7 +18363,7 @@ namespace quxlang
                 {call_hook == "CO_FUNCTUM_CALL" ? "FUNCTUM" : call_hook == "CO_FUNCTION_CALL" ? "FUNCTION" : "COROUTINE", create_binding(bound_receiver, std::move(callable), arguments.access_context.value_or(body_context()))},
                 {"ARGUMENTS", packed},
             }};
-            if (destination.has_value()) hook_arguments.named["DESTINATION"] = coroutine_borrow(block, *destination);
+            if (destination.has_value()) hook_arguments.named["DESTINATION"] = coroutine_argument_reference(block, *destination);
             if (execution.using_operand.has_value()) hook_arguments.named.emplace("USING", *execution.using_operand);
             value_index operation = co_await co_invoke_coroutine_member(block, controller, hook, std::move(hook_arguments), destruction_target);
             if (lifecycle_complete.has_value()) inherit_transferred_value_state(block, *lifecycle_complete, packed);
@@ -18404,7 +18404,7 @@ namespace quxlang
             co_return result;
         }
 
-        /** Projects the single immediate result using the source's copy, move, or borrow semantics. */
+        /** Projects the single immediate result using the source's copy, move, or reference semantics. */
         auto co_extract_immediate_result(block_index& block, value_index marker, type_symbol const& payload) -> co_type< value_index >
         {
             bool owns_marker = !is_ref(current_type(block, marker));
@@ -18452,8 +18452,8 @@ namespace quxlang
             auto arguments = [&](block_index& target) -> codegen_invocation_args
             {
                 return codegen_invocation_args{.named = {
-                    {"CO_CONTROLLER", coroutine_borrow(target, *state.coroutine_controller)},
-                    {"FRAME", coroutine_borrow(target, *state.coroutine_frame)},
+                    {"CO_CONTROLLER", coroutine_argument_reference(target, *state.coroutine_controller)},
+                    {"FRAME", coroutine_argument_reference(target, *state.coroutine_frame)},
                 }};
             };
             value_index ready = co_await invoke(block, "AWAIT_READY", {});
@@ -18517,7 +18517,7 @@ namespace quxlang
             type_symbol const type = remove_ref(current_type(block, value));
             if (type.template type_is< ptrref_type >() && type.template get_as< ptrref_type >().ptr_class == pointer_class::instance)
             {
-                return coroutine_borrow(block, value);
+                return coroutine_argument_reference(block, value);
             }
             value_index pointer = create_local_value(ptrref_type{.target = type, .ptr_class = pointer_class::instance, .qual = qualifier::mut});
             this->emit(block, vmir2::make_pointer_to{.of_index = get_local_index(value), .pointer_index = get_local_index(pointer)});

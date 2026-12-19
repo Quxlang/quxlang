@@ -168,8 +168,8 @@ set(QUXLANG_SOURCES include/quxlang/fwd.hpp include/quxlang/data/fwd.hpp include
         sources/vmir2/routine_snapshot_archive.cpp
         sources/vmir2/coroutine_lifetime_snapshots.hpp
         sources/vmir2/coroutine_lifetime_snapshots.cpp
-        include/quxlang/vmir2/local_borrow_analysis.hpp
-        sources/vmir2/local_borrow_analysis.cpp
+        include/quxlang/vmir2/local_escape_analysis.hpp
+        sources/vmir2/local_escape_analysis.cpp
         include/quxlang/vmir2/coroutine_output_initialization.hpp
         sources/vmir2/coroutine_output_initialization.cpp
         include/quxlang/vmir2/lifetime_state_difference.hpp

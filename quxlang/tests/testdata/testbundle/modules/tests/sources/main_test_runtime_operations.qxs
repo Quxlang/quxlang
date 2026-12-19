@@ -27,7 +27,7 @@ IMPORT system;
     RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle native)));
   }
 
-  DOC <$ An owned read returns the transferred bytes. A borrowed destination identifies the same storage after exact and partial reads. $>
+  DOC <$ An owned read returns the transferred bytes. A caller-provided destination identifies the same storage after exact and partial reads. $>
   ::byte_transfer_contract UNIT_TEST
   {
     VAR file := temporary_file();
@@ -260,7 +260,7 @@ IMPORT system;
     TEST_ASSERT(read_count == 0);
   }
 
-  DOC <$ Exercises the controller-selected file members on owners and borrowed references. The positioned read begins before the written bytes and stops at the end of the file. $>
+  DOC <$ Exercises the controller-selected file members on owners and non-owning references. The positioned read begins before the written bytes and stops at the end of the file. $>
   ::implicit_file_transfers FUNCTION(@positioned MUT& io::file, @stream MUT& io::file) ASYNC
   {
     VAR source [2]BYTE;

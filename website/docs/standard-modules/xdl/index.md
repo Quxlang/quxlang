@@ -68,7 +68,7 @@ IMPORT xdl;
 
 A thread can own one active loader. The owner performs all loads and
 destroys the loader. The path overload reads a file and releases its
-source bytes after loading. The image overload borrows its input for the
+source bytes after loading. The image overload references its input for the
 duration of the call. The optional source path identifies the object
 during address queries and supplies a fallback name if the file lacks
 `DT_SONAME`. Both overloads return a reference valid until loader

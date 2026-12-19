@@ -126,7 +126,7 @@ DOC <$
     The function returns a reference to size bytes at offset within this range.
     The offset must not exceed the range size, and size must not exceed the
     remaining bytes. These preconditions are unchecked. The returned reference
-    borrows the same storage without allocating or copying any bytes.
+    references the same storage without allocating or copying any bytes.
     $>
   .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_ref
   {
@@ -168,7 +168,7 @@ DOC <$
     .size := bytes.size();
   }
 
-  DOC <$ Borrows the bytes of a string constant, including embedded zeros. $>
+  DOC <$ References the bytes of a string constant, including embedded zeros. $>
   .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
   {
     .data := OTHER.BEGIN();
@@ -283,7 +283,7 @@ DOC <$
   EXTERN_PROCEDURE["java/io/RandomAccessFile":"close"]
   CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> java_random_access_file);
 
-DOC <$ Borrows an open native file descriptor or Windows file handle. The caller owns its lifetime. $>
+DOC <$ References an open native file descriptor or Windows file handle. The caller owns its lifetime. $>
 ::file_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT
 {
   .descriptor VAR io_descriptor_ref;
@@ -291,7 +291,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   DOC <$ Creates an empty resource reference. $>
   .CONSTRUCTOR FUNCTION() {}
 
-  DOC <$ Borrows descriptor without acquiring ownership. $>
+  DOC <$ Stores a non-owning copy of the descriptor. $>
   .CONSTRUCTOR FUNCTION(@descriptor AUTO& io_descriptor_ref) :> .descriptor:(@OTHER FORWARD(descriptor)) {}
 
   DOC <$ Reports whether the stored descriptor is valid. $>
@@ -384,7 +384,7 @@ DOC <$ Borrows an open native file descriptor or Windows file handle. The caller
   }
 
   DOC <$
-    Closes the referenced Windows handle. Every borrower must finish using the handle before closure.
+    Closes the referenced Windows handle. All uses of the handle must finish before closure.
     $>
   .close INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): BOOL
   {
@@ -745,7 +745,7 @@ DOC <$
   DOC <$ Closes the owned reference if it is valid. $>
   .DESTRUCTOR FUNCTION() { .close(); }
 
-  DOC <$ Borrows the owned reference without transferring responsibility for closing it. $>
+  DOC <$ Returns a file reference. The owner retains responsibility for closing the file. $>
   .reference FUNCTION() CONST: file_ref
   {
     RETURN .native_ref;
@@ -912,7 +912,7 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Produces a terminated native pathname after rejecting embedded null bytes. $>
-  ::posix_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
+  ::terminated_posix_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@ARG:path CONST& std::string): std::dynarr#BYTE
   {
     VAR native_path std::dynarr#BYTE;
     native_path.reserve(path.size() +? 1);
@@ -934,7 +934,7 @@ PRIVATE(MODULE)
   ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
     FUNCTION(@path CONST& std::string, @flags native_posix_calls::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
   {
-    VAR native_path := posix_path(path);
+    VAR native_path := terminated_posix_path(path);
     VAR descriptor I32;
     STATIC_IF(OS_IS_BSD) {
       descriptor := native_posix_calls::open(

@@ -2,7 +2,7 @@
 
 Module `io` · source files `byte_stream.qxs` and `utf8.qxs`
 
-The byte reader consumes a borrowed [byte range](buffer-ref.md). The byte
+The byte reader consumes a [byte range](buffer-ref.md). The byte
 writer owns its output and reuses storage across calls to `clear()`.
 All sizes and offsets count bytes. The [`compress` module](../compress/index.md)
 appends gzip members and zlib streams to a byte writer.
@@ -19,7 +19,7 @@ appends gzip members and zlib streams to a byte writer.
 .vector FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
 ```
 
-The source storage must outlive the reader and all borrowed results.
+The source storage must outlive the reader and all returned views.
 `read(@buffer destination)` copies the smaller of the unread byte count
 and the destination size. It advances by the number of bytes copied and
 returns that count. Zero indicates the end of input. An empty destination
@@ -41,7 +41,7 @@ range of `SZ`. All operations have constant cost.
 | `size()` | Returns the number of initialized output bytes as `SZ`. |
 | `reserve(capacity)` | Provides space for at least the requested number of bytes. |
 | `clear()`, `truncate(size)` | Sets the output length to zero or discards a suffix. Neither operation erases discarded storage. |
-| `bytes()`, `writable()` | Borrows a `buffer_const_ref` or `buffer_ref` covering the output. |
+| `bytes()`, `writable()` | Returns a `buffer_const_ref` or `buffer_ref` covering the output. |
 | `extend(count)` | Appends zero bytes and returns a mutable view of the new region. |
 | `extend_for_overwrite(@ARG count, @prefix bytes)` | Appends the optional prefix, adds `count` bytes and returns a mutable view of those bytes. The caller fills the view or truncates the unwritten suffix before reading the output. |
 | `write_byte(value)`, `write(source)` | Appends one `BYTE` or a `buffer_const_ref`. |
@@ -53,8 +53,8 @@ range of `SZ`. All operations have constant cost.
 `write(source)` requires a source range independent of the writer's storage.
 The offset overload supports copying within the writer even when the
 append grows the allocation. Reallocation,
-movement or destruction can invalidate borrowed ranges. A discarded suffix
-must no longer be accessed through an earlier borrow. Appending a range has
+movement or destruction can invalidate range views. A discarded suffix
+must no longer be accessed through an earlier view. Appending a range has
 amortized linear cost in its size. A reallocation additionally moves the
 existing storage. Clearing and truncation have constant cost.
 

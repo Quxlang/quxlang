@@ -152,9 +152,9 @@ IMPORT system;
     VAR submitted := runtime.submit_read_bytes(@descriptor file.reference().descriptor, @offset 0, @exact_bytes 2);
     VAR copy := submitted.get();
     TEST_ASSERT(copy.size() == 2 && copy[0] == 21 && copy[1] == 34);
-    VAR borrowed := runtime.submit_read_bytes(@descriptor file.reference().descriptor,
+    VAR read_into_buffer := runtime.submit_read_bytes(@descriptor file.reference().descriptor,
       @buffer_ref destination.subrange(@offset 2), @offset 0);
-    borrowed.get();
+    read_into_buffer.get();
     TEST_ASSERT(bytes[0] == 7 && bytes[1] == 21 && bytes[2] == 21 && bytes[3] == 34);
   }
 
@@ -320,9 +320,9 @@ IMPORT system;
     TEST_ASSERT(bytes.size() == 2 && count == 2);
     VAR destination [4]BYTE;
     VAR view io::buffer_ref :(@data destination[&0], @size destination.SIZE());
-    VAR borrowed := GO file.read_bytes(@buffer_ref view, @offset 0, @read_count count);
-    TEST_ASSERT(SAME_TYPES(DECLTYPE(borrowed)::value_type, VOID));
-    AWAIT(borrowed);
+    VAR read_into_buffer := GO file.read_bytes(@buffer_ref view, @offset 0, @read_count count);
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(read_into_buffer)::value_type, VOID));
+    AWAIT(read_into_buffer);
     TEST_ASSERT(count == 2 && destination[0] == 31 && destination[1] == 47);
     count := 99;
     VAR partial := GO file.read_bytes_partial(@max_bytes 4, @offset 0, @read_count count);

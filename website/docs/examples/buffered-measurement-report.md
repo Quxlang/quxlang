@@ -18,18 +18,17 @@ The program prints the following output.
 
 ## Explanation
 
-`std::standard_output` returns a non-owning `io::file_ref` that borrows the standard output of the
+`std::standard_output` returns a non-owning `io::file_ref` for the standard output of the
 process. The array `header` holds 14 `BYTE` values that the [positional
 initializer](../reference/arrays.md#positional-initialization) supplies as character literals. The
 `io::buffer_ref` object designates that storage through a pointer to the first element, which the
 expression `header[&0]` produces, and through the element count that
 [`SIZE`](../reference/arrays.md#element-count) returns. A buffer reference owns no storage.
 
-The program passes the header to `write_bytes` as a borrowed range. It returns exit status 1 if the write transfers fewer than 14 bytes or throws `io::transfer_failure`. [File byte transfers](../standard-modules/io/file-ref.md#read_bytes-and-write_bytes)
+The program passes the header to `write_bytes` as a range view. It returns exit status 1 if the write transfers fewer than 14 bytes or throws `io::transfer_failure`. [File byte transfers](../standard-modules/io/file-ref.md#read_bytes-and-write_bytes)
 
 The [constructor](../standard-modules/std/buffered-io.md#buffered_writer-constructor) of
-`std::buffered_writer` receives the file reference as the argument named `EXPLICIT` and borrows the
-file. The writer appends bytes to an internal buffer of 16,384 bytes. Inside the [numeric sequence
+`std::buffered_writer` stores the file reference passed as `EXPLICIT`. The caller owns the file. The writer appends bytes to an internal buffer of 16,384 bytes. Inside the [numeric sequence
 loop](../reference/loop-statements.md#numeric-sequence-loops),
 [`write`](../standard-modules/std/buffered-io.md#write) appends a string constant,
 [`write_unsigned`](../standard-modules/std/buffered-io.md#write_unsigned) and

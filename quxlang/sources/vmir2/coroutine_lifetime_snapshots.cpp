@@ -108,7 +108,7 @@ auto quxlang::vmir2::record_coroutine_snapshot_lifetimes(functanoid_routine3 con
         if ((slot.is_projection || slot.delegate_of.has_value() || slot.array_delegate_of_initializer.has_value()) &&
             !routine.local_types.at(local).type.type_is< array_initializer_type >())
         {
-            output.borrowed_locals.insert(local);
+            output.local_aliases.insert(local);
         }
         if (slot.array_delegate_of_initializer.has_value() && slot.stage == slot_stage::full && !slot.owns_subobject_lifetime)
         {

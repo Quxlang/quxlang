@@ -32,7 +32,7 @@ DOC <$ Distributes a fixed worker budget over independent I/O runtimes. Each par
     RETURN .runtimes.size();
   }
 
-  DOC <$ Selects a runtime by round-robin sequence number. The reference borrows the pool. $>
+  DOC <$ Selects a runtime by round-robin sequence number. The pool must outlive the reference. $>
   .select FUNCTION(@ARG:sequence SZ) CONST: MUT& async_runtime
   {
     RETURN .runtimes[sequence % .runtimes.size()].get()->;

@@ -33,9 +33,9 @@ LANGUAGE QUXLANG EN 0.0;
     .read FUNCTION() SYNC CONST: I32;
   }
 
-  ::borrowed_reader GENERIC_REF CONST INCOMPARABLE
+  ::reader_ref GENERIC_REF CONST INCOMPARABLE
   {
-    .read DOC <$ Reads the borrowed value. $> FUNCTION() SYNC CONST: I32;
+    .read DOC <$ Reads the referenced value. $> FUNCTION() SYNC CONST: I32;
   }
 
   ::reader_interface INTERFACE DEFAULTABLE
@@ -53,9 +53,9 @@ LANGUAGE QUXLANG EN 0.0;
     value.parent.value := 31;
     TEST_ASSERT(value.read() == 31);
     VAR owned owned_reader := value;
-    VAR borrowed borrowed_reader := value;
+    VAR reader_view reader_ref := value;
     TEST_ASSERT(owned.read() == 31);
-    TEST_ASSERT(borrowed.read() == 31);
+    TEST_ASSERT(reader_view.read() == 31);
     VAR interface_value reader_interface;
     TEST_ASSERT(interface_value.read() == 41);
     TEST_ASSERT(interface_value.other() == 43);

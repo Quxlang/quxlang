@@ -238,8 +238,8 @@ LANGUAGE QUXLANG EN 0.0;
   {
     .number VAR I32;
     .constant VAR CONST& I32;
-    .borrowed VAR MUT& I32;
-    .CONSTRUCTOR FUNCTION(@value MUT& I32) :> .constant:(@OTHER value), .borrowed:(@OTHER value)
+    .mutable_field VAR MUT& I32;
+    .CONSTRUCTOR FUNCTION(@value MUT& I32) :> .constant:(@OTHER value), .mutable_field:(@OTHER value)
     {
       .number := 3;
     }
@@ -247,7 +247,7 @@ LANGUAGE QUXLANG EN 0.0;
     {
       TEST_ASSERT(SAME_TYPES(DECLTYPE(.number), I32));
       TEST_ASSERT(SAME_TYPES(DECLTYPE(.constant), CONST& I32));
-      TEST_ASSERT(SAME_TYPES(DECLTYPE(.borrowed), MUT& I32));
+      TEST_ASSERT(SAME_TYPES(DECLTYPE(.mutable_field), MUT& I32));
       VAR number BOOL := TRUE;
       TEST_ASSERT(SAME_TYPES(DECLTYPE(number), BOOL));
       TEST_ASSERT(SAME_TYPES(DECLTYPE(.number), I32));

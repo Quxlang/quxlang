@@ -3,7 +3,7 @@
 Module `png` · source file `encode.qxs`
 
 The module writes non-interlaced [PNG images](https://www.w3.org/TR/png-3/)
-with eight bits per channel. The encoder borrows a rectangular pixel buffer
+with eight bits per channel. The encoder reads a rectangular pixel buffer
 for the duration of the operation.
 
 ## `png::image_view`

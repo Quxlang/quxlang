@@ -817,7 +817,7 @@ namespace quxlang
                 {
                     codegen_invocation_args arguments{.named{{"THIS", generator.copy_ref_value(current, object)}}};
                     if (selected.operation->params.named.contains("CONTROLLER"))
-                        arguments.named.emplace("CONTROLLER", generator.coroutine_borrow(current, *generator.state.coroutine_controller));
+                        arguments.named.emplace("CONTROLLER", generator.coroutine_argument_reference(current, *generator.state.coroutine_controller));
                     co_await generator.co_gen_call_functanoid(current, *selected.operation, std::move(arguments), allowed_adaptations::destination_rebinding, false);
                 }
             }

@@ -143,8 +143,7 @@ such a path is reachable, including for a non-`VOID` declared return type.
 Coroutine constructors and destructors require `VOID` return metadata and reject
 value-returning statements.
 
-The completion hook returns an awaitable whose result is `VOID`. A borrowed
-operand and hook-adaptation temporaries remain alive until transfer and awaiter
+The completion hook returns an awaitable whose result is `VOID`. An operand passed by reference and hook-adaptation temporaries remain alive until transfer and awaiter
 cleanup finish. A by-value hook receives ownership through the ordinary function
 parameter rules. Required coroutine cleanup follows completion transfer.
 

@@ -34,24 +34,24 @@ DOC <$ Structural records support reflected fields and named argument forwarding
   {
     VAR external I32 := 3;
     VAR readonly CONST& I32 := external;
-    AUTO record := :{ .owned = 5 AS I32; .borrowed = external; .readonly = FORWARD(readonly); };
+    AUTO record := :{ .owned = 5 AS I32; .linked = external; .readonly = FORWARD(readonly); };
     AUTO tied := COMPOSITE_TIE(record);
     AUTO forwarded := COMPOSITE_FORWARD(record);
     TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(record), "owned"), I32));
-    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(record), "borrowed"), MUT& I32));
+    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(record), "linked"), MUT& I32));
     TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(tied), "owned"), MUT& I32));
     TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(forwarded), "owned"), TEMP& I32));
-    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(forwarded), "borrowed"), MUT& I32));
+    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(forwarded), "linked"), MUT& I32));
     TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(forwarded), "readonly"), CONST& I32));
     TEST_ASSERT(tied.owned<- == record.owned<-);
     tied.owned := 13;
-    tied.borrowed := 17;
+    tied.linked := 17;
     TEST_ASSERT(record.owned == 13);
     TEST_ASSERT(external == 17);
     VAR constant CONST& DECLTYPE(record) := record;
     AUTO constant_forwarded := COMPOSITE_FORWARD(FORWARD(constant));
     TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(constant_forwarded), "owned"), CONST& I32));
-    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(constant_forwarded), "borrowed"), MUT& I32));
+    TEST_ASSERT(SAME_TYPES(COMPOSITE_FIELD_TYPE(DECLTYPE(constant_forwarded), "linked"), MUT& I32));
   }
 
   ::partition_and_join DUAL_TEST
@@ -413,20 +413,20 @@ DOC <$ Structural records support reflected fields and named argument forwarding
     TEST_ASSERT(code == 47);
   }
 
-  DOC <$ Copying a composite duplicates owned fields while preserving the identity of borrowed fields. $>
+  DOC <$ Copying a composite duplicates owned fields while preserving the identity of reference fields. $>
   ::mixed_copy_storage DUAL_TEST
   {
     VAR external I32 := 3;
-    AUTO original := :{ .owned = 7 AS I32; .borrowed = external; };
+    AUTO original := :{ .owned = 7 AS I32; .linked = external; };
     VAR copied DECLTYPE(original) := original;
     copied.owned := 11;
-    copied.borrowed := 13;
+    copied.linked := 13;
     TEST_ASSERT(original.owned == 7);
     TEST_ASSERT(copied.owned == 11);
     TEST_ASSERT(external == 13);
-    TEST_ASSERT(original.borrowed == 13);
+    TEST_ASSERT(original.linked == 13);
     TEST_ASSERT(copied.owned<- != original.owned<-);
-    TEST_ASSERT(copied.borrowed<- == original.borrowed<-);
+    TEST_ASSERT(copied.linked<- == original.linked<-);
     original.owned := 17;
     TEST_ASSERT(copied.owned == 11);
   }

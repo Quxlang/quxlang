@@ -56,7 +56,7 @@ PRIVATE(MODULE)
   }
 }
 
-DOC <$ Reads contiguous fields and network byte order integers from a borrowed range. $>
+DOC <$ Reads contiguous fields and network byte order integers from a range view. $>
 ::byte_reader STRUCT
 {
   PRIVATE(CLASS)
@@ -132,7 +132,7 @@ DOC <$ Reads contiguous fields and network byte order integers from a borrowed r
   }
 }
 
-DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invalidates borrowed ranges. $>
+DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invalidates existing views. $>
 ::byte_writer STRUCT
 {
   PRIVATE(CLASS)
@@ -180,13 +180,13 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     .used := size;
   }
 
-  DOC <$ Borrows the initialized prefix of the output. $>
+  DOC <$ Returns a view of the initialized prefix of the output. $>
   .bytes FUNCTION() CONST: buffer_const_ref
   {
     RETURN buffer_const_ref(@buffer .storage).subrange(@offset 0, @size .used);
   }
 
-  DOC <$ Borrows writable access to the initialized prefix of the output. $>
+  DOC <$ Provides writable access to the initialized prefix of the output. $>
   .writable FUNCTION() MUT: buffer_ref
   {
     RETURN buffer_ref(@buffer .storage).subrange(@offset 0, @size .used);

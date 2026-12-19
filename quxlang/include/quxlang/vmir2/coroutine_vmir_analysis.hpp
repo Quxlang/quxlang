@@ -14,8 +14,8 @@ namespace quxlang::vmir2
     struct coroutine_vmir_analysis
     {
         coroutine_frame_input input;
-        std::set< local_index > borrowed_locals;
-        std::map< local_index, type_symbol > borrowed_parameters;
+        std::set< local_index > local_aliases;
+        std::map< local_index, type_symbol > indirect_parameters;
         std::set< local_index > saved_array_element_addresses;
         /// Counts shared state and array-membership nodes visited by lifetime analysis.
         std::size_t snapshot_nodes = 0;

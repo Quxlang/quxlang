@@ -6,7 +6,7 @@ The buffered I/O facilities transfer bytes between a program and a file through
 a fixed buffer of 16,384 bytes that is stored inside the buffering object.
 `std::buffered_writer` collects output bytes and writes them to the file in
 large transfers, and `std::buffered_reader` reads ahead from the file and
-supplies single bytes and lines. Both types borrow an
+supplies single bytes and lines. Both types reference an
 [`io::file_ref`](../io/file-ref.md) and never close the file. The functions
 `std::standard_output` and `std::standard_input` return file references for
 the standard streams of the process. [`std::printf`](format.md) provides
@@ -18,8 +18,8 @@ formatted output without an explicit writer object.
 | --- | --- |
 | [`standard_output`](#standard_output) | Returns a file reference for the standard output of the process. |
 | [`standard_input`](#standard_input) | Returns a file reference for the standard input of the process. |
-| [`buffered_writer`](#buffered_writer) | Buffers output bytes for a borrowed file. |
-| [`buffered_reader`](#buffered_reader) | Reads bytes and lines from a borrowed file. |
+| [`buffered_writer`](#buffered_writer) | Buffers output bytes for a file managed by the caller. |
+| [`buffered_reader`](#buffered_reader) | Reads bytes and lines from a file managed by the caller. |
 
 File transfers propagate `io::operation_cancelled` on native cancellation and `io::transfer_failure` on other native failures. A nonempty write that makes zero progress throws `io::incomplete_write`.
 
@@ -34,7 +34,7 @@ File transfers propagate `io::operation_cancelled` on native cancellation and `i
   FUNCTION(): io::file_ref                              // (2)
 ```
 
-1. Returns a file reference that borrows descriptor 1.
+1. Returns a file reference to descriptor 1.
 2. Returns a file reference for the handle that
    `system::windows::get_std_handle(@kind -11)` returns.
 
@@ -54,7 +54,7 @@ targets.
   FUNCTION(): io::file_ref                              // (2)
 ```
 
-1. Returns a file reference that borrows descriptor 0.
+1. Returns a file reference to descriptor 0.
 2. Returns a file reference for the handle that
    `system::windows::get_std_handle(@kind -10)` returns.
 
@@ -80,7 +80,7 @@ the end of the lifetime of the writer to transfer them.
 
 | Member | Description |
 | --- | --- |
-| [`CONSTRUCTOR`](#buffered_writer-constructor) | Borrows a file. |
+| [`CONSTRUCTOR`](#buffered_writer-constructor) | References a file. |
 | [`flush`](#flush) | Writes all pending bytes to the file. |
 | [`write_byte`](#write_byte) | Appends one byte. |
 | [`write`](#write) | Appends a string constant or a byte array, or writes a byte range directly. |
@@ -207,7 +207,7 @@ more bytes from the file only when the buffer is exhausted.
 
 | Member | Description |
 | --- | --- |
-| [`CONSTRUCTOR`](#buffered_reader-constructor) | Borrows a file. |
+| [`CONSTRUCTOR`](#buffered_reader-constructor) | References a file. |
 | [`read_byte`](#read_byte) | Supplies the next byte. |
 | [`read_line`](#read_line) | Supplies the bytes that precede the next linefeed. |
 

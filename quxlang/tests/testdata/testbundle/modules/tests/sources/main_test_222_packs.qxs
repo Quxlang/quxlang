@@ -194,10 +194,16 @@ IMPORT std;
     .DESTRUCTOR FUNCTION() { .alive-> --; }
   }
 
-  ::borrow_tracked FUNCTION(@value CONST& tracked) { TEST_ASSERT(value.alive-> == 1); }
+  ::inspect_tracked FUNCTION(@value CONST& tracked)
+  {
+    TEST_ASSERT(value.alive-> == 1);
+  }
   ::consume_tracked FUNCTION(@value tracked) { TEST_ASSERT(value.alive-> == 1); }
   ::throw_tracked FUNCTION(@value tracked) { THROW I32(@OTHER 7); }
-  ::borrow_group FUNCTION(@args ...) { borrow_tracked(...args); }
+  ::inspect_group FUNCTION(@args ...)
+  {
+    inspect_tracked(...args);
+  }
   ::consume_group FUNCTION(@args ...) { FORWARD PACK(args) TO consume_tracked; }
 
   DOC <$ Named pack parameters transfer each owned field lifetime exactly once. $>
@@ -205,22 +211,22 @@ IMPORT std;
   {
     VAR alive I32 := 0;
     PACK arguments ...{ .value = tracked(@alive alive) };
-    borrow_group(@args arguments);
+    inspect_group(@args arguments);
     TEST_ASSERT(alive == 1);
     consume_group(@args FORWARD PACK(arguments));
     TEST_ASSERT(alive == 0);
-    borrow_group(@args ...{ .value = tracked(@alive alive) });
+    inspect_group(@args ...{ .value = tracked(@alive alive) });
     TEST_ASSERT(alive == 0);
   }
 
-  DOC <$ Consuming a pack retires both borrowed and transferred owned fields exactly once. $>
+  DOC <$ Consuming a pack retires both reference fields and transferred value fields exactly once. $>
   ::cleanup DUAL_TEST
   {
     VAR alive I32 := 0;
-    PACK borrowed ...{ .value = tracked(@alive alive) };
-    borrow_tracked(...borrowed);
+    PACK arguments_by_reference ...{ .value = tracked(@alive alive) };
+    inspect_tracked(...arguments_by_reference);
     TEST_ASSERT(alive == 1);
-    FORWARD PACK(borrowed) TO borrow_tracked;
+    FORWARD PACK(arguments_by_reference) TO inspect_tracked;
     TEST_ASSERT(alive == 0);
     PACK owned ...{ .value = tracked(@alive alive) };
     FORWARD PACK(owned) TO consume_tracked;

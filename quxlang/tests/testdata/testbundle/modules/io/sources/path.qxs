@@ -1,0 +1,177 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ A POSIX path treats only the forward slash as a directory separator. $>
+::posix_path ALIAS lexical_path#(@windows FALSE);
+
+DOC <$ A Windows path recognizes drive letters, UNC shares and both slash directions. $>
+::windows_path ALIAS lexical_path#(@windows TRUE);
+
+DOC <$ The compilation target selects the native path syntax. $>
+::native_path ALIAS lexical_path#(@windows OS_IS_WINDOWS);
+
+PRIVATE(MODULE)
+{
+  DOC <$ A path owns its original spelling. All component operations are lexical. $>
+  ::lexical_path TEMPLATE(@windows VALUE BOOL) STRUCT
+  {
+    ::preferred_separator INCLUDE_IF(windows) STATIC BYTE := '\\';
+    ::preferred_separator INCLUDE_IF(windows == FALSE) STATIC BYTE := '/';
+
+    PRIVATE(CLASS)
+    {
+      .text VAR std::string;
+
+      ::is_separator FUNCTION(@ARG:character BYTE): BOOL
+      {
+        RETURN character == '/' || character == preferred_separator;
+      }
+
+      .component_end FUNCTION(@begin SZ) CONST: SZ
+      {
+        VAR position := begin;
+        LOOP WHILE (position < .text.size() && is_separator(.text[position]) == FALSE) DO {
+          position++;
+        }
+        RETURN position;
+      }
+
+      DOC <$ A Windows volume consists of a drive letter and colon or a UNC server and share. $>
+      .volume_size FUNCTION() CONST: SZ
+      {
+        STATIC_IF(windows) {
+          IF (.text.size() < 2) {
+            RETURN 0;
+          }
+          VAR first BYTE := .text[0];
+          IF (.text[1] == ':' && ((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) {
+            RETURN 2;
+          }
+          IF (is_separator(first) == FALSE || is_separator(.text[1]) == FALSE) {
+            RETURN 0;
+          }
+          VAR server_end := .component_end(@begin 2);
+          IF (server_end == 2 || server_end == .text.size()) {
+            RETURN 0;
+          }
+          VAR share_end := .component_end(@begin server_end + 1);
+          IF (share_end > server_end + 1) {
+            RETURN share_end;
+          }
+        }
+        RETURN 0;
+      }
+
+      DOC <$ The root includes the volume and all immediately following separators. $>
+      .root_size FUNCTION() CONST: SZ
+      {
+        VAR position := .volume_size();
+        LOOP WHILE (position < .text.size() && is_separator(.text[position])) DO {
+          position++;
+        }
+        RETURN position;
+      }
+
+      .filename_start FUNCTION(@root_size SZ) CONST: SZ
+      {
+        VAR position := .text.size();
+        LOOP WHILE (position > root_size && is_separator(.text[position - 1]) == FALSE) DO {
+          position--;
+        }
+        RETURN position;
+      }
+
+      .slice FUNCTION(@begin SZ, @end SZ) CONST: lexical_path#(@windows windows)
+      {
+        VAR result lexical_path#(@windows windows);
+        result.text.reserve(end - begin);
+        LOOP VALUE(index SZ) FROM(begin) UNTIL(end) DO {
+          result.text.push_back(.text[index]);
+        }
+        RETURN result;
+      }
+    }
+
+    .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT) :> .text:(@OTHER OTHER)
+    {
+    }
+
+    .CONSTRUCTOR FUNCTION(@OTHER AUTO& std::string) :> .text:(@OTHER FORWARD(OTHER))
+    {
+    }
+
+    DOC <$ Returns a constant reference to the stored string. $>
+    .string FUNCTION() CONST: CONST& std::string
+    {
+      RETURN .text;
+    }
+
+    DOC <$ Equality compares the original bytes, including case and separators. $>
+    .OPERATOR== FUNCTION(@OTHER CONST& lexical_path#(@windows windows)) CONST: BOOL
+    {
+      RETURN .text == OTHER.text;
+    }
+
+    DOC <$ A Windows absolute path requires a rooted drive or a complete UNC share. $>
+    .is_absolute FUNCTION() CONST: BOOL
+    {
+      STATIC_IF(windows) {
+        VAR volume := .volume_size();
+        RETURN volume > 2 || (volume == 2 && .text.size() > 2 && is_separator(.text[2]));
+      }
+      STATIC_ELSE {
+        RETURN .text.size() != 0 && is_separator(.text[0]);
+      }
+    }
+
+    DOC <$ The final component is empty for roots and paths ending in a separator. $>
+    .filename FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      RETURN .slice(@begin .filename_start(@root_size .root_size()), @end .text.size());
+    }
+
+    DOC <$ Removes the final component and its preceding separators up to the root. $>
+    .parent_path FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      VAR root := .root_size();
+      VAR position := .filename_start(@root_size root);
+      LOOP WHILE (position > root && is_separator(.text[position - 1])) DO {
+        position--;
+      }
+      RETURN .slice(@begin 0, @end position);
+    }
+
+    DOC <$ A volume replaces the base. A leading separator retains only the base volume.
+      Relative components use the preferred separator when a separator is needed. $>
+    .join FUNCTION(@ARG:other CONST& lexical_path#(@windows windows)) CONST: lexical_path#(@windows windows)
+    {
+      IF (.text.size() == 0 || other.volume_size() != 0) {
+        RETURN other;
+      }
+      IF (other.text.size() == 0) {
+        RETURN THIS;
+      }
+      VAR length := .text.size();
+      VAR insert_separator BOOL := FALSE;
+      IF (is_separator(other.text[0])) {
+        length := .volume_size();
+      } ELSE {
+        VAR bare_drive := length == 2 && .volume_size() == 2;
+        insert_separator := bare_drive == FALSE && is_separator(.text[length - 1]) == FALSE;
+      }
+      VAR result lexical_path#(@windows windows);
+      result.text.reserve(length +? other.text.size() +? 1);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+        result.text.push_back(.text[index]);
+      }
+      IF (insert_separator) {
+        result.text.push_back(preferred_separator);
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(other.text.size()) DO {
+        result.text.push_back(other.text[index]);
+      }
+      RETURN result;
+    }
+  }
+}

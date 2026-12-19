@@ -33,8 +33,8 @@ and `range.END()` exactly once. The results become the arguments `@first` and
 `range1` as `@first1` and `@last1` and the boundaries of `range2` as `@first2`
 and `@last2`.
 
-**Lvalue requirement.** A range form borrows its range for the duration of the
-call, and a returned iterator designates a position in the borrowed range.
+**Lvalue requirement.** A range form references its range for the duration of the
+call, and a returned iterator designates a position in the supplied range.
 Any temporary range argument produces the compilation diagnostic
 `Algorithm range arguments must be lvalues.` This requirement applies to
 containers and views, including the direct result of

@@ -5,7 +5,7 @@ Module `std` · source file `coroutine.qxs`
 `std::coroutine_view` and `std::coroutine_handle` provide storage adapters for
 the frame of one concrete coroutine specialization. A coroutine frame has a
 fixed address for the entire invocation and can be neither copied nor moved.
-`coroutine_view` borrows a frame that the caller owns, and `coroutine_handle`
+`coroutine_view` references a frame that the caller owns, and `coroutine_handle`
 owns a heap-allocated frame whose ownership can move while the frame keeps its
 address. Both types forward the frame operations `INITIALIZE`, `RESUME`, and
 `TRY_CANCEL` and add no scheduling policy: the caller supplies the controller
@@ -49,7 +49,7 @@ construction or destruction.
 | Member | Description |
 | --- | --- |
 | [`CONSTRUCTOR`](#coroutine_viewconstructor) | Binds an existing frame. |
-| [`get`](#coroutine_viewget) | Returns the borrowed frame. |
+| [`get`](#coroutine_viewget) | Returns the caller-owned frame. |
 | [`INITIALIZE`](#coroutine_viewinitialize) | Captures coroutine arguments in the frame. |
 | [`RESUME`](#coroutine_viewresume) | Drives one activation of the frame. |
 | [`TRY_CANCEL`](#coroutine_viewtry_cancel) | Requests cancellation of the invocation. |
@@ -71,7 +71,7 @@ registration made on behalf of the frame.
 .get FUNCTION() CONST: MUT& descriptor::FRAME_TYPE
 ```
 
-**Return value**: A mutable reference to the borrowed frame.
+**Return value**: A mutable reference to the caller-owned frame.
 
 ### `coroutine_view::INITIALIZE`
 

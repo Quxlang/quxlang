@@ -51,19 +51,19 @@ LANGUAGE QUXLANG EN 0.0;
     .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::borrowed_state FUNCTION(@events:events MUT& I32, @result:result MUT& I32) ASYNC
+  ::await_external_state FUNCTION(@events:events MUT& I32, @result:result MUT& I32) ASYNC
   {
     result := AWAIT(operation(@events events));
     TEST_ASSERT(events == 2);
   }
 
-  DOC <$ Borrowed await state keeps its operand alive through delivery and destroys the operand at full-expression exit. $>
+  DOC <$ Await state held by reference keeps its operand alive through delivery and destroys the operand at full-expression exit. $>
   ::operand_survives_suspension DUAL_TEST
   {
     VAR driver controller;
     VAR events I32;
     VAR result I32;
-    VAR frame borrowed_state#(@events MUT& I32, @result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
+    VAR frame await_external_state#(@events MUT& I32, @result MUT& I32, @CONTROLLER controller)::FRAME_TYPE;
     frame.INITIALIZE(@events events, @result result);
     TEST_ASSERT(events == 0);
     TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
@@ -118,7 +118,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(driver.attempts == 1);
   }
 
-  ::borrowed_awaiter STRUCT ROOTED
+  ::external_awaiter STRUCT ROOTED
   {
     .deliveries VAR I32;
     .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
@@ -132,7 +132,10 @@ LANGUAGE QUXLANG EN 0.0;
 
   ::reference_controller STRUCT
   {
-    .CO_AWAIT FUNCTION(@ARG MUT& borrowed_awaiter) SYNC: MUT& borrowed_awaiter { RETURN ARG; }
+    .CO_AWAIT FUNCTION(@ARG MUT& external_awaiter) SYNC: MUT& external_awaiter
+    {
+      RETURN ARG;
+    }
     .CO_AWAIT FUNCTION(@ARG BOOL) SYNC: ready_awaiter
     {
       VAR result ready_awaiter;
@@ -143,7 +146,7 @@ LANGUAGE QUXLANG EN 0.0;
     .CO_EXCEPTION FUNCTION(@ARG CONST& EXCEPTION_PTR) SYNC: BOOL { THROW_EXCEPTION_PTR(@ARG ARG); }
   }
 
-  ::await_reference FUNCTION(@awaiter MUT& borrowed_awaiter, @result MUT& I32) ASYNC
+  ::await_reference FUNCTION(@awaiter MUT& external_awaiter, @result MUT& I32) ASYNC
   {
     result := AWAIT(awaiter);
   }
@@ -152,9 +155,9 @@ LANGUAGE QUXLANG EN 0.0;
   ::reference_awaiter DUAL_TEST
   {
     VAR driver reference_controller;
-    VAR awaited borrowed_awaiter;
+    VAR awaited external_awaiter;
     VAR result I32;
-    VAR frame await_reference#(@awaiter MUT& borrowed_awaiter, @result MUT& I32, @CONTROLLER reference_controller)::FRAME_TYPE;
+    VAR frame await_reference#(@awaiter MUT& external_awaiter, @result MUT& I32, @CONTROLLER reference_controller)::FRAME_TYPE;
     frame.INITIALIZE(@awaiter awaited, @result result);
     TEST_ASSERT(frame.RESUME(@CO_CONTROLLER driver) == FALSE);
     TEST_ASSERT(awaited.deliveries == 0);

@@ -184,7 +184,7 @@ IMPORT io;
 {
   VAR path std::string := "/dev/null";
   VAR source io::file := io::open_read(@path path);
-  VAR borrowed io::file_ref := source.reference();
+  VAR file_reference io::file_ref := source.reference();
   VAR moved io::file := MOVE(source);
   TEST_ASSERT(source.is_open() == FALSE);
   TEST_ASSERT(moved.is_open());
@@ -201,7 +201,7 @@ IMPORT io;
   TEST_ASSERT(destination.is_open() == FALSE);
   TEST_ASSERT(destination.close());
   TEST_ASSERT(released.close());
-  TEST_ASSERT(borrowed.close() == FALSE);
+  TEST_ASSERT(file_reference.close() == FALSE);
   VAR unwound io::file_ref;
   TRY
   {

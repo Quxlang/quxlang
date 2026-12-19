@@ -22,7 +22,7 @@ Module `io` · source file `async_controller.qxs`
 .io_runtime FUNCTION() CONST: MUT& async_runtime
 ```
 
-The constructor borrows the runtime. The runtime outlives the controller and every invocation that it schedules. The `io_runtime` member returns a mutable reference to the owning runtime, which a coroutine can use to construct a native request in its frame.
+The constructor references the runtime. The runtime outlives the controller and every invocation that it schedules. The `io_runtime` member returns a mutable reference to the owning runtime, which a coroutine can use to construct a native request in its frame.
 
 | Hook | Behavior |
 | --- | --- |

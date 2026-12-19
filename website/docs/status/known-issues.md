@@ -880,7 +880,7 @@ text is the `DOC` text of the declaration.
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
     | `delegate_temporary_tests::normal_cleanup` | `DUAL_TEST` | `ARCH_IS_JVM` | Each delegate temporary expires before the next delegate, while completed fields live until owner destruction. |
-    | `delegate_temporary_tests::failed_delegate_cleanup` | `DUAL_TEST` | `ARCH_IS_JVM` | A failing delegate destroys its borrowed temporary and the completed field prefix without running later delegates. |
+    | `delegate_temporary_tests::failed_delegate_cleanup` | `DUAL_TEST` | `ARCH_IS_JVM` | A failing delegate destroys its temporary passed by reference and the completed field prefix without running later delegates. |
 
 ??? note "`tests/sources/main_test_97_closure_copy_failures.qxs` (2)"
 

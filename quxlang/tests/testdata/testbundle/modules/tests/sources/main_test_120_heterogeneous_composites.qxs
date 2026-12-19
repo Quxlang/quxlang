@@ -40,21 +40,21 @@ IMPORT std;
     TEST_ASSERT(numbers[1] == 21);
   }
 
-  DOC <$ Selected owned fields are copied while borrowed fields retain their external referents. $>
+  DOC <$ Selected owned fields are copied while reference fields retain their external referents. $>
   ::selected_owned_fields DUAL_TEST
   {
     VAR number I32 := 11;
-    AUTO original := :{ .text = std::string(@OTHER "source"); .amount = 7 AS I32; .borrowed = number; };
-    AUTO selected := COMPOSITE_SELECT(original, "borrowed", "text");
+    AUTO original := :{ .text = std::string(@OTHER "source"); .amount = 7 AS I32; .linked = number; };
+    AUTO selected := COMPOSITE_SELECT(original, "linked", "text");
     TEST_ASSERT(COMPOSITE_FIELD_COUNT(DECLTYPE(selected)) == 2);
     TEST_ASSERT(COMPOSITE_CONTAINS(DECLTYPE(selected), "amount") == FALSE);
     selected.text.push_back(65);
-    selected.borrowed := 29;
+    selected.linked := 29;
     TEST_ASSERT(selected.text == "sourceA");
     TEST_ASSERT(original.text == "source");
     TEST_ASSERT(number == 29);
-    TEST_ASSERT(original.borrowed == 29);
-    TEST_ASSERT(selected.borrowed<- == number<-);
+    TEST_ASSERT(original.linked == 29);
+    TEST_ASSERT(selected.linked<- == number<-);
     original.text.push_back(66);
     TEST_ASSERT(original.text == "sourceB");
     TEST_ASSERT(selected.text == "sourceA");

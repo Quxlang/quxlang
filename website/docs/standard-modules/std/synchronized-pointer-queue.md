@@ -6,7 +6,7 @@ Module `std` · source file `synchronized_pointer_queue.qxs`
 mutable pointers that is safe for concurrent producers and consumers. The
 capacity is a template value, and the slots are stored inside the queue object
 without dynamic allocation. `push` blocks while the queue is full, and `pop`
-blocks while the queue is empty. The queue stores borrowed pointers: it neither
+blocks while the queue is empty. The queue stores non-owning pointers: it neither
 owns nor destroys the objects to which the entries point, and ownership of each
 pointee transfers according to the protocol of the calling program. A null
 pointer is an ordinary entry. The queue is implemented with a

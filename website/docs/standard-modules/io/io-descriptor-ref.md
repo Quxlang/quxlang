@@ -2,7 +2,7 @@
 
 Module `io` · source files `io_descriptor_ref.qxs` and `windows_completion_bindings.qxs`
 
-`io::io_descriptor_ref` borrows one native resource. Copies identify the
+`io::io_descriptor_ref` references one native resource. Copies identify the
 same open file or socket. A reference can outlive the resource, and destroying
 the last reference does not close it. [File references](file-ref.md) ·
 [File owners](file.md)
@@ -15,13 +15,13 @@ the last reference does not close it. [File references](file-ref.md) ·
 ```
 
 On Linux, FreeBSD, OpenBSD and macOS, the reference contains an `I32` file descriptor.
-On Windows, the reference contains an `ADDRESS`. Copies borrow the same handle.
+On Windows, the reference contains an `ADDRESS`. Copies reference the same handle.
 
 ## Member summary
 
 | Member | Description |
 | --- | --- |
-| [`CONSTRUCTOR`](#constructor) | Creates an invalid reference or borrows a native value. |
+| [`CONSTRUCTOR`](#constructor) | Creates an invalid reference or stores a native descriptor or handle. |
 | [`native_handle`](#native_handle) | Returns the stored native value. |
 | [`is_valid`](#is_valid) | Reports whether the stored value can identify an open resource. |
 
@@ -70,7 +70,7 @@ stored descriptor is nonnegative. On Windows, the function returns `TRUE`
 when the stored handle is neither the null
 address nor `INVALID_HANDLE_VALUE` (the address one below the null address).
 
-Closing the native resource leaves its stored value in borrowed copies. The caller retires those copies before the operating system can reuse the value.
+Closing the native resource leaves its stored value in copies. The caller retires those copies before the operating system can reuse the value.
 
 ## Target restrictions
 

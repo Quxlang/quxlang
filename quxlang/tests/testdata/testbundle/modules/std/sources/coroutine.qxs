@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ Borrows caller-owned storage for a concrete coroutine specialization. The frame remains at its original address for the entire invocation. The controller adapts awaitables through CO_AWAIT; each returned awaiter supplies its readiness, suspension, and result operations. $>
+DOC <$ References caller-owned storage for a concrete coroutine specialization. The frame remains at its original address for the entire invocation. The controller adapts awaitables through CO_AWAIT; each returned awaiter supplies its readiness, suspension, and result operations. $>
 ::coroutine_view TEMPLATE(@T:descriptor TYPE AUTO) STRUCT
 {
   PRIVATE(CLASS)
@@ -14,7 +14,7 @@ DOC <$ Borrows caller-owned storage for a concrete coroutine specialization. The
     .frame := frame<-;
   }
 
-  DOC <$ Returns the borrowed frame. $>
+  DOC <$ Returns the frame reference. $>
   .get FUNCTION() CONST: MUT& descriptor::FRAME_TYPE
   {
     RETURN .frame->;

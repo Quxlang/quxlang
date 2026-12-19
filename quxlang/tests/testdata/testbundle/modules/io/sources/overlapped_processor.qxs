@@ -18,7 +18,7 @@ DOC <$ Reports the byte count from one completion packet and its Windows system 
   .error VAR U32;
 }
 
-DOC <$ Borrows the receiver of terminal notifications for an overlapped request. $>
+DOC <$ References the receiver of terminal notifications for an overlapped request. $>
 ::overlapped_operation_ref INCLUDE_IF(OS_IS_WINDOWS) GENERIC_REF INCOMPARABLE
 {
   DOC <$ Receives one completion on the thread that dequeued it. The receiver may reuse the completed request. $>
@@ -84,14 +84,14 @@ PRIVATE(MODULE)
 
 }
 
-DOC <$ Borrows an open overlapped handle and the processor to which Windows bound it. Both resources outlive submissions and cancellation through this reference. $>
+DOC <$ References an open overlapped handle and the processor to which Windows bound it. Both resources outlive submissions and cancellation through this reference. $>
 ::overlapped_handle_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
   {
     .handle VAR ADDRESS;
     .processor VAR MUT->overlapped_processor;
-    DOC <$ Borrows a handle after the processor has established the native association. $>
+    DOC <$ References a handle after the processor has established the native association. $>
     .CONSTRUCTOR FUNCTION(@handle ADDRESS, @processor MUT->overlapped_processor)
     { .handle := handle; .processor := processor; }
   }

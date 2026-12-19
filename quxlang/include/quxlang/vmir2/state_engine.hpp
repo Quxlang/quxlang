@@ -1578,12 +1578,12 @@ namespace quxlang::vmir2
                 throw invalid_instruction_transition_error("lifecycle completion requires an active phase guard");
             consume(instruction.saved_phase);
         }
-        /** Publishes a completed borrowed construction while preserving enclosing object ownership. */
+        /** Publishes a construction through a reference while preserving enclosing object ownership. */
         void apply_internal(vmir2::complete_initialization const& instruction)
         {
             if (!state[instruction.of].storage_valid || !state[instruction.of].construction_pending)
             {
-                throw invalid_instruction_transition_error("initialization completion requires a pending borrowed destination");
+                throw invalid_instruction_transition_error("initialization completion requires a pending destination reference");
             }
             if (instruction.finalize_partial)
             {

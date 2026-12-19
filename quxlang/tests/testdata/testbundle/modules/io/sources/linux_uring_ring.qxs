@@ -168,7 +168,7 @@ PRIVATE(MODULE)
       RETURN tail;
     }
 
-    DOC <$ Borrows a kernel submission slot for its serialized producer. $>
+    DOC <$ References a kernel submission slot for its serialized producer. $>
     .submission_entry FUNCTION(@tail U32) MUT: IBC MUT& io_uring_submission_entry
     { RETURN .submission_entries[(tail #&& .submission_mask) AS SZ]; }
 
@@ -292,7 +292,7 @@ PRIVATE(MODULE)
       RETURN TRUE;
     }
 
-    DOC <$ Registers a borrowed eventfd for completion notifications observed by other threads. Registration changes require exclusive processor access. $>
+    DOC <$ Registers a caller-owned eventfd for completion notifications observed by other threads. Registration changes require exclusive processor access. $>
     .register_completion_event FUNCTION(@descriptor I32) MUT
     {
       IF (system::linux::io_uring_register(@descriptor .descriptor, @operation 4,

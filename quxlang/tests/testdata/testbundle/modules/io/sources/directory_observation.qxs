@@ -18,7 +18,7 @@ DOC <$ An observation covers one directory and the normal filesystem operations 
   {
     STATIC_IF(OS_IS_LINUX) {
       .queue.close();
-      VAR path := posix_path(directory);
+      VAR path := terminated_posix_path(directory);
       // IN_CLOEXEC | IN_NONBLOCK
       VAR descriptor := system::linux::inotify_init1(@flags system::linux::nonblocking_close_on_exec);
       IF (descriptor < 0) {

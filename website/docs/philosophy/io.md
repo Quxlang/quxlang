@@ -19,5 +19,5 @@
    * `@max_bytes` is the maximum number of bytes read.
    * `@exact_bytes` specifies the requested range size and requires sufficient destination storage. Every complete read fills its selected range unless EOF is reached. `@read_count WRITE& SZ` permits a short EOF result and reports the bytes read; omission makes early EOF exceptional. `read_bytes_partial` selects one available prefix with the same EOF rule. Writes use the size of their source range. `write_bytes` completes that range or throws; `write_bytes_partial` performs one transfer and returns its prefix size.
 
-   * Borrowed `read_bytes` calls return `VOID`, and `@read_count` supplies their only byte-count output. Borrowed partial reads and all writes return `SZ`; allocating reads return `buffer`. Controller interception preserves these logical result types.
+   * Calls to `read_bytes` with `@buffer_ref` return `VOID`, and `@read_count` supplies their only byte-count output. Partial reads into caller-provided buffers and all writes return `SZ`; allocating reads return `buffer`. Controller interception preserves these logical result types.
    * Explicit asynchronous submissions use `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, and `submit_write_bytes_partial` and return futures of the same logical results. Awaitable construction belongs to the runtime adaptation layer.

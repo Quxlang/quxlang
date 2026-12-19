@@ -29,7 +29,10 @@ LANGUAGE QUXLANG EN 0.0;
   ::owned_array STRUCT { .values VAR [3]asynchronous; }
   ::dual_field STRUCT { .value VAR dual_lifetime; }
   ::inactive_field STRUCT { .value INCLUDE_IF(FALSE) VAR asynchronous; }
-  ::borrowed_field STRUCT { .value VAR MUT->asynchronous; }
+  ::pointer_field STRUCT
+  {
+    .value VAR MUT->asynchronous;
+  }
   ::unused_storage STRUCT { .slot VAR TYPED_STORAGE(asynchronous); }
 
   ::ordinary_body_async_member STRUCT
@@ -67,7 +70,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(recursive_async_boxed));
   }
 
-  DOC <$ Borrowed objects and unoccupied storage do not impose asynchronous destruction. $>
+  DOC <$ Objects accessed through pointers and unoccupied storage do not impose asynchronous destruction. $>
   ::synchronous_capabilities STATIC_TEST
   {
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(I32) == FALSE);
@@ -76,7 +79,7 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(dual_field) == FALSE);
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(inactive_coroutine) == FALSE);
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(inactive_field) == FALSE);
-    TEST_ASSERT(TYPE_IS_ASYNC_ONLY(borrowed_field) == FALSE);
+    TEST_ASSERT(TYPE_IS_ASYNC_ONLY(pointer_field) == FALSE);
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(unused_storage) == FALSE);
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(TYPED_STORAGE(asynchronous)) == FALSE);
     TEST_ASSERT(TYPE_IS_ASYNC_ONLY(MUT->asynchronous) == FALSE);

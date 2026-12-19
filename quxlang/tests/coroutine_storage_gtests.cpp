@@ -366,7 +366,7 @@ namespace quxlang::vmir2
         EXPECT_EQ(interpreter.get_cr_u64(), 10);
     }
 
-    TEST_F(persistent_storage_test, storage_borrow_preserves_the_later_constructed_destination)
+    TEST_F(persistent_storage_test, storage_reference_preserves_the_later_constructed_destination)
     {
         functanoid_routine3 routine;
         routine.local_types = {{.type = void_type{}}, {.type = integer}, {.type = make_mref(integer)}, {.type = integer}};
@@ -384,7 +384,7 @@ namespace quxlang::vmir2
         EXPECT_EQ(interpreter.get_cr_u64(), 42);
     }
 
-    TEST_F(persistent_storage_test, storage_borrow_does_not_permit_an_uninitialized_read)
+    TEST_F(persistent_storage_test, storage_reference_does_not_permit_an_uninitialized_read)
     {
         functanoid_routine3 routine;
         routine.local_types = {{.type = void_type{}}, {.type = integer}, {.type = make_mref(integer)}, {.type = integer}};

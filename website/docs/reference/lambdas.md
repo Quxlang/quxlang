@@ -131,7 +131,7 @@ An enclosing controller can be captured through an ordinary local alias.
 `CANCELLABLE` and `CANCELLABLE(INSTANT)` set the coroutine overload's cancellation
 contract. `NOEXCEPT` applies to both invocation modes.
 
-The coroutine frame borrows the closure receiver. The closure and every object
+The coroutine frame references the closure receiver. The closure and every object
 captured by reference must be alive at their original addresses until the
 invocation completes or frame destruction finishes. Value captures belong to
 the closure and are shared by invocations of that closure. Launching a coroutine

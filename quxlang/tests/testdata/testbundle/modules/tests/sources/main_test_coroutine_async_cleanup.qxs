@@ -3,7 +3,7 @@ IMPORT std;
 
 ::coroutine_async_cleanup_tests NAMESPACE
 {
-  DOC <$ Borrows a child operation whose controller advances only authorized continuations. $>
+  DOC <$ References a child operation whose controller advances only authorized continuations. $>
   ::pending_operation_ref GENERIC_REF INCOMPARABLE
   {
     .advance FUNCTION() SYNC MUT: BOOL;
@@ -29,19 +29,19 @@ IMPORT std;
 
   ::return_transfer STRUCT MOVE_ONLY
   {
-    .borrowed VAR CONST->resource;
+    .resource_address VAR CONST->resource;
     .events VAR MUT->I32;
     .CONSTRUCTOR FUNCTION(@ARG CONST& resource)
     {
-      .borrowed := ARG<-;
+      .resource_address := ARG<-;
       .events := ARG.events;
       .events-> := .events-> * 10 + 4;
     }
     .CONSTRUCTOR FUNCTION(@OTHER TEMP& return_transfer)
     {
-      .borrowed := OTHER.borrowed;
+      .resource_address := OTHER.resource_address;
       .events := OTHER.events;
-      OTHER.borrowed := NULL;
+      OTHER.resource_address := NULL;
       OTHER.events := NULL;
     }
     .AWAIT_READY FUNCTION() SYNC CONST: BOOL { RETURN FALSE; }
@@ -52,14 +52,14 @@ IMPORT std;
     }
     .AWAIT_RESUME FUNCTION() SYNC CONST
     {
-      TEST_ASSERT(.borrowed->.events == .events);
+      TEST_ASSERT(.resource_address->.events == .events);
       .events-> := .events-> * 10 + 5;
     }
     .DESTRUCTOR FUNCTION()
     {
       IF (.events??)
       {
-        TEST_ASSERT(.borrowed->.events == .events);
+        TEST_ASSERT(.resource_address->.events == .events);
         .events-> := .events-> * 10 + 6;
       }
     }
@@ -751,7 +751,7 @@ IMPORT std;
     }
   }
 
-  DOC <$ Direct lifecycle frames borrow typed destination storage and retain its ownership until completion. $>
+  DOC <$ Direct lifecycle frames reference typed destination storage and retain its ownership until completion. $>
   ::verify_direct_lifecycle TEMPLATE(@T:resource_type TYPE) FUNCTION()
   {
     VAR events I32;

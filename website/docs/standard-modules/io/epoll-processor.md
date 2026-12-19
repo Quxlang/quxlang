@@ -3,7 +3,7 @@
 Module `io` · source file `epoll_processor.qxs`
 
 `io::epoll_processor` owns one Linux epoll instance and delivers readiness
-notifications to borrowed operation objects on the thread that asks for them.
+notifications to caller-owned operation objects on the thread that asks for them.
 Any number of operations can wait on one descriptor. The processor keeps the
 operations of each descriptor in a [`std::hadix_map`](../std/hadix-map.md)
 entry and maintains one one-shot kernel registration per descriptor, armed with
@@ -30,7 +30,7 @@ Linux backend of `io::async_runtime`.
 | --- | --- |
 | [`io::epoll_processor`](#member-summary) | Owner of the epoll instance. |
 | [`io::concurrent_epoll_processor`](#concurrent-event-processing) | Owner of an epoll instance shared by several event-processing threads. |
-| [`io::epoll_operation_ref`](#ioepoll_operation_ref) | Borrowed interface of an operation object. |
+| [`io::epoll_operation_ref`](#ioepoll_operation_ref) | Non-owning interface of an operation object. |
 | [`io::epoll_events`](#ioepoll_events) | Set of readiness conditions. |
 | [`io::operation_status`](#iooperation_status) | Result of one notification. |
 | [`io::epoll_registration_id`](#ioepoll_registration_id) | Identity of an outstanding registration, used for removal. |
@@ -102,7 +102,7 @@ to protect its registration table during selection and rearming. It supports con
 notifications for the descriptors it dequeues. Notifications for one descriptor
 run serially. Notifications for different descriptors can run concurrently.
 
-`add(operation)` borrows the operation until its notification returns
+`add(operation)` references the operation until its notification returns
 `finished` or its terminal `rearm_failed` callback runs. Registration may
 trigger a callback before `add` returns. The concurrent processor exposes no
 registration identity for early removal. Destruction requires exclusive access
@@ -124,7 +124,7 @@ waiter, including a waiter that enters after the wake was issued.
 | --- | --- |
 | [`add`](#add) | Registers an operation for its descriptor and interest. |
 | [`remove`](#remove) | Ends an outstanding registration without notification. |
-| [`poll_descriptor`](#poll_descriptor) | Borrows the Linux descriptor for use in an outer event loop. |
+| [`poll_descriptor`](#poll_descriptor) | Returns the Linux descriptor for use in an outer event loop. |
 | [`pending_count`](#pending_count) | Returns the number of outstanding registrations. |
 
 **Notification**
@@ -179,8 +179,8 @@ following conditions holds:
 The first registration creates the watch with `EPOLL_CTL_ADD`. An existing
 watch whose interest needs widening is updated with `EPOLL_CTL_MOD`.
 
-**Parameters**: `operation` borrows the operation object. The registration
-keeps the borrowed reference while the registration is outstanding.
+**Parameters**: `operation` identifies the object that receives notifications.
+The object must outlive the registration.
 
 **Return value**: the identity of the new registration.
 
@@ -234,10 +234,10 @@ status it returns.
 .poll_descriptor FUNCTION() CONST: io_descriptor_ref
 ```
 
-The borrowed descriptor is readable while the processor has kernel events
+The descriptor is readable while the processor has kernel events
 available. An outer event loop can monitor it for readability and call
 `process_events` with a zero timeout. The processor owns the descriptor and
-its interest list. The borrow is valid during the processor's lifetime.
+its interest list. The reference is valid during the processor's lifetime.
 
 ### `pending_count`
 
@@ -335,7 +335,7 @@ converts to the reference at the call of `add`.
 [Generics](../../reference/generics.md) specifies `GENERIC_REF`.
 
 - `descriptor` returns an [`io::io_descriptor_ref`](io-descriptor-ref.md)
-  borrowing the open descriptor to watch. The processor stores the reference
+  that refers to the open descriptor to watch. The processor stores the reference
   during `add`. The operation owner retains responsibility for its lifetime.
 - `interest` returns the conditions that the operation waits for. The
   processor calls the function during `add` and after each notification that

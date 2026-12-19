@@ -137,7 +137,7 @@ A callable argument is any value that can be invoked with the argument list
 that the function section states: a lambda, a function value, or an object of
 a type that declares `OPERATOR()`. The callable parameters are declared with
 the pattern `TT`, which retains the reference form of the argument. A callable
-that is passed as an lvalue is therefore borrowed and invoked in place; the
+that is passed as an lvalue is therefore invoked in place; the
 callable is not copied, and state that its call operator modifies is observable
 by the caller after the call.
 
@@ -157,7 +157,7 @@ during compilation.
 Algorithm traversals and their range overloads use `AUTOASYNC`. When a
 controller selects a coroutine specialization, iterator operations and
 callbacks can suspend according to the controller's call protocol. Each
-operation completes before the algorithm uses its result. Borrowed arguments
+operation completes before the algorithm uses its result. Arguments passed by reference
 must stay alive until the invocation completes. Range overloads that return
 cursors obtain their cursor types from the synchronous `BEGIN` signature.
 

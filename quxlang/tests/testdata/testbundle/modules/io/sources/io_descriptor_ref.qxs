@@ -1,12 +1,12 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ A borrowed native I/O descriptor. Copies refer to the same resource. Destruction does not release the resource. $>
+DOC <$ A non-owning native I/O descriptor. Copies refer to the same resource. Destruction does not release the resource. $>
 ::io_descriptor_ref INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STRUCT
 {
   PRIVATE(CLASS) { .value VAR I32; }
   DOC <$ Constructs an invalid descriptor. $>
   .CONSTRUCTOR FUNCTION() { .value := -1; }
-  DOC <$ Borrows a native descriptor without acquiring ownership. $>
+  DOC <$ References a native descriptor without acquiring ownership. $>
   .CONSTRUCTOR FUNCTION(@native_handle I32) { .value := native_handle; }
   DOC <$ Returns the descriptor for native system interfaces. $>
   .native_handle FUNCTION() CONST: I32 { RETURN .value; }
@@ -14,13 +14,13 @@ DOC <$ A borrowed native I/O descriptor. Copies refer to the same resource. Dest
   .is_valid FUNCTION() CONST: BOOL { RETURN .value >= 0; }
 }
 
-DOC <$ Borrows a Windows handle. The owner keeps the handle open through every use of a copy. $>
+DOC <$ References a Windows handle. The owner keeps the handle open through every use of a copy. $>
 ::io_descriptor_ref INCLUDE_IF(OS_IS_WINDOWS) STRUCT
 {
   PRIVATE(CLASS) { .value VAR ADDRESS; }
   DOC <$ Constructs a null handle reference. $>
   .CONSTRUCTOR FUNCTION() {}
-  DOC <$ Borrows the supplied native handle. $>
+  DOC <$ References the supplied native handle. $>
   .CONSTRUCTOR FUNCTION(@native_handle ADDRESS) { .value := native_handle; }
   DOC <$ Returns the stored handle. $>
   .native_handle FUNCTION() CONST: ADDRESS { RETURN .value; }

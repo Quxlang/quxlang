@@ -2,11 +2,11 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::dereference_boundary_tests NAMESPACE
 {
-  DOC <$ Throws after dereferencing a borrowed target while its temporary receiver remains alive. $>
+  DOC <$ Throws after dereferencing an external target while its temporary receiver remains alive. $>
   ::throwing_proxy STRUCT MOVE_ONLY
   {
-    .target VAR custom_dereference_tests::borrowed;
-    DOC <$ Constructs an owned borrowing wrapper before the throwing operation. $>
+    .target VAR custom_dereference_tests::integer_view;
+    DOC <$ Constructs a view of the external integer before the throwing operation. $>
     .CONSTRUCTOR FUNCTION(@events MUT& I32, @alive MUT& I32, @value MUT& I32)
       :> .target:(@events events, @alive alive, @value value)
     {

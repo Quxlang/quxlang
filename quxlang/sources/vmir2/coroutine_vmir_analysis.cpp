@@ -8,7 +8,7 @@
 #include <quxlang/vmir2/local_operands.hpp>
 
 #include "coroutine_lifetime_snapshots.hpp"
-#include <quxlang/vmir2/local_borrow_analysis.hpp>
+#include <quxlang/vmir2/local_escape_analysis.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -75,7 +75,7 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
         output.input.objects.at(static_cast< std::uint64_t >(parameter.local_index)).force_persistent = true;
         if (parameter.type.type_is< nvalue_slot >() || parameter.type.type_is< dvalue_slot >())
         {
-            output.borrowed_parameters.emplace(parameter.local_index, parameter.type);
+            output.indirect_parameters.emplace(parameter.local_index, parameter.type);
         }
     };
     for (routine_parameter const& parameter : routine.parameters.positional) capture_parameter(parameter);
@@ -132,7 +132,7 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
                 if (remains && !routine.local_types.at(local).type.type_is< array_initializer_type >() &&
                     (next->second.is_projection || next->second.delegate_of.has_value() || next->second.array_delegate_of_initializer.has_value()))
                 {
-                    output.borrowed_locals.insert(local);
+                    output.local_aliases.insert(local);
                 }
                 if (remains && next->second.array_delegate_of_initializer.has_value() && next->second.stage == slot_stage::full && !next->second.owns_subobject_lifetime)
                 {
@@ -155,19 +155,19 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
             {
                 storage_init_start const& start = instruction.as< storage_init_start >();
                 expose_address(start.on_storage);
-                output.borrowed_locals.insert(start.target_value);
+                output.local_aliases.insert(start.target_value);
             }
             else if (instruction.type_is< storage_deinit_start >())
             {
                 storage_deinit_start const& start = instruction.as< storage_deinit_start >();
                 expose_address(start.on_storage);
-                output.borrowed_locals.insert(start.target_value);
+                output.local_aliases.insert(start.target_value);
             }
             else if (instruction.type_is< storage_rebind >())
             {
                 storage_rebind const& rebind = instruction.as< storage_rebind >();
                 expose_address(rebind.on_storage);
-                output.borrowed_locals.insert(rebind.target_value);
+                output.local_aliases.insert(rebind.target_value);
             }
         }
         observations.push_back({.root = state.snapshot_root(), .node = block, .instruction = body.instructions.size() + 1});
@@ -233,21 +233,21 @@ auto quxlang::vmir2::coroutine_analysis_input(functanoid_routine3 const& routine
     // Cleanup views preserve the allocation established by a parameter capture or owning definition.
     // Only objects whose storage originates outside the local retain an alias address.
     for (local_index local : owned_storage)
-        if (!output.borrowed_parameters.contains(local)) output.borrowed_locals.erase(local);
+        if (!output.indirect_parameters.contains(local)) output.local_aliases.erase(local);
     output.snapshot_nodes = snapshots.nodes;
     output.snapshot_operands = snapshots.metadata_operands;
-    local_borrow_analysis borrows = analyze_local_borrows(routine);
-    output.alias_work = borrows.operands + borrows.alias_edges + borrows.traversal_visits;
-    for (std::size_t index = 0; index < borrows.escaped_storage.size(); ++index)
+    local_escape_analysis escapes = analyze_local_escapes(routine);
+    output.alias_work = escapes.operands + escapes.alias_edges + escapes.traversal_visits;
+    for (std::size_t index = 0; index < escapes.escaped_storage.size(); ++index)
     {
-        if (!borrows.escaped_storage[index] || execution_parameter(local_index(index))) continue;
+        if (!escapes.escaped_storage[index] || execution_parameter(local_index(index))) continue;
         output.input.objects[index].lifetime_complete = false;
         output.input.objects[index].requires_stable_address = true;
     }
-    for (local_index borrowed : output.borrowed_locals)
+    for (local_index alias_local : output.local_aliases)
     {
-        if (output.borrowed_parameters.contains(borrowed) || output.saved_array_element_addresses.contains(borrowed)) continue;
-        coroutine_frame_object& object = output.input.objects.at(static_cast< std::uint64_t >(borrowed));
+        if (output.indirect_parameters.contains(alias_local) || output.saved_array_element_addresses.contains(alias_local)) continue;
+        coroutine_frame_object& object = output.input.objects.at(static_cast< std::uint64_t >(alias_local));
         object.events.clear();
         object.lifetime_complete = true;
         object.force_persistent = false;

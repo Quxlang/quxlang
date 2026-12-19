@@ -45,7 +45,7 @@ before its value. `after` skips all descendants in constant time. Indexed access
 takes constant time. Member lookup scans names in source order. Numeric conversion
 scans the token and serialization visits each selected entry.
 
-Returned byte ranges borrow the document. Moving, replacing or destroying the
+Returned byte ranges reference the document. Moving, replacing or destroying the
 document can invalidate them. Missing indices and missing names throw
 `json::error::missing_key`. A category mismatch throws `wrong_type`.
 Malformed input throws `syntax` or `io::invalid_unicode`.

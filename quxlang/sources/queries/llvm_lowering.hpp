@@ -16,8 +16,8 @@ namespace quxlang
     };
 
     /**
-     * Assembles the backend input of one unit from borrowed semantic data without retaining a packet query result.
-     * The lower action invokes the LLVM backend while the borrowed data is alive and returns the preoptimized unit.
+     * Assembles the backend input of one unit from references to semantic data without retaining a packet query result.
+     * The lower action invokes the LLVM backend while the referenced data is alive and returns the preoptimized unit.
      * The check action evaluates the same frontend queries, does not invoke the LLVM backend, and returns no value.
      */
     template < rpnx::querygraph::query_handler_spec_c HandlerSpec >

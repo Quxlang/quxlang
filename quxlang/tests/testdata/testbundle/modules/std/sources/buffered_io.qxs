@@ -4,14 +4,14 @@ IMPORT io;
 
 IMPORT system;
 
-DOC <$ Borrows the process standard output descriptor. $>
+DOC <$ Returns a file reference to the standard output descriptor. $>
 ::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref
 {
   RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle 1));
 }
 
-DOC <$ Borrows the process standard input descriptor. $>
+DOC <$ Returns a file reference to the standard input descriptor. $>
 ::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
   FUNCTION(): io::file_ref
 {
@@ -32,7 +32,7 @@ DOC <$ Returns the process standard input handle. $>
   RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -10)));
 }
 
-DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures by exception. $>
+DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports write failures by exception. $>
 ::buffered_writer STRUCT MOVE_ONLY
 {
   PRIVATE(CLASS)
@@ -44,7 +44,7 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
     .flushed VAR SZ;
   }
 
-  DOC <$ Borrows file without assuming responsibility for closing it. $>
+  DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
   .CONSTRUCTOR FUNCTION(@EXPLICIT:file io::file_ref) { .file := file; }
 
   DOC <$
@@ -161,7 +161,7 @@ DOC <$ Buffers bytes for a borrowed file. Explicit flush reports write failures 
   }
 }
 
-DOC <$ Reads bytes and lines from a borrowed file using bounded read-ahead storage. $>
+DOC <$ Reads bytes and lines from a file managed by the caller using bounded read-ahead storage. $>
 ::buffered_reader STRUCT MOVE_ONLY
 {
   PRIVATE(CLASS)
@@ -172,7 +172,7 @@ DOC <$ Reads bytes and lines from a borrowed file using bounded read-ahead stora
     .available VAR SZ;
   }
 
-  DOC <$ Borrows file without assuming responsibility for closing it. $>
+  DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
   .CONSTRUCTOR FUNCTION(@EXPLICIT:file io::file_ref) { .file := file; }
 
   DOC <$ Supplies the next byte and returns true, or supplies zero and returns false at end of file. Read failures throw. $>
@@ -219,7 +219,7 @@ PRIVATE(MODULE)
     CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> RUNTIME_MODULE::java_print_stream; RETURN BOOL);
 
   DOC <$
-    Borrows Java standard output through the byte-writer interface.
+    References Java standard output through the byte-writer interface.
     $>
   ::jvm_standard_output_writer INCLUDE_IF(ARCH_IS_JVM) STRUCT
   {

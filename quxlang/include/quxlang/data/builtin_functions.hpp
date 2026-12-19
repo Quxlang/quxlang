@@ -19,9 +19,9 @@ namespace quxlang
 
         /** Selects ordinary invocation or a generated coroutine body. */
         function_execution_kind execution_kind = function_execution_kind::ordinary;
-        /** Positional formals borrowed by INITIALIZE and constructed when the generated body starts. */
+        /** Positional formals passed to INITIALIZE by reference and constructed when the generated body starts. */
         std::set< std::size_t > owned_positional_parameters;
-        /** Named formals borrowed by INITIALIZE and constructed when the generated body starts. */
+        /** Named formals passed to INITIALIZE by reference and constructed when the generated body starts. */
         std::set< std::string > owned_named_parameters;
 
         RPNX_MEMBER_METADATA(builtin_function_info, overload, return_type, execution_kind, owned_positional_parameters, owned_named_parameters)

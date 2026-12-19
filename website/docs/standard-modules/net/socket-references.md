@@ -4,7 +4,7 @@ Module `net` · source file `socket_refs.qxs`
 
 `net::tcp_connection_ref`, `net::tcp_listener_ref`, and `net::udp_session_ref`
 are non-owning references to one native socket. On Linux, FreeBSD, OpenBSD and macOS, a reference contains the native descriptor.
-On Windows, each reference contains the native handle. A reference borrows the socket. The
+On Windows, each reference contains the native handle. The
 corresponding [socket owner types](socket-owners.md) add exclusive ownership
 and close the socket automatically. This page specifies the members that the
 three reference types share; the operations of each transport are specified in
@@ -66,7 +66,7 @@ that another interface produced.
 - A reference does not extend the lifetime of its socket. The socket is closed
   exactly once, by its owner or by one call of [`close`](#close), after every
   pending operation on the socket has completed.
-- Borrowed copies retain their native values after closure. The caller keeps the socket open through completion and discards every borrowed copy after closing it.
+- Copies retain their native values after closure. The caller keeps the socket open through completion and discards every copy after closing it.
 - The caller serializes the operations of each direction. One receiving
   operation (`read`, `receive`, `accept`) and one sending operation (`write`,
   `send`, `connect`) can be in progress on one socket at the same time; two
@@ -159,7 +159,7 @@ without a native call for an invalid reference. `FALSE` when the native close
 fails.
 
 The caller finishes all operations and has exclusive access to the socket
-during closure. The caller discards every borrowed copy after a successful close.
+during closure. The caller discards every copy after a successful close.
 
 ## Target restrictions
 
@@ -181,7 +181,7 @@ Output on macOS ARM64:
 
 ## Scoped TCP reads on FreeBSD, OpenBSD and macOS
 
-`net::kqueue_tcp_reader(@runtime, @socket)` borrows an `io::async_runtime` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
+`net::kqueue_tcp_reader(@runtime, @socket)` references an `io::async_runtime` and a `net::tcp_connection_ref`. Construction installs a persistent read watch. `AWAIT(reader.read_bytes(@buffer_ref bytes))` fills the destination and resumes with `VOID`, or throws `io::unexpected_eof`. Supplying `@read_count WRITE& SZ` permits a short EOF result and initializes the count. `read_bytes_partial` reads one available prefix; zero at EOF requires the same output argument. An output count remains valid through completion. The reader permits one pending read. The destination must outlive that read, and the socket and runtime must outlive the reader.
 
 A completed buffer can pass to another runtime under its usual ownership rules. To transfer a long-lived read loop, finish the pending read, destroy the source reader, then construct a reader for the same open connection on the destination runtime. Its first read observes data already buffered on the socket.
 

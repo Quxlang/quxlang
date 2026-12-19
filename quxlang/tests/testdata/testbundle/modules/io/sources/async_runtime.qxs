@@ -207,7 +207,7 @@ DOC <$
   PRIVATE(MODULE) .submit_write_transfer FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& buffer_const_ref) SYNC MUT: std::future#transfer_result
   { RETURN submit_operation#file_stream_write(@runtime THIS, @descriptor descriptor, @buffer buffer); }
 
-  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, caller-provided storage, and optional output count remain valid through completion. $>
   .submit_read_bytes FUNCTION(@descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC MUT
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && (IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): std::future#VOID
   {
@@ -215,7 +215,7 @@ DOC <$
       @runtime THIS, @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage bytes);
   }
 
-  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, caller-provided storage, and optional output count remain valid through completion. $>
   .submit_read_bytes FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @buffer_ref:bytes buffer_ref, @KWARGS:options ...) SYNC MUT
     ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#VOID
   {
@@ -239,7 +239,7 @@ DOC <$
       @runtime THIS, @descriptor descriptor, @request file_partial_transfer(@read_count read_count, ...FORWARD PACK(options)), @storage bytes);
   }
 
-  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, caller-provided storage, and optional output count remain valid through completion. $>
   .submit_read_bytes FUNCTION(@descriptor io_descriptor_ref, @KWARGS:options ...) SYNC MUT
     ENABLE_IF(PACK_CONTAINS(options, "read_count") == FALSE && ((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): std::future#buffer
@@ -248,7 +248,7 @@ DOC <$
       @runtime THIS, @descriptor descriptor, @request file_transfer(...FORWARD PACK(options)), @storage buffer());
   }
 
-  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, borrowed storage, and optional output count remain valid through completion. $>
+  DOC <$ The submission fills the selected destination or reports EOF under the read_count contract. The descriptor, caller-provided storage, and optional output count remain valid through completion. $>
   .submit_read_bytes FUNCTION(@read_count WRITE& SZ, @descriptor io_descriptor_ref, @KWARGS:options ...) SYNC MUT
     ENABLE_IF((PACK_CONTAINS(options, "max_bytes") || PACK_CONTAINS(options, "exact_bytes"))
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): std::future#buffer

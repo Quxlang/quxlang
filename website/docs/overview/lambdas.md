@@ -69,7 +69,7 @@ ASSERT(result.get() == 42);
 
 The controller chooses how the coroutine runs and how its result is delivered.
 `AWAIT` and `YIELD` are available when the lambda is invoked as a coroutine.
-The coroutine borrows its closure. The closure and the objects captured by
+The coroutine references its closure. The closure and the objects captured by
 reference must be alive throughout the invocation.
 `-< FUNCTION` restricts a lambda to synchronous invocation. A plain lambda supports
 synchronous calls when its body is valid in that invocation mode.

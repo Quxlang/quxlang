@@ -96,20 +96,20 @@ namespace quxlang
             }
             for (qualifier receiver : {qualifier::mut, qualifier::constant})
             {
-                ast2_function_declaration borrow;
-                borrow.header.call_parameters.push_back({.api_name = "THIS", .type = ptrref_type{
+                ast2_function_declaration unwrap;
+                unwrap.header.call_parameters.push_back({.api_name = "THIS", .type = ptrref_type{
                     .target = thistype{}, .ptr_class = pointer_class::ref, .qual = receiver}});
-                borrow.definition.return_type = payload_type;
+                unwrap.definition.return_type = payload_type;
                 if (!result.type_is< void_type >())
                 {
                     expression field = expression_thisdot_reference{.field_name = "__VALUE"};
                     if (is_ref(result))
                         field = expression_typecast{.expr = expression_unary_postfix{.operator_str = "->", .lhs = std::move(field)}, .to_type = payload_type};
                     else
-                        borrow.definition.return_type = ptrref_type{.target = payload_type, .ptr_class = pointer_class::ref, .qual = receiver};
-                    borrow.definition.body.statements.push_back(function_return_statement{.expr = std::move(field)});
+                        unwrap.definition.return_type = ptrref_type{.target = payload_type, .ptr_class = pointer_class::ref, .qual = receiver};
+                    unwrap.definition.body.statements.push_back(function_return_statement{.expr = std::move(field)});
                 }
-                marker.declarations.push_back(member_subdeclaration{.decl = std::move(borrow), .name = "UNWRAP"});
+                marker.declarations.push_back(member_subdeclaration{.decl = std::move(unwrap), .name = "UNWRAP"});
             }
             marker.declarations.push_back(member_subdeclaration{.decl = std::move(direct), .name = "CONSTRUCTOR"});
             marker.declarations.push_back(member_subdeclaration{.decl = std::move(bound), .name = "CONSTRUCTOR"});

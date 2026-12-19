@@ -31,8 +31,8 @@ the input file.
 
 The path overload of `read_file` reads an entire file into owned storage.
 The open-file overload reads from the current position through the end of
-the file and leaves ownership with the caller. `filename` borrows the
-portion of the path following the last slash. The image borrows
+the file and leaves ownership with the caller. `filename` references the
+portion of the path following the last slash. The image references
 its bytes through inspection and library construction. The input must
 remain valid and immutable throughout those operations.
 
@@ -46,7 +46,7 @@ or GNU hash table. The image reads GNU symbol versions when present.
 | `name()` | The `DT_SONAME` byte range or an empty range. |
 | `thread_size()` | The in-memory size of `PT_TLS` in bytes, including the zero-filled suffix. |
 | `dependency_count()` | The number of `DT_NEEDED` entries. |
-| `dependency(index)` | The borrowed library name at the zero-based index in declaration order. An invalid index throws `dynamic::load_error`. |
+| `dependency(index)` | The library name view at the zero-based index in declaration order. An invalid index throws `dynamic::load_error`. |
 
 ## Symbol provider
 
@@ -75,7 +75,7 @@ the address of an import or null for an unresolved reference. Null is
 valid for a weak import of a function or ordinary object.
 A thread-local import, including a weak one, requires its address in
 the loading thread and a fixed thread-relative offset in every worker.
-The provider borrows the request and all names for the duration of the
+The provider references the request and all names for the duration of the
 call. An unversioned request carries empty library and version ranges.
 
 ## `dynamic::library`
@@ -139,7 +139,7 @@ program header table. The following operations describe the mapped object.
 | `name_bytes()` | The `DT_SONAME` value or the final component of the source path if the name is absent. |
 | `source_path()` | The supplied source path or the object name for an anonymous image. A file path has a trailing zero outside the returned range. |
 | `load_bias()` | The base address added to an ELF virtual address to locate it in the process. |
-| `program_headers()` | The borrowed ELF64 program header table in file order. |
+| `program_headers()` | A view of the ELF64 program header table in file order. |
 | `contains_address(address)` | Whether a loadable segment contains the address. Gaps between segments are excluded. |
 
 `resolve` locates a name
@@ -149,7 +149,7 @@ selects the default definition. An unspecified kind accepts every symbol
 kind. Thread-local lookup returns the calling thread's instance.
 `procedure` requires a default function definition and returns its address
 with the supplied procedure pointer type. The caller is responsible for
-matching the native ABI. All borrowed names, addresses and procedures
+matching the native ABI. All referenced names, addresses and procedures
 expire when the library is destroyed. Workers and calls must finish first.
 
 ## Failures

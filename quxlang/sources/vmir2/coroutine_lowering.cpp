@@ -164,7 +164,7 @@ namespace quxlang::vmir2
                     {
                         slot.persistent_storage = false;
                         slot.is_projection = false;
-                        if (frame.borrowed_parameters.contains(entry.first) && frame.borrowed_parameters.at(entry.first).type_is< dvalue_slot >())
+                        if (frame.indirect_parameters.contains(entry.first) && frame.indirect_parameters.at(entry.first).type_is< dvalue_slot >())
                         {
                             slot.destroy_delegate = entry.second.alive();
                         }
@@ -376,7 +376,7 @@ namespace quxlang::vmir2
                 state_map terminal_state = activation_state({});
                 if (successful)
                 {
-                    for (std::pair< local_index const, type_symbol > const& parameter : frame.borrowed_parameters)
+                    for (std::pair< local_index const, type_symbol > const& parameter : frame.indirect_parameters)
                     {
                         if (!parameter.second.type_is< nvalue_slot >()) continue;
                         terminal_state[parameter.first] = slot_state{
@@ -400,7 +400,7 @@ namespace quxlang::vmir2
                 executable_block terminal{.entry_state = std::move(terminal_state), .dbg_name = "COROUTINE_COMPLETE"};
                 if (successful)
                 {
-                    for (std::pair< local_index const, type_symbol > const& parameter : frame.borrowed_parameters)
+                    for (std::pair< local_index const, type_symbol > const& parameter : frame.indirect_parameters)
                     {
                         if (parameter.second.type_is< nvalue_slot >())
                         {
@@ -408,7 +408,7 @@ namespace quxlang::vmir2
                         }
                     }
                 }
-                for (std::pair< local_index const, type_symbol > const& parameter : frame.borrowed_parameters)
+                for (std::pair< local_index const, type_symbol > const& parameter : frame.indirect_parameters)
                 {
                     local_index storage_reference = append_field_reference(terminal, frame.local_fields.at(parameter.first));
                     type_symbol target = parameter.second.type_is< nvalue_slot >() ? parameter.second.as< nvalue_slot >().target : parameter.second.as< dvalue_slot >().target;
@@ -459,7 +459,7 @@ namespace quxlang::vmir2
       public:
         /** Initializes the driver signature while preserving logical storage indices. */
         coroutine_resume_lowering(functanoid_routine3 const& routine, coroutine_frame_info const& layout, driver_kind selected_kind)
-            : logical(routine), frame(layout), body(*routine.coroutine), output(routine), kind(selected_kind), initialization(routine, layout.borrowed_parameters)
+            : logical(routine), frame(layout), body(*routine.coroutine), output(routine), kind(selected_kind), initialization(routine, layout.indirect_parameters)
         {
             output.coroutine.reset();
             for (local_index local : frame.saved_array_element_addresses)
@@ -468,7 +468,7 @@ namespace quxlang::vmir2
             }
             for (std::pair< local_index const, std::size_t > const& field : frame.local_fields)
             {
-                retained_storage_kind kind = frame.borrowed_parameters.contains(field.first) ? retained_storage_kind::reference : retained_storage_kind::object;
+                retained_storage_kind kind = frame.indirect_parameters.contains(field.first) ? retained_storage_kind::reference : retained_storage_kind::object;
                 if (frame.saved_array_element_addresses.contains(field.first)) kind = retained_storage_kind::completed_array_reference;
                 output.retained_bindings.emplace(field.first, retained_storage_binding{.frame = body.frame, .field_name = frame.fields.at(field.second).name, .kind = kind});
                 if (saved_address_slots.contains(field.first))

@@ -67,7 +67,7 @@ returns a single-consumer `std::future` of its result type. For example,
   readiness queue. Its scheduler and file workers are available for other work.
 - A failure is stored in the future, and `get` or `AWAIT` rethrows it. The
   `async_` function itself does not throw `net::error`.
-- The function copies the borrowed socket descriptor, the buffer reference, and the endpoint
+- The function copies the non-owning socket descriptor, the buffer reference, and the endpoint
   argument into the operation at the call.
 
 ## Coroutine form
@@ -114,11 +114,11 @@ caller-owned and must outlive completion.
 - Both runtimes wait for pending socket operations during `drain()` and
   destruction. An `accept` on a listener with no incoming connection can keep
   the drain pending indefinitely.
-- On Windows, each overlapped submission requires an unassociated socket or a socket already associated with the runtime’s port and completion key. The caller keeps the socket open through completion and retires all borrowed references upon closure. [Windows descriptor ownership](../io/io-descriptor-ref.md)
+- On Windows, each overlapped submission requires an unassociated socket or a socket already associated with the runtime’s port and completion key. The caller keeps the socket open through completion and retires all non-owning references upon closure. [Windows descriptor ownership](../io/io-descriptor-ref.md)
 
 ## TCP byte transfers
 
-TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A borrowed `read_bytes` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime.md#byte-transfers)
+TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A `read_bytes` call with `@buffer_ref` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime.md#byte-transfers)
 
 ## Socket creation
 
@@ -143,7 +143,7 @@ and UDP references support [`prevent_fragmentation`](udp-session.md#prevent_frag
 ## Platform implementations
 
 Each backend defines a distinct request structure for each of the six
-asynchronous socket operations. The request borrows the socket and any
+asynchronous socket operations. The request refers to the socket and any
 caller-supplied payload buffer through completion.
 
 On Linux, `async_runtime` selects io_uring when the option permits it and

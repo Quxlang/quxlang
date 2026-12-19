@@ -34,7 +34,7 @@ An owning pointer is move-only and owns one `T` allocated by `NEW`.
 | Default construction | Empty owner. |
 | Construction with `@pointer pointer` | Adopt a compatible `NEW T` allocation or null. |
 | Move construction/assignment | Transfer ownership and empty the source; assignment deletes the previous object. |
-| `get()` | Borrow the stored `MUT->T` without transferring ownership. |
+| `get()` | Returns the stored `MUT->T` without transferring ownership. |
 | `has_value()`, postfix `??` | Test whether an object is owned. |
 | Postfix `->` | `MUT& T` to the owned object; requires a nonempty owner. |
 | `release()` | Return the pointer and empty the owner without deleting. |
@@ -43,7 +43,7 @@ An owning pointer is move-only and owns one `T` allocated by `NEW`.
 | `<->` | Exchange ownership. |
 
 The caller relinquishes ownership when adopting a pointer and takes deletion
-responsibility after `release()`. Borrowed pointers and references require the
+responsibility after `release()`. Non-owning pointers and references require the
 owned object to remain alive. A constant owner still provides mutable access
 to `T` through its declared dereference operation.
 

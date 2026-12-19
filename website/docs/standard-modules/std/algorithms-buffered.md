@@ -35,7 +35,7 @@ The callable arguments have the following contracts.
 ## Scratch storage
 
 The argument `@scratch` is a `std::scratch_ref#T` object, where `T` is the
-element type of the sequence. The object borrows `size()` consecutive
+element type of the sequence. The object references `size()` consecutive
 `TYPED_STORAGE(T)` slots that begin at `data()`. The following example provides
 six slots for elements of type `reading`.
 

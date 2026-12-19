@@ -1,12 +1,12 @@
 # Standard I/O module
 
-The `io` module provides borrowed native descriptors, file ownership, and
+The `io` module provides non-owning native descriptors, file ownership, and
 asynchronous file operations. A target that uses this module declares
 `io: {source: io}` in its module map. Source files import it with `IMPORT io;`.
 
 `io::io_descriptor_ref` stores a native POSIX descriptor or Windows handle.
 `native_handle()` exposes the stored value to system interfaces, and `is_valid()`
-checks the platform's invalid values. Copies borrow the same resource.
+checks the platform's invalid values. Copies reference the same resource.
 
 `io::file_ref` is a resource reference object. Its `descriptor` field contains an
 `io_descriptor_ref`. Its `read_bytes`, `write_bytes`, and `close` operations act directly on
@@ -15,21 +15,21 @@ invalidates every reference to that native resource; the reference values do not
 track this change.
 
 `io::file` is a move-only automatic resource management object. Construction from
-`@native_ref` transfers responsibility for closing the file. `reference()` borrows
-the resource, and `release()` transfers responsibility back to the caller. Moving
+`@native_ref` transfers responsibility for closing the file. `reference()` returns
+a non-owning `io::file_ref`, and `release()` transfers responsibility back to the caller. Moving
 empties the source. Destruction closes an owned file. Explicit `close()` releases
 ownership before attempting the native close and reports its success.
 
-A borrowed read accepts `@buffer_ref io::buffer_ref(@data bytes, @size count)`
+A read into a caller-provided buffer accepts `@buffer_ref io::buffer_ref(@data bytes, @size count)`
 and returns `VOID`, with an optional `@read_count WRITE& SZ` output. An allocating read accepts `@max_bytes` or
 `@exact_bytes` and returns a new `io::buffer`; it accepts no input buffer.
-Writes accept a borrowed `buffer_const_ref` or owned storage and return a byte
+Writes accept a `buffer_const_ref` or owned storage and return a byte
 count. `write_bytes` completes the source range or throws; `write_bytes_partial`
 performs one transfer and returns its prefix size. Both use the source range
 size without an additional count argument. Mutable views convert to constant
 views. Complete reads repeat until the requested range is filled. Early EOF
 throws `io::unexpected_eof` unless `@read_count` is supplied, in which case
-the output receives the completed prefix size. Borrowed storage remains valid through completion.
+the output receives the completed prefix size. Caller-provided storage remains valid through completion.
 
 `io::buffer_ref` and `io::buffer_const_ref` have range semantics similar to
 `std::span#BYTE`. Their representations may use platform-specific layouts

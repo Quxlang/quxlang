@@ -4,19 +4,19 @@ Module `std` · source file `algorithm_iterators.qxs`
 
 This page specifies the types and functions that support the
 [algorithm functions](algorithms.md) of module `std`: the iterator distance
-type, the default callable objects, a borrowed range type, an appending output
+type, the default callable objects, a range view type, an appending output
 iterator, and the descriptor for caller-supplied scratch storage. None of these
 entities owns elements or allocates memory.
 
 ## Shared requirements
 
-The entities on this page borrow the objects that they refer to. An
+The types on this page provide non-owning access to other objects. An
 [`iterator_range`](#stditerator_range) stores copies of two boundaries and does
 not extend the lifetime of the underlying sequence. A
 [`back_insert_iterator`](#stdback_insert_iterator) stores a pointer to a
 container. A [`scratch_ref`](#stdscratch_ref) stores a pointer to storage. In
 each case the referenced object must remain alive, and the stored iterators or
-pointers must remain valid, for as long as the borrowing object is used.
+pointers must remain valid, for as long as the view is used.
 
 The callable types [`identity`](#stdidentity), [`equal_to`](#stdequal_to), and
 [`compare_three_way`](#stdcompare_three_way) have no fields and are
@@ -31,11 +31,11 @@ relevant type when a call omits the corresponding named argument.
 | [`identity`](#stdidentity) | Callable type | Default projection; returns its argument. |
 | [`equal_to`](#stdequal_to) | Callable type | Default equality relation; applies `==`. |
 | [`compare_three_way`](#stdcompare_three_way) | Callable type | Default ordering relation; applies `<=>`. |
-| [`iterator_range`](#stditerator_range) | Type template | Borrowed half-open sequence bounded by an iterator and a sentinel. |
+| [`iterator_range`](#stditerator_range) | Type template | Half-open range bounded by an iterator and a sentinel. |
 | [`subrange`](#stdsubrange) | Function | Creates an `iterator_range` with deduced template arguments. |
 | [`back_insert_iterator`](#stdback_insert_iterator) | Type template | Output iterator that appends to a container. |
 | [`back_inserter`](#stdback_inserter) | Function | Creates a `back_insert_iterator` with a deduced container type. |
-| [`scratch_ref`](#stdscratch_ref) | Type template | Borrowed uninitialized storage for the buffered algorithms. |
+| [`scratch_ref`](#stdscratch_ref) | Type template | Caller-provided uninitialized storage for the buffered algorithms. |
 
 ## Distance type
 
@@ -93,7 +93,7 @@ available for the pair of types.
 returns `left <=> right`. The operand types can differ when the operator `<=>`
 is available for the pair of types.
 
-## Borrowed ranges
+## Range views
 
 ### `std::iterator_range`
 
@@ -195,7 +195,7 @@ operator, and the increment operator does not change the iterator.
 
 | Member | Description |
 | --- | --- |
-| [`CONSTRUCTOR`](#back_insert_iterator-constructor) | Borrows the destination container. |
+| [`CONSTRUCTOR`](#back_insert_iterator-constructor) | References the destination container. |
 | [`OPERATOR:=`](#back_insert_iterator-assignment) | Rebinds the iterator to the destination of another iterator. |
 | [`OPERATOR->`](#back_insert_iterator-dereference) | Returns the assignment slot. |
 | [`OPERATOR++`](#back_insert_iterator-increment) | Returns an equivalent iterator. |
@@ -230,7 +230,7 @@ iterators append to the same container. The operator appends no element.
    the result of a postfix increment.
 
 `slot` is a private member type. An assignment `iterator-> := value` to the
-slot calls `push_back` on the borrowed container and forwards `value` with its
+slot calls `push_back` on the destination container and forwards `value` with its
 access qualification: an lvalue is passed as an lvalue, and an expiring value
 is passed as an expiring value. The slot accepts a value of any type that the
 container's `push_back` accepts.
@@ -284,7 +284,7 @@ elements that the algorithm processes.
 | Member | Description |
 | --- | --- |
 | [`element_type`](#scratch_ref-element_type) | Names the element type `T`. |
-| [`CONSTRUCTOR`](#scratch_ref-constructor) | Borrows the storage. |
+| [`CONSTRUCTOR`](#scratch_ref-constructor) | References the storage. |
 | [`data`](#scratch_ref-data) | Returns the storage pointer. |
 | [`size`](#scratch_ref-size) | Returns the number of slots. |
 
@@ -294,7 +294,7 @@ elements that the algorithm processes.
 ::element_type ALIAS T;
 ```
 
-`element_type` names the payload type that each borrowed slot is authorized to
+`element_type` names the payload type that each storage slot is authorized to
 hold.
 
 #### `CONSTRUCTOR` { #scratch_ref-constructor }
@@ -316,7 +316,7 @@ slots.
 .data FUNCTION() CONST: MUT=>>TYPED_STORAGE(T)
 ```
 
-**Return value.** The function returns the borrowed storage pointer.
+**Return value.** The function returns the pointer to the supplied storage.
 
 #### `size` { #scratch_ref-size }
 

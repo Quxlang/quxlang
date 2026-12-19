@@ -377,7 +377,7 @@ namespace quxlang
         bool is_pack = false;
         /// Template-parameter category, or no value for an ordinary function parameter.
         std::optional< template_parameter_kind > template_parameter;
-        /** Identifies an implicit coroutine controller whose borrowed argument specializes its unreferenced type. */
+        /** Identifies an implicit coroutine controller whose reference argument specializes its unreferenced type. */
         bool is_execution_controller = false;
 
         /// True when a call can omit this parameter without supplying a value.
@@ -1456,7 +1456,7 @@ namespace quxlang
         QUX_AST_METADATA(function_measure_statement, name, count, body);
     };
 
-    /** Borrows a matching exception payload through an explicitly declared reference. */
+    /** Binds an explicitly declared reference to a matching exception payload. */
     struct function_typed_catch
     {
         std::string binding_name;

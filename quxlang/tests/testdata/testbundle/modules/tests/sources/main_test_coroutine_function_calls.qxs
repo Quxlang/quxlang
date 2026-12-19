@@ -259,16 +259,19 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
-  ::borrow FUNCTION(@value MUT& I32): MUT& I32 { RETURN value; }
+  ::value_reference FUNCTION(@value MUT& I32): MUT& I32
+  {
+    RETURN value;
+  }
   ::set_value FUNCTION(@value MUT& I32) { value := 41; }
   ::acquire FUNCTION(@deaths MUT& I32): resource { RETURN resource(@deaths deaths); }
   ::marker_calls FUNCTION(@value MUT& I32) ASYNC
   {
     set_value(@value value);
-    borrow(@value value) += 1;
+    value_reference(@value value) += 1;
   }
 
-  DOC <$ Immediate hooks deliver VOID, preserve a mutable borrow, and obtain an owned value without invoking the controller's await adapter. $>
+  DOC <$ Immediate hooks deliver VOID, preserve a mutable reference, and obtain an owned value without invoking the controller's await adapter. $>
   ::marker_results DUAL_TEST
   {
     VAR driver marker_controller;
@@ -313,7 +316,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::await_immediate FUNCTION(@value SUSPEND_NEVER#I32, @observed MUT& I32) ASYNC
   { observed := AWAIT(value); }
 
-  DOC <$ An ordinary call preserves the immediate result type for overload resolution. Borrowing its payload permits repeated access, and extraction consumes the wrapper. $>
+  DOC <$ An ordinary call preserves the immediate result type for overload resolution. Accessing its payload by reference permits repeated access, and extraction consumes the wrapper. $>
   ::immediate_result_by_value DUAL_TEST
   {
     VAR wrapped := immediate_number(@value UNWRAP(immediate_literal()));
@@ -331,9 +334,9 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(frame.RESUME(@CO_CONTROLLER controller) && seen == 42);
     VAR extracted := UNWRAP(wrapped);
     TEST_ASSERT(extracted == 42);
-    VAR borrowed SUSPEND_NEVER#(MUT& I32) :(@ARG extracted);
-    borrowed.UNWRAP() += 1;
-    UNWRAP(borrowed) += 1;
+    VAR reference_result SUSPEND_NEVER#(MUT& I32) :(@ARG extracted);
+    reference_result.UNWRAP() += 1;
+    UNWRAP(reference_result) += 1;
     TEST_ASSERT(extracted == 44);
     VAR empty SUSPEND_NEVER#VOID;
     UNWRAP(empty);
@@ -434,7 +437,7 @@ LANGUAGE QUXLANG EN 0.0;
     result += selected(% [5]);
   }
 
-  DOC <$ Interception preserves explicitly borrowed controller arguments, consumed argument packs, and explicit specializations. $>
+  DOC <$ Interception preserves explicit controller reference arguments, consumed argument packs, and explicit specializations. $>
   ::forwarding_and_controller DUAL_TEST
   {
     VAR driver controller;

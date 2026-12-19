@@ -1,0 +1,80 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::path_tests NAMESPACE
+{
+  ::target_selection STATIC_TEST
+  {
+    TEST_ASSERT(SAME_TYPES(io::posix_path, io::windows_path) == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::native_path, io::windows_path) == OS_IS_WINDOWS);
+    TEST_ASSERT(SAME_TYPES(io::native_path, io::posix_path) == (OS_IS_WINDOWS == FALSE));
+  }
+
+  ::foreign_paths DUAL_TEST
+  {
+    VAR spelling std::string := "C:\\src\\program";
+    VAR posix io::posix_path := spelling;
+    VAR windows io::windows_path := spelling;
+    spelling.push_back('!');
+    TEST_ASSERT(posix.string() == windows.string());
+    TEST_ASSERT(posix.is_absolute() == FALSE);
+    TEST_ASSERT(posix.filename() == posix);
+    TEST_ASSERT(posix.parent_path() == io::posix_path());
+    TEST_ASSERT(posix.join("main") == "C:\\src\\program/main");
+    TEST_ASSERT(windows.is_absolute());
+    TEST_ASSERT(windows.filename() == "program");
+    TEST_ASSERT(windows.parent_path() == "C:\\src");
+    TEST_ASSERT(windows.join("main") == "C:\\src\\program\\main");
+  }
+
+  ::path_spelling DUAL_TEST
+  {
+    VAR path io::native_path := "src";
+    TEST_ASSERT(path.join("") == path);
+    TEST_ASSERT(path.join("file").string()[3] == io::native_path::preferred_separator);
+    TEST_ASSERT(io::windows_path("D:/lib") != io::windows_path("D:\\lib"));
+    TEST_ASSERT(io::windows_path("D:/lib") != io::windows_path("d:/lib"));
+    TEST_ASSERT(io::posix_path("src\\").join("file") == "src\\/file");
+  }
+
+  ::posix_components DUAL_TEST
+  {
+    VAR path io::posix_path := "/src//lib/";
+    TEST_ASSERT(path.is_absolute());
+    TEST_ASSERT(path.filename() == "");
+    TEST_ASSERT(path.parent_path() == "/src//lib");
+    TEST_ASSERT(path.parent_path().parent_path() == "/src");
+    TEST_ASSERT(path.join("../file") == "/src//lib/../file");
+    TEST_ASSERT(path.join("/tmp") == "/tmp");
+    TEST_ASSERT(io::posix_path("/").parent_path() == "/");
+    TEST_ASSERT(io::posix_path().join("file") == "file");
+  }
+
+  ::windows_drives DUAL_TEST
+  {
+    VAR path io::windows_path := "d:/src\\lib";
+    TEST_ASSERT(path.is_absolute());
+    TEST_ASSERT(path.parent_path().parent_path() == "d:/");
+    TEST_ASSERT(path.join("\\bin") == "d:\\bin");
+    TEST_ASSERT(path.join("E:\\obj") == "E:\\obj");
+    TEST_ASSERT(io::windows_path("/bin").is_absolute() == FALSE);
+    VAR drive io::windows_path := "C:";
+    TEST_ASSERT(drive.join("obj") == "C:obj");
+    TEST_ASSERT(drive.join("obj").is_absolute() == FALSE);
+    TEST_ASSERT(drive.join("obj").parent_path() == drive);
+    TEST_ASSERT(drive.join("/obj").is_absolute());
+  }
+
+  ::windows_shares DUAL_TEST
+  {
+    VAR share io::windows_path := "\\\\server\\share";
+    TEST_ASSERT(share.is_absolute());
+    TEST_ASSERT(share.filename() == "");
+    TEST_ASSERT(share.parent_path() == share);
+    TEST_ASSERT(share.join("dir") == "\\\\server\\share\\dir");
+    TEST_ASSERT(share.join("dir").join("/file") == "\\\\server\\share/file");
+    TEST_ASSERT(io::windows_path("\\\\server").is_absolute() == FALSE);
+  }
+}

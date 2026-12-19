@@ -84,7 +84,7 @@ stop, and joins every worker thread.
 
 **Preconditions**: The destructor runs on a thread that is not a worker of
 this pool. No submission from outside the pool overlaps destruction. Every
-object that a scheduled invocation borrows remains alive until that invocation
+object that a scheduled invocation references remains alive until that invocation
 finishes.
 
 ### `thread_pool_cort_runtime::drain`
@@ -130,9 +130,9 @@ publishes the staged result to the promise and deletes the invocation.
 
 - `child` — the callable binding of the `RUN` expression.
 - `arguments` — the arguments of the `RUN` expression. Arguments bound to
-  value parameters are captured before the function returns. Arguments bound
-  to reference parameters, and a member receiver, are borrowed and must remain
-  alive until the invocation finishes.
+  value parameters are captured before the function returns. The caller must keep
+  the member receiver and all arguments passed by reference alive until the
+  invocation finishes.
 
 **Return value**: A `std::future#T`. Destruction of the future does not cancel
 or wait for the invocation.
@@ -154,7 +154,7 @@ The invocation constructs its controller from the forwarded argument and
 connects the scheduling base to its continuation and result producer. The
 same allocation contains the controller and the coroutine frame. The pool
 captures the arguments, registers the optional task group, and publishes the
-result after frame cleanup as specified for `CO_RUN`. Objects borrowed by a
+result after frame cleanup as specified for `CO_RUN`. Objects referenced by a
 controller, such as an owning I/O runtime, must outlive the invocation.
 
 Module `io` uses this entry point to schedule a frame with an
@@ -197,7 +197,7 @@ controller as the `CONTROLLER` argument of `AWAIT_SUSPEND`.
 | Member | Invoked for | Description |
 | --- | --- | --- |
 | [`continuation`](#thread_pool_cort_controllercontinuation) | Awaiters | Returns the notification target of the invocation. |
-| [`CO_AWAIT`](#thread_pool_cort_controllerco_await) | `AWAIT(operand)` | Borrows a native awaiter. |
+| [`CO_AWAIT`](#thread_pool_cort_controllerco_await) | `AWAIT(operand)` | References a native awaiter. |
 | [`CO_RETURN`](#thread_pool_cort_controllerco_return) | `RETURN` | Stages the result. |
 | [`CO_EXCEPTION`](#thread_pool_cort_controllerco_exception) | An unhandled exception | Stages the exception. |
 | [`CO_GO`](#thread_pool_cort_controllerco_go) | `GO callable(arguments...)` with an optional `USING` clause | Schedules a coroutine or a function and returns its future. |
