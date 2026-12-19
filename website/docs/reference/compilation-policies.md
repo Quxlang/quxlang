@@ -69,12 +69,17 @@ type is `Development`. An output can override it; for LLVM, the effective LLVM
 defaults. Constant evaluation enables all five policies independently of output
 overrides.
 
-LLVM `Release` and `ReleaseDbgSym` outputs lower each procedure into an
-independent LLVM module and apply the LLVM ThinLTO pre-link optimization
-pipeline at `O3`. The compiler links the procedure modules with their
-component's support data, applies the full LTO optimization pipeline at `O3`,
-and generates one native object per component and CPU stepping. Memory
-intrinsics retain their optimization semantics until the final LTO stage.
+For `Development`, `Release`, and `ReleaseDbgSym` outputs, the LLVM backend
+lowers each procedure into an independent LLVM module and applies the ThinLTO
+pre-link pipeline. The compiler links the procedure modules with their
+component's support data and optimizes the linked component. It generates
+one native object per component and CPU stepping. Memory intrinsics retain
+their optimization semantics until component optimization.
+
+| Build type | Procedure optimization | Component optimization |
+| --- | --- | --- |
+| `Development` | ThinLTO pre-link at `O1` | Default per-module pipeline at `O1` |
+| `Release`, `ReleaseDbgSym` | ThinLTO pre-link at `O3` | Full LTO at `O3` |
 
 `unimplemented_compiles` is a separate target-level Boolean, defaulting to
 `true`. Setting it to `false` rejects `UNIMPLEMENTED` during code generation,

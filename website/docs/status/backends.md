@@ -38,10 +38,10 @@ underscores.
 | `Release`, `ReleaseDbgSym` | Disabled | Disabled |
 
 The [Compilation Policies](../reference/compilation-policies.md) reference
-specifies the policies and their overrides. For `Release` and `ReleaseDbgSym`
-outputs, the LLVM backend lowers each procedure into a separate LLVM module,
-applies the ThinLTO pre-link pipeline at `O3`, links the modules, and applies
-the full LTO pipeline at `O3`.
+specifies the policies and their overrides. The LLVM backend optimizes each
+procedure before linking the component for `Development`, `Release`, and
+`ReleaseDbgSym` outputs. `Development` uses `O1` for both stages.
+`Release` and `ReleaseDbgSym` use `O3` with full LTO on the linked component.
 
 The test bundle uses the default `Development` build type for every target.
 The [program bundle](targets.md#configured-outputs) also exercises `Debug`,

@@ -32,7 +32,7 @@ namespace quxlang::llvm_backend
     class llvm_backend
     {
     public:
-        /** Lowers one VMIR2 packet to verified LLVM and applies ThinLTO pre-link optimization to Release procedure packets. */
+        /** Lowers one VMIR2 packet to verified LLVM and applies the build type's procedure optimization policy. */
         auto preoptimize(
             quxlang::llvm_backend::llvm_compilable_unit const& input) const -> quxlang::llvm_backend::llvm_preoptimized_unit;
 

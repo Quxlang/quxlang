@@ -53,10 +53,16 @@ namespace quxlang
         return value == build_type::debug || value == build_type::quick;
     }
 
-    /** Reports whether procedure preoptimization precedes component-wide LTO. */
+    /** Reports whether LLVM applies full link-time optimization to each component. */
     inline auto build_type_uses_lto(build_type value) -> bool
     {
         return value == build_type::release || value == build_type::release_dbgsym;
+    }
+
+    /** Reports whether LLVM optimizes individual procedures before linking them into a component. */
+    inline auto build_type_preoptimizes_procedures(build_type value) -> bool
+    {
+        return value == build_type::development || build_type_uses_lto(value);
     }
 
     /** Reports whether all platform-default CPU steppings are enabled. */

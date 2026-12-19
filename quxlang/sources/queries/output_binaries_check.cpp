@@ -37,12 +37,12 @@ rpnx::querygraph::coroutine< quxlang::output_binaries_check_spec > quxlang::outp
         backend_llvm_options const& options = co_await rpnx::querygraph::request< output_llvm_backend_options_query >(output_entry.first);
         for (llvm_output_query_input const& identity : identities)
         {
-            if (!build_type_uses_lto(*options.build_type) || !identity.unit.type_is< std::monostate >())
+            if (!build_type_preoptimizes_procedures(*options.build_type) || !identity.unit.type_is< std::monostate >())
             {
                 checks.emplace_back(identity);
                 continue;
             }
-            // A link-time-optimized component is lowered as one support unit and one unit per owned procedure.
+            // Check the support unit and each procedure that the compiler lowers independently.
             llvm_component_catalog const& catalog = co_await rpnx::querygraph::request< output_llvm_catalog_query >({identity.output_name, identity.component});
             std::set< type_symbol > procedures = catalog.inlinable_functions;
             if (catalog.root_routine == llvm_backend::root_routine_emission::definition && !catalog.asm_functions.contains(catalog.target_name))

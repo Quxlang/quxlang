@@ -45,7 +45,7 @@ auto quxlang::lower_llvm_unit(llvm_output_query_input input, llvm_unit_action ac
     {
         imported = catalog.inlinable_functions;
     }
-    else if (!build_type_compiles_procedures(*options.build_type) && !build_type_uses_lto(*options.build_type))
+    else if (!build_type_compiles_procedures(*options.build_type) && !build_type_preoptimizes_procedures(*options.build_type))
     {
         throw semantic_compilation_error("Procedure partition requested for a whole-component build type");
     }
@@ -470,7 +470,7 @@ rpnx::querygraph::coroutine< quxlang::llvm_function_module_spec > quxlang::llvm_
 rpnx::querygraph::coroutine< quxlang::llvm_preoptimize_spec > quxlang::llvm_preoptimize_impl(llvm_output_query_input input)
 {
     backend_llvm_options const& options = co_await rpnx::querygraph::request< output_llvm_backend_options_query >(input.output_name);
-    if (build_type_uses_lto(*options.build_type) && input.unit.type_is< std::monostate >())
+    if (build_type_preoptimizes_procedures(*options.build_type) && input.unit.type_is< std::monostate >())
     {
         llvm_component_catalog const& catalog = co_await rpnx::querygraph::request< output_llvm_catalog_query >({input.output_name, input.component});
         std::set< type_symbol > procedures = catalog.inlinable_functions;

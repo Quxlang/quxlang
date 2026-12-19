@@ -340,7 +340,7 @@ namespace quxlang::llvm_backend::detail
             generate_module();
             verify_generated_module();
 
-            if (quxlang::build_type_uses_lto(input.machine_target.build_type) && input.partitioned && !input.owns_support_data)
+            if (quxlang::build_type_preoptimizes_procedures(input.machine_target.build_type) && input.partitioned && !input.owns_support_data)
             {
                 if (input.root_is_component_local && !is_registered_suite_procedure(input.target_name))
                 {
@@ -664,7 +664,7 @@ namespace quxlang::llvm_backend::detail
             module_pass_manager.run(*optimized_module, module_analysis_manager);
 
             llvm::SmallVector< llvm::MemIntrinsic*, 4 > memory_intrinsics;
-            // Memory intrinsics retain their optimization semantics until the final LTO stage.
+            // Memory intrinsics retain their optimization semantics until component optimization.
             if (phase != llvm::ThinOrFullLTOPhase::ThinLTOPreLink)
             {
                 for (llvm::Function& function : optimized_module->functions())
