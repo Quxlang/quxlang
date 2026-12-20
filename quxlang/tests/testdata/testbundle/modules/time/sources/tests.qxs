@@ -1,0 +1,179 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::time_tests NAMESPACE
+{
+  ::units DUAL_TEST
+  {
+    VAR elapsed := unix::seconds(10) + unix::seconds(20);
+    TEST_ASSERT(elapsed.ticks == 30);
+    TEST_ASSERT(atomic::seconds(1).ticks == 1000000000);
+  }
+
+  ::arithmetic DUAL_TEST
+  {
+    VAR epoch := unix::instant(@seconds 0);
+    VAR future := epoch + unix::days(30000);
+    TEST_ASSERT(future > epoch);
+    TEST_ASSERT((future - epoch).total_seconds() == 2592000000);
+    VAR exact atomic::duration := unix::seconds(4);
+    TEST_ASSERT((exact AS CHECKED unix::duration) == unix::seconds(4));
+    TEST_ASSERT((atomic::milliseconds(1234) AS APPROXIMATE unix::duration).ticks == 1);
+    VAR wall system::instant := epoch;
+    TEST_ASSERT(((wall - system::nanoseconds(1)) AS APPROXIMATE unix::instant).ticks == -1);
+  }
+
+  ::native_clocks UNIT_TEST
+  {
+    VAR wall := system::now();
+    VAR table leap_second_table :(@begin -9223372036854775808, @end 9223372036854775807, @initial_offset 37);
+    VAR atomic_reading := atomic::now(@table table);
+    VAR whole := unix::now();
+    VAR start := high_resolution::now();
+    VAR deadline := monotonic::now() + monotonic::milliseconds(1);
+    sleep_until(deadline);
+    TEST_ASSERT(monotonic::now() >= deadline);
+    sleep_for(monotonic::microseconds(10));
+    TEST_ASSERT(high_resolution::now() >= start);
+    TEST_ASSERT(((wall AS APPROXIMATE unix::instant) AS system::instant) <= wall);
+    TEST_ASSERT((whole AS system::instant) AS CHECKED unix::instant == whole);
+  }
+
+  ::civil_time DUAL_TEST
+  {
+    VAR epoch := unix::instant(@seconds 0);
+    VAR civil := calendar::from_unix(@value epoch);
+    TEST_ASSERT(civil.valid() && civil.date.year == 1970 && civil.date.day_of_week() == 4);
+    TEST_ASSERT(calendar::to_unix(@value civil) == epoch);
+  }
+
+  ::before_epoch DUAL_TEST
+  {
+    VAR epoch := unix::instant(@seconds 0);
+    VAR before := calendar::from_unix(@value epoch, @offset_seconds -3600);
+    TEST_ASSERT(before.date.day_of_year() == 365 && before.time.hour == 23);
+    TEST_ASSERT(calendar::to_unix(@value before, @offset_seconds -3600) == epoch);
+  }
+
+  ::midnight DUAL_TEST
+  {
+    VAR civil := calendar::from_unix(@value unix::instant(@seconds 0));
+    VAR change calendar::duration;
+    change.microseconds := -1;
+    VAR previous := civil + change;
+    TEST_ASSERT(previous.date.year == 1969 && previous.time.microsecond == 999999);
+  }
+
+  ::leap_year DUAL_TEST
+  {
+    VAR civil := calendar::from_unix(@value unix::instant(@seconds 0));
+    TEST_ASSERT(calendar::is_leap_year(2000) && calendar::is_leap_year(1900) == FALSE);
+    VAR leap := civil.date.add_years(30).add_months(1).add_days(28);
+    TEST_ASSERT(leap.day == 29 && leap.day_of_year() == 60);
+    TEST_ASSERT(leap.add_years(1).day == 28);
+  }
+
+  ::iso8601 DUAL_TEST
+  {
+    VAR value := calendar::parse_iso8601("2000-02-29T23:59:59.123");
+    TEST_ASSERT(value.time.microsecond == 123000);
+    TEST_ASSERT(calendar::format_iso8601(value) == "2000-02-29T23:59:59.123000");
+  }
+
+  ::leap_seconds DUAL_TEST
+  {
+    VAR table leap_second_table :(@begin 1483228790, @end 1483228810, @initial_offset 36);
+    table.add(@effective 1483228800, @offset 37);
+    VAR midnight := unix::instant(@seconds 1483228800);
+    VAR after := table.to_atomic(midnight);
+    TEST_ASSERT(after.ticks == 1861920037000000000);
+    TEST_ASSERT(table.to_unix(after) == midnight);
+    TEST_ASSERT(after - table.to_atomic(midnight - unix::seconds(1)) == atomic::seconds(2));
+  }
+
+  ::leap_gap UNIT_TEST
+  {
+    VAR table leap_second_table :(@begin 1483228790, @end 1483228810, @initial_offset 36);
+    table.add(@effective 1483228800, @offset 37);
+    VAR rejected BOOL;
+    TRY {
+      VAR skipped := table.to_unix(atomic::instant(@nanoseconds 1861920036000000000));
+    } CATCH failure CONST& unrepresentable_second {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  ::duration_conversions DUAL_TEST
+  {
+    VAR fine atomic::duration := monotonic::microseconds(250);
+    VAR precise high_resolution::duration := fine AS CHECKED high_resolution::duration;
+    VAR steady monotonic::duration := precise;
+    TEST_ASSERT(steady.total_nanoseconds() == 250000);
+    TEST_ASSERT((steady AS APPROXIMATE unix::duration).total_seconds() == 0);
+    TEST_ASSERT((unix::minutes(2) AS ASSUME monotonic::duration) == monotonic::seconds(120));
+    TEST_ASSERT((fine AS ASSUME monotonic::duration) == steady);
+    TEST_ASSERT((atomic::hours(2) / 2).total_minutes() == 60);
+    TEST_ASSERT((atomic::minutes(2) * 3).total_seconds() == 360);
+    TEST_ASSERT(atomic::days(1).total_hours() == 24);
+    TEST_ASSERT(unix::days(3).total_days() == 3);
+  }
+
+  ::limits DUAL_TEST
+  {
+    VAR far := unix::instant(@seconds 10000000000);
+    TEST_ASSERT(calendar::from_unix(@value far).date.year == 2286);
+    VAR maximum := unix::instant(@seconds 9223372036854775807);
+    VAR minimum := unix::instant(@seconds -9223372036854775808);
+    TEST_ASSERT(calendar::to_unix(@value calendar::from_unix(@value maximum)) == maximum);
+    TEST_ASSERT(calendar::to_unix(@value calendar::from_unix(@value minimum)) == minimum);
+  }
+
+  ::reject_fraction UNIT_TEST
+  {
+    VAR rejected BOOL;
+    TRY {
+      VAR exact := atomic::nanoseconds(1) AS CHECKED unix::duration;
+    } CATCH failure CONST& inexact_time {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  ::invalid_date UNIT_TEST
+  {
+    VAR rejected BOOL;
+    TRY {
+      VAR invalid := calendar::parse_iso8601("1900-02-29T00:00:00");
+    } CATCH failure CONST& invalid_calendar {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  ::table_bounds UNIT_TEST
+  {
+    VAR table leap_second_table :(@begin 0, @end 100, @initial_offset 10);
+    VAR rejected BOOL;
+    TRY {
+      VAR invalid := table.to_atomic(unix::instant(@seconds 100));
+    } CATCH failure CONST& outside_leap_table {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  ::negative_leap UNIT_TEST
+  {
+    VAR table leap_second_table :(@begin 0, @end 100, @initial_offset 10);
+    table.add(@effective 50, @offset 9);
+    VAR rejected BOOL;
+    TRY {
+      VAR invalid := table.to_atomic(unix::instant(@seconds 49));
+    } CATCH failure CONST& unrepresentable_second {
+      rejected := TRUE;
+    }
+    TEST_ASSERT(rejected);
+    VAR valid := unix::instant(@seconds 50);
+    TEST_ASSERT(table.to_unix(table.to_atomic(valid)) == valid);
+  }
+}

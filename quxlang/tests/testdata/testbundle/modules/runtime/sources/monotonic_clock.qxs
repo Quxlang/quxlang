@@ -45,5 +45,8 @@ DOC <$ The clock returns a target monotonic timestamp in nanoseconds. $>
     }
   VAR ticks U64 := counter AS CHECKED U64;
   VAR rate U64 := frequency AS CHECKED U64;
+  IF (rate > 18446744073) {
+    RETURN (((ticks AS U128) * 1000000000) / (rate AS U128)) AS CHECKED U64;
+  }
   RETURN ((ticks / rate) *? 1000000000) +? (((ticks % rate) *? 1000000000) / rate);
 }

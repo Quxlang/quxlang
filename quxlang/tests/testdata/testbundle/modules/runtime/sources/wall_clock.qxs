@@ -2,9 +2,9 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT system;
 
-DOC <$ The system clock reports whole seconds since 1970-01-01 UTC. The clock can move
-  backwards. A failed query or a time before the epoch raises clock_failure. $>
-::unix_seconds INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): U64
+DOC <$ The native reading preserves the fractional part and supports dates before 1970. $>
+PRIVATE(MODULE)
+::wall_reading INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): system::timespec64
 {
   VAR stamp system::timespec64;
   VAR result I32;
@@ -13,17 +13,43 @@ DOC <$ The system clock reports whole seconds since 1970-01-01 UTC. The clock ca
   } STATIC_ELSE {
     result := native_libc::clock_gettime(@clock 0, @output stamp<-);
   }
-  IF (result != 0 || stamp.seconds < 0) {
+  IF (result != 0) {
+    THROW clock_failure();
+  }
+  RETURN stamp;
+}
+
+::wall_nanoseconds INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): I128
+{
+  VAR stamp := wall_reading();
+  RETURN (stamp.seconds AS I128) * 1000000000 + (stamp.nanoseconds AS I128);
+}
+
+::unix_seconds INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): U64
+{
+  VAR stamp := wall_reading();
+  IF (stamp.seconds < 0) {
     THROW clock_failure();
   }
   RETURN stamp.seconds AS CHECKED U64;
 }
 
-::unix_seconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
+PRIVATE(MODULE) ::wall_ticks INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
 {
   VAR time system::windows::file_time;
   system::windows::get_system_time_as_file_time(@output time<-);
   VAR ticks U64 := (time.high AS U64) * 4294967296 + (time.low AS U64);
+  RETURN ticks;
+}
+
+::wall_nanoseconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): I128
+{
+  RETURN ((wall_ticks() AS I128) - 116444736000000000) * 100;
+}
+
+::unix_seconds INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): U64
+{
+  VAR ticks := wall_ticks();
   VAR seconds := ticks / 10000000;
   IF (seconds < 11644473600) {
     THROW clock_failure();

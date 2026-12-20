@@ -57,7 +57,10 @@
 #include <mimalloc-new-delete.h>
 #endif
 
+#include <charconv>
 #include <cstdint>
+#include <deque>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -121,21 +124,43 @@ class qxc_implementation
         return result;
     }
 
-    /**
-     * Returns true when qxc should emit detailed VMIR/LLVM/object diagnostic artifacts.
+    /** The scheduler can evaluate root requests from several target graphs concurrently.
+     * The driver consumes their results and publishes artifacts in configured target order.
      */
-    auto parse_debug_compile_output(int arg_count, char** arg_values, int first_option_index) -> bool
+    struct target_requests
     {
-        for (int i = first_option_index; i < arg_count; i++)
+        std::optional< quxlang::compiler_querygraph > graph;
+        std::future< bool > check;
+        std::future< quxlang::output_binary_artifacts_query::output_type > artifacts;
+        std::future< quxlang::static_test_results > static_tests;
+        std::exception_ptr submission_error;
+
+        target_requests(rpnx::querygraph::scheduler& scheduler, quxlang::source_bundle const& bundle,
+                        std::string const& name, quxlang::target_configuration const& config, bool check_only, bool debug_timing)
         {
-            if (std::string_view(arg_values[i]) == "--debug-compile-output")
+            try
             {
-                return true;
+                graph.emplace(scheduler, bundle, name, config.target_output_config, std::nullopt,
+                              rpnx::querygraph::graph::options{.enable_timing = debug_timing});
+                if (check_only)
+                {
+                    check = graph->raw_graph().async_make_request< quxlang::output_binaries_check_query >(std::monostate{});
+                }
+                else
+                {
+                    artifacts = graph->raw_graph().async_make_request< quxlang::output_binary_artifacts_query >(std::monostate{});
+                }
+                if (config.run_static_tests)
+                {
+                    static_tests = graph->raw_graph().async_make_request< quxlang::run_static_tests_query >(std::monostate{});
+                }
+            }
+            catch (quxlang::compilation_error const&)
+            {
+                submission_error = std::current_exception();
             }
         }
-
-        return false;
-    }
+    };
 
     /**
      * Converts a referenced routine symbol into the concrete functanoid qxc can emit.
@@ -626,8 +651,8 @@ class qxc_implementation
     {
         bool verbose = true;
         static constexpr std::string_view usage =
-            "Usage: qxc build <input directory> <output directory> [--debug-compile-output] [--debug-timing] [target,...]\n"
-            "       qxc check <input directory> [--debug-timing] [target,...]";
+            "Usage: qxc build <input directory> <output directory> [--debug-compile-output] [--debug-timing] [--max-concurrent-compiler-graphs N] [target,...]\n"
+            "       qxc check <input directory> [--debug-timing] [--max-concurrent-compiler-graphs N] [target,...]";
         if (argc < 2)
         {
             throw quxlang::compilation_error(std::string(usage));
@@ -651,15 +676,40 @@ class qxc_implementation
         {
             output = argv[3];
         }
-        bool const debug_compile_output = !check_only && parse_debug_compile_output(argc, argv, first_option_index);
+        bool debug_compile_output = false;
+        std::size_t max_concurrent_compiler_graphs = 1;
 
         bool debug_timing = false;
         std::optional< std::set< std::string > > configured_targets;
         for (std::size_t argument_index = static_cast< std::size_t >(first_option_index); argument_index < static_cast< std::size_t >(argc); ++argument_index)
         {
             std::string_view argument(argv[argument_index]);
+            constexpr std::string_view graph_option = "--max-concurrent-compiler-graphs";
+            if (argument == graph_option || argument.starts_with("--max-concurrent-compiler-graphs="))
+            {
+                if (argument == graph_option)
+                {
+                    if (++argument_index == static_cast< std::size_t >(argc))
+                    {
+                        throw quxlang::compilation_error("Missing value for --max-concurrent-compiler-graphs");
+                    }
+                    argument = argv[argument_index];
+                }
+                else
+                {
+                    argument.remove_prefix(graph_option.size() + 1);
+                }
+                auto const end = argument.data() + argument.size();
+                auto const result = std::from_chars(argument.data(), end, max_concurrent_compiler_graphs);
+                if (result.ec != std::errc{} || result.ptr != end || max_concurrent_compiler_graphs == 0)
+                {
+                    throw quxlang::compilation_error("--max-concurrent-compiler-graphs requires a positive integer");
+                }
+                continue;
+            }
             if (argument == "--debug-compile-output" && !check_only)
             {
+                debug_compile_output = true;
                 continue;
             }
             if (argument == "--debug-timing")
@@ -698,8 +748,18 @@ class qxc_implementation
 
         rpnx::querygraph::scheduler scheduler;
         bool any_failure = false;
-        for (auto const& [target_name, target_config] : input_srcs->targets)
+        std::deque< target_requests > pending;
+        auto next = input_srcs->targets.cbegin();
+        for (auto current = next; current != input_srcs->targets.cend(); ++current, pending.pop_front())
         {
+            while (pending.size() < max_concurrent_compiler_graphs && next != input_srcs->targets.cend())
+            {
+                pending.emplace_back(scheduler, *input_srcs, next->first, next->second, check_only, debug_timing);
+                ++next;
+            }
+
+            auto const& [target_name, target_config] = *current;
+            target_requests& requests = pending.front();
             active_target_name = target_name;
             try
             {
@@ -711,23 +771,17 @@ class qxc_implementation
                     }
                 }
 
-                quxlang::compiler_querygraph graph(
-                    scheduler, *input_srcs, target_name, target_config.target_output_config, std::nullopt,
-                    rpnx::querygraph::graph::options{.enable_timing = debug_timing});
-
+                if (requests.submission_error)
+                {
+                    std::rethrow_exception(requests.submission_error);
+                }
+                quxlang::compiler_querygraph& graph = *requests.graph;
                 if (check_only)
                 {
-                    std::future< bool > check_request = graph.raw_graph().async_make_request< quxlang::output_binaries_check_query >(std::monostate{});
-                    std::future< quxlang::static_test_results > static_tests_request;
-                    if (target_config.run_static_tests)
+                    (void)requests.check.get();
+                    if (requests.static_tests.valid())
                     {
-                        static_tests_request = graph.raw_graph().async_make_request< quxlang::run_static_tests_query >(std::monostate{});
-                    }
-                    check_request.get();
-                    if (target_config.run_static_tests)
-                    {
-                        quxlang::static_test_results test_results = static_tests_request.get();
-                        print_static_test_results(test_results);
+                        print_static_test_results(requests.static_tests.get());
                     }
                     std::cout << "Checked target: " << target_name << std::endl;
                     active_target_name.reset();
@@ -740,18 +794,10 @@ class qxc_implementation
                 std::filesystem::create_directories(output_dir);
                 try
                 {
-                    std::future< quxlang::output_binary_artifacts_query::output_type > artifacts_request =
-                        graph.raw_graph().async_make_request< quxlang::output_binary_artifacts_query >(std::monostate{});
-                    std::future< quxlang::static_test_results > static_tests_request;
-                    if (target_config.run_static_tests)
+                    auto artifacts = requests.artifacts.get();
+                    if (requests.static_tests.valid())
                     {
-                        static_tests_request = graph.raw_graph().async_make_request< quxlang::run_static_tests_query >(std::monostate{});
-                    }
-                    std::map< std::string, std::vector<std::byte> > artifacts = artifacts_request.get();
-                    if (target_config.run_static_tests)
-                    {
-                        quxlang::static_test_results test_results = static_tests_request.get();
-                        print_static_test_results(test_results);
+                        print_static_test_results(requests.static_tests.get());
                     }
 
                     for (std::pair< std::string const, std::vector<std::byte> > const& artifact_entry : artifacts)

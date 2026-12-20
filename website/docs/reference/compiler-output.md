@@ -21,6 +21,25 @@ Without a target list, all configured targets are compiled. Unknown target
 names are errors. Configuration validation covers the entire manifest before
 selection. Targets without outputs still run their enabled static tests.
 
+## Concurrent target compilation
+
+Both commands accept `--max-concurrent-compiler-graphs N` and
+`--max-concurrent-compiler-graphs=N` after the directory arguments. The value
+must be a positive decimal integer. The default is 1.
+
+```console
+qxc check ./bundle --max-concurrent-compiler-graphs 2 linux-x64,macos-arm64
+qxc build ./bundle ./out --max-concurrent-compiler-graphs=2
+```
+
+Each selected target has its own compiler graph and query cache. The graphs
+share the worker scheduler. The limit controls how many graphs can be active
+at once. It does not change the worker count or divide a single target into
+separate graphs. Increasing the limit can improve throughput when independent
+targets are available and increases peak memory consumption. The driver
+reports results and writes artifacts in target order. The limit does not
+enter the source bundle hash or change artifact contents.
+
 ## Checking without building
 
 ```console

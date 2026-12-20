@@ -1,0 +1,55 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT system AS platform;
+
+PRIVATE(MODULE)
+{
+  ::native_libc INCLUDE_IF(OS_IS_MACOS) ALIAS platform::macos;
+  ::native_libc INCLUDE_IF(OS_IS_FREEBSD) ALIAS platform::freebsd;
+  ::native_libc INCLUDE_IF(OS_IS_OPENBSD) ALIAS platform::openbsd;
+}
+
+::sleep_until INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@ARG:deadline monotonic::instant)
+{
+  LOOP DO {
+    VAR current := monotonic::now();
+    IF (current >= deadline) {
+      RETURN;
+    }
+    VAR remaining := (deadline - current).total_nanoseconds();
+    // A bounded request fits the signed seconds field of legacy Linux ABIs.
+    IF (remaining > 86400000000000) {
+      remaining := 86400000000000;
+    }
+    STATIC_IF (OS_IS_WINDOWS) {
+      platform::windows::sleep(@milliseconds ((remaining + 999999) / 1000000) AS CHECKED U32);
+    } STATIC_ELSE {
+      VAR request platform::timespec64;
+      request.seconds := remaining / 1000000000;
+      request.nanoseconds := remaining % 1000000000;
+      STATIC_IF (OS_IS_LINUX) {
+        VAR none MUT =>>BYTE;
+        STATIC_IF (SIZEOF(UINTPTR) == 8 || ARCH_IS_RISCV32) {
+          platform::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR request<-)), @rem none);
+        } STATIC_ELSE {
+          VAR legacy [2]I32;
+          legacy[0] := request.seconds AS CHECKED I32;
+          legacy[1] := request.nanoseconds AS CHECKED I32;
+          platform::linux::nanosleep(@req IBC_PUN#(CONST =>>BYTE)(@ADDR IBC_GETADDR(@PTR legacy[0]<-)), @rem none);
+        }
+      } STATIC_ELSE {
+        VAR none MUT->platform::timespec64;
+        native_libc::nanosleep(@request request<-, @remaining none);
+      }
+    }
+  }
+}
+
+::sleep_for INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@ARG:amount monotonic::duration)
+{
+  IF (amount.total_nanoseconds() > 0) {
+    sleep_until(monotonic::now() + amount);
+  }
+}

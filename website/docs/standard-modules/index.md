@@ -14,6 +14,7 @@ complexity and target restrictions.
 | Module | Contents |
 | --- | --- |
 | [`std`](std/index.md) | Containers, strings, ownership types, formatting, numerics, algorithms, threads, synchronization, futures, and coroutine support |
+| [`time`](time/index.md) | Gregorian calendars, Unix seconds, atomic time, native clocks and monotonic deadlines |
 | [`io`](io/index.md) | Native files, buffers, the asynchronous completion queue, and the asynchronous runtime |
 | [`compress`](compress/index.md) | gzip and zlib encoding, CRC-32 checksums |
 | [`png`](png/index.md) | Encoding of RGB and RGBA pixel buffers to PNG files and byte streams |
@@ -47,6 +48,7 @@ modules:
   system: {source: system}
   posix: {source: posix}
   std: {source: std}
+  time: {source: time}
   io: {source: io}
   compress: {source: compress}
   png: {source: png}

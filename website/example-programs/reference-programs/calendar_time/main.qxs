@@ -1,0 +1,13 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT time;
+
+::main FUNCTION(): I32
+{
+  VAR epoch := time::unix::instant(@seconds 0);
+  VAR earlier := epoch - time::unix::seconds(1);
+  VAR local := time::calendar::from_unix(@value earlier, @offset_seconds 3600);
+  std::println(time::calendar::format_iso8601(local));
+  RETURN 0;
+}

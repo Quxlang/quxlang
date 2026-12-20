@@ -1,0 +1,311 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT system AS platform;
+
+PRIVATE(MODULE) ::domain ENUM [unix_time DEFAULT, atomic_time, wall, steady, precise];
+
+::unix ALIAS clock#(@kind domain::unix_time, @integer I64);
+::atomic ALIAS clock#(@kind domain::atomic_time, @integer I128);
+::system ALIAS clock#(@kind domain::wall, @integer I128);
+::monotonic ALIAS clock#(@kind domain::steady, @integer I64);
+::high_resolution ALIAS clock#(@kind domain::precise, @integer I64);
+
+PRIVATE(MODULE) ::clock TEMPLATE(@kind VALUE domain, @integer TYPE) NAMESPACE
+{
+  ::now INCLUDE_IF(kind == domain::atomic_time && (OS_IS_LINUX || OS_IS_BSD || OS_IS_MACOS || OS_IS_WINDOWS))
+    FUNCTION(@table CONST& leap_second_table): instant
+  {
+    VAR wall := system::now();
+    VAR whole := wall AS APPROXIMATE unix::instant;
+    VAR start system::instant := whole;
+    VAR fraction duration := wall - start;
+    RETURN table.to_atomic(whole) + fraction;
+  }
+
+  ::now INCLUDE_IF(kind != domain::atomic_time && (OS_IS_LINUX || OS_IS_BSD || OS_IS_MACOS || OS_IS_WINDOWS))
+    FUNCTION(): instant
+  {
+    STATIC_IF (kind == domain::unix_time) {
+      RETURN system::now() AS APPROXIMATE instant;
+    }
+    STATIC_IF (kind == domain::wall) {
+      RETURN instant(@ticks RUNTIME_MODULE::wall_nanoseconds());
+    }
+    STATIC_IF (kind == domain::precise && OS_IS_LINUX) {
+      VAR reading platform::timespec64;
+      IF (platform::linux::clock_gettime(@clock 4, @output reading<-) != 0) {
+        THROW RUNTIME_MODULE::clock_failure();
+      }
+      RETURN instant(@ticks (reading.seconds *? 1000000000) +? reading.nanoseconds);
+    }
+    STATIC_IF (kind == domain::steady || (kind == domain::precise && OS_IS_LINUX == FALSE)) {
+      RETURN instant(@ticks RUNTIME_MODULE::monotonic_nanoseconds() AS CHECKED I64);
+    }
+  }
+
+  ::duration STRUCT
+  {
+    PRIVATE(MODULE) .ticks VAR integer;
+
+    PRIVATE(MODULE) .CONSTRUCTOR FUNCTION(@ticks integer)
+    {
+      .ticks := ticks;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::atomic_time || kind == domain::wall)
+      FUNCTION(@OTHER unix::duration)
+    {
+      .ticks := (OTHER.ticks AS I128) * 1000000000;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind != domain::unix_time) FUNCTION(@OTHER AUTO(source))
+      ENABLE_IF((SAME_TYPES(source, monotonic::duration) && kind != domain::steady)
+        || (SAME_TYPES(source, high_resolution::duration) && kind != domain::precise)
+        || (SAME_TYPES(source, atomic::duration) && kind == domain::wall)
+        || (SAME_TYPES(source, system::duration) && kind == domain::atomic_time))
+    {
+      .ticks := OTHER.ticks AS integer;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::steady || kind == domain::precise) FUNCTION(@CHECKED AUTO(source))
+      ENABLE_IF(SAME_TYPES(source, atomic::duration) || SAME_TYPES(source, system::duration))
+    {
+      .ticks := CHECKED.ticks AS CHECKED I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::steady || kind == domain::precise) FUNCTION(@ASSUME AUTO(source))
+      ENABLE_IF(SAME_TYPES(source, atomic::duration) || SAME_TYPES(source, system::duration))
+    {
+      .ticks := ASSUME.ticks AS ASSUME I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::steady || kind == domain::precise) FUNCTION(@CHECKED unix::duration)
+    {
+      .ticks := CHECKED.ticks *? 1000000000;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::steady || kind == domain::precise) FUNCTION(@ASSUME unix::duration)
+    {
+      .ticks := ASSUME.ticks * 1000000000;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@CHECKED AUTO(source))
+      ENABLE_IF(SAME_TYPES(source, atomic::duration) || SAME_TYPES(source, system::duration)
+        || SAME_TYPES(source, monotonic::duration) || SAME_TYPES(source, high_resolution::duration))
+    {
+      IF (CHECKED.ticks % 1000000000 != 0) {
+        THROW inexact_time();
+      }
+      .ticks := (CHECKED.ticks / 1000000000) AS CHECKED I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@ASSUME AUTO(source))
+      ENABLE_IF(SAME_TYPES(source, atomic::duration) || SAME_TYPES(source, system::duration)
+        || SAME_TYPES(source, monotonic::duration) || SAME_TYPES(source, high_resolution::duration))
+    {
+      .ticks := (ASSUME.ticks / 1000000000) AS ASSUME I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@APPROXIMATE AUTO(source))
+      ENABLE_IF(SAME_TYPES(source, atomic::duration) || SAME_TYPES(source, system::duration)
+        || SAME_TYPES(source, monotonic::duration) || SAME_TYPES(source, high_resolution::duration))
+    {
+      .ticks := (APPROXIMATE.ticks / 1000000000) AS CHECKED I64;
+    }
+
+    .OPERATOR+ FUNCTION(@OTHER duration) CONST: duration
+    {
+      RETURN duration(@ticks .ticks +? OTHER.ticks);
+    }
+
+    .OPERATOR- FUNCTION(@OTHER duration) CONST: duration
+    {
+      RETURN duration(@ticks .ticks -? OTHER.ticks);
+    }
+
+    .OPERATOR* FUNCTION(@OTHER integer) CONST: duration
+    {
+      RETURN duration(@ticks .ticks *? OTHER);
+    }
+
+    .OPERATOR/ FUNCTION(@OTHER integer) CONST: duration
+    {
+      RETURN duration(@ticks .ticks /? OTHER);
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER duration) CONST: ORDER
+    {
+      RETURN .ticks <=> OTHER.ticks;
+    }
+
+    .OPERATOR== FUNCTION(@OTHER duration) CONST: BOOL
+    {
+      RETURN .ticks == OTHER.ticks;
+    }
+
+    .total_nanoseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION() CONST: integer
+    {
+      RETURN .ticks;
+    }
+
+    .total_microseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION() CONST: integer
+    {
+      RETURN .ticks / 1000;
+    }
+
+    .total_milliseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION() CONST: integer
+    {
+      RETURN .ticks / 1000000;
+    }
+
+    .total_seconds FUNCTION() CONST: integer
+    {
+      STATIC_IF (kind == domain::unix_time) {
+        RETURN .ticks;
+      } STATIC_ELSE {
+        RETURN .ticks / 1000000000;
+      }
+    }
+
+    .total_minutes FUNCTION() CONST: integer
+    {
+      RETURN .total_seconds() / 60;
+    }
+
+    .total_hours FUNCTION() CONST: integer
+    {
+      RETURN .total_seconds() / 3600;
+    }
+
+    .total_days FUNCTION() CONST: integer
+    {
+      RETURN .total_seconds() / 86400;
+    }
+  }
+
+  ::instant STRUCT
+  {
+    PRIVATE(MODULE) .ticks VAR integer;
+
+    PRIVATE(MODULE) .CONSTRUCTOR FUNCTION(@ticks integer)
+    {
+      .ticks := ticks;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@seconds I64)
+    {
+      .ticks := seconds;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::atomic_time) FUNCTION(@nanoseconds I128)
+    {
+      .ticks := nanoseconds;
+    }
+
+    .seconds INCLUDE_IF(kind == domain::unix_time) FUNCTION() CONST: I64
+    {
+      RETURN .ticks;
+    }
+
+    .nanoseconds INCLUDE_IF(kind == domain::atomic_time) FUNCTION() CONST: I128
+    {
+      RETURN .ticks;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::wall) FUNCTION(@OTHER unix::instant)
+    {
+      .ticks := (OTHER.ticks AS I128) * 1000000000;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@CHECKED system::instant)
+    {
+      IF (CHECKED.ticks % 1000000000 != 0) {
+        THROW inexact_time();
+      }
+      .ticks := (CHECKED.ticks / 1000000000) AS CHECKED I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@ASSUME system::instant)
+    {
+      .ticks := (ASSUME.ticks / 1000000000) AS ASSUME I64;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(kind == domain::unix_time) FUNCTION(@APPROXIMATE system::instant)
+    {
+      // The Unix second containing a pre-epoch reading requires floor division.
+      VAR whole := APPROXIMATE.ticks / 1000000000;
+      IF (APPROXIMATE.ticks % 1000000000 < 0) {
+        whole--;
+      }
+      .ticks := whole AS CHECKED I64;
+    }
+
+    .OPERATOR+ FUNCTION(@OTHER duration) CONST: instant
+    {
+      RETURN instant(@ticks .ticks +? OTHER.ticks);
+    }
+
+    .OPERATOR- FUNCTION(@OTHER duration) CONST: instant
+    {
+      RETURN instant(@ticks .ticks -? OTHER.ticks);
+    }
+
+    .OPERATOR- FUNCTION(@OTHER instant) CONST: duration
+    {
+      RETURN duration(@ticks .ticks -? OTHER.ticks);
+    }
+
+    .OPERATOR<=> FUNCTION(@OTHER instant) CONST: ORDER
+    {
+      RETURN .ticks <=> OTHER.ticks;
+    }
+
+    .OPERATOR== FUNCTION(@OTHER instant) CONST: BOOL
+    {
+      RETURN .ticks == OTHER.ticks;
+    }
+  }
+
+  ::nanoseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION(@ARG:value integer): duration
+  {
+    RETURN duration(@ticks value);
+  }
+
+  ::microseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION(@ARG:value integer): duration
+  {
+    RETURN duration(@ticks value *? 1000);
+  }
+
+  ::milliseconds INCLUDE_IF(kind != domain::unix_time) FUNCTION(@ARG:value integer): duration
+  {
+    RETURN duration(@ticks value *? 1000000);
+  }
+
+  ::seconds FUNCTION(@ARG:value integer): duration
+  {
+    STATIC_IF (kind == domain::unix_time) {
+      RETURN duration(@ticks value);
+    } STATIC_ELSE {
+      RETURN duration(@ticks value *? 1000000000);
+    }
+  }
+
+  ::minutes FUNCTION(@ARG:value integer): duration
+  {
+    RETURN seconds(value *? 60);
+  }
+
+  ::hours FUNCTION(@ARG:value integer): duration
+  {
+    RETURN seconds(value *? 3600);
+  }
+
+  ::days FUNCTION(@ARG:value integer): duration
+  {
+    RETURN seconds(value *? 86400);
+  }
+}
+
+::inexact_time STRUCT
+{
+}

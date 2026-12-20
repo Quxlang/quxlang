@@ -1,0 +1,104 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::invalid_leap_table STRUCT
+{
+}
+
+::outside_leap_table STRUCT
+{
+}
+
+::unrepresentable_second STRUCT
+{
+}
+
+DOC <$ Each transition stores the new TAI minus UTC offset at the first Unix
+  second after the leap. The table covers a half-open interval of Unix time. $>
+::leap_second_table STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::transition STRUCT
+    {
+      .start VAR I64;
+      .offset VAR I32;
+    }
+
+    .entries VAR std::dynarr#transition;
+    .end VAR I64;
+
+    // The twelve years from 1958 through 1969 contain three leap days.
+    .atomic_second FUNCTION(@second I64, @offset I32) CONST: I128
+    {
+      RETURN (second AS I128) + 378691200 + (offset AS I128);
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@begin I64, @end I64, @initial_offset I32)
+  {
+    IF (begin >= end) {
+      THROW invalid_leap_table();
+    }
+    .end := end;
+    VAR initial transition;
+    initial.start := begin;
+    initial.offset := initial_offset;
+    .entries.push_back(initial);
+  }
+
+  .add FUNCTION(@effective I64, @offset I32) MUT
+  {
+    VAR difference := (offset AS I64) - (.entries.back().offset AS I64);
+    IF (effective <= .entries.back().start || effective >= .end || (difference != 1 && difference != -1)) {
+      THROW invalid_leap_table();
+    }
+    VAR entry transition;
+    entry.start := effective;
+    entry.offset := offset;
+    .entries.push_back(entry);
+  }
+
+  .to_atomic FUNCTION(@ARG:value unix::instant) CONST: atomic::instant
+  {
+    IF (value.ticks < .entries[0].start || value.ticks >= .end) {
+      THROW outside_leap_table();
+    }
+    VAR offset := .entries[0].offset;
+    LOOP VALUE(index SZ) FROM(1) UNTIL(.entries.size()) DO {
+      IF (value.ticks < .entries[index].start) {
+        IF (.entries[index].offset < offset && value.ticks == .entries[index].start - 1) {
+          THROW unrepresentable_second();
+        }
+        BREAK;
+      }
+      offset := .entries[index].offset;
+    }
+    RETURN atomic::instant(@nanoseconds .atomic_second(@second value.ticks, @offset offset) * 1000000000);
+  }
+
+  .to_unix FUNCTION(@ARG:value atomic::instant) CONST: unix::instant
+  {
+    IF (value.ticks % 1000000000 != 0) {
+      THROW inexact_time();
+    }
+    VAR second := value.ticks / 1000000000;
+    VAR offset := .entries[0].offset;
+    IF (second < .atomic_second(@second .entries[0].start, @offset offset)
+      || second >= .atomic_second(@second .end, @offset .entries.back().offset)) {
+      THROW outside_leap_table();
+    }
+    LOOP VALUE(index SZ) FROM(1) UNTIL(.entries.size()) DO {
+      VAR boundary := .atomic_second(@second .entries[index].start, @offset .entries[index].offset);
+      IF (second < boundary) {
+        IF (.entries[index].offset > offset && second == boundary - 1) {
+          THROW unrepresentable_second();
+        }
+        BREAK;
+      }
+      offset := .entries[index].offset;
+    }
+    RETURN unix::instant(@seconds (second - 378691200 - (offset AS I128)) AS CHECKED I64);
+  }
+}

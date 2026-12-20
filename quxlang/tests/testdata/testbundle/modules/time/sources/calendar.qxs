@@ -1,0 +1,286 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+::invalid_calendar STRUCT
+{
+}
+
+PRIVATE(MODULE) ::floor_divide FUNCTION(@value I128, @by I128): I128
+{
+  VAR quotient := value / by;
+  IF (value % by < 0) {
+    quotient--;
+  }
+  RETURN quotient;
+}
+
+::calendar NAMESPACE
+{
+  ::is_leap_year FUNCTION(@ARG:year I64): BOOL
+  {
+    RETURN year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  }
+
+  ::days_in_month FUNCTION(@year I64, @month U8): U8
+  {
+    IF (month < 1 || month > 12) {
+      THROW invalid_calendar();
+    }
+    IF (month == 2) {
+      IF (is_leap_year(year)) {
+        RETURN 29;
+      }
+      RETURN 28;
+    }
+    IF (month == 4 || month == 6 || month == 9 || month == 11) {
+      RETURN 30;
+    }
+    RETURN 31;
+  }
+
+  ::date STRUCT
+  {
+    .year VAR I64;
+    .month VAR U8;
+    .day VAR U8;
+
+    .valid FUNCTION() CONST: BOOL
+    {
+      RETURN .month >= 1 && .month <= 12 && .day >= 1 && .day <= days_in_month(@year .year, @month .month);
+    }
+
+    DOC <$ March starts each computational year so the leap day occurs at its end. $>
+    .days_since_epoch FUNCTION() CONST: I128
+    {
+      IF (.valid() == FALSE) {
+        THROW invalid_calendar();
+      }
+      VAR year := .year AS I128;
+      VAR month := .month AS I128;
+      IF (month <= 2) {
+        year--;
+        month += 12;
+      }
+      RETURN year * 365 + floor_divide(@value year, @by 4) - floor_divide(@value year, @by 100)
+        + floor_divide(@value year, @by 400) + ((153 * (month - 3) + 2) / 5) + (.day AS I128) - 719469;
+    }
+
+    .day_of_week FUNCTION() CONST: U8
+    {
+      RETURN (((((.days_since_epoch() + 3) % 7) + 7) % 7) + 1) AS CHECKED U8;
+    }
+
+    .day_of_year FUNCTION() CONST: U16
+    {
+      VAR first date;
+      first.year := .year;
+      first.month := 1;
+      first.day := 1;
+      RETURN (.days_since_epoch() - first.days_since_epoch() + 1) AS CHECKED U16;
+    }
+
+    .add_days FUNCTION(@ARG:count I64) CONST: date
+    {
+      RETURN from_days(.days_since_epoch() + (count AS I128));
+    }
+
+    .add_months FUNCTION(@ARG:count I64) CONST: date
+    {
+      IF (.valid() == FALSE) {
+        THROW invalid_calendar();
+      }
+      VAR index := (.year AS I128) * 12 + (.month AS I128) - 1 + (count AS I128);
+      VAR year := floor_divide(@value index, @by 12);
+      VAR result date;
+      result.year := year AS CHECKED I64;
+      result.month := (index - year * 12 + 1) AS CHECKED U8;
+      result.day := days_in_month(@year result.year, @month result.month);
+      IF (.day < result.day) {
+        result.day := .day;
+      }
+      RETURN result;
+    }
+
+    .add_years FUNCTION(@ARG:count I64) CONST: date
+    {
+      RETURN .add_months(count *? 12);
+    }
+  }
+
+  PRIVATE(MODULE) ::from_days FUNCTION(@ARG:days I128): date
+  {
+    VAR march_days := days + 719468;
+    VAR cycle := floor_divide(@value march_days, @by 146097);
+    VAR within := march_days - cycle * 146097;
+    VAR year := (within - (within / 1460) + (within / 36524) - (within / 146096)) / 365;
+    VAR ordinal := within - (365 * year + (year / 4) - (year / 100));
+    VAR month := (5 * ordinal + 2) / 153;
+    VAR result date;
+    result.day := (ordinal - ((153 * month + 2) / 5) + 1) AS CHECKED U8;
+    month += 3;
+    IF (month > 12) {
+      month -= 12;
+      year++;
+    }
+    result.month := month AS CHECKED U8;
+    result.year := (cycle * 400 + year) AS CHECKED I64;
+    RETURN result;
+  }
+
+  ::time_of_day STRUCT
+  {
+    .hour VAR U8;
+    .minute VAR U8;
+    .second VAR U8;
+    .microsecond VAR U32;
+
+    .valid FUNCTION() CONST: BOOL
+    {
+      RETURN .hour < 24 && .minute < 60 && .second < 60 && .microsecond < 1000000;
+    }
+
+    .since_midnight FUNCTION() CONST: I64
+    {
+      IF (.valid() == FALSE) {
+        THROW invalid_calendar();
+      }
+      RETURN ((.hour AS I64) * 3600 + (.minute AS I64) * 60 + (.second AS I64)) * 1000000 + (.microsecond AS I64);
+    }
+  }
+
+  ::duration STRUCT
+  {
+    .years VAR I64;
+    .months VAR I64;
+    .days VAR I64;
+    .microseconds VAR I64;
+  }
+
+  ::date_time STRUCT
+  {
+    .date VAR date;
+    .time VAR time_of_day;
+
+    .valid FUNCTION() CONST: BOOL
+    {
+      RETURN .date.valid() && .time.valid();
+    }
+
+    .OPERATOR+ FUNCTION(@OTHER duration) CONST: date_time
+    {
+      VAR adjusted := .date.add_years(OTHER.years).add_months(OTHER.months).add_days(OTHER.days);
+      RETURN from_microseconds(adjusted.days_since_epoch() * 86400000000
+        + (.time.since_midnight() AS I128) + (OTHER.microseconds AS I128));
+    }
+  }
+
+  PRIVATE(MODULE) ::from_microseconds FUNCTION(@ARG:value I128): date_time
+  {
+    VAR days := floor_divide(@value value, @by 86400000000);
+    VAR within := value - days * 86400000000;
+    VAR result date_time;
+    result.date := from_days(days);
+    result.time.hour := (within / 3600000000) AS CHECKED U8;
+    result.time.minute := (within / 60000000 % 60) AS CHECKED U8;
+    result.time.second := (within / 1000000 % 60) AS CHECKED U8;
+    result.time.microsecond := (within % 1000000) AS CHECKED U32;
+    RETURN result;
+  }
+
+  ::from_unix FUNCTION(@value unix::instant, @offset_seconds I32 DEFAULT(0)): date_time
+  {
+    IF (offset_seconds <= -86400 || offset_seconds >= 86400) {
+      THROW invalid_calendar();
+    }
+    RETURN from_microseconds(((value.ticks AS I128) + (offset_seconds AS I128)) * 1000000);
+  }
+
+  ::to_unix FUNCTION(@value date_time, @offset_seconds I32 DEFAULT(0)): unix::instant
+  {
+    IF (offset_seconds <= -86400 || offset_seconds >= 86400) {
+      THROW invalid_calendar();
+    }
+    IF (value.time.microsecond != 0) {
+      THROW inexact_time();
+    }
+    VAR seconds := value.date.days_since_epoch() * 86400
+      + ((value.time.since_midnight() / 1000000) AS I128) - (offset_seconds AS I128);
+    RETURN unix::instant(@seconds seconds AS CHECKED I64);
+  }
+
+  PRIVATE(MODULE) ::digits FUNCTION(@text CONST& std::string, @start SZ, @count SZ): U32
+  {
+    VAR result U32;
+    LOOP VALUE(index SZ) FROM(start) UNTIL(start + count) DO {
+      VAR character := text[index] AS U8;
+      IF (character < 48 || character > 57) {
+        THROW invalid_calendar();
+      }
+      result := result * 10 + (character AS U32) - 48;
+    }
+    RETURN result;
+  }
+
+  ::parse_iso8601 FUNCTION(@ARG:text CONST& std::string): date_time
+  {
+    VAR size := text.size();
+    IF (size < 19 || size > 26 || size == 20
+      || text[4] != '-' || text[7] != '-' || text[10] != 'T'
+      || text[13] != ':' || text[16] != ':') {
+      THROW invalid_calendar();
+    }
+    VAR result date_time;
+    result.date.year := digits(@text text, @start 0, @count 4) AS I64;
+    result.date.month := digits(@text text, @start 5, @count 2) AS CHECKED U8;
+    result.date.day := digits(@text text, @start 8, @count 2) AS CHECKED U8;
+    result.time.hour := digits(@text text, @start 11, @count 2) AS CHECKED U8;
+    result.time.minute := digits(@text text, @start 14, @count 2) AS CHECKED U8;
+    result.time.second := digits(@text text, @start 17, @count 2) AS CHECKED U8;
+    IF (size > 19) {
+      IF (text[19] != '.') {
+        THROW invalid_calendar();
+      }
+      result.time.microsecond := digits(@text text, @start 20, @count size - 20);
+      LOOP VALUE(index SZ) FROM(size) UNTIL(26) DO {
+        result.time.microsecond *= 10;
+      }
+    }
+    IF (result.valid() == FALSE) {
+      THROW invalid_calendar();
+    }
+    RETURN result;
+  }
+
+  PRIVATE(MODULE) ::append_digits FUNCTION(@text MUT& std::string, @value U32, @divisor U32)
+  {
+    LOOP WHILE (divisor > 0) DO {
+      text.push_back((48 + ((value / divisor) % 10)) AS CHECKED U8 AS BYTE);
+      divisor /= 10;
+    }
+  }
+
+  ::format_iso8601 FUNCTION(@ARG:value date_time): std::string
+  {
+    IF (value.valid() == FALSE || value.date.year < 0 || value.date.year > 9999) {
+      THROW invalid_calendar();
+    }
+    VAR text std::string;
+    text.reserve(26);
+    append_digits(@text text, @value value.date.year AS CHECKED U32, @divisor 1000);
+    text.push_back('-');
+    append_digits(@text text, @value value.date.month AS U32, @divisor 10);
+    text.push_back('-');
+    append_digits(@text text, @value value.date.day AS U32, @divisor 10);
+    text.push_back('T');
+    append_digits(@text text, @value value.time.hour AS U32, @divisor 10);
+    text.push_back(':');
+    append_digits(@text text, @value value.time.minute AS U32, @divisor 10);
+    text.push_back(':');
+    append_digits(@text text, @value value.time.second AS U32, @divisor 10);
+    IF (value.time.microsecond != 0) {
+      text.push_back('.');
+      append_digits(@text text, @value value.time.microsecond, @divisor 100000);
+    }
+    RETURN text;
+  }
+}
