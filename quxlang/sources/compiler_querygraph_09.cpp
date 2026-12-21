@@ -15,13 +15,13 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_7(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< function_builtin_spec >(function_builtin_impl);
-    graph.register_handler_function< function_declaration_spec >(function_declaration_impl);
-    graph.register_handler_function< function_ensig_init_with_spec >(function_ensig_init_with_impl);
-    graph.register_handler_function< function_instanciation_spec >(function_instanciation_impl);
-    graph.register_handler_function< function_pack_info_spec >(function_pack_info_impl);
-    graph.register_handler_function< function_param_names_spec >(function_param_names_impl);
-    graph.register_handler_function< function_positional_parameter_names_spec >(function_positional_parameter_names_impl);
-    graph.register_handler_function< function_primitive_spec >(function_primitive_impl);
-    graph.register_handler_function< functum_builtin_overloads_spec >(functum_builtin_overloads_impl);
+    graph.register_memoized_handler< function_builtin_spec >(function_builtin_impl);
+    graph.register_memoized_handler< function_declaration_spec >(function_declaration_impl);
+    graph.register_memoized_handler< function_ensig_init_with_spec >(function_ensig_init_with_impl);
+    graph.register_memoized_handler< function_instanciation_spec >(function_instanciation_impl);
+    graph.register_memoized_handler< function_pack_info_spec >(function_pack_info_impl);
+    graph.register_memoized_handler< function_param_names_spec >(function_param_names_impl);
+    graph.register_memoized_handler< function_positional_parameter_names_spec >(function_positional_parameter_names_impl);
+    graph.register_memoized_handler< function_primitive_spec >(function_primitive_impl);
+    graph.register_memoized_handler< functum_builtin_overloads_spec >(functum_builtin_overloads_impl);
 }

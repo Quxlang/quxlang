@@ -19,17 +19,17 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_5(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< active_subdeclarations_spec >(active_subdeclarations_impl);
-    graph.register_handler_function< active_symboid_subdeclarations_spec >(active_symboid_subdeclarations_impl);
-    graph.register_handler_function< convertible_by_call_spec >(convertible_by_call_impl);
-    graph.register_handler_function< declarations_spec >(declarations_impl);
-    graph.register_handler_function< ensig_argument_initialize_spec >(ensig_argument_initialize_impl);
-    graph.register_handler_function< ensig_initialize_spec >(ensig_initialize_impl);
-    graph.register_handler_function< ensig_tempars_spec >(ensig_tempars_impl);
-    graph.register_handler_function< enum_info_spec >(enum_info_impl);
-    graph.register_handler_function< fusion_alternatives_list_spec >(fusion_alternatives_list_impl);
-    graph.register_handler_function< include_if_is_active_spec >(include_if_is_active_impl);
-    graph.register_handler_function< union_info_spec >(union_info_impl);
-    graph.register_handler_function< variant_info_spec >(variant_info_impl);
-    graph.register_handler_function< exists_spec >(exists_impl);
+    graph.register_memoized_handler< active_subdeclarations_spec >(active_subdeclarations_impl);
+    graph.register_memoized_handler< active_symboid_subdeclarations_spec >(active_symboid_subdeclarations_impl);
+    graph.register_memoized_handler< convertible_by_call_spec >(convertible_by_call_impl);
+    graph.register_locally_cached_handler< declarations_spec >(declarations_impl);
+    graph.register_memoized_handler< ensig_argument_initialize_spec >(ensig_argument_initialize_impl);
+    graph.register_memoized_handler< ensig_initialize_spec >(ensig_initialize_impl);
+    graph.register_memoized_handler< ensig_tempars_spec >(ensig_tempars_impl);
+    graph.register_memoized_handler< enum_info_spec >(enum_info_impl);
+    graph.register_memoized_handler< fusion_alternatives_list_spec >(fusion_alternatives_list_impl);
+    graph.register_memoized_handler< include_if_is_active_spec >(include_if_is_active_impl);
+    graph.register_memoized_handler< union_info_spec >(union_info_impl);
+    graph.register_memoized_handler< variant_info_spec >(variant_info_impl);
+    graph.register_memoized_handler< exists_spec >(exists_impl);
 }

@@ -16,14 +16,14 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_1(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< argument_adaptation_is_better_fit_spec >(argument_adaptation_is_better_fit_impl);
-    graph.register_handler_function< argument_adaptation_rank_spec >(argument_adaptation_rank_impl);
-    graph.register_handler_function< argument_initialize_by_class_conversion_spec >(argument_initialize_by_class_conversion_impl);
-    graph.register_handler_function< argument_initialize_by_intrinsic_spec >(argument_initialize_by_intrinsic_impl);
-    graph.register_handler_function< argument_initialize_by_template_spec >(argument_initialize_by_template_impl);
-    graph.register_handler_function< antestatal_static_value_spec >(antestatal_static_value_impl);
-    graph.register_handler_function< asm_procedure_from_symbol_spec >(asm_procedure_from_symbol_impl);
-    graph.register_handler_function< bindable_by_reference_objectization_spec >(bindable_by_reference_objectization_impl);
-    graph.register_handler_function< bindable_by_reference_requalification_spec >(bindable_by_reference_requalification_impl);
-    graph.register_handler_function< bindable_by_temporary_materialization_spec >(bindable_by_temporary_materialization_impl);
+    graph.register_memoized_handler< argument_adaptation_is_better_fit_spec >(argument_adaptation_is_better_fit_impl);
+    graph.register_memoized_handler< argument_adaptation_rank_spec >(argument_adaptation_rank_impl);
+    graph.register_memoized_handler< argument_initialize_by_class_conversion_spec >(argument_initialize_by_class_conversion_impl);
+    graph.register_memoized_handler< argument_initialize_by_intrinsic_spec >(argument_initialize_by_intrinsic_impl);
+    graph.register_locally_cached_handler< argument_initialize_by_template_spec >(argument_initialize_by_template_impl);
+    graph.register_memoized_handler< antestatal_static_value_spec >(antestatal_static_value_impl);
+    graph.register_memoized_handler< asm_procedure_from_symbol_spec >(asm_procedure_from_symbol_impl);
+    graph.register_memoized_handler< bindable_by_reference_objectization_spec >(bindable_by_reference_objectization_impl);
+    graph.register_memoized_handler< bindable_by_reference_requalification_spec >(bindable_by_reference_requalification_impl);
+    graph.register_memoized_handler< bindable_by_temporary_materialization_spec >(bindable_by_temporary_materialization_impl);
 }

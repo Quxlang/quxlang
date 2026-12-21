@@ -11,9 +11,9 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_17(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< user_assignment_exists_spec >(user_assignment_exists_impl);
-    graph.register_handler_function< user_copy_ctor_exists_spec >(user_copy_ctor_exists_impl);
-    graph.register_handler_function< user_default_ctor_exists_spec >(user_default_ctor_exists_impl);
-    graph.register_handler_function< user_default_dtor_exists_spec >(user_default_dtor_exists_impl);
-    graph.register_handler_function< user_deserialize_exists_spec >(user_deserialize_exists_impl);
+    graph.register_memoized_handler< user_assignment_exists_spec >(user_assignment_exists_impl);
+    graph.register_memoized_handler< user_copy_ctor_exists_spec >(user_copy_ctor_exists_impl);
+    graph.register_memoized_handler< user_default_ctor_exists_spec >(user_default_ctor_exists_impl);
+    graph.register_memoized_handler< user_default_dtor_exists_spec >(user_default_dtor_exists_impl);
+    graph.register_memoized_handler< user_deserialize_exists_spec >(user_deserialize_exists_impl);
 }

@@ -13,11 +13,11 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_15(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< templex_builtins_spec >(templex_builtins_impl);
-    graph.register_handler_function< templex_builtin_templates_spec >(templex_builtin_templates_impl);
-    graph.register_handler_function< templex_initialize_spec >(templex_initialize_impl);
-    graph.register_handler_function< templex_select_template_spec >(templex_select_template_impl);
-    graph.register_handler_function< type_is_antestatal_spec >(type_is_antestatal_impl);
-    graph.register_handler_function< type_is_implicitly_datatype_spec >(type_is_implicitly_datatype_impl);
-    graph.register_handler_function< type_is_implicitly_comparable_spec >(type_is_implicitly_comparable_impl);
+    graph.register_memoized_handler< templex_builtins_spec >(templex_builtins_impl);
+    graph.register_memoized_handler< templex_builtin_templates_spec >(templex_builtin_templates_impl);
+    graph.register_memoized_handler< templex_initialize_spec >(templex_initialize_impl);
+    graph.register_memoized_handler< templex_select_template_spec >(templex_select_template_impl);
+    graph.register_memoized_handler< type_is_antestatal_spec >(type_is_antestatal_impl);
+    graph.register_memoized_handler< type_is_implicitly_datatype_spec >(type_is_implicitly_datatype_impl);
+    graph.register_memoized_handler< type_is_implicitly_comparable_spec >(type_is_implicitly_comparable_impl);
 }

@@ -14,12 +14,12 @@
 auto quxlang::detail::register_compiler_querygraph_handlers_13(compiler_querygraph& querygraph) -> void
 {
     auto& graph = querygraph.raw_graph();
-    graph.register_handler_function< source_file_id_spec >(source_file_id_impl);
-    graph.register_handler_function< source_file_index_spec >(source_file_index_impl);
-    graph.register_handler_function< source_file_name_spec >(source_file_name_impl);
-    graph.register_handler_function< static_test_vmir_spec >(static_test_vmir_impl);
-    graph.register_handler_function< string_static_value_spec >(string_static_value_impl);
-    graph.register_handler_function< numeric_static_value_spec >(numeric_static_value_impl);
-    graph.register_handler_function< symboid_spec >(symboid_impl);
-    graph.register_handler_function< unit_test_vmir_spec >(unit_test_vmir_impl);
+    graph.register_memoized_handler< source_file_id_spec >(source_file_id_impl);
+    graph.register_memoized_handler< source_file_index_spec >(source_file_index_impl);
+    graph.register_memoized_handler< source_file_name_spec >(source_file_name_impl);
+    graph.register_memoized_handler< static_test_vmir_spec >(static_test_vmir_impl);
+    graph.register_memoized_handler< string_static_value_spec >(string_static_value_impl);
+    graph.register_memoized_handler< numeric_static_value_spec >(numeric_static_value_impl);
+    graph.register_memoized_handler< symboid_spec >(symboid_impl);
+    graph.register_memoized_handler< unit_test_vmir_spec >(unit_test_vmir_impl);
 }
