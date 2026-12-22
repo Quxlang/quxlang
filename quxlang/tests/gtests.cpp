@@ -2,14 +2,17 @@
 
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
+#include <llvm/BinaryFormat/COFF.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/TargetParser/Triple.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/Endian.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/Object/COFF.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/MemoryBufferRef.h>
 #include <llvm/Support/Error.h>
@@ -3116,6 +3119,67 @@ TEST(llvm_backend, coalescible_whole_module_definitions_emit_independent_pe_obje
     ASSERT_GE(executable.size(), static_cast< std::size_t >(2));
     EXPECT_EQ(executable[0], std::byte{'M'});
     EXPECT_EQ(executable[1], std::byte{'Z'});
+}
+
+TEST(pe_linker, applies_relocations_beyond_the_coff_section_count_limit)
+{
+    // Each word in the section refers to the entry point by its image-relative address.
+    constexpr std::uint32_t relocation_count = 65536;
+    constexpr std::uint32_t section_start = llvm::COFF::Header16Size + llvm::COFF::SectionSize;
+    constexpr std::uint32_t table_start = section_start + relocation_count * 4;
+    constexpr std::uint32_t symbol_start = table_start + (relocation_count + 1) * llvm::COFF::RelocationSize;
+    std::vector< std::vector< std::byte > > objects(1);
+    std::vector< std::byte >& object = objects.front();
+    object.resize(symbol_start + llvm::COFF::Symbol16Size + 4);
+    llvm::support::endian::write16le(object.data(), llvm::COFF::IMAGE_FILE_MACHINE_AMD64);
+    llvm::support::endian::write16le(object.data() + 2, 1);
+    llvm::support::endian::write32le(object.data() + 8, symbol_start);
+    llvm::support::endian::write32le(object.data() + 12, 1);
+
+    std::byte* section = object.data() + llvm::COFF::Header16Size;
+    section[0] = std::byte{'s'};
+    llvm::support::endian::write32le(section + 16, relocation_count * 4);
+    llvm::support::endian::write32le(section + 20, section_start);
+    llvm::support::endian::write32le(section + 24, table_start);
+    llvm::support::endian::write16le(section + 32, UINT16_MAX);
+    llvm::support::endian::write32le(section + 36, llvm::COFF::IMAGE_SCN_CNT_CODE | llvm::COFF::IMAGE_SCN_MEM_EXECUTE |
+                                                    llvm::COFF::IMAGE_SCN_MEM_READ | llvm::COFF::IMAGE_SCN_LNK_NRELOC_OVFL);
+    std::byte* table = object.data() + table_start;
+    llvm::support::endian::write32le(table, relocation_count + 1);
+    for (std::uint32_t index = 0; index < relocation_count; ++index)
+    {
+        std::byte* record = table + (index + 1) * llvm::COFF::RelocationSize;
+        llvm::support::endian::write32le(record, index * 4);
+        llvm::support::endian::write16le(record + 8, llvm::COFF::IMAGE_REL_AMD64_ADDR32NB);
+    }
+    std::byte* symbol = object.data() + symbol_start;
+    symbol[0] = std::byte{'f'};
+    llvm::support::endian::write16le(symbol + 12, 1);
+    symbol[16] = std::byte{llvm::COFF::IMAGE_SYM_CLASS_EXTERNAL};
+    llvm::support::endian::write32le(symbol + llvm::COFF::Symbol16Size, 4);
+
+    quxlang::machine_target_info machine{
+        .cpu_type = quxlang::cpu::x86_64,
+        .os_type = quxlang::os::windows,
+        .binary_type = quxlang::binary::pe,
+    };
+    quxlang::pe_linker linker;
+    std::vector< std::byte > executable = linker.link_windows_executable(machine, objects, "f");
+    llvm::StringRef bytes(reinterpret_cast< char const* >(executable.data()), executable.size());
+    auto image = llvm::object::COFFObjectFile::create(llvm::MemoryBufferRef(bytes, "extended_relocations"));
+    ASSERT_TRUE(static_cast< bool >(image)) << llvm::toString(image.takeError());
+    ASSERT_NE((*image)->getPE32PlusHeader(), nullptr);
+    std::uint32_t entry = (*image)->getPE32PlusHeader()->AddressOfEntryPoint;
+    ASSERT_NE(entry, 0U);
+    ASSERT_NE((*image)->section_begin(), (*image)->section_end());
+    auto contents = (*image)->section_begin()->getContents();
+    ASSERT_TRUE(static_cast< bool >(contents)) << llvm::toString(contents.takeError());
+    ASSERT_GE(contents->size(), relocation_count * 4);
+    EXPECT_EQ(llvm::support::endian::read32le(contents->data()), entry);
+    EXPECT_EQ(llvm::support::endian::read32le(contents->data() + (relocation_count - 1) * 4), entry);
+
+    llvm::support::endian::write32le(table, UINT32_MAX);
+    EXPECT_THROW(linker.link_windows_executable(machine, objects, "f"), quxlang::compilation_error);
 }
 
 TEST(pe_linker, selects_comdat_definition_and_preserves_stepping_sections)

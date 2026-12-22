@@ -28,6 +28,7 @@ namespace
     constexpr std::uint32_t section_uninitialized = 0x00000080;
     constexpr std::uint32_t section_remove = 0x00000800;
     constexpr std::uint32_t section_comdat = 0x00001000;
+    constexpr std::uint32_t section_relocation_overflow = 0x01000000;
     constexpr std::uint32_t section_memory_execute = 0x20000000;
     constexpr std::uint32_t section_memory_read = 0x40000000;
     constexpr std::uint32_t section_memory_write = 0x80000000;
@@ -51,7 +52,7 @@ namespace
     {
         std::vector< std::byte > const& bytes;
 
-        void require(std::size_t offset, std::size_t size, std::string_view what) const
+        void require(std::size_t offset, std::uint64_t size, std::string_view what) const
         {
             if (offset > bytes.size() || size > bytes.size() - offset)
             {
@@ -232,18 +233,34 @@ namespace
             }
             std::uint32_t const raw_size = reader.u32(header + 16);
             std::uint32_t const raw_offset = reader.u32(header + 20);
-            std::uint32_t const relocation_offset = reader.u32(header + 24);
-            std::uint16_t const relocation_count = reader.u16(header + 32);
+            std::size_t relocation_offset = reader.u32(header + 24);
+            std::uint32_t record_count = reader.u16(header + 32);
             coff_section section{
                 .name = std::move(name),
                 .contents = raw_size == 0 ? std::vector< std::byte >{} : reader.bytes_at(raw_offset, raw_size),
                 .logical_size = std::max(reader.u32(header + 8), raw_size),
                 .characteristics = reader.u32(header + 36),
             };
-            reader.require(relocation_offset, std::size_t(relocation_count) * 10, "COFF relocations");
-            for (std::uint16_t relocation = 0; relocation < relocation_count; ++relocation)
+            constexpr std::size_t record_size = 10;
+            std::size_t first_relocation = 0;
+            if ((section.characteristics & section_relocation_overflow) != 0)
             {
-                std::size_t const position = relocation_offset + std::size_t(relocation) * 10;
+                // The first record stores the total number of records, including itself.
+                reader.require(relocation_offset, record_size, "COFF relocation count");
+                std::uint32_t extended_count = reader.u32(relocation_offset);
+                if (record_count != UINT16_MAX || extended_count <= UINT16_MAX ||
+                    reader.u32(relocation_offset + 4) != 0 || reader.u16(relocation_offset + 8) != 0)
+                {
+                    throw quxlang::semantic_compilation_error("Malformed COFF relocation overflow record");
+                }
+                record_count = extended_count;
+                first_relocation = 1;
+            }
+            reader.require(relocation_offset, std::uint64_t(record_count) * record_size, "COFF relocations");
+            section.relocations.reserve(record_count - first_relocation);
+            for (std::size_t relocation = first_relocation; relocation < record_count; ++relocation)
+            {
+                std::size_t position = relocation_offset + relocation * record_size;
                 section.relocations.push_back(coff_relocation{reader.u32(position), reader.u32(position + 4), reader.u16(position + 8)});
             }
             result.sections.push_back(std::move(section));
