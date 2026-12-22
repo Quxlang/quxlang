@@ -22,7 +22,20 @@ runtime and Linux system calls. A driver can declare `libc.so.6` or
 `libm.so.6` in its dependency table and call the supplied entry points
 without mapping either file. The executable needs no system ELF interpreter.
 
+## Motivation
 
+Quxlang programs are designed to compile hermetically without any C or C++ client side libraries.
+Furthermore, system libraries (e.g. Win32, glibc) are often inefficient, which sometimes merits
+reimplementation of system library features. (For example, Win32 malloc/free memory allocation
+is very slow, and GNU glibc/libstdc++ has notoriously bad exception unwinding performance).
+
+Using the glibc directly would force Quxlang to use inefficient system APIs and
+dynamic linking when faster static linking would be possible,
+on the other hand, many external drivers are compiled against the glibc ABI,
+and expect binary compatibility with it.
+
+XDL bridges the gap by providing glibc compatible ABIs to external drivers without linking in
+glibc itself.
 
 ## Example
 
