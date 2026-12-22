@@ -1,19 +1,26 @@
 # Module `xdl`
 
+XDL is the eXternal Driver Loader for Quxlang. 
 The external driver loader combines [`dynamic::library`](../dynamic/index.md)
-with a subset of the Linux glibc ABI. Static Quxlang programs use it to
-load trusted ELF64 drivers compiled against glibc. The loader is available
+with symbols needed to load various external drivers.
+
+For example, XDL can be used to load Vulkan drivers which are compiled against
+GNU glibc, despite the Quxlang runtime not linking against glibc. XDL provides
+glibc ABI compatible interfaces to external drivers that allows interop.
+
+Currently, the loader is available
 on Linux ARM64 and x86-64 when `ENVIRONMENT_IS_STATIC` is true.
+This is an implementation limitation, XDL support for loading drivers on
+all other platforms is planned. 
 
 XDL implements the supported imports in Quxlang and uses the static
 runtime and Linux system calls. A driver can declare `libc.so.6` or
 `libm.so.6` in its dependency table and call the supplied entry points
 without mapping either file. The executable needs no system ELF interpreter.
 
-!!! warning "Native execution"
-    Initializers, resolvers and driver code run with the privileges of the
-    application. Every supplied image, library search directory and native
-    procedure signature must be trusted.
+!!! warning "Experimental API"
+    The XDL API is experimental, and is likely to change before Quxlang 1.0,
+    in particular, as related to thread initialization.
 
 ## Example
 
