@@ -1,10 +1,14 @@
 # Module `xdl`
 
+!!! warning "Experimental API"
+    The XDL API is experimental, and is likely to change before Quxlang 1.0,
+    in particular, as related to thread initialization.
+    
 XDL is the eXternal Driver Loader for Quxlang. 
 The external driver loader combines [`dynamic::library`](../dynamic/index.md)
-with symbols needed to load various external drivers.
+with symbols needed to load various external "driver" libraries.
 
-For example, XDL can be used to load Vulkan drivers which are compiled against
+For example, XDL can be used to load Vulkan "drivers" which are compiled against
 GNU glibc, despite the Quxlang runtime not linking against glibc. XDL provides
 glibc ABI compatible interfaces to external drivers that allows interop.
 
@@ -18,9 +22,7 @@ runtime and Linux system calls. A driver can declare `libc.so.6` or
 `libm.so.6` in its dependency table and call the supplied entry points
 without mapping either file. The executable needs no system ELF interpreter.
 
-!!! warning "Experimental API"
-    The XDL API is experimental, and is likely to change before Quxlang 1.0,
-    in particular, as related to thread initialization.
+
 
 ## Example
 
