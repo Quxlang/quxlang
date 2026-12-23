@@ -1,0 +1,283 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::filesystem_runtime_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  ::worker_pause STRUCT
+  {
+    ::value_type ALIAS VOID;
+    .entered VAR MUT->std::semaphore;
+    .resume VAR MUT->std::semaphore;
+
+    .CONSTRUCTOR FUNCTION(@entered MUT& std::semaphore, @resume MUT& std::semaphore)
+    {
+      .entered := entered<-;
+      .resume := resume<-;
+    }
+
+    .execute FUNCTION() MUT
+    {
+      .entered->.release();
+      .resume->.acquire();
+    }
+  }
+
+  ::listing FUNCTION(@started MUT& std::semaphore, @path std::string) ASYNC: SZ
+  {
+    started.release();
+    VAR entries := read_directory(@path path);
+    RETURN entries.size();
+  }
+
+  ::marker FUNCTION() ASYNC: BOOL
+  {
+    RETURN TRUE;
+  }
+
+  DOC <$ The single scheduler worker can run another coroutine while the only
+    filesystem worker is occupied and directory enumeration is pending. $>
+  ::worker_progress UNIT_TEST
+  {
+    VAR root := create_temporary_directory();
+    DEFER {
+      remove_directory(@path root.string());
+    }
+    VAR entered std::semaphore;
+    VAR resume std::semaphore;
+    VAR started std::semaphore;
+    VAR runtime async_runtime :(@workers 1, @file_workers 1);
+    VAR paused := submit_operation#(filesystem_operation#worker_pause)(@runtime runtime,
+      @entered entered, @resume resume);
+    entered.acquire();
+    VAR released BOOL;
+    DEFER {
+      IF (released == FALSE) {
+        resume.release();
+      }
+    }
+    VAR pending := ON(runtime) RUN listing(@started started, @path root.string());
+    started.acquire();
+    VAR other := ON(runtime) RUN marker();
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP WHILE (other.is_ready() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+      RUNTIME_MODULE::yield_thread_execution();
+    }
+    VAR progressed := other.is_ready() && pending.is_ready() == FALSE;
+    resume.release();
+    released := TRUE;
+    paused.get();
+    TEST_ASSERT(other.get() && pending.get() == 0);
+    TEST_ASSERT(progressed);
+    runtime.drain();
+  }
+
+  ::open_iterator TEMPLATE(@T TYPE AUTO) FUNCTION(@path std::string) ASYNC: BOOL
+  {
+    LOOP ITEM(entry) IN(T(@path MOVE(path))) DO {
+      RETURN entry.name == "child";
+    }
+    RETURN FALSE;
+  }
+
+  ::continue_iterator FUNCTION(@cursor AUTO) ASYNC: SZ
+  {
+    VAR count SZ;
+    LOOP ITEM(entry) IN(cursor) DO {
+      count++;
+    }
+    RETURN count;
+  }
+
+  ::increment FUNCTION(@cursor AUTO) ASYNC: BOOL
+  {
+    RETURN cursor++;
+  }
+
+  ::pending_file_work FUNCTION(@runtime MUT& async_runtime): SZ
+  {
+    VAR pool MUT& file_work_pool := runtime.backend.stream_work;
+    pool.mutex.lock();
+    DEFER {
+      pool.mutex.unlock();
+    }
+    RETURN pool.outstanding;
+  }
+
+  DOC <$ A paused worker holds two initial reads, a flat refill and a recursive
+    descent. The scheduler can still run another coroutine and consume data
+    that a previous getdents64 call placed in the iterator's buffer. $>
+  ::iterator_worker_progress UNIT_TEST
+  {
+    VAR root := create_temporary_directory();
+    VAR child := root.join("child");
+    VAR first := child.join("first");
+    VAR second := child.join("second");
+    DEFER {
+      remove_directory(@path first.string(), @allow_missing TRUE);
+      remove_directory(@path second.string(), @allow_missing TRUE);
+      remove_directory(@path child.string(), @allow_missing TRUE);
+      remove_directory(@path root.string());
+    }
+    create_directory(@path child.string());
+    create_directory(@path first.string());
+    create_directory(@path second.string());
+    VAR flat directory_iterator :(@path root.string());
+    VAR recursive recursive_directory_iterator :(@path root.string());
+    VAR entered std::semaphore;
+    VAR resume std::semaphore;
+    VAR runtime async_runtime :(@workers 1, @file_workers 1);
+    VAR paused := submit_operation#(filesystem_operation#worker_pause)(@runtime runtime,
+      @entered entered, @resume resume);
+    entered.acquire();
+    VAR released BOOL;
+    DEFER {
+      IF (released == FALSE) {
+        resume.release();
+      }
+    }
+    VAR opening := ON(runtime) RUN open_iterator#directory_iterator(@path root.string());
+    VAR walking := ON(runtime) RUN open_iterator#recursive_directory_iterator(@path root.string());
+    VAR refill := ON(runtime) RUN continue_iterator(@cursor flat);
+    VAR descent := ON(runtime) RUN continue_iterator(@cursor recursive);
+    VAR deadline := RUNTIME_MODULE::BENCHMARK_CLOCK() + 5000000000;
+    LOOP WHILE (pending_file_work(@runtime runtime) < 5 && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+      RUNTIME_MODULE::yield_thread_execution();
+    }
+    VAR queued := pending_file_work(@runtime runtime) == 5;
+    VAR other := ON(runtime) RUN marker();
+    VAR buffered_progress BOOL := TRUE;
+    STATIC_IF(OS_IS_LINUX) {
+      VAR buffered directory_iterator :(@path child.string());
+      VAR step := ON(runtime) RUN increment(@cursor buffered);
+      LOOP WHILE (step.is_ready() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+        RUNTIME_MODULE::yield_thread_execution();
+      }
+      buffered_progress := step.is_ready() && step.get();
+    }
+    LOOP WHILE (other.is_ready() == FALSE && RUNTIME_MODULE::BENCHMARK_CLOCK() < deadline) DO {
+      RUNTIME_MODULE::yield_thread_execution();
+    }
+    VAR progressed := other.is_ready() && opening.is_ready() == FALSE && walking.is_ready() == FALSE &&
+      refill.is_ready() == FALSE && descent.is_ready() == FALSE;
+    resume.release();
+    released := TRUE;
+    paused.get();
+    TEST_ASSERT(other.get() && opening.get() && walking.get());
+    TEST_ASSERT(refill.get() == 1 && descent.get() == 3);
+    TEST_ASSERT(queued && progressed && buffered_progress);
+    runtime.drain();
+  }
+
+  ::closed_directory INCLUDE_IF(OS_IS_LINUX) FUNCTION(@reference file_ref): BOOL
+  {
+    TRY {
+      VAR status := reference.information();
+    } CATCH error CONST& filesystem_failure {
+      RETURN error.code == 9; // EBADF
+    }
+    RETURN FALSE;
+  }
+
+  DOC <$ The final iterator releases both the root and its active child when
+    a break leaves the loop before the next increment. $>
+  ::early_exit INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
+  {
+    VAR root := create_temporary_directory();
+    VAR child := root.join("child");
+    VAR leaf := child.join("leaf");
+    DEFER {
+      remove_directory(@path leaf.string(), @allow_missing TRUE);
+      remove_directory(@path child.string(), @allow_missing TRUE);
+      remove_directory(@path root.string());
+    }
+    create_directories(@path leaf.string());
+    VAR parent file_ref;
+    VAR nested file_ref;
+    LOOP ITER(cursor) ITEM(entry) IN(recursive_directory_iterator(@path root.string())) DO {
+      IF (cursor.depth() == 0) {
+        // Exercise the no-follow type lookup used on filesystems without d_type.
+        cursor.state->.entry.type := file_type::unknown;
+        CONTINUE;
+      }
+      TEST_ASSERT(entry.name == "leaf");
+      parent := cursor.state->.root.directory.reference();
+      nested := cursor.state->.stream().directory.reference();
+      BREAK;
+    }
+    TEST_ASSERT(parent.is_valid() && nested.is_valid());
+    TEST_ASSERT(closed_directory(@reference parent) && closed_directory(@reference nested));
+  }
+
+  DOC <$ These checks exercise the native submission layout even when process
+    policy prevents the creation of a kernel ring. $>
+  ::ring_request_layout INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
+  {
+    VAR opening open_request#(@access file_access::create_new) :(@path "item");
+    VAR open_entry io_uring_submission_entry;
+    opening.prepare(@entry open_entry);
+    TEST_ASSERT(open_entry.opcode == 18 && open_entry.descriptor == -100);
+    TEST_ASSERT(open_entry.length == 438);
+    TEST_ASSERT((open_entry.operation_flags #&& (system::linux::open_flags::excl AS U32)) != 0);
+    TEST_ASSERT((open_entry.operation_flags #&& (system::linux::open_flags::cloexec AS U32)) != 0);
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR open_entry.address.value) == 'i');
+
+    VAR resizing truncate_request :(@descriptor io_descriptor_ref(@native_handle 21), @size 4294967297);
+    VAR truncate_entry io_uring_submission_entry;
+    resizing.prepare(@entry truncate_entry);
+    TEST_ASSERT(truncate_entry.opcode == 55 && truncate_entry.descriptor == 21);
+    TEST_ASSERT(truncate_entry.offset == 4294967297);
+
+    VAR lookup status_request :(@path "link", @follow FALSE, @allow_missing FALSE);
+    VAR status_entry io_uring_submission_entry;
+    lookup.prepare(@entry status_entry);
+    TEST_ASSERT(status_entry.opcode == 21 && status_entry.descriptor == -100);
+    TEST_ASSERT(status_entry.operation_flags == 256 && status_entry.length == 2047);
+    TEST_ASSERT(status_entry.offset == ((IBC_GETADDR(@PTR lookup.record<-) - NULL) AS U64));
+
+    VAR moving change_request#(@change path_change::rename) :(@source "from", @destination "to");
+    VAR rename_entry io_uring_submission_entry;
+    moving.prepare(@entry rename_entry);
+    TEST_ASSERT(rename_entry.opcode == 35 && rename_entry.descriptor == -100);
+    TEST_ASSERT(rename_entry.length == (rename_entry.descriptor AS PARTIAL U32));
+    TEST_ASSERT(rename_entry.offset == ((IBC_GETADDR(@PTR moving.other[&0]) - NULL) AS U64));
+    TEST_ASSERT(IBC_LOAD#BYTE(@ADDR rename_entry.address.value) == 'f');
+
+    VAR removing change_request#(@change path_change::remove_directory) :(@path "directory");
+    VAR unlink_entry io_uring_submission_entry;
+    removing.prepare(@entry unlink_entry);
+    TEST_ASSERT(unlink_entry.opcode == 36 && unlink_entry.operation_flags == 512);
+  }
+
+  DOC <$ An unsupported opcode transfers the request to a worker without
+    retiring the runtime's outstanding count before the second submission. $>
+  ::unsupported_opcode INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
+  {
+    VAR runtime async_runtime :(@workers 1, @file_workers 1);
+    VAR operation filesystem_operation#status_request :(@runtime runtime,
+      @path ".", @follow TRUE, @allow_missing FALSE);
+    operation.completion.begin();
+    VAR completion io_uring_completion_result;
+    completion.result := -22;
+    completion.is_final := TRUE;
+    operation.on_notify(@completion completion);
+    runtime.drain();
+    TEST_ASSERT(operation.completion.is_finished());
+    TEST_ASSERT(operation.result().is_directory());
+  }
+
+  ::native_ring INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
+    SKIP_TEST_IF(linux_use_io_uring == FALSE || io_uring_available() == FALSE, "The target or runtime does not provide io_uring.")
+  {
+    VAR runtime async_runtime :(@entries 32, @workers 1, @file_workers 0);
+    TEST_ASSERT(runtime.uses_io_uring());
+    VAR pending := runtime.submit_information(@path ".");
+    TEST_ASSERT(pending.get().is_directory());
+    VAR directory := runtime.submit_create_temporary_directory();
+    VAR path := directory.get();
+    VAR removed := runtime.submit_remove_directory(@path path.string());
+    removed.get();
+    runtime.drain();
+  }
+}

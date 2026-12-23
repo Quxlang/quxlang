@@ -1,0 +1,194 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  ::path_storage INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) ALIAS std::dynarr#BYTE;
+  ::path_storage INCLUDE_IF(OS_IS_WINDOWS) ALIAS std::dynarr#U16;
+
+  ::encode_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@ARG:path CONST& std::string): path_storage
+  {
+    STATIC_IF(OS_IS_WINDOWS) {
+      RETURN terminated_windows_path(path);
+    } STATIC_ELSE {
+      RETURN terminated_posix_path(path);
+    }
+  }
+
+  ::path_change ENUM [create_directory, remove_directory, remove_file, rename, hard_link, symbolic_link];
+
+  DOC <$ Each specialization owns exactly the paths required by one native operation.
+    A rename and a link operation retain both pathnames through completion. $>
+  ::change_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) TEMPLATE(@change VALUE path_change) STRUCT
+  {
+    ::value_type ALIAS VOID;
+    ::two_paths STATIC BOOL := change == path_change::rename || change == path_change::hard_link || change == path_change::symbolic_link;
+    .path VAR path_storage;
+    .other INCLUDE_IF(two_paths) VAR path_storage;
+    .allow_missing VAR BOOL;
+    .mode INCLUDE_IF(change == path_change::create_directory && OS_IS_WINDOWS == FALSE) VAR U32;
+
+    .CONSTRUCTOR INCLUDE_IF(two_paths == FALSE) FUNCTION(@path CONST& std::string,
+      @allow_missing BOOL DEFAULT(FALSE), @mode U32 DEFAULT(511))
+      :> .path:(@OTHER encode_path(path))
+    {
+      .allow_missing := allow_missing;
+      STATIC_IF(change == path_change::create_directory && OS_IS_WINDOWS == FALSE) {
+        .mode := mode;
+      }
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(two_paths) FUNCTION(@source CONST& std::string, @destination CONST& std::string)
+      :> .path:(@OTHER encode_path(source)), .other:(@OTHER encode_path(destination))
+    {
+    }
+
+    .complete INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32) CONST
+    {
+      IF (result < 0) {
+        VAR code := posix_error_number(@result result);
+        IF (.allow_missing && code == 2) {
+          RETURN;
+        }
+        THROW filesystem_failure(@code code AS ASSUME U32);
+      }
+    }
+
+    .execute INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST
+    {
+      VAR path := IBC_GETADDR(@PTR .path[&0]);
+      STATIC_IF(change == path_change::create_directory) {
+        .complete(@result system::linux::create_directory_at(@directory -100, @name path, @mode .mode));
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_directory) {
+        .complete(@result system::linux::unlink_at(@directory -100, @name path, @flags 512));
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_file) {
+        .complete(@result system::linux::unlink_at(@directory -100, @name path, @flags 0));
+      } STATIC_ELSE STATIC_IF(change == path_change::rename) {
+        .complete(@result system::linux::rename_at(@from_directory -100, @source path, @to_directory -100,
+          @destination IBC_GETADDR(@PTR .other[&0])));
+      } STATIC_ELSE STATIC_IF(change == path_change::hard_link) {
+        .complete(@result system::linux::hard_link_at(@from_directory -100, @source path, @to_directory -100,
+          @destination IBC_GETADDR(@PTR .other[&0]), @flags 0));
+      } STATIC_ELSE {
+        .complete(@result system::linux::symbolic_link_at(@target path, @directory -100, @name IBC_GETADDR(@PTR .other[&0])));
+      }
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) CONST
+    {
+      entry.descriptor := -100; // AT_FDCWD
+      entry.address.value := IBC_GETADDR(@PTR .path[&0]);
+      STATIC_IF(change == path_change::create_directory) {
+        entry.opcode := 37; // IORING_OP_MKDIRAT
+        entry.length := .mode;
+      } STATIC_ELSE STATIC_IF(two_paths) {
+        entry.offset := (IBC_GETADDR(@PTR .other[&0]) - NULL) AS U64;
+        STATIC_IF(change == path_change::symbolic_link) {
+          entry.opcode := 38; // IORING_OP_SYMLINKAT
+        } STATIC_ELSE {
+          entry.length := entry.descriptor AS PARTIAL U32;
+          STATIC_IF(change == path_change::rename) {
+            entry.opcode := 35; // IORING_OP_RENAMEAT
+          } STATIC_ELSE {
+            entry.opcode := 39; // IORING_OP_LINKAT
+          }
+        }
+      } STATIC_ELSE {
+        entry.opcode := 36; // IORING_OP_UNLINKAT
+        STATIC_IF(change == path_change::remove_directory) {
+          entry.operation_flags := 512; // AT_REMOVEDIR
+        }
+      }
+    }
+
+    .execute INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION() CONST
+    {
+      STATIC_IF(change == path_change::create_directory) {
+        .complete(@result native_posix_calls::create_directory(@path .path[&0], @mode .mode));
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_directory) {
+        .complete(@result native_posix_calls::remove_directory(@path .path[&0]));
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_file) {
+        .complete(@result native_posix_calls::unlink(@path .path[&0]));
+      } STATIC_ELSE STATIC_IF(change == path_change::rename) {
+        .complete(@result native_posix_calls::rename(@source .path[&0], @destination .other[&0]));
+      } STATIC_ELSE STATIC_IF(change == path_change::hard_link) {
+        .complete(@result native_posix_calls::create_hard_link(@source .path[&0], @destination .other[&0]));
+      } STATIC_ELSE {
+        .complete(@result native_posix_calls::create_symbolic_link(@target .path[&0], @path .other[&0]));
+      }
+    }
+
+    .execute INCLUDE_IF(OS_IS_WINDOWS) FUNCTION() CONST
+    {
+      VAR result I32;
+      STATIC_IF(change == path_change::create_directory) {
+        result := system::windows::create_directory_w(@path .path[&0], @security_attributes NULL);
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_directory) {
+        result := system::windows::remove_directory_w(@path .path[&0]);
+      } STATIC_ELSE STATIC_IF(change == path_change::remove_file) {
+        result := system::windows::delete_file_w(@path .path[&0]);
+      } STATIC_ELSE STATIC_IF(change == path_change::rename) {
+        result := system::windows::move_file_ex_w(@source .path[&0], @destination .other[&0], @flags 1);
+      } STATIC_ELSE {
+        result := system::windows::create_hard_link_w(@source .path[&0], @destination .other[&0], @security_attributes NULL);
+      }
+      IF (result == 0) {
+        VAR code := system::windows::get_last_error();
+        IF (.allow_missing && (code == 2 || code == 3)) {
+          RETURN;
+        }
+        THROW filesystem_failure(@code code);
+      }
+    }
+  }
+}
+
+DOC <$ Creates one directory. Its parent must exist and its name must be unused. $>
+::create_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string)
+{
+  VAR request change_request#(@change path_change::create_directory) :(@path path);
+  request.execute();
+}
+
+DOC <$ Removes one file or symbolic link. The operation never removes the link target. $>
+::remove_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE))
+{
+  VAR request change_request#(@change path_change::remove_file) :(@path path, @allow_missing allow_missing);
+  request.execute();
+}
+
+DOC <$ Removes one empty directory. $>
+::remove_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE))
+{
+  VAR request change_request#(@change path_change::remove_directory) :(@path path, @allow_missing allow_missing);
+  request.execute();
+}
+
+DOC <$ Moves a directory entry and permits native replacement of an existing file. $>
+::rename INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source CONST& std::string, @destination CONST& std::string)
+{
+  VAR request change_request#(@change path_change::rename) :(@source source, @destination destination);
+  request.execute();
+}
+
+DOC <$ Creates a second directory entry for an existing file. $>
+::create_hard_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source CONST& std::string, @destination CONST& std::string)
+{
+  VAR request change_request#(@change path_change::hard_link) :(@source source, @destination destination);
+  request.execute();
+}
+
+DOC <$ Creates a symbolic link that stores the supplied target spelling. $>
+::create_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@target CONST& std::string, @path CONST& std::string)
+{
+  VAR request change_request#(@change path_change::symbolic_link) :(@source target, @destination path);
+  request.execute();
+}

@@ -20,6 +20,27 @@ a non-owning `io::file_ref`, and `release()` transfers responsibility back to th
 empties the source. Destruction closes an owned file. Explicit `close()` releases
 ownership before attempting the native close and reports its success.
 
+Native targets support directory enumeration and creation, metadata queries,
+renames, hard links, removals and whole-file transfers. `io::information` follows
+the last symbolic link and `io::link_information` reports the entry itself.
+`file.information()` queries an open object. `file.truncate(@size length)`
+changes its length. `file.synchronize()` requests synchronization of that object.
+`io::native_path` selects the target’s path syntax.
+
+`io::directory_iterator` traverses one directory. `io::recursive_directory_iterator`
+visits each directory before its children. Both work as single-pass ranges in
+`LOOP ITEM` and as explicit iterators. Copies share a position. The recursive
+iterator supports `depth()`, `disable_recursion_pending()` and `pop()`. An I/O
+coroutine consumes buffered entries directly and suspends for native reads.
+The runtime provides `submit_directory_iterator`, `submit_recursive_directory_iterator`
+and `submit_advance` for explicit future-based traversal.
+
+A filesystem call in an I/O coroutine keeps its path arguments alive through
+completion. The explicit `submit_` members of `io::async_runtime` return futures.
+For example, `submit_open_read` returns a future that delivers an owning file.
+Linux uses io_uring for supported single requests. Blocking operations and
+multi-step helpers run in a bounded file worker pool.
+
 A read into a caller-provided buffer accepts `@buffer_ref io::buffer_ref(@data bytes, @size count)`
 and returns `VOID`, with an optional `@read_count WRITE& SZ` output. An allocating read accepts `@max_bytes` or
 `@exact_bytes` and returns a new `io::buffer`; it accepts no input buffer.
@@ -68,8 +89,9 @@ synchronized buffers. Windows positioned operations require handles opened with
 The constructor accepts `@workers`, `@file_workers`, and `@entries`. The default
 scheduler size is the number of online logical processors. The default file
 worker limit is 2, and the default capacity of each Linux io_uring is 256
-entries. The scheduler requires a positive worker count. Backends that use
-file workers require a positive file worker limit. Explicit
+entries. The scheduler requires a positive worker count. The epoll, kqueue and Windows
+backends require a positive file worker limit. A Linux runtime using io_uring
+accepts a limit of zero and can then start one fallback worker. Explicit
 `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes`, and
 `submit_write_bytes_partial` calls return futures with the logical results of
 their corresponding byte-transfer methods.

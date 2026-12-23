@@ -1,0 +1,215 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A failed close can report a delayed write error. The owner releases the
+    descriptor before the native call so unwinding never retries that close. $>
+  ::close_output INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@output MUT& file)
+  {
+    VAR descriptor := output.release().descriptor;
+    STATIC_IF(OS_IS_WINDOWS) {
+      IF (system::windows::close_handle(@handle descriptor.native_handle()) == 0) {
+        THROW filesystem_failure(@code system::windows::get_last_error());
+      }
+    } STATIC_ELSE {
+      VAR result := native_posix_calls::close(@fd descriptor.native_handle());
+      IF (result < 0) {
+        THROW filesystem_failure(@code posix_error_number(@result result) AS ASSUME U32);
+      }
+    }
+  }
+
+  DOC <$ An unpredictable sibling name and exclusive creation avoid a separate
+    existence check. The caller never takes ownership of a pre-existing entry. $>
+  ::temporary_name INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@directory CONST& native_path): native_path
+  {
+    VAR random [16]BYTE;
+    STATIC_IF(OS_IS_LINUX) {
+      VAR offset SZ;
+      LOOP WHILE (offset < random.SIZE()) DO {
+        VAR count := system::linux::getrandom(@output random[&offset], @length random.SIZE() - offset, @flags 0);
+        IF (count == (0 AS SZ) - 4) {
+          CONTINUE;
+        }
+        IF (count > random.SIZE() - offset) {
+          THROW filesystem_failure(@code ((0 AS SZ) - count) AS CHECKED U32);
+        }
+        IF (count == 0) {
+          THROW filesystem_failure(@code 5); // EIO
+        }
+        offset += count;
+      }
+    } STATIC_ELSE STATIC_IF(OS_IS_WINDOWS) {
+      IF (system::windows::process_random(@output random[&0], @length random.SIZE()) == 0) {
+        THROW filesystem_failure(@code 31); // ERROR_GEN_FAILURE
+      }
+    } STATIC_ELSE {
+      IF (native_posix_calls::getentropy(@output random[&0], @length random.SIZE()) != 0) {
+        THROW filesystem_failure(@code native_posix_calls::errno_location()-> AS ASSUME U32);
+      }
+    }
+    VAR digits std::string := "0123456789abcdef";
+    VAR name std::string := ".qux-";
+    name.reserve(name.size() + random.SIZE() * 2);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(random.SIZE()) DO {
+      VAR value := random[index] AS U8 AS SZ;
+      name.push_back(digits[value #-- 4]);
+      name.push_back(digits[value #&& 15]);
+    }
+    RETURN directory.join(native_path(MOVE(name)));
+  }
+
+  DOC <$ Cleanup preserves the original failure if removal also fails. $>
+  ::discard_temporary INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& native_path)
+  {
+    TRY {
+      remove_file(@path path.string(), @allow_missing TRUE);
+    } CATCH DEFAULT {}
+  }
+
+  ::open_temporary INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& native_path): file
+  {
+    VAR request open_request#(@access file_access::temporary) :(@path path.string());
+    RETURN request.execute();
+  }
+}
+
+DOC <$ A native temporary path names a newly created, closed file. The caller owns the directory entry. $>
+::create_temporary_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@directory CONST& std::string DEFAULT(".")): std::string
+{
+  VAR name := temporary_name(@directory native_path(directory));
+  VAR output := open_temporary(@path name);
+  TRY {
+    close_output(@output output);
+    RETURN name.string();
+  } CATCH DEFAULT {
+    discard_temporary(@path name);
+    RETHROW;
+  }
+}
+
+DOC <$ The function creates a unique directory. The initial POSIX mode is 0700 subject to the process umask. $>
+::create_temporary_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@directory CONST& std::string DEFAULT(".")): native_path
+{
+  VAR name := temporary_name(@directory native_path(directory));
+  VAR request change_request#(@change path_change::create_directory) :(@path name.string(), @mode 448);
+  request.execute();
+  RETURN MOVE(name);
+}
+
+DOC <$ The result contains the file prefix through the first EOF or max_bytes,
+  whichever occurs first. Reading does not depend on a prior size query. $>
+::read_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @max_bytes SZ DEFAULT((0 AS SZ) #!!)): buffer
+{
+  VAR input := open_read(@path path);
+  VAR bytes buffer;
+  VAR block SZ := 8192;
+  LOOP WHILE (bytes.size() < max_bytes) DO {
+    VAR offset := bytes.size();
+    IF (block > max_bytes - offset) {
+      block := max_bytes - offset;
+    }
+    bytes.resize(offset + block);
+    VAR count SZ;
+    input.read_bytes(@buffer_ref buffer_ref(@data bytes[&offset], @size block), @read_count count);
+    IF (count < block) {
+      bytes.resize(offset + count);
+      BREAK;
+    }
+    IF (block < 65536) {
+      block *= 2;
+    }
+  }
+  RETURN MOVE(bytes);
+}
+
+DOC <$ The function creates or truncates the destination, writes the complete view and checks the final close. $>
+::write_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer_ref:bytes buffer_const_ref): SZ
+{
+  VAR output := open_replace(@path path);
+  VAR written := output.write_bytes(@buffer_ref bytes);
+  close_output(@output output);
+  RETURN written;
+}
+
+DOC <$ Each native write starts at the then-current end. A large transfer may issue multiple writes. $>
+::append_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer_ref:bytes buffer_const_ref): SZ
+{
+  VAR output := open_append(@path path);
+  VAR written := output.write_bytes(@buffer_ref bytes);
+  close_output(@output output);
+  RETURN written;
+}
+
+DOC <$ The destination changes in a single native rename after the sibling file
+  has been written and closed. The operation does not promise crash durability. $>
+::write_file_atomic INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer_ref:bytes buffer_const_ref): SZ
+{
+  VAR destination native_path := path;
+  VAR temporary := temporary_name(@directory destination.parent_path());
+  VAR replacement change_request#(@change path_change::rename) :(@source temporary.string(), @destination path);
+  VAR output := open_temporary(@path temporary);
+  TRY {
+    VAR written := output.write_bytes(@buffer_ref bytes);
+    close_output(@output output);
+    replacement.execute();
+    RETURN written;
+  } CATCH DEFAULT {
+    output.close();
+    discard_temporary(@path temporary);
+    RETHROW;
+  }
+}
+
+DOC <$ The destination must be absent. The copy transfers file contents in bounded
+  storage. A failed transfer can leave a partially written new file. $>
+::copy_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source CONST& std::string, @destination CONST& std::string): U64
+{
+  VAR input := open_read(@path source);
+  VAR output := open_create_new(@path destination);
+  VAR block buffer;
+  block.resize(65536);
+  VAR total U64;
+  LOOP DO {
+    VAR count SZ;
+    input.read_bytes(@buffer_ref buffer_ref(@buffer block), @read_count count);
+    IF (count != 0) {
+      output.write_bytes(@buffer_ref buffer_const_ref(@data block[&0], @size count));
+      total += count AS U64;
+    }
+    IF (count != block.size()) {
+      BREAK;
+    }
+  }
+  close_output(@output output);
+  RETURN total;
+}
+
+::write_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer:bytes buffer): SZ
+{
+  RETURN write_file(@path path, @buffer_ref buffer_const_ref(@buffer bytes));
+}
+
+::append_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer:bytes buffer): SZ
+{
+  RETURN append_file(@path path, @buffer_ref buffer_const_ref(@buffer bytes));
+}
+
+::write_file_atomic INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @buffer:bytes buffer): SZ
+{
+  RETURN write_file_atomic(@path path, @buffer_ref buffer_const_ref(@buffer bytes));
+}

@@ -1,0 +1,547 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+::filesystem_operations INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  ::metadata_predicates DUAL_TEST
+  {
+    VAR entry io::directory_entry;
+    TEST_ASSERT(entry.name.empty() && entry.type == io::file_type::unknown);
+    VAR metadata io::file_information;
+    TEST_ASSERT(metadata.exists() == FALSE);
+    metadata.type := io::file_type::regular_file;
+    TEST_ASSERT(metadata.exists() && metadata.is_regular_file());
+    TEST_ASSERT(metadata.is_directory() == FALSE);
+    metadata.type := io::file_type::directory;
+    TEST_ASSERT(metadata.is_directory() && metadata.is_regular_file() == FALSE);
+    metadata.type := io::file_type::symbolic_link;
+    TEST_ASSERT(metadata.is_symbolic_link() && metadata.is_directory() == FALSE);
+    TEST_ASSERT(SAME_TYPES(io::read_file#(@path CONST& std::string)::RETURN_TYPE, io::buffer));
+    TEST_ASSERT(SAME_TYPES(io::async_runtime::.submit_open_read#(@THIS MUT& io::async_runtime,
+      @path CONST& std::string)::RETURN_TYPE, std::future#io::file));
+  }
+
+  ::directory_lifecycle UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR parent := root.join("one");
+    VAR child := parent.join("two");
+    VAR source := child.join("content");
+    VAR renamed := child.join("renamed");
+    VAR link := child.join("other");
+    DEFER {
+      io::remove_file(@path link.string(), @allow_missing TRUE);
+      io::remove_file(@path renamed.string(), @allow_missing TRUE);
+      io::remove_file(@path source.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path parent.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    TEST_ASSERT(io::current_directory().is_absolute());
+    TEST_ASSERT(io::read_directory(@path root.string()).empty());
+    io::create_directories(@path child.string());
+    io::create_directories(@path child.string());
+    TEST_ASSERT(io::is_directory(@path child.string()));
+    TEST_ASSERT(io::exists(@path source.string()) == FALSE);
+    VAR owner := io::open_create_new(@path source.string());
+    TEST_ASSERT(owner.write_bytes(@buffer_ref "abc") == 3);
+    owner.synchronize();
+    VAR rejected BOOL;
+    TRY {
+      VAR duplicate := io::open_create_new(@path source.string());
+    } CATCH error CONST& I32 {
+      rejected := error != 0;
+    }
+    TEST_ASSERT(rejected);
+    TEST_ASSERT(io::is_regular_file(@path source.string()));
+    TEST_ASSERT(owner.information().size == 3);
+    rejected := FALSE;
+    TRY {
+      io::create_directories(@path source.string());
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0;
+    }
+    TEST_ASSERT(rejected);
+    io::rename(@source source.string(), @destination renamed.string());
+    TEST_ASSERT(io::exists(@path source.string()) == FALSE);
+    VAR entries := io::read_directory(@path child.string());
+    TEST_ASSERT(entries.size() == 1);
+    TEST_ASSERT(entries[0].name == "renamed");
+    TEST_ASSERT(entries[0].type == io::file_type::regular_file || entries[0].type == io::file_type::unknown);
+    io::create_hard_link(@source renamed.string(), @destination link.string());
+    TEST_ASSERT(owner.reference().information().link_count == 2);
+    TEST_ASSERT(io::information(@path link.string()).size == 3);
+    TEST_ASSERT(owner.close());
+    rejected := FALSE;
+    TRY {
+      io::remove_directory(@path child.string());
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0;
+    }
+    TEST_ASSERT(rejected);
+  }
+
+  ::links_and_permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR target := root.join("target");
+    VAR link := root.join("symbolic");
+    DEFER {
+      io::remove_file(@path link.string(), @allow_missing TRUE);
+      io::remove_file(@path target.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_symbolic_link(@target "target", @path link.string());
+    TEST_ASSERT(io::is_symbolic_link(@path link.string()));
+    TEST_ASSERT(io::link_information(@path link.string()).is_symbolic_link());
+    TEST_ASSERT(io::exists(@path link.string()) == FALSE);
+    TEST_ASSERT(io::read_symbolic_link(@path link.string()) == "target");
+    TEST_ASSERT(io::write_file(@path target.string(), @buffer_ref "abc") == 3);
+    TEST_ASSERT(io::information(@path link.string()).is_regular_file());
+    VAR permissions := io::file_permissions::read_user #|| io::file_permissions::write_user;
+    io::set_permissions(@path target.string(), @permissions permissions);
+    TEST_ASSERT((io::information(@path link.string()).permissions AS U32) == 384);
+    io::remove_file(@path link.string());
+    TEST_ASSERT(io::is_regular_file(@path target.string()));
+    VAR spelling std::string;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(150) DO {
+      spelling.push_back('a');
+      spelling.push_back('/');
+    }
+    io::create_symbolic_link(@path link.string(), @target spelling);
+    TEST_ASSERT(io::read_symbolic_link(@path link.string()).string() == spelling);
+  }
+
+  ::whole_files UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR path := io::create_temporary_path(@directory root.string());
+    VAR copy := root.join("copy");
+    DEFER {
+      io::remove_file(@path copy.string(), @allow_missing TRUE);
+      io::remove_file(@path path, @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    TEST_ASSERT(io::read_file(@path path).empty());
+    TEST_ASSERT(io::write_file(@path path, @buffer_ref "first") == 5);
+    TEST_ASSERT(io::append_file(@path path, @buffer_ref " second") == 7);
+    TEST_ASSERT(io::read_file(@path path, @max_bytes 0).empty());
+    VAR prefix := io::read_file(@path path, @max_bytes 5);
+    TEST_ASSERT(io::buffer_const_ref(@buffer prefix).content_equals("first"));
+    VAR old := io::open_read(@path path);
+    VAR bytes io::buffer;
+    bytes.resize(70001);
+    bytes[0] := 'a';
+    bytes[8192] := 'b';
+    bytes[65536] := 'c';
+    bytes[70000] := 'd';
+    TEST_ASSERT(io::write_file_atomic(@path path, @buffer MOVE(bytes)) == 70001);
+    VAR previous := old.read_bytes(@exact_bytes 12);
+    TEST_ASSERT(io::buffer_const_ref(@buffer previous).content_equals("first second"));
+    TEST_ASSERT(old.close());
+    TEST_ASSERT(io::copy_file(@source path, @destination copy.string()) == 70001);
+    VAR after := io::read_file(@path copy.string());
+    TEST_ASSERT(after.size() == 70001);
+    TEST_ASSERT(after[0] == 'a' && after[8192] == 'b' && after[65536] == 'c' && after[70000] == 'd');
+    VAR rejected BOOL;
+    TRY {
+      io::copy_file(@source path, @destination copy.string());
+    } CATCH error CONST& I32 {
+      rejected := error != 0;
+    }
+    TEST_ASSERT(rejected && io::information(@path copy.string()).size == 70001);
+  }
+
+  ::truncate_cursor UNIT_TEST
+  {
+    VAR path := io::create_temporary_path();
+    DEFER {
+      io::remove_file(@path path);
+    }
+    VAR owner := io::open_read_write(@path path);
+    owner.write_bytes(@buffer_ref "abc");
+    owner.truncate(@size 1);
+    TEST_ASSERT(owner.information().size == 1);
+    owner.write_bytes(@buffer_ref "z");
+    TEST_ASSERT(owner.information().size == 4);
+    owner.reference().truncate(@size 12);
+    TEST_ASSERT(owner.information().size == 12);
+    VAR rejected BOOL;
+    TRY {
+      owner.truncate(@size 9223372036854775808);
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0;
+    }
+    TEST_ASSERT(rejected && owner.information().size == 12);
+    owner.truncate();
+    TEST_ASSERT(owner.information().size == 0);
+    TEST_ASSERT(owner.close());
+  }
+
+  ::failed_changes UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR original := root.join("keep");
+    VAR directory := root.join("directory");
+    DEFER {
+      io::remove_file(@path original.string());
+      io::remove_directory(@path directory.string());
+      io::remove_directory(@path root.string());
+    }
+    io::write_file(@path original.string(), @buffer_ref "unchanged");
+    io::create_directory(@path directory.string());
+    VAR invalid std::string := original.string();
+    invalid.push_back(0);
+    invalid.push_back('x');
+    VAR rejected BOOL;
+    TRY {
+      io::remove_file(@path invalid);
+    } CATCH error CONST& I32 {
+      rejected := error == -1;
+    }
+    TEST_ASSERT(rejected && io::is_regular_file(@path original.string()));
+    rejected := FALSE;
+    TRY {
+      io::write_file_atomic(@path directory.string(), @buffer_ref "discarded");
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0;
+    }
+    TEST_ASSERT(rejected && io::is_directory(@path directory.string()));
+    TEST_ASSERT(io::read_directory(@path root.string()).size() == 2);
+  }
+
+  DOC <$ The filename contains a supplementary Unicode scalar. On Windows the
+    conversion to UTF-16 requires a surrogate pair in both directions. $>
+  ::directory_name_encoding UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR name std::string := "entry-";
+    name.push_back(240 AS BYTE);
+    name.push_back(159 AS BYTE);
+    name.push_back(141 AS BYTE);
+    name.push_back(142 AS BYTE);
+    VAR path := root.join(name);
+    DEFER {
+      io::remove_file(@path path.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    {
+      VAR data io::buffer;
+      data.push_back('x');
+      VAR discarded := runtime.submit_write_file(@path path.string(), @buffer MOVE(data));
+    }
+    runtime.drain();
+    VAR entries := io::read_directory(@path root.string());
+    TEST_ASSERT(entries.size() == 1 && entries[0].name.string() == name);
+    TEST_ASSERT(io::information(@path path.string()).size == 1);
+  }
+
+  ::invalid_descriptor UNIT_TEST
+  {
+    VAR empty io::file_ref;
+    VAR rejected BOOL;
+    TRY {
+      VAR unexpected := empty.information();
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0;
+    }
+    TEST_ASSERT(rejected);
+    STATIC_IF(OS_IS_LINUX) {
+      // A descriptor query must never turn AT_FDCWD into a lookup of ".".
+      VAR reserved io::file_ref :(@descriptor io::io_descriptor_ref(@native_handle -100));
+      rejected := FALSE;
+      TRY {
+        VAR unexpected := reserved.information();
+      } CATCH error CONST& io::filesystem_failure {
+        rejected := error.code == 9;
+      }
+      TEST_ASSERT(rejected);
+    }
+  }
+
+  ::visit_large_directory FUNCTION(@cursor AUTO, @prefix_size SZ) AUTOASYNC: SZ
+  {
+    VAR seen [90]BOOL;
+    VAR count SZ;
+    LOOP ITEM(entry) IN(cursor) DO {
+      VAR name CONST& std::string := entry.name.string();
+      TEST_ASSERT(name.size() == prefix_size + 2);
+      VAR tens := (name[prefix_size] AS U8 AS SZ) - 65;
+      VAR units := (name[prefix_size + 1] AS U8 AS SZ) - 48;
+      VAR index SZ := (tens * 10) + units;
+      TEST_ASSERT(index < seen.SIZE() && seen[index] == FALSE);
+      seen[index] := TRUE;
+      count++;
+    }
+    RETURN count;
+  }
+
+  DOC <$ The names span multiple getdents64 buffers or hosted read-ahead batches. $>
+  ::large_directory UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR name std::string;
+    STATIC_IF(OS_IS_LINUX) {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(200) DO {
+        name.push_back('x');
+      }
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(90) DO {
+      name.push_back((65 + (index / 10)) AS CHECKED U8 AS BYTE);
+      name.push_back((48 + (index % 10)) AS CHECKED U8 AS BYTE);
+      VAR entry := io::open_create_new(@path root.join(name).string());
+      TEST_ASSERT(entry.close());
+      name.pop_back();
+      name.pop_back();
+    }
+    VAR entries := io::read_directory(@path root.string());
+    DEFER {
+      LOOP ITEM(entry) IN(entries) DO {
+        io::remove_file(@path root.join(entry.name).string());
+      }
+      io::remove_directory(@path root.string());
+    }
+    TEST_ASSERT(entries.size() == 90);
+    VAR flat io::directory_iterator :(@path root.string());
+    TEST_ASSERT(visit_large_directory(@cursor flat, @prefix_size name.size()) == 90 && flat.at_end());
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR opening := runtime.submit_recursive_directory_iterator(@path root.string());
+    VAR cursor := opening.get();
+    VAR count := ON(runtime) RUN visit_large_directory(@cursor cursor, @prefix_size name.size());
+    TEST_ASSERT(count.get() == 90 && cursor.at_end());
+  }
+}
+
+::filesystem_async INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  ::exercise FUNCTION(@root io::native_path) ASYNC: BOOL
+  {
+    VAR child := root.join("child");
+    VAR path := child.join("original");
+    VAR result := child.join("result");
+    io::create_directories(@path child.string());
+    VAR output := io::open_create_new(@path path.string());
+    TEST_ASSERT(output.write_bytes(@buffer_ref "first") == 5);
+    output.truncate(@size 8);
+    TEST_ASSERT(output.information().size == 8);
+    VAR reference := output.reference();
+    reference.truncate(@size 5);
+    reference.synchronize();
+    TEST_ASSERT(output.information().size == 5);
+    TEST_ASSERT(output.close());
+    TEST_ASSERT(io::append_file(@path path.string(), @buffer_ref " second") == 7);
+    VAR lookup := GO io::information(@path path.string());
+    VAR reading := GO io::read_file(@path path.string());
+    VAR metadata := AWAIT(lookup);
+    VAR contents := AWAIT(reading);
+    TEST_ASSERT(metadata.is_regular_file() && metadata.size == 12);
+    TEST_ASSERT(io::buffer_const_ref(@buffer contents).content_equals("first second"));
+    io::rename(@source path.string(), @destination result.string());
+    VAR entries := io::read_directory(@path child.string());
+    TEST_ASSERT(entries.size() == 1 && entries[0].name == "result");
+    TEST_ASSERT(io::exists(@path path.string()) == FALSE);
+    TEST_ASSERT(io::is_regular_file(@path result.string()));
+    io::remove_file(@path result.string());
+    io::remove_directory(@path child.string());
+    RETURN io::is_directory(@path root.string());
+  }
+
+  ::ordinary_calls UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR pending := ON(runtime) RUN exercise(@root root);
+    TEST_ASSERT(pending.get());
+    runtime.drain();
+    io::remove_directory(@path root.string());
+  }
+
+  ::submission_ownership UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR created := runtime.submit_create_temporary_directory();
+    VAR root := created.get();
+    VAR path := root.join("owned");
+    VAR renamed := root.join("renamed");
+    VAR missing := root.join("missing");
+    VAR submitted_name std::string := path.string();
+    VAR data io::buffer;
+    data.push_back('a');
+    data.push_back(0);
+    data.push_back('b');
+    VAR written := runtime.submit_write_file_atomic(@path submitted_name, @buffer MOVE(data));
+    submitted_name.push_back('x');
+    TEST_ASSERT(written.get() == 3);
+    VAR opened := runtime.submit_open_read_write(@path path.string());
+    VAR owner := opened.get();
+    VAR synchronized := runtime.submit_synchronize(@descriptor owner.reference().descriptor);
+    synchronized.get();
+    VAR by_descriptor := runtime.submit_information(@descriptor owner.reference().descriptor);
+    VAR by_owner := ON(runtime) RUN owner.information();
+    VAR by_path := ON(runtime) RUN io::information(@path path.string());
+    TEST_ASSERT(by_path.get().size == 3);
+    TEST_ASSERT(by_descriptor.get().is_regular_file());
+    TEST_ASSERT(by_owner.get().size == 3);
+    VAR resized := runtime.submit_truncate(@descriptor owner.reference().descriptor, @size 4);
+    resized.get();
+    TEST_ASSERT(owner.information().size == 4);
+    VAR restored := ON(runtime) RUN owner.truncate(@size 3);
+    restored.get();
+    VAR closing := runtime.submit_close(@file MOVE(owner));
+    TEST_ASSERT(owner.is_open() == FALSE && closing.get());
+    VAR moved := runtime.submit_rename(@source path.string(), @destination renamed.string());
+    moved.get();
+    VAR listing := runtime.submit_read_directory(@path root.string());
+    VAR entries := listing.get();
+    TEST_ASSERT(entries.size() == 1 && entries[0].name == "renamed");
+    VAR read := runtime.submit_read_file(@path renamed.string());
+    VAR contents := read.get();
+    TEST_ASSERT(contents.size() == 3 && contents[0] == 'a' && contents[1] == 0 && contents[2] == 'b');
+    VAR absent := runtime.submit_open_read(@path missing.string(), @allow_missing TRUE);
+    TEST_ASSERT(absent.get().is_open() == FALSE);
+    VAR failed := runtime.submit_information(@path missing.string());
+    VAR caught BOOL;
+    TRY {
+      VAR unexpected := failed.get();
+    } CATCH error CONST& io::filesystem_failure {
+      caught := error.code != 0;
+    }
+    TEST_ASSERT(caught);
+    VAR present := runtime.submit_exists(@path renamed.string());
+    VAR regular := runtime.submit_is_regular_file(@path renamed.string());
+    VAR directory := runtime.submit_is_directory(@path root.string());
+    VAR symbolic := runtime.submit_is_symbolic_link(@path renamed.string());
+    TEST_ASSERT(present.get() && regular.get() && directory.get() && symbolic.get() == FALSE);
+    VAR removed := runtime.submit_remove_file(@path renamed.string());
+    removed.get();
+    VAR finished := runtime.submit_remove_directory(@path root.string());
+    finished.get();
+    runtime.drain();
+  }
+
+  ::submitted_file_changes UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("subdirectory");
+    VAR destination := child.join("copy");
+    VAR additional := root.join("link");
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR current := runtime.submit_current_directory();
+    TEST_ASSERT(current.get() == io::current_directory());
+    VAR creating := runtime.submit_create_directory(@path child.string());
+    creating.get();
+    VAR existing := runtime.submit_create_directories(@path child.string());
+    existing.get();
+    VAR temporary := runtime.submit_create_temporary_path(@directory child.string());
+    VAR path := temporary.get();
+    DEFER {
+      io::remove_file(@path additional.string(), @allow_missing TRUE);
+      io::remove_file(@path destination.string(), @allow_missing TRUE);
+      io::remove_file(@path path, @allow_missing TRUE);
+      io::remove_directory(@path child.string());
+      io::remove_directory(@path root.string());
+    }
+    VAR replacing := runtime.submit_open_replace(@path path);
+    VAR first := replacing.get();
+    TEST_ASSERT(first.is_open() && first.close());
+    VAR write := runtime.submit_write_file(@path path, @buffer_ref "ab");
+    TEST_ASSERT(write.get() == 2);
+    VAR opening := runtime.submit_open_append(@path path);
+    VAR second := opening.get();
+    TEST_ASSERT(second.write_bytes(@buffer_ref "c") == 1 && second.close());
+    VAR suffix io::buffer;
+    suffix.push_back('d');
+    VAR appending := runtime.submit_append_file(@path path, @buffer MOVE(suffix));
+    TEST_ASSERT(appending.get() == 1);
+    VAR copying := runtime.submit_copy_file(@source path, @destination destination.string());
+    TEST_ASSERT(copying.get() == 4);
+    VAR linking := runtime.submit_create_hard_link(@source destination.string(), @destination additional.string());
+    linking.get();
+    VAR replacing_contents := runtime.submit_write_file_atomic(@path destination.string(), @buffer_ref "changed");
+    TEST_ASSERT(replacing_contents.get() == 7);
+    VAR original := io::read_file(@path additional.string());
+    TEST_ASSERT(io::buffer_const_ref(@buffer original).content_equals("abcd"));
+    VAR replacement := io::read_file(@path destination.string());
+    TEST_ASSERT(io::buffer_const_ref(@buffer replacement).content_equals("changed"));
+    runtime.drain();
+  }
+
+  ::submitted_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR link := root.join("link");
+    DEFER {
+      io::remove_file(@path link.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR permissions := io::file_permissions::read_user #|| io::file_permissions::write_user #|| io::file_permissions::execute_user;
+    VAR changed := runtime.submit_set_permissions(@path root.string(), @permissions permissions);
+    changed.get();
+    VAR linking := runtime.submit_create_symbolic_link(@path link.string(), @target "missing");
+    linking.get();
+    VAR description := runtime.submit_link_information(@path link.string());
+    VAR spelling := runtime.submit_read_symbolic_link(@path link.string());
+    VAR missing := runtime.submit_information(@path link.string(), @allow_missing TRUE);
+    TEST_ASSERT(description.get().is_symbolic_link());
+    TEST_ASSERT(spelling.get() == "missing");
+    TEST_ASSERT(missing.get().exists() == FALSE);
+    runtime.drain();
+  }
+
+  DOC <$ Concurrent submissions can exceed both the file worker limit and the
+    configured capacity of one ring. Draining precedes consumption of the futures. $>
+  ::concurrent_submissions UNIT_TEST
+  {
+    VAR path := io::create_temporary_path();
+    DEFER {
+      io::remove_file(@path path);
+    }
+    io::write_file(@path path, @buffer_ref "abcdefgh");
+    VAR runtime io::async_runtime :(@entries 32, @workers 3, @file_workers 2);
+    VAR lookups [96]std::future#io::file_information;
+    VAR reads [96]std::future#io::buffer;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(lookups.SIZE()) DO {
+      lookups[index] := runtime.submit_information(@path path);
+      reads[index] := runtime.submit_read_file(@path path, @max_bytes index % 9);
+    }
+    runtime.drain();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(lookups.SIZE()) DO {
+      TEST_ASSERT(lookups[index].is_ready() && reads[index].is_ready());
+      TEST_ASSERT(lookups[index].get().size == 8);
+      VAR bytes := reads[index].get();
+      TEST_ASSERT(bytes.size() == index % 9);
+      IF (bytes.size() != 0) {
+        TEST_ASSERT(bytes[0] == 'a');
+      }
+    }
+  }
+
+  ::drain_and_errors UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR path := root.join("opened");
+    VAR completed std::future#io::file;
+    {
+      VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+      VAR bad := ON(runtime) RUN io::open_read(@path path.string());
+      VAR caught BOOL;
+      TRY {
+        VAR unexpected := bad.get();
+      } CATCH error CONST& I32 {
+        caught := error != 0;
+      }
+      TEST_ASSERT(caught);
+      completed := runtime.submit_open_create_new(@path path.string());
+    }
+    TEST_ASSERT(completed.is_ready());
+    VAR owner := completed.get();
+    TEST_ASSERT(owner.is_open() && owner.close());
+    io::remove_file(@path path.string());
+    io::remove_directory(@path root.string());
+  }
+}

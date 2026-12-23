@@ -1,0 +1,525 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  ::close_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT MOVE_ONLY
+  {
+    ::value_type ALIAS BOOL;
+    .owner VAR file;
+
+    .CONSTRUCTOR FUNCTION(@owner TEMP& file) :> .owner:(@OTHER MOVE(owner))
+    {
+    }
+
+    .execute FUNCTION() MUT: BOOL
+    {
+      RETURN .owner.close();
+    }
+  }
+
+  ::synchronize_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    ALIAS descriptor_request#(@resize FALSE);
+  ::truncate_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    ALIAS descriptor_request#(@resize TRUE);
+
+  ::descriptor_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@resize VALUE BOOL) STRUCT
+  {
+    ::value_type ALIAS VOID;
+    .descriptor VAR io_descriptor_ref;
+    .length INCLUDE_IF(resize) VAR I64;
+
+    .CONSTRUCTOR INCLUDE_IF(resize == FALSE) FUNCTION(@descriptor io_descriptor_ref)
+    {
+      .descriptor := descriptor;
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(resize) FUNCTION(@descriptor io_descriptor_ref, @size U64 DEFAULT(0))
+    {
+      .descriptor := descriptor;
+      IF (size > 9223372036854775807) {
+        STATIC_IF(OS_IS_WINDOWS) {
+          THROW filesystem_failure(@code 87); // ERROR_INVALID_PARAMETER
+        } STATIC_ELSE {
+          THROW filesystem_failure(@code 22); // EINVAL
+        }
+      }
+      .length := size AS ASSUME I64;
+    }
+
+    .execute INCLUDE_IF(OS_IS_WINDOWS) FUNCTION() CONST
+    {
+      VAR result I32;
+      STATIC_IF(resize) {
+        // FileEndOfFileInfo sets the size without changing the shared cursor.
+        result := system::windows::set_file_information(@handle .descriptor.native_handle(),
+          @information_class 6, @input IBC_GETADDR(@PTR .length<-), @size 8);
+      } STATIC_ELSE {
+        result := system::windows::flush_file_buffers(@handle .descriptor.native_handle());
+      }
+      IF (result == 0) {
+        THROW filesystem_failure(@code system::windows::get_last_error());
+      }
+    }
+
+    .execute INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION() CONST
+    {
+      STATIC_IF(resize) {
+        .complete(@result native_posix_calls::truncate_file(@descriptor .descriptor.native_handle(), @length .length));
+      } STATIC_ELSE {
+        .complete(@result native_posix_calls::synchronize_file(@descriptor .descriptor.native_handle()));
+      }
+    }
+
+    .complete INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32) CONST
+    {
+      IF (result < 0) {
+        THROW filesystem_failure(@code posix_error_number(@result result) AS ASSUME U32);
+      }
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) CONST
+    {
+      entry.descriptor := .descriptor.native_handle();
+      STATIC_IF(resize) {
+        entry.opcode := 55; // IORING_OP_FTRUNCATE
+        entry.offset := .length AS ASSUME U64;
+      } STATIC_ELSE {
+        entry.opcode := 3; // IORING_OP_FSYNC
+      }
+    }
+  }
+
+  DOC <$
+    A request keeps its native path buffers and output records alive until
+    completion. A kernel or worker owns the request from submission until
+    finish. Completion can release the entire operation.
+    $>
+  ::filesystem_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@T:request_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type ALIAS request_type::value_type;
+
+    PRIVATE(MODULE)
+    {
+      .completion VAR operation_completion;
+      .work VAR file_work;
+      .request VAR request_type;
+      .value INCLUDE_IF(SAME_TYPES(value_type, VOID) == FALSE) VAR value_type;
+      .error VAR EXCEPTION_PTR;
+
+      ::run FUNCTION(@context MUT->VOID)
+      {
+        VAR operation := context AS REINTERPRET MUT->filesystem_operation#request_type;
+        TRY {
+          STATIC_IF(SAME_TYPES(value_type, VOID)) {
+            operation->.request.execute();
+          } STATIC_ELSE {
+            operation->.value := operation->.request.execute();
+          }
+        } CATCH DEFAULT {
+          operation->.error := CURRENT_EXCEPTION();
+        }
+        operation->.completion.finish();
+      }
+
+      .enqueue FUNCTION() MUT
+      {
+        .work.context := THIS<- AS REINTERPRET MUT->VOID;
+        .work.run := run<-;
+        .completion.runtime().backend.stream_work.submit(@work .work<-);
+      }
+    }
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @KWARGS:arguments ...)
+      :> .completion:(@runtime runtime), .request:(...FORWARD PACK(arguments))
+    {
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX && TYPE_HAS_MEMBER(request_type, "prepare"))
+      FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      .request.prepare(@entry entry);
+    }
+
+    DOC <$ Older rings may lack individual filesystem opcodes. Only an unsupported
+      request falls back to the worker pool, with the original outstanding count. $>
+    .on_notify INCLUDE_IF(OS_IS_LINUX && TYPE_HAS_MEMBER(request_type, "prepare"))
+      FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
+    {
+      TRY {
+        IF (completion.result == -22 || completion.result == (0 AS I32) - system::linux::error_unimplemented ||
+          completion.result == (0 AS I32) - system::linux::error_unsupported_operation) {
+          .enqueue();
+          RETURN;
+        }
+        STATIC_IF(SAME_TYPES(value_type, VOID)) {
+          .request.complete(@result completion.result);
+        } STATIC_ELSE {
+          .value := .request.complete(@result completion.result);
+        }
+      } CATCH DEFAULT {
+        .error := CURRENT_EXCEPTION();
+      }
+      .completion.finish();
+    }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      STATIC_IF(TYPE_HAS_MEMBER(request_type, "try_complete")) {
+        IF (.request.try_complete(@value .value)) {
+          RETURN TRUE;
+        }
+      }
+      .completion.begin();
+      TRY {
+        STATIC_IF(OS_IS_LINUX && TYPE_HAS_MEMBER(request_type, "prepare")) {
+          IF (.completion.runtime().uses_io_uring()) {
+            .completion.runtime().submit_uring(@operation THIS);
+            RETURN FALSE;
+          }
+        }
+        .enqueue();
+      } CATCH DEFAULT {
+        .completion.abandon();
+        RETHROW;
+      }
+      RETURN FALSE;
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    {
+      RETURN .completion.suspend(@continuation continuation);
+    }
+
+    .result FUNCTION() MUT: value_type
+    {
+      IF (.error??) {
+        THROW_EXCEPTION_PTR(.error);
+      }
+      STATIC_IF(SAME_TYPES(value_type, VOID) == FALSE) {
+        VAR result MUT& value_type := .value;
+        RETURN MOVE(result);
+      }
+    }
+
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+    {
+      RETURN .start();
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    {
+      RETURN .suspend(@continuation CO_CONTROLLER.continuation());
+    }
+
+    .AWAIT_RESUME FUNCTION() SYNC MUT: value_type
+    {
+      RETURN .result();
+    }
+
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+    {
+      RETURN FALSE;
+    }
+  }
+
+  DOC <$ A multi-step filesystem function executes as one worker job. Its
+    reference arguments refer to storage in the suspended coroutine frame. $>
+  ::filesystem_call INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@T:bound_type TYPE AUTO) STRUCT
+  {
+    ::value_type ALIAS COMPOSITE_FIELD_TYPE(bound_type, "CALLEE")::RETURN_TYPE;
+    .bound VAR bound_type;
+
+    .CONSTRUCTOR FUNCTION(@bound TEMP& bound_type)
+      :> .bound:(@OTHER MOVE(bound))
+    {
+    }
+
+    .execute FUNCTION() MUT: value_type
+    {
+      VAR invocation MUT& bound_type := .bound;
+      RETURN FORWARD PACK(COMPOSITE_TO_PACK(COMPOSITE_FIELD_GET(MOVE(invocation), "ARGUMENTS")))
+        TO COMPOSITE_FIELD_GET(invocation, "CALLEE");
+    }
+  }
+}
+
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @allow_missing BOOL DEFAULT(FALSE)) ASYNC(AUTO& async_controller#AUTO(result_type)): file
+{
+  VAR operation filesystem_operation#(open_request#(@access file_access::read_only)) :(
+    @runtime CONTROLLER.io_runtime(), @path path, @allow_missing allow_missing);
+  RETURN AWAIT(operation);
+}
+
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): file
+{
+  VAR operation filesystem_operation#(open_request#(@access file_access::read_write)) :(
+    @runtime CONTROLLER.io_runtime(), @path path);
+  RETURN AWAIT(operation);
+}
+
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): file
+{
+  VAR operation filesystem_operation#(open_request#(@access file_access::replace)) :(
+    @runtime CONTROLLER.io_runtime(), @path path);
+  RETURN AWAIT(operation);
+}
+
+::open_create_new INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): file
+{
+  VAR operation filesystem_operation#(open_request#(@access file_access::create_new)) :(
+    @runtime CONTROLLER.io_runtime(), @path path);
+  RETURN AWAIT(operation);
+}
+
+::open_append INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): file
+{
+  VAR operation filesystem_operation#(open_request#(@access file_access::append)) :(
+    @runtime CONTROLLER.io_runtime(), @path path);
+  RETURN AWAIT(operation);
+}
+
+::information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @allow_missing BOOL DEFAULT(FALSE)) ASYNC(AUTO& async_controller#AUTO(result_type)): file_information
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow TRUE, @allow_missing allow_missing);
+  RETURN AWAIT(operation);
+}
+
+::link_information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @allow_missing BOOL DEFAULT(FALSE)) ASYNC(AUTO& async_controller#AUTO(result_type)): file_information
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow FALSE, @allow_missing allow_missing);
+  RETURN AWAIT(operation);
+}
+
+::exists INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): BOOL
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow TRUE, @allow_missing TRUE);
+  VAR result := AWAIT(operation);
+  RETURN result.exists();
+}
+
+::is_regular_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): BOOL
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow TRUE, @allow_missing TRUE);
+  VAR result := AWAIT(operation);
+  RETURN result.is_regular_file();
+}
+
+::is_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): BOOL
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow TRUE, @allow_missing TRUE);
+  VAR result := AWAIT(operation);
+  RETURN result.is_directory();
+}
+
+::is_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): BOOL
+{
+  VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+    @path path, @follow FALSE, @allow_missing TRUE);
+  VAR result := AWAIT(operation);
+  RETURN result.is_symbolic_link();
+}
+
+::create_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::create_directory)) :(
+    @runtime CONTROLLER.io_runtime(), @path path);
+  AWAIT(operation);
+}
+
+::remove_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @allow_missing BOOL DEFAULT(FALSE)) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::remove_file)) :(
+    @runtime CONTROLLER.io_runtime(), @path path, @allow_missing allow_missing);
+  AWAIT(operation);
+}
+
+::remove_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @allow_missing BOOL DEFAULT(FALSE)) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::remove_directory)) :(
+    @runtime CONTROLLER.io_runtime(), @path path, @allow_missing allow_missing);
+  AWAIT(operation);
+}
+
+::rename INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source std::string, @destination std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::rename)) :(
+    @runtime CONTROLLER.io_runtime(), @source source, @destination destination);
+  AWAIT(operation);
+}
+
+::create_hard_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source std::string, @destination std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::hard_link)) :(
+    @runtime CONTROLLER.io_runtime(), @source source, @destination destination);
+  AWAIT(operation);
+}
+
+::create_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@target std::string, @path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR operation filesystem_operation#(change_request#(@change path_change::symbolic_link)) :(
+    @runtime CONTROLLER.io_runtime(), @source target, @destination path);
+  AWAIT(operation);
+}
+
+::read_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): directory_entries
+{
+  VAR bound := BIND_CALL read_directory(@path path);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::current_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)): native_path
+{
+  VAR bound := BIND_CALL current_directory();
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::create_directories INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR bound := BIND_CALL create_directories(@path path);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  AWAIT(operation);
+}
+
+::read_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): native_path
+{
+  VAR bound := BIND_CALL read_symbolic_link(@path path);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::set_permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@path std::string, @permissions file_permissions) ASYNC(AUTO& async_controller#AUTO(result_type)): VOID
+{
+  VAR bound := BIND_CALL set_permissions(@path path, @permissions permissions);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  AWAIT(operation);
+}
+
+::create_temporary_path INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@directory std::string DEFAULT(".")) ASYNC(AUTO& async_controller#AUTO(result_type)): std::string
+{
+  VAR bound := BIND_CALL create_temporary_path(@directory directory);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::create_temporary_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@directory std::string DEFAULT(".")) ASYNC(AUTO& async_controller#AUTO(result_type)): native_path
+{
+  VAR bound := BIND_CALL create_temporary_directory(@directory directory);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::read_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) ASYNC(AUTO& async_controller#AUTO(result_type)): buffer
+{
+  VAR bound := BIND_CALL read_file(@path path, @max_bytes max_bytes);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::copy_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@source std::string, @destination std::string) ASYNC(AUTO& async_controller#AUTO(result_type)): U64
+{
+  VAR bound := BIND_CALL copy_file(@source source, @destination destination);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::write_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL write_file(@path path, @buffer_ref bytes);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::write_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer:bytes buffer) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL write_file(@path path, @buffer MOVE(bytes));
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::append_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL append_file(@path path, @buffer_ref bytes);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::append_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer:bytes buffer) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL append_file(@path path, @buffer MOVE(bytes));
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::write_file_atomic INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL write_file_atomic(@path path, @buffer_ref bytes);
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}
+
+::write_file_atomic INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path std::string, @buffer:bytes buffer) ASYNC(AUTO& async_controller#AUTO(result_type)): SZ
+{
+  VAR bound := BIND_CALL write_file_atomic(@path path, @buffer MOVE(bytes));
+  VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+    @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+  RETURN AWAIT(operation);
+}

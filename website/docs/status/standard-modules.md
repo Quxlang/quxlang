@@ -21,7 +21,7 @@ statements in the module sources.
 | Logical module | Source directory | Role | Status |
 | --- | --- | --- | --- |
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
-| `io` | `io` | Files, descriptors, asynchronous I/O | Target-restricted |
+| `io` | `io` | Paths, files, directories, descriptors and asynchronous I/O | Target-restricted |
 | [`compress`](../standard-modules/compress/index.md) | `compress` | gzip and zlib encoding, CRC-32 checksums | Fixed Huffman DEFLATE on all test bundle targets |
 | [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
 | [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
@@ -113,9 +113,14 @@ mark them as broken on a JVM target; see
 | `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes | Yes |
 | `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes | Yes |
 | `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | Yes | No |
-| `io::create_temporary_path` | No | No | No | No | Yes |
+| [Lexical paths](../standard-modules/io/filesystem.md#path-types) and `io::create_temporary_path` | Yes | Yes | Yes | Yes | Yes |
+| `io::open_create_new`, `io::open_append` | Yes | Yes | Yes | Yes | No |
+| [Metadata, directory operations, hard links, renames and whole-file transfers](../standard-modules/io/filesystem-operations.md) | Yes | Yes | Yes | Yes | No |
+| [Synchronous and asynchronous directory iterators](../standard-modules/io/directory-iterators.md) | Yes | Yes | Yes | Yes | No |
+| `io::create_symbolic_link`, `io::read_symbolic_link`, `io::set_permissions` | Yes | Yes | Yes | No | No |
+| [Descriptor metadata, truncation and synchronization](../standard-modules/io/filesystem-operations.md#descriptor-operations) | Yes | Yes | Yes | Yes | No |
 | `io::io_descriptor_ref` | Yes | Yes | Yes | Yes | No |
-| Asynchronous `read` and `write` members of `io::file` | Yes | Yes | Yes | Yes | No |
+| Asynchronous `read_bytes` and `write_bytes` members of `io::file` | Yes | Yes | Yes | Yes | No |
 | [`io::async_runtime`](../standard-modules/io/async-runtime.md) and caller-owned transfers | Yes | Yes | Yes | Yes | No |
 | [`io::kqueue_processor`](../standard-modules/io/kqueue-processor.md) | No | Yes | Yes | No | No |
 | `io::io_uring_processor` and the `io_uring` submission types | Yes | No | No | No | No |
@@ -135,6 +140,11 @@ and its positioned tests use an overlapped handle.
 | FreeBSD and OpenBSD | kqueue for readiness and file workers for cursor and positioned transfers |
 | macOS | kqueue with native AIO where supported, and file workers for other file transfers |
 | Windows | An I/O completion port for overlapped operations and file workers for cursor transfers |
+
+The runtime supports [asynchronous filesystem operations](../standard-modules/io/filesystem-operations.md#asynchronous-execution)
+on each native platform. Linux submits supported single requests through
+io_uring when the runtime uses rings. A file worker pool performs the remaining
+filesystem operations, including directory enumeration and whole-file transfers.
 
 `io::io_uring_processor` and `io::epoll_processor` are available on Linux.
 `io::kqueue_processor` is available on FreeBSD, OpenBSD and macOS.

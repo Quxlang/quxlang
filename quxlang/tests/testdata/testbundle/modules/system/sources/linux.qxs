@@ -15,6 +15,13 @@ LANGUAGE QUXLANG EN 0.0;
   PRIVATE(MODULE) ::directory_flag INCLUDE_IF(ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) STATIC I32 := 16384;
   PRIVATE(MODULE) ::directory_flag INCLUDE_IF((ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) == FALSE) STATIC I32 := 65536;
 
+  PRIVATE(MODULE) ::no_follow_flag INCLUDE_IF(ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) STATIC I32 := 32768;
+  PRIVATE(MODULE) ::no_follow_flag INCLUDE_IF((ARCH_IS_POWERPC64LE || ARCH_IS_ARM32 || ARCH_IS_ARM64) == FALSE) STATIC I32 := 131072;
+
+  DOC <$ O_LARGEFILE permits 64-bit file offsets on 32-bit Linux. $>
+  ::large_file_flag INCLUDE_IF(ARCH_IS_ARM32) STATIC U32 := 131072;
+  ::large_file_flag INCLUDE_IF(ARCH_IS_X86 || ARCH_IS_RISCV32) STATIC U32 := 32768;
+
   ::open_flags FLAGSET BITS(32) [
     wronly = 1,
     rdwr = 2,
@@ -25,6 +32,7 @@ LANGUAGE QUXLANG EN 0.0;
     append = abi_value(@common 1024, @sparc 8),
     nonblock = descriptor_nonblocking AS ASSUME U32,
     directory = directory_flag AS ASSUME U32,
+    no_follow = no_follow_flag AS ASSUME U32,
     cloexec = descriptor_close_on_exec AS ASSUME U32,
     path_only = abi_value(@common 2097152, @sparc 16777216)
   ];

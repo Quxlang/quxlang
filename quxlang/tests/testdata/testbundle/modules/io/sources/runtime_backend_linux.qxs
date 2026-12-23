@@ -5,11 +5,20 @@ IMPORT system;
 
 PRIVATE(MODULE)
 {
+  ::filesystem_worker_count INCLUDE_IF(OS_IS_LINUX) FUNCTION(@workers SZ): SZ
+  {
+    IF (workers == 0) {
+      RETURN 1;
+    }
+    RETURN workers;
+  }
+
   DOC <$
     Supplies the Linux mechanisms of an async_runtime. Construction creates an
     io_uring_driver when the kernel provides rings with current-position support.
-    The epoll_driver handles socket readiness and owns the cursor and positioned
-    file worker pools when the rings are unavailable.
+    The epoll_driver handles socket readiness and positioned transfers when
+    the rings are unavailable. Both drivers can submit blocking filesystem
+    calls to a lazily started worker pool.
     $>
   ::runtime_backend INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
@@ -17,8 +26,10 @@ PRIVATE(MODULE)
     .uring VAR MUT->io_uring_driver;
     DOC <$ Refers to the epoll driver when the kernel provides no io_uring. $>
     .epoll VAR MUT->epoll_driver;
+    .stream_work VAR file_work_pool;
 
     .CONSTRUCTOR FUNCTION(@entries U32, @file_workers SZ, @workers SZ, @cooperative BOOL)
+      :> .stream_work:(@workers filesystem_worker_count(@workers file_workers))
     {
       STATIC_IF(linux_use_io_uring)
       {
@@ -28,7 +39,12 @@ PRIVATE(MODULE)
         }
         CATCH failure CONST& io_uring_error {}
       }
-      IF (.uring!?) { .epoll := NEW epoll_driver :(@file_workers file_workers); }
+      IF (.uring!?) {
+        IF (file_workers == 0) {
+          THROW async_error::initialization_failed;
+        }
+        .epoll := NEW epoll_driver;
+      }
     }
 
     .DESTRUCTOR FUNCTION()

@@ -1,0 +1,274 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ Linux statx uses a fixed 256-byte record on every supported Linux ABI. $>
+  ::extended_file_status IBC_STRUCT
+  {
+    .mask VAR U32;
+    .block_size VAR U32;
+    .attributes VAR U64;
+    .link_count VAR U32;
+    .user VAR U32;
+    .group VAR U32;
+    .mode VAR U16;
+    .reserved VAR U16;
+    .inode VAR U64;
+    .size VAR U64;
+    .blocks VAR U64;
+    .attribute_mask VAR U64;
+    .accessed VAR status_time;
+    .created VAR status_time;
+    .changed VAR status_time;
+    .modified VAR status_time;
+    .device_major VAR U32;
+    .device_minor VAR U32;
+    .filesystem_major VAR U32;
+    .filesystem_minor VAR U32;
+    .extensions VAR [14]U64;
+  }
+
+  ::status_time IBC_STRUCT
+  {
+    .seconds VAR I64;
+    .nanoseconds VAR U32;
+    .reserved VAR I32;
+  }
+
+  ::extended_status_layout STATIC_TEST
+  {
+    TEST_ASSERT(SIZEOF(extended_file_status) == 256);
+    TEST_ASSERT(SIZEOF(status_time) == 16);
+  }
+
+  PRIVATE(MODULE)
+  {
+    DOC <$ The target selects the Linux system call number at compile time. $>
+    ::filesystem_number FUNCTION(@generic SZ, @x64 SZ, @x86 SZ, @arm SZ, @powerpc SZ, @sparc SZ, @z_arch SZ): SZ
+    {
+      STATIC_IF(ARCH_IS_X64) {
+        RETURN x64;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_X86) {
+        RETURN x86;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_ARM32) {
+        RETURN arm;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) {
+        RETURN powerpc;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) {
+        RETURN sparc;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) {
+        RETURN z_arch;
+      } STATIC_ELSE {
+        RETURN generic;
+      }
+    }
+
+    DOC <$ These filesystem calls take up to five native words and return a count, zero, or a negative errno. $>
+    ::filesystem_call INCLUDE_IF(ARCH_IS_X64 || ARCH_IS_ARM64)
+      FUNCTION(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ): I32
+    {
+      RETURN invoke(@number number, @first first, @second second, @third third, @fourth fourth, @fifth fifth, @sixth 0) AS ASSUME I32;
+    }
+
+    ::filesystem_call ASM_PROCEDURE X86
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      PUSH EBX
+      PUSH ESI
+      PUSH EDI
+      MOV EBX, [ESP+16]
+      MOV ECX, [ESP+20]
+      MOV EDX, [ESP+24]
+      MOV ESI, [ESP+28]
+      MOV EDI, [ESP+32]
+      MOV EAX, [ESP+36]
+      INT 0x80
+      POP EDI
+      POP ESI
+      POP EBX
+      RET
+    }
+
+    ::filesystem_call ASM_PROCEDURE ARM32
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      SUB SP, SP, 8
+      STR R4, [SP, 0]
+      STR R7, [SP, 4]
+      LDR R4, [SP, 8]
+      LDR R7, [SP, 12]
+      SVC 0
+      LDR R4, [SP, 0]
+      LDR R7, [SP, 4]
+      ADD SP, SP, 8
+      BX LR
+    }
+
+    ::filesystem_call ASM_PROCEDURE RISCV32
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MV a7, a5
+      ECALL
+      RET
+    }
+
+    ::filesystem_call ASM_PROCEDURE RISCV64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MV a7, a5
+      ECALL
+      RET
+    }
+
+    ::filesystem_call ASM_PROCEDURE Z_ARCH
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      LG %r1, 160(%r15)
+      SVC 0
+      BR %r14
+    }
+
+    ::filesystem_call ASM_PROCEDURE POWERPC64LE
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MR 0, 8
+      SC
+      BNSLR
+      NEG 3, 3
+      BLR
+    }
+
+    ::filesystem_call ASM_PROCEDURE SPARC64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOV %o5, %g1
+      TA 0x6d
+      SUB %g0, %o0, %g1
+      RETL
+      MOVCS %xcc, %g1, %o0
+    }
+
+    ::filesystem_call ASM_PROCEDURE LOONGARCH64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOVE $a7, $a5
+      SYSCALL 0
+      JR $ra
+    }
+
+    ::status_number STATIC SZ := filesystem_number(@generic 291, @x64 332, @x86 383, @arm 397, @powerpc 383, @sparc 360, @z_arch 379);
+    ::open_at_number STATIC SZ := filesystem_number(@generic 56, @x64 257, @x86 295, @arm 322, @powerpc 286, @sparc 284, @z_arch 288);
+    ::make_directory_number STATIC SZ := filesystem_number(@generic 34, @x64 258, @x86 296, @arm 323, @powerpc 287, @sparc 285, @z_arch 289);
+    ::unlink_number STATIC SZ := filesystem_number(@generic 35, @x64 263, @x86 301, @arm 328, @powerpc 292, @sparc 290, @z_arch 294);
+    ::rename_number STATIC SZ := filesystem_number(@generic 276, @x64 316, @x86 353, @arm 382, @powerpc 357, @sparc 345, @z_arch 347);
+    ::entries_number STATIC SZ := filesystem_number(@generic 61, @x64 217, @x86 220, @arm 217, @powerpc 202, @sparc 154, @z_arch 220);
+    ::truncate_number STATIC SZ := filesystem_number(@generic 46, @x64 77, @x86 194, @arm 194, @powerpc 93, @sparc 130, @z_arch 93);
+    ::synchronize_number STATIC SZ := filesystem_number(@generic 82, @x64 74, @x86 118, @arm 118, @powerpc 118, @sparc 95, @z_arch 118);
+    ::current_directory_number STATIC SZ := filesystem_number(@generic 17, @x64 79, @x86 183, @arm 183, @powerpc 182, @sparc 119, @z_arch 183);
+    ::symbolic_link_number STATIC SZ := filesystem_number(@generic 36, @x64 266, @x86 304, @arm 331, @powerpc 295, @sparc 293, @z_arch 297);
+    ::read_link_number STATIC SZ := filesystem_number(@generic 78, @x64 267, @x86 305, @arm 332, @powerpc 296, @sparc 294, @z_arch 298);
+    ::hard_link_number STATIC SZ := filesystem_number(@generic 37, @x64 265, @x86 303, @arm 330, @powerpc 294, @sparc 292, @z_arch 296);
+    ::permissions_number STATIC SZ := filesystem_number(@generic 53, @x64 268, @x86 306, @arm 333, @powerpc 297, @sparc 295, @z_arch 299);
+  }
+
+  ::extended_status_at FUNCTION(@directory I32, @path ADDRESS, @flags I32, @mask U32, @output MUT->extended_file_status): I32
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (path - NULL) AS SZ,
+      @third flags AS PARTIAL U32 AS SZ, @fourth mask AS SZ, @fifth (IBC_GETADDR(@PTR output) - NULL) AS SZ, @number status_number);
+  }
+
+  DOC <$ openat resolves a relative name against the supplied directory descriptor. $>
+  ::open_at FUNCTION(@directory I32, @path CONST=>>BYTE, @flags open_flags, @mode file_mode): I32
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (IBC_GETADDR(@PTR path) - NULL) AS SZ,
+      @third flags AS U32 AS SZ, @fourth mode AS U32 AS SZ, @fifth 0, @number open_at_number);
+  }
+
+  ::create_directory_at INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@directory I32, @name ADDRESS, @mode U32): I32
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (name - NULL) AS SZ,
+      @third mode AS SZ, @fourth 0, @fifth 0, @number make_directory_number);
+  }
+
+  ::unlink_at INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@directory I32, @name ADDRESS, @flags I32): I32
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (name - NULL) AS SZ,
+      @third flags AS PARTIAL U32 AS SZ, @fourth 0, @fifth 0, @number unlink_number);
+  }
+
+  DOC <$ Linux renameat2 with zero flags has the semantics of renameat on targets without renameat. $>
+  ::rename_at INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@from_directory I32, @source ADDRESS, @to_directory I32, @destination ADDRESS): I32
+  {
+    RETURN filesystem_call(@first from_directory AS PARTIAL U32 AS SZ, @second (source - NULL) AS SZ,
+      @third to_directory AS PARTIAL U32 AS SZ, @fourth (destination - NULL) AS SZ, @fifth 0, @number rename_number);
+  }
+
+  ::directory_entries INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@descriptor I32, @output ADDRESS, @size U32): I32
+  {
+    RETURN filesystem_call(@first descriptor AS PARTIAL U32 AS SZ, @second (output - NULL) AS SZ,
+      @third size AS SZ, @fourth 0, @fifth 0, @number entries_number);
+  }
+
+  DOC <$ The 32-bit targets use ftruncate64. ARM EABI requires an even
+    register pair for the length. The other 32-bit targets use consecutive words. $>
+  ::truncate_file INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@descriptor I32, @length I64): I32
+  {
+    VAR handle := descriptor AS PARTIAL U32 AS SZ;
+    VAR bits := length AS PARTIAL U64;
+    STATIC_IF(BITS(SZ) == 32) {
+      VAR low := bits AS PARTIAL SZ;
+      VAR high := (bits #-- 32) AS ASSUME SZ;
+      STATIC_IF(ARCH_IS_ARM32) {
+        RETURN filesystem_call(@first handle, @second 0, @third low, @fourth high, @fifth 0, @number truncate_number);
+      } STATIC_ELSE {
+        RETURN filesystem_call(@first handle, @second low, @third high, @fourth 0, @fifth 0, @number truncate_number);
+      }
+    } STATIC_ELSE {
+      RETURN filesystem_call(@first handle, @second bits AS SZ, @third 0, @fourth 0, @fifth 0, @number truncate_number);
+    }
+  }
+
+  ::synchronize_file INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@descriptor I32): I32
+  {
+    RETURN filesystem_call(@first descriptor AS PARTIAL U32 AS SZ, @second 0, @third 0, @fourth 0,
+      @fifth 0, @number synchronize_number);
+  }
+
+  ::current_directory INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@output ADDRESS, @limit SZ): I64
+  {
+    RETURN filesystem_call(@first (output - NULL) AS SZ, @second limit,
+      @third 0, @fourth 0, @fifth 0, @number current_directory_number);
+  }
+
+  ::symbolic_link_at FUNCTION(@target ADDRESS, @directory I32, @name ADDRESS): I32
+  {
+    RETURN filesystem_call(@first (target - NULL) AS SZ, @second directory AS PARTIAL U32 AS SZ,
+      @third (name - NULL) AS SZ, @fourth 0, @fifth 0, @number symbolic_link_number);
+  }
+
+  ::read_link_at INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@directory I32, @name ADDRESS, @output ADDRESS, @limit SZ): I64
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (name - NULL) AS SZ,
+      @third (output - NULL) AS SZ, @fourth limit, @fifth 0, @number read_link_number);
+  }
+
+  ::hard_link_at FUNCTION(@from_directory I32, @source ADDRESS, @to_directory I32, @destination ADDRESS, @flags I32): I32
+  {
+    RETURN filesystem_call(@first from_directory AS PARTIAL U32 AS SZ, @second (source - NULL) AS SZ,
+      @third to_directory AS PARTIAL U32 AS SZ, @fourth (destination - NULL) AS SZ, @fifth flags AS PARTIAL U32 AS SZ, @number hard_link_number);
+  }
+
+  ::set_permissions_at FUNCTION(@directory I32, @name ADDRESS, @mode U32): I32
+  {
+    RETURN filesystem_call(@first directory AS PARTIAL U32 AS SZ, @second (name - NULL) AS SZ,
+      @third mode AS SZ, @fourth 0, @fifth 0, @number permissions_number);
+  }
+}

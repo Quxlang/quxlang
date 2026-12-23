@@ -5,10 +5,8 @@ IMPORT system;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Opens a synchronous Windows file. Handles share access for readers, writers and file replacement.
-    Native paths consist of null-terminated UTF-16 code units. $>
-  ::open_windows INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string, @access U32,
-    @disposition U32, @allow_missing BOOL DEFAULT(FALSE)): file
+  DOC <$ The native path contains a validated UTF-16 encoding and a trailing zero. $>
+  ::terminated_windows_path INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#U16
   {
     VAR encoded buffer;
     encoded.reserve(path.size());
@@ -33,34 +31,46 @@ PRIVATE(MODULE)
       }
     }
     native_path.push_back(0);
-    VAR handle := system::windows::create_file_w(@path native_path[&0], @desired_access access, @share_mode 7,
-      @security_attributes NULL, @creation_disposition disposition, @flags 128, @template_file NULL);
-    VAR descriptor io_descriptor_ref :(@native_handle handle);
-    IF (descriptor.is_valid() == FALSE) {
-      VAR code := system::windows::get_last_error();
-      IF (allow_missing && (code == 2 || code == 3)) { // ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND
-        RETURN file();
-      }
-      THROW code AS PARTIAL I32;
-    }
-    RETURN file(@native_ref file_ref(@descriptor descriptor));
+    RETURN native_path;
   }
-}
 
-DOC <$ Opens a UTF-8 path for reading. When allow_missing is true, an absent path produces a closed file. $>
-::open_read INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
-{
-  RETURN open_windows(@path path, @access 2147483648, @disposition 3, @allow_missing allow_missing);
-}
+  ::open_request INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@access VALUE file_access) STRUCT
+  {
+    ::value_type ALIAS file;
+    .path VAR std::dynarr#U16;
+    .allow_missing VAR BOOL;
 
-DOC <$ Opens a UTF-8 path for reading and writing and creates an absent file. $>
-::open_read_write INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): file
-{
-  RETURN open_windows(@path path, @access 3221225472, @disposition 4);
-}
+    .CONSTRUCTOR FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE))
+      :> .path:(@OTHER terminated_windows_path(path))
+    {
+      .allow_missing := allow_missing;
+    }
 
-DOC <$ Opens a UTF-8 path for reading and writing and truncates the file to zero bytes. $>
-::open_replace INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): file
-{
-  RETURN open_windows(@path path, @access 3221225472, @disposition 2);
+    .execute FUNCTION() CONST: file
+    {
+      VAR rights U32 := 3221225472; // GENERIC_READ | GENERIC_WRITE
+      VAR disposition U32 := 4; // OPEN_ALWAYS
+      STATIC_IF(access == file_access::read_only) {
+        rights := 2147483648;
+        disposition := 3; // OPEN_EXISTING
+      } STATIC_ELSE STATIC_IF(access == file_access::create_new || access == file_access::temporary) {
+        disposition := 1; // CREATE_NEW
+      } STATIC_ELSE STATIC_IF(access == file_access::replace) {
+        disposition := 2; // CREATE_ALWAYS
+      } STATIC_ELSE STATIC_IF(access == file_access::append) {
+        rights := 1048580; // FILE_APPEND_DATA | SYNCHRONIZE
+      }
+      VAR handle := system::windows::create_file_w(@path .path[&0], @desired_access rights, @share_mode 7,
+        @security_attributes NULL, @creation_disposition disposition, @flags 128, @template_file NULL);
+      VAR descriptor io_descriptor_ref :(@native_handle handle);
+      IF (descriptor.is_valid() == FALSE) {
+        VAR code := system::windows::get_last_error();
+        IF (.allow_missing && (code == 2 || code == 3)) {
+          RETURN file();
+        }
+        THROW code AS PARTIAL I32;
+      }
+      RETURN file(@native_ref file_ref(@descriptor descriptor));
+    }
+  }
 }

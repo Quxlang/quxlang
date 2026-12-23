@@ -36,6 +36,13 @@ The constructor references the runtime. The runtime outlives the controller and 
 
 The controller extracts a bound receiver from the argument pack. It recognizes file byte-transfer members by callable identity and constructs the runtime's file operation. For a socket receiver, it selects the socket's runtime-aware overload when the caller has not supplied an explicit runtime argument. The invoking frame awaits the resulting operation. [File call interception](async-runtime.md#file-call-interception) · [Socket operations](../net/socket-operations.md#coroutine-form)
 
+For `file` and `file_ref`, the controller also recognizes `information()`, `truncate()` and
+`synchronize()` by callable identity. The [path operations](filesystem-operations.md#asynchronous-execution)
+select coroutine overloads that keep their path arguments alive during suspension.
+The controller adapts [directory iterator](directory-iterators.md#coroutines-and-futures)
+increments to the same file worker pool. A buffered increment completes without
+submitting work.
+
 A matching nested coroutine runs under a child controller on the same runtime. The caller awaits a `std::task` and resumes with the child's result or exception. An ordinary function executes through the base controller and produces an immediately available result.
 
 ## Example

@@ -133,8 +133,7 @@ PRIVATE(MODULE)
         }
         .work.context := THIS<- AS REINTERPRET MUT->VOID;
         .work.run := run<-;
-        STATIC_IF(OS_IS_LINUX) { runtime.backend.epoll->.stream_work.submit(@work .work<-); }
-        STATIC_ELSE { runtime.backend.stream_work.submit(@work .work<-); }
+        runtime.backend.stream_work.submit(@work .work<-);
       }
       CATCH DEFAULT { .completion.abandon(); RETHROW; }
       RETURN FALSE;

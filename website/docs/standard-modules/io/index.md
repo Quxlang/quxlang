@@ -2,7 +2,7 @@
 
 Module `io` · source files `filesystem.qxs`, `io_descriptor_ref.qxs`, `async_runtime.qxs`, `async_controller.qxs`
 
-The `io` module provides file descriptors, byte ranges, and file owners for synchronous I/O. The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
+The `io` module provides paths, directory operations, file metadata, file owners, descriptors and byte ranges. The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
 
 Standalone Linux, FreeBSD, OpenBSD, macOS, and Windows processors expose native event dispatch to applications that supply their own scheduling.
 
@@ -11,7 +11,7 @@ declarations with the prefix `io::`.
 
 ## Pages
 
-**Resources and synchronous transfers**
+**Resources and filesystem operations**
 
 | Page | Contents |
 | --- | --- |
@@ -21,7 +21,9 @@ declarations with the prefix `io::`.
 | [`io::file_ref`](file-ref.md) | Non-owning file reference with read, write, and close operations. |
 | [`io::file`](file.md) | Move-only owner that closes its file. |
 | [`io::posix_path`, `io::windows_path`, `io::native_path`](filesystem.md#path-types) | Lexical path operations with explicit or target-selected syntax. |
-| [Path-based file opening](filesystem.md) | `open_read`, `open_read_write`, `open_replace`, `create_temporary_path`. |
+| [Path-based file opening](filesystem.md) | Opening modes, exclusive creation, append mode and temporary paths. |
+| [Filesystem operations](filesystem-operations.md) | Metadata, directories, links, whole-file transfers and asynchronous submission. |
+| [`io::directory_iterator`, `io::recursive_directory_iterator`](directory-iterators.md) | Single-pass traversal, subtree selection and asynchronous increments. |
 
 **Runtime for coroutines and futures**
 
@@ -72,11 +74,14 @@ Each declaration exists only on the targets for which its
 | Declaration | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
 | --- | --- | --- | --- | --- | --- |
 | `buffer`, `buffer_ref`, `buffer_const_ref`, `transfer_result`, `operation_cancelled` | Yes | Yes | Yes | Yes | Yes |
+| `posix_path`, `windows_path`, `native_path` | Yes | Yes | Yes | Yes | Yes |
 | `io_descriptor_ref` | Yes | Yes | Yes | Yes | No |
 | `file_ref` | Yes | Yes | Yes | Yes | Yes, with a different member set |
 | `file` | Yes | Yes | Yes | Yes | Yes, synchronous cursor transfers |
 | `open_read`, `open_read_write`, `open_replace` | Yes | Yes | Yes | Yes | Yes |
-| `create_temporary_path` | No | No | No | No | Yes |
+| `create_temporary_path` | Yes | Yes | Yes | Yes | Yes, with JVM-specific lifetime rules |
+| `open_create_new`, `open_append`, directory operations, metadata, hard links and whole-file transfers | Yes | Yes | Yes | Yes | No |
+| `create_symbolic_link`, `read_symbolic_link`, `set_permissions` | Yes | Yes | Yes | No | No |
 | `windows_transfer_size` | No | No | No | Yes | No |
 | `async_runtime`, `async_controller`, `operation_completion`, `file_stream_read`, `file_stream_write` | Yes | Yes | Yes | Yes | No |
 | `epoll_processor`, `concurrent_epoll_processor`, `epoll_operation_ref`, `epoll_events`, `epoll_registration_id`, `epoll_error` | Yes | No | No | No | No |
@@ -85,7 +90,8 @@ Each declaration exists only on the targets for which its
 | `kqueue_transfer_request`, `kqueue_native_aio_available` | No | Yes | No | No | No |
 | `overlapped_processor`, `overlapped_handle_ref`, `overlapped_request`, `overlapped_operation_ref`, `overlapped_completion_result`, `overlapped_error` | No | No | No | Yes | No |
 
-The declarations `async_error`, `io_uring_error`,
+The declarations `file_type`, `file_information`, `filesystem_failure`,
+`directory_entry`, `directory_entries`, `async_error`, `io_uring_error`,
 `io_uring_completion_result`, `io_uring_submission_id`, `operation_status`, and
 the option `linux_use_io_uring` carry no condition and are declared on every
 target.

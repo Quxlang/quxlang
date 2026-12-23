@@ -14,6 +14,42 @@ PRIVATE(MODULE)
   ::file_write_partial_functum FUNCTION(@receiver CONST& file_ref): AUTO { RETURN file_ref::.write_bytes_partial; }
   ::file_write_partial_functum FUNCTION(@receiver CONST& file): AUTO { RETURN file::.write_bytes_partial; }
 
+  ::file_information_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file_ref): AUTO
+  {
+    RETURN file_ref::.information;
+  }
+
+  ::file_information_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file): AUTO
+  {
+    RETURN file::.information;
+  }
+
+  ::file_truncate_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file_ref): AUTO
+  {
+    RETURN file_ref::.truncate;
+  }
+
+  ::file_truncate_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file): AUTO
+  {
+    RETURN file::.truncate;
+  }
+
+  ::file_synchronize_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file_ref): AUTO
+  {
+    RETURN file_ref::.synchronize;
+  }
+
+  ::file_synchronize_functum INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@receiver CONST& file): AUTO
+  {
+    RETURN file::.synchronize;
+  }
+
   DOC <$ Returns the native descriptor. The caller retains ownership of the resource. $>
   ::file_descriptor INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@receiver CONST& file_ref): io_descriptor_ref
   { RETURN receiver.descriptor; }

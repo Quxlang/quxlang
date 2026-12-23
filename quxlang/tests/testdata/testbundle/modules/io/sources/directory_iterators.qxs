@@ -1,0 +1,351 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ A single-pass iterator over the immediate children of a directory. $>
+::directory_iterator INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  ALIAS basic_directory_iterator#(@recursive FALSE);
+
+DOC <$ A single-pass depth-first iterator. Each directory precedes its children.
+  The traversal does not descend through symbolic links. $>
+::recursive_directory_iterator INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  ALIAS basic_directory_iterator#(@recursive TRUE);
+
+PRIVATE(MODULE)
+{
+  DOC <$ A child stream records the length of the containing directory's spelling.
+    All active levels share one path and one current directory entry. $>
+  ::directory_level INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT ROOTED
+  {
+    .parent_length VAR SZ;
+    .stream VAR directory_stream;
+
+    .CONSTRUCTOR FUNCTION(@parent_length SZ)
+    {
+      .parent_length := parent_length;
+    }
+  }
+
+  ::directory_walk INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@recursive VALUE BOOL) STRUCT ROOTED
+  {
+    .directory VAR native_path;
+    .entry VAR directory_entry;
+    .root VAR directory_stream;
+    .levels INCLUDE_IF(recursive) VAR std::dynarr#(std::unique_ptr#directory_level);
+    .descend INCLUDE_IF(recursive) VAR BOOL;
+    .ended VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@path std::string) :> .directory:(@OTHER MOVE(path))
+    {
+    }
+
+    .stream FUNCTION() MUT: MUT& directory_stream
+    {
+      STATIC_IF(recursive) {
+        IF (.levels.empty() == FALSE) {
+          RETURN .levels.back()->.stream;
+        }
+      }
+      RETURN .root;
+    }
+
+    .positioned FUNCTION() MUT
+    {
+      STATIC_IF(recursive) {
+        .descend := .entry.type == file_type::directory || .entry.type == file_type::unknown;
+      }
+    }
+
+    .enter INCLUDE_IF(recursive && OS_IS_LINUX) FUNCTION() MUT
+    {
+      VAR child := .stream().open_child(@type .entry.type);
+      IF (child.is_open() == FALSE) {
+        RETURN;
+      }
+      .levels.push_back(std::make_unique#directory_level(@parent_length .directory.string().size()));
+      .levels.back()->.stream.directory := MOVE(child);
+      .directory.append_filename(@name .entry.name);
+    }
+
+    .enter INCLUDE_IF(recursive && (OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)) FUNCTION() MUT
+    {
+      VAR length := .directory.string().size();
+      .directory.append_filename(@name .entry.name);
+      IF (.entry.type == file_type::unknown && link_information(@path .directory.string()).is_directory() == FALSE) {
+        .directory.truncate_spelling(@size length);
+        RETURN;
+      }
+      .levels.push_back(std::make_unique#directory_level(@parent_length length));
+    }
+
+    .finish FUNCTION() MUT
+    {
+      STATIC_IF(recursive) {
+        .levels.clear();
+        .descend := FALSE;
+      }
+      .root.close();
+      .ended := TRUE;
+    }
+
+    .leave_directory INCLUDE_IF(recursive) FUNCTION() MUT: BOOL
+    {
+      IF (.levels.empty()) {
+        .finish();
+        RETURN FALSE;
+      }
+      .directory.truncate_spelling(@size .levels.back()->.parent_length);
+      .levels.pop_back();
+      .descend := FALSE;
+      RETURN TRUE;
+    }
+
+    DOC <$ A directory is opened only when advancement enters it. Popping an
+      exhausted stream resumes its parent at the next unread native record. $>
+    .advance FUNCTION() MUT: BOOL
+    {
+      IF (.ended) {
+        RETURN FALSE;
+      }
+      TRY {
+        STATIC_IF(recursive) {
+          IF (.descend) {
+            .enter();
+          }
+        }
+        LOOP DO {
+          IF (.stream().read(@path .directory.string(), @entry .entry)) {
+            .positioned();
+            RETURN TRUE;
+          }
+          STATIC_IF(recursive) {
+            IF (.leave_directory()) {
+              CONTINUE;
+            }
+          } STATIC_ELSE {
+            .finish();
+          }
+          RETURN FALSE;
+        }
+      } CATCH DEFAULT {
+        .finish();
+        RETHROW;
+      }
+    }
+
+    DOC <$ The coroutine can consume a buffered record without issuing work.
+      An unopened child or an empty buffer requires the file worker. $>
+    .try_buffered FUNCTION() MUT: BOOL
+    {
+      STATIC_IF(recursive) {
+        IF (.descend) {
+          RETURN FALSE;
+        }
+      }
+      IF (.stream().buffered(@entry .entry)) {
+        .positioned();
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    }
+  }
+
+  DOC <$ The future owns the path until construction finishes on the runtime. $>
+  ::start_directory_iterator INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@T:iterator_type TYPE AUTO) FUNCTION(@path std::string) ASYNC: iterator_type
+  {
+    RETURN iterator_type(@path MOVE(path));
+  }
+
+  DOC <$ A submitted future retains an independent reference to the shared
+    position. An implicit call keeps the iterator in its suspended frame. $>
+  ::directory_advance_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@T:walk_type TYPE AUTO, @retain VALUE BOOL) STRUCT
+  {
+    ::value_type ALIAS BOOL;
+    .owner INCLUDE_IF(retain) VAR std::shared_ptr#walk_type;
+    .walk VAR MUT->walk_type;
+
+    .CONSTRUCTOR INCLUDE_IF(retain) FUNCTION(@owner CONST& std::shared_ptr#walk_type)
+      :> .owner:(@OTHER owner)
+    {
+      .walk := .owner.get();
+    }
+
+    .CONSTRUCTOR INCLUDE_IF(retain == FALSE) FUNCTION(@walk MUT->walk_type)
+    {
+      .walk := walk;
+    }
+
+    .try_complete FUNCTION(@value MUT& BOOL) MUT: BOOL
+    {
+      IF (.walk!? || .walk->.ended) {
+        value := FALSE;
+        RETURN TRUE;
+      }
+      value := .walk->.try_buffered();
+      RETURN value;
+    }
+
+    .execute FUNCTION() MUT: BOOL
+    {
+      VAR positioned := .walk->.advance();
+      STATIC_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) {
+        IF (positioned) {
+          .walk->.stream().prefetch(@path .walk->.directory.string());
+        }
+      }
+      RETURN positioned;
+    }
+  }
+
+  ::basic_directory_iterator INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    TEMPLATE(@recursive VALUE BOOL) STRUCT
+  {
+    PRIVATE(MODULE)
+    {
+      ::walk_type ALIAS directory_walk#(@recursive recursive);
+      .state VAR std::shared_ptr#walk_type;
+    }
+
+    DOC <$ Default construction produces the end iterator. $>
+    .CONSTRUCTOR FUNCTION()
+    {
+    }
+
+    DOC <$ Construction selects the first entry, or the end for an empty directory. $>
+    .CONSTRUCTOR FUNCTION(@path std::string) :> .state:(@OTHER std::make_shared#walk_type(@path MOVE(path)))
+    {
+      .advance();
+    }
+
+    .CONSTRUCTOR FUNCTION(@path std::string) ASYNC(AUTO& async_controller#AUTO(result_type))
+      :> .state:(@OTHER std::make_shared#walk_type(@path MOVE(path)))
+    {
+      .advance();
+    }
+
+    DOC <$ Copies share a single traversal position. $>
+    .BEGIN FUNCTION() CONST: basic_directory_iterator#(@recursive recursive)
+    {
+      RETURN THIS;
+    }
+
+    .END FUNCTION() CONST: basic_directory_iterator#(@recursive recursive)
+    {
+      RETURN basic_directory_iterator#(@recursive recursive)();
+    }
+
+    .at_end FUNCTION() CONST: BOOL
+    {
+      RETURN .state.has_value() == FALSE || .state->.ended;
+    }
+
+    .OPERATOR== FUNCTION(@OTHER CONST& basic_directory_iterator#(@recursive recursive)) CONST: BOOL
+    {
+      RETURN .state.get() == OTHER.state.get() || (.at_end() && OTHER.at_end());
+    }
+
+    DOC <$ The reference remains valid until the traversal advances or the last copy expires. $>
+    .OPERATOR-> FUNCTION() CONST: CONST& directory_entry
+    {
+      RETURN .state->.entry;
+    }
+
+    DOC <$ The containing directory retains the spelling of the input path. $>
+    .directory FUNCTION() CONST: CONST& native_path
+    {
+      RETURN .state->.directory;
+    }
+
+    DOC <$ The iterator constructs an owning path to the current entry on demand. $>
+    .path FUNCTION() CONST: native_path
+    {
+      RETURN .directory().join(.state->.entry.name);
+    }
+
+    .depth INCLUDE_IF(recursive) FUNCTION() CONST: SZ
+    {
+      RETURN .state->.levels.size();
+    }
+
+    .recursion_pending INCLUDE_IF(recursive) FUNCTION() CONST: BOOL
+    {
+      RETURN .state->.descend;
+    }
+
+    .disable_recursion_pending INCLUDE_IF(recursive) FUNCTION() MUT
+    {
+      .state->.descend := FALSE;
+    }
+
+    DOC <$ The next position follows the entire containing directory.
+      Popping an entry at depth zero ends the traversal. $>
+    .pop INCLUDE_IF(recursive) FUNCTION() MUT: BOOL
+    {
+      RETURN .at_end() == FALSE && .state->.leave_directory() && .state->.advance();
+    }
+
+    .pop INCLUDE_IF(recursive) FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) MUT: BOOL
+    {
+      VAR bound := BIND_CALL THIS.pop();
+      VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+        @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+      RETURN AWAIT(operation);
+    }
+
+    DOC <$ Closing any copy ends the traversal for all copies. $>
+    .close FUNCTION() MUT
+    {
+      IF (.at_end() == FALSE) {
+        .state->.finish();
+      }
+      .state.reset();
+    }
+
+    .close FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) MUT
+    {
+      VAR bound := BIND_CALL THIS.close();
+      VAR operation filesystem_operation#(filesystem_call#(DECLTYPE(bound))) :(
+        @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
+      AWAIT(operation);
+    }
+
+    DOC <$ Both increment forms return true if they select another entry. $>
+    .advance FUNCTION() MUT: BOOL
+    {
+      RETURN .state.has_value() && .state->.advance();
+    }
+
+    DOC <$ An explicit GO or ON ... RUN invocation supplies the I/O controller. $>
+    .advance FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) MUT: BOOL
+    {
+      VAR operation filesystem_operation#(directory_advance_request#(@T walk_type, @retain FALSE)) :(
+        @runtime CONTROLLER.io_runtime(), @walk .state.get());
+      RETURN AWAIT(operation);
+    }
+
+    .OPERATOR++ FUNCTION() AUTOASYNC MUT: BOOL
+    {
+      RETURN .advance();
+    }
+
+    DOC <$ The I/O controller retains the receiver while the operation is pending. $>
+    .io_operation FUNCTION(@callee AUTO, @runtime MUT& async_runtime) SYNC MUT: AUTO
+    {
+      RETURN callee(@THIS THIS, @io_runtime runtime);
+    }
+
+    .advance FUNCTION(@io_runtime:runtime MUT& async_runtime) SYNC MUT: AUTO
+    {
+      RETURN filesystem_operation#(directory_advance_request#(@T walk_type, @retain FALSE))(
+        @runtime runtime, @walk .state.get());
+    }
+
+    .OPERATOR++ FUNCTION(@io_runtime:runtime MUT& async_runtime) SYNC MUT: AUTO
+    {
+      RETURN .advance(@io_runtime runtime);
+    }
+  }
+}

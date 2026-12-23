@@ -19,6 +19,28 @@ A runtime occupies a stable address for the lifetime of its workers and outstand
 .try_immediate_operation INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: BOOL
 ```
 
+## Filesystem operations
+
+The [filesystem submission table](filesystem-operations.md#asynchronous-execution)
+specifies the `submit_` members for opening, metadata, truncation, synchronization, closing,
+enumeration, directory changes, links and whole-file operations. For example,
+`runtime.submit_open_read(@path name)` returns `std::future#io::file`. A
+successful `get()` transfers the open file to the consumer. The submission owns
+the pathname. A descriptor or a buffer view still requires the underlying
+resource to remain valid until completion.
+
+The same functions run directly in coroutines on the runtime. The controller
+adapts `file.information()`, `file.truncate()` and `file.synchronize()` to the open descriptor.
+A named path operation such as `io::read_directory(@path name)` selects an
+I/O coroutine overload. The runtime includes kernel requests and worker jobs
+in its outstanding work count.
+
+[Directory iterators](directory-iterators.md#coroutines-and-futures) support
+ordinary iterator loops inside a coroutine. The members `submit_directory_iterator`
+and `submit_recursive_directory_iterator` return futures for initial positions.
+The member `submit_advance(@iterator cursor)` retains the shared position
+and returns a future indicating whether another entry exists.
+
 ## Byte transfers
 
 The runtime exposes explicitly named submission functions. Range views pass by value; their backing storage and the descriptor remain valid through completion.
@@ -68,7 +90,7 @@ TCP listeners, TCP connections and UDP sessions expose asynchronous member opera
 
 `ON(runtime) RUN` launches a coroutine and returns a future for its result. The runtime assigns an [I/O controller](async-controller.md) that preserves the selected runtime across nested calls and `GO` expressions.
 
-The runtime defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses its rings for all file transfers and accepts `@file_workers 0`. On epoll, kqueue and Windows, `@file_workers` sets the cursor transfer pool capacity and must be positive. The same argument sets the file worker capacity for positioned transfers on FreeBSD and OpenBSD and for the fallback on macOS. Its default is two.
+The runtime defaults to one scheduler worker per online logical processor. The `worker_count()` member returns the configured scheduler size. The scheduler requires a positive `@workers` count. The io_uring backend uses rings for byte transfers, file opens, status queries, truncation, synchronization and supported directory-entry changes. It accepts `@file_workers 0` and permits one fallback worker in that case. On epoll, kqueue and Windows, `@file_workers` must be positive. It sets the capacity of the pool shared by cursor transfers and blocking filesystem operations. The same argument determines the capacity of the separate positioned transfer pool on FreeBSD and OpenBSD and the positioned transfer fallback on macOS. Its default is two.
 
 A blocking file pool starts threads on demand. Queued and running operations both count toward demand. A blocking pipe read can occupy one file worker. When a nonblocking descriptor reports that a cursor transfer would block, epoll or kqueue waits for readiness and releases the file worker for other operations. Operations beyond the pool capacity wait in submission order. A failed processor-count query selects one worker for pools sized from processor topology.
 
