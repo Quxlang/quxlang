@@ -2,10 +2,15 @@
 
 Module `std` · source file `string.qxs`
 
-`std::string` owns a contiguous, growable sequence of `BYTE` values in one
-allocation obtained from the default allocator of the runtime module. The
-string stores an explicit length and no terminator, so a zero byte is ordinary
-content. The type is `STRINGLIKE`: a string literal converts implicitly to
+`std::string` owns a contiguous, growable sequence of `BYTE` values. Short
+strings store their bytes in the space used by the allocation pointer and
+length. The inline capacity is 16 bytes on 64-bit native targets and 8 bytes
+on 32-bit native targets. Layoutless targets use 16 inline bytes. Larger
+capacities use one allocation from the runtime module's default allocator.
+The string stores an explicit length and no terminator, so a zero byte is
+ordinary content.
+
+The type is `STRINGLIKE`. A string literal converts implicitly to
 `std::string`, and a `std::string` produced by compile-time evaluation converts
 to `STRING_CONSTANT`. [`std::cord`](cord.md) with `BYTE` elements provides
 concatenation without copying, and [`std::dynarr`](dynarr.md) provides the
@@ -27,10 +32,9 @@ protocol; `string` supplies explicit `SERIALIZE` and `DESERIALIZE` members.
 `size`, `OPERATOR[]`, `OPERATOR==`, `OPERATOR<=>`, `OPERATOR+`, and
 `SERIALIZE` are callable on a constant string.
 
-Assignment and swap use compiler-generated operations. Copy assignment
-produces an independent copy. Move assignment leaves the source string with a
-size of zero. Self-assignment and self-swap preserve the contents. Bytes are
-read by index through [`OPERATOR[]`](#operator-index).
+Copy assignment produces an independent copy. Move assignment leaves the
+source string with a size of zero. Self-assignment and self-swap preserve the
+contents. Bytes are read by index through [`OPERATOR[]`](#operator-index).
 
 A requirement that the source states with `ASSERT` is evaluated only when the
 `ASSERT_ENABLED` policy is enabled. A violated requirement that is not evaluated
@@ -44,8 +48,8 @@ policy defaults for each build type.
 
 | Member | Description |
 | --- | --- |
-| [`CONSTRUCTOR`](#constructor) | Creates an empty string, copies a string constant, copies a string, or transfers an allocation. |
-| [`DESTRUCTOR`](#destructor) | Releases the allocation. |
+| [`CONSTRUCTOR`](#constructor) | Constructs a string with no arguments, from a string constant, or by copying or moving another string. |
+| [`DESTRUCTOR`](#destructor) | Releases any allocation. |
 
 **Capacity**
 
@@ -72,6 +76,7 @@ policy defaults for each build type.
 | Member | Description |
 | --- | --- |
 | [`OPERATOR+`](#operator-plus) | Returns the concatenation of two strings. |
+| [`OPERATOR<->`](#operator-swap) | Exchanges the contents and capacities of two strings. |
 | [`OPERATOR==`](#operator-equal) | Compares two strings for equal content. |
 | [`OPERATOR<=>`](#operator-order) | Orders strings lexicographically by unsigned byte value. |
 
@@ -97,9 +102,10 @@ policy defaults for each build type.
 2. Copies the bytes of a string constant. Because the parameter is named
    `@OTHER`, a string literal converts implicitly: `VAR text std::string :=
    "abc";` and `"abc" AS std::string` both select this constructor.
-3. Copies the bytes of `OTHER` into a new allocation.
-4. Transfers the allocation of `OTHER` and leaves `OTHER` empty with no
-   allocation.
+3. Copies the bytes of `OTHER` into independent storage. The copy uses inline
+   storage when the contents fit, regardless of the source capacity.
+4. Moves the inline bytes or transfers the allocation of `OTHER`. The source
+   becomes an empty string with inline storage.
 
 **Complexity**: (1) and (4) are constant. (2) and (3) are linear in the number
 of bytes.
@@ -110,8 +116,7 @@ of bytes.
 .DESTRUCTOR FUNCTION()
 ```
 
-The destructor destroys the stored bytes and releases the allocation when the
-capacity is nonzero.
+The destructor destroys the stored bytes and releases any allocation.
 
 ### `size`
 
@@ -127,10 +132,10 @@ capacity is nonzero.
 .reserve FUNCTION(@ARG:capacity SZ)
 ```
 
-`reserve` ensures that the allocation holds at least `capacity` bytes. The
-function has no effect when `capacity` does not exceed the current capacity.
-Otherwise the function allocates exactly `capacity` bytes, copies the stored
-bytes, and releases the previous allocation. The size does not change.
+`reserve` ensures that the string can hold at least `capacity` bytes.
+Requests up to the current capacity have no effect. A larger request
+allocates exactly `capacity` bytes, copies the stored bytes, and releases
+any previous allocation. The size does not change.
 
 **Complexity**: Linear in `size()` when a reallocation occurs.
 
@@ -141,7 +146,8 @@ bytes, and releases the previous allocation. The size does not change.
 ```
 
 `push_back` appends `value`. When the size equals the capacity, the function
-first doubles the capacity, starting from one byte.
+first doubles the capacity. On a 64-bit native target, appending a seventeenth
+byte to an inline string allocates space for 32 bytes.
 
 **Complexity**: Constant when the capacity suffices. A reallocation is linear
 in `size()`.
@@ -166,6 +172,16 @@ in `size()`.
 followed by the bytes of `OTHER`. Neither operand is modified.
 
 **Complexity**: Linear in the combined size.
+
+### `OPERATOR<->` {: #operator-swap }
+
+```quxlang
+.OPERATOR<-> FUNCTION(@OTHER MUT& string) MUT
+```
+
+The operator exchanges the strings' contents and capacities. Each allocation
+moves to the other string. The operation takes constant time and performs
+no allocation.
 
 ### `OPERATOR==` {: #operator-equal }
 

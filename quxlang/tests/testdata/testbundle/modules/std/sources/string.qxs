@@ -5,157 +5,250 @@ LANGUAGE QUXLANG EN 0.0;
 {
   PRIVATE(CLASS)
   {
-    .data VAR =>>TYPED_STORAGE(BYTE);
-    .length VAR SZ;
-    .capacity VAR SZ;
+    ::allocation STRUCT
+    {
+      .data VAR =>>TYPED_STORAGE(BYTE);
+      .length VAR SZ;
+    }
+
+    ::inline_capacity STATIC SZ := STATIC_CHOOSE(ARCH_IS_LAYOUTLESS, 16 AS SZ, SIZEOF(allocation));
+    ::inline_buffer ALIAS [inline_capacity]TYPED_STORAGE(BYTE);
+
+    .storage VAR TYPED_STORAGE(allocation, inline_buffer);
+    DOC <$ Values through inline_capacity give the inline length. Larger values
+      give the allocation capacity, including after the string shrinks. $>
+    .inline_length_or_capacity VAR SZ;
+
+    .is_inline FUNCTION() CONST: BOOL
+    {
+      RETURN .inline_length_or_capacity <= inline_capacity;
+    }
+
+    .length FUNCTION(@THIS AUTO& THISTYPE): AUTO& SZ
+    {
+      IF (.is_inline()) {
+        RETURN .inline_length_or_capacity;
+      }
+      RETURN (PUN .storage AS allocation).length;
+    }
+
+    .slots FUNCTION() MUT: MUT=>>TYPED_STORAGE(BYTE)
+    {
+      IF (.is_inline()) {
+        RETURN (PUN .storage AS inline_buffer)[&0];
+      }
+      RETURN (PUN .storage AS allocation).data;
+    }
+
+    DOC <$ An empty string has no live first byte to project. $>
+    .bytes FUNCTION() CONST: CONST=>>BYTE
+    {
+      IF (.size() == 0) {
+        RETURN NULL;
+      }
+      IF (.is_inline()) {
+        RETURN PUN (PUN .storage AS inline_buffer)[&0] AS BYTE;
+      }
+      RETURN PUN (PUN .storage AS allocation).data AS BYTE;
+    }
+
+    .initialize FUNCTION(@capacity SZ) MUT
+    {
+      IF (capacity <= inline_capacity) {
+        PLACE AT(.storage) inline_buffer;
+      } ELSE {
+        VAR buffer allocation;
+        buffer.data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_ALLOC(@COUNT capacity);
+        PLACE AT(.storage) allocation := buffer;
+        .inline_length_or_capacity := capacity;
+      }
+    }
+
+    DOC <$ Copies a range into the space reserved at the end of the string. $>
+    .append_range FUNCTION(@source CONST=>>BYTE, @length SZ) MUT
+    {
+      VAR start SZ := .size();
+      VAR destination MUT=>>TYPED_STORAGE(BYTE) := .slots();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO
+      {
+        PLACE AT(destination[start + index]) BYTE := source[index];
+      }
+      .length() += length;
+    }
+
+    DOC <$ Ends the lifetime of every byte and retains the current capacity. $>
+    .clear FUNCTION() MUT
+    {
+      VAR slots MUT=>>TYPED_STORAGE(BYTE) := .slots();
+      VAR length SZ := .size();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO
+      {
+        DESTROY AT(slots[index]) BYTE;
+      }
+      .length() := 0;
+    }
+
+    .destroy_storage FUNCTION() MUT
+    {
+      .clear();
+      IF (.is_inline()) {
+        DESTROY AT(.storage) inline_buffer;
+      } ELSE {
+        RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_DEALLOC(
+          @PTR .slots(), @COUNT .inline_length_or_capacity
+        );
+        DESTROY AT(.storage) allocation;
+      }
+    }
+
+    DOC <$ Transfers the live suffix of the inline buffer into vacant slots at the same indices. $>
+    .transfer_inline_tail FUNCTION(@destination MUT& inline_buffer, @first SZ) MUT
+    {
+      VAR source MUT& inline_buffer := PUN .storage AS inline_buffer;
+      LOOP VALUE(index SZ) FROM(first) UNTIL(.inline_length_or_capacity) DO
+      {
+        PLACE AT(destination[index]) BYTE := PUN source[index] AS BYTE;
+        DESTROY AT(source[index]) BYTE;
+      }
+    }
+
+    DOC <$ Exchanges the active payloads of an inline string and an allocated string. $>
+    .exchange_with_allocation FUNCTION(@other MUT& string) MUT
+    {
+      VAR buffer allocation := PUN other.storage AS allocation;
+      DESTROY AT(other.storage) allocation;
+      PLACE AT(other.storage) inline_buffer;
+      .transfer_inline_tail(@destination PUN other.storage AS inline_buffer, @first 0);
+      DESTROY AT(.storage) inline_buffer;
+      PLACE AT(.storage) allocation := buffer;
+    }
   }
 
   .CONSTRUCTOR FUNCTION()
   {
+    PLACE AT(.storage) inline_buffer;
   }
 
   .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
   {
-    VAR len SZ := (OTHER.END() - OTHER.BEGIN()) AS ASSUME SZ;
-    .reserve(len);
-    LOOP WHILE (.length < len) DO
-    {
-      PLACE AT(.data[.length]) BYTE := OTHER.BEGIN()[.length];
-      .length++;
-    }
+    VAR length SZ := (OTHER.END() - OTHER.BEGIN()) AS ASSUME SZ;
+    .initialize(@capacity length);
+    .append_range(@source OTHER.BEGIN(), @length length);
   }
 
   .CONSTRUCTOR FUNCTION(@OTHER CONST& string)
   {
-    .reserve(OTHER.length);
-    LOOP WHILE (.length < OTHER.length) DO
-    {
-      .push_back(OTHER[.length]);
-    }
+    VAR length SZ := OTHER.size();
+    .initialize(@capacity length);
+    .append_range(@source OTHER.bytes(), @length length);
   }
 
   .CONSTRUCTOR FUNCTION(@OTHER TEMP& string)
   {
-    VAR empty_data =>>TYPED_STORAGE(BYTE);
-    .data := empty_data;
-    .length := 0;
-    .capacity := 0;
-    VAR other_data MUT& =>>TYPED_STORAGE(BYTE) :=
-      OTHER.data AS MUT& =>>TYPED_STORAGE(BYTE);
-    VAR other_length MUT& SZ := OTHER.length AS MUT& SZ;
-    VAR other_capacity MUT& SZ := OTHER.capacity AS MUT& SZ;
-    .data <-> other_data;
-    .length <-> other_length;
-    .capacity <-> other_capacity;
+    VAR source MUT& string := OTHER AS MUT& string;
+    PLACE AT(.storage) inline_buffer;
+    THIS <-> source;
   }
 
   .DESTRUCTOR FUNCTION()
   {
-    LOOP WHILE (.length != 0) DO
-    {
-      .pop_back();
+    .destroy_storage();
+  }
+
+  .OPERATOR<-> FUNCTION(@OTHER MUT& string) MUT
+  {
+    IF (THIS<- == OTHER<-) {
+      RETURN;
     }
-    IF (.capacity != 0)
-    {
-      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_DEALLOC(
-        @PTR .data,
-        @COUNT .capacity
-      );
+    IF (.is_inline()) {
+      IF (OTHER.is_inline()) {
+        VAR left MUT& inline_buffer := PUN .storage AS inline_buffer;
+        VAR right MUT& inline_buffer := PUN OTHER.storage AS inline_buffer;
+        VAR index SZ := 0;
+        LOOP WHILE (index < .inline_length_or_capacity && index < OTHER.inline_length_or_capacity) DO
+        {
+          (PUN left[index] AS BYTE) <-> (PUN right[index] AS BYTE);
+          index++;
+        }
+        IF (index < .inline_length_or_capacity) {
+          .transfer_inline_tail(@destination right, @first index);
+        } ELSE IF (index < OTHER.inline_length_or_capacity) {
+          OTHER.transfer_inline_tail(@destination left, @first index);
+        }
+      } ELSE {
+        .exchange_with_allocation(@other OTHER);
+      }
+    } ELSE IF (OTHER.is_inline()) {
+      OTHER.exchange_with_allocation(@other THIS);
+    } ELSE {
+      (PUN .storage AS allocation) <-> (PUN OTHER.storage AS allocation);
     }
+    .inline_length_or_capacity <-> OTHER.inline_length_or_capacity;
   }
 
   .push_back FUNCTION(@ARG:value BYTE)
   {
-    IF (.capacity <= .length)
-    {
-      VAR next_capacity SZ := .capacity * 2;
-      IF (next_capacity == 0)
-      {
-        next_capacity := 1;
-      }
-      .reserve(next_capacity);
+    VAR length SZ := .size();
+    IF (length >= inline_capacity && length == .inline_length_or_capacity) {
+      .reserve(length * 2);
     }
-    PLACE AT(.data[.length]) BYTE := value;
-    .length++;
+    PLACE AT(.slots()[length]) BYTE := value;
+    .length()++;
   }
 
   .size FUNCTION(): SZ
   {
-    RETURN .length;
+    RETURN .length();
   }
 
   .reserve FUNCTION(@ARG:capacity SZ)
   {
-    IF (.capacity < capacity)
-    {
-      VAR old_data =>>TYPED_STORAGE(BYTE) := .data;
-      VAR old_capacity SZ := .capacity;
-      VAR new_data =>>TYPED_STORAGE(BYTE);
-      new_data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_ALLOC(@COUNT capacity);
-      VAR i SZ := 0;
-      LOOP WHILE (i < .length) DO
-      {
-        PLACE AT(new_data[i]) BYTE := PUN .data[i] AS BYTE;
-        i++;
-      }
-      .data := new_data;
-      .capacity := capacity;
-      i := 0;
-      LOOP WHILE (i < .length) DO
-      {
-        DESTROY AT(old_data[i]) BYTE;
-        i++;
-      }
-      IF (old_capacity != 0)
-      {
-        RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_DEALLOC(
-          @PTR old_data,
-          @COUNT old_capacity
-        );
-      }
+    IF (capacity <= inline_capacity || capacity <= .inline_length_or_capacity) {
+      RETURN;
     }
+    VAR replacement allocation;
+    replacement.data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_ALLOC(@COUNT capacity);
+    replacement.length := .size();
+    VAR source CONST=>>BYTE := .bytes();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(replacement.length) DO
+    {
+      PLACE AT(replacement.data[index]) BYTE := source[index];
+    }
+    .destroy_storage();
+    PLACE AT(.storage) allocation := replacement;
+    .inline_length_or_capacity := capacity;
   }
 
   .pop_back FUNCTION()
   {
-    DESTROY AT(.data[.length - (1 AS SZ)]) BYTE;
-    .length := .length - 1;
+    .length()--;
+    DESTROY AT(.slots()[.size()]) BYTE;
   }
 
   .OPERATOR+ FUNCTION(@OTHER CONST& string): string
   {
     VAR result string;
-    VAR total_length SZ := .length + OTHER.length;
-    result.reserve(total_length);
-    VAR i SZ := 0;
-    LOOP WHILE (i < .length) DO
-    {
-      result.push_back(THIS[i]);
-      i++;
-    }
-    i := 0;
-    LOOP WHILE (i < OTHER.length) DO
-    {
-      result.push_back(OTHER[i]);
-      i++;
-    }
+    VAR left_length SZ := .size();
+    VAR right_length SZ := OTHER.size();
+    result.reserve(left_length + right_length);
+    result.append_range(@source .bytes(), @length left_length);
+    result.append_range(@source OTHER.bytes(), @length right_length);
     RETURN result;
   }
 
   .OPERATOR== FUNCTION(@OTHER CONST& string): BOOL
   {
-    IF (.length != OTHER.length)
-    {
+    VAR length SZ := .size();
+    IF (length != OTHER.size()) {
       RETURN FALSE;
     }
-    VAR i SZ := 0;
-    LOOP WHILE (i < .length) DO
+    VAR left CONST=>>BYTE := .bytes();
+    VAR right CONST=>>BYTE := OTHER.bytes();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO
     {
-      IF (THIS[i] != OTHER[i])
-      {
+      IF (left[index] != right[index]) {
         RETURN FALSE;
       }
-      i++;
     }
     RETURN TRUE;
   }
@@ -163,46 +256,48 @@ LANGUAGE QUXLANG EN 0.0;
   DOC <$ Orders strings lexicographically by unsigned byte value. A proper prefix sorts first. $>
   .OPERATOR<=> FUNCTION(@OTHER CONST& string) CONST: ORDER
   {
+    VAR left_length SZ := .size();
+    VAR right_length SZ := OTHER.size();
+    VAR left CONST=>>BYTE := .bytes();
+    VAR right CONST=>>BYTE := OTHER.bytes();
     LOOP INIT { VAR index SZ := 0; }
-      WHILE (index < .length && index < OTHER.length) STEP { index++; } DO
+      WHILE (index < left_length && index < right_length) STEP { index++; } DO
     {
-      RETURN_UNEQUAL (THIS[index] AS U8) <=> (OTHER[index] AS U8);
+      RETURN_UNEQUAL (left[index] AS U8) <=> (right[index] AS U8);
     }
-    RETURN .length <=> OTHER.length;
+    RETURN left_length <=> right_length;
   }
 
   .OPERATOR[] FUNCTION(%index SZ): BYTE
   {
-    ASSERT(index < .length);
-    RETURN PUN .data[index] AS BYTE;
+    ASSERT(index < .size());
+    RETURN .bytes()[index];
   }
 
   .SERIALIZE FUNCTION(@OUTPUT_ITERATOR:output AUTO(it)): it
   {
-    output := SERIALIZE_UINTANY(@OUTPUT_ITERATOR output, @VALUE .length);
-    VAR i SZ := 0;
-    LOOP WHILE (i < .length) DO
+    VAR length SZ := .size();
+    output := SERIALIZE_UINTANY(@OUTPUT_ITERATOR output, @VALUE length);
+    VAR source CONST=>>BYTE := .bytes();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO
     {
-      (output++)-> := THIS[i];
-      i++;
+      (output++)-> := source[index];
     }
     RETURN output;
   }
 
   .DESERIALIZE FUNCTION(@INPUT_ITERATOR:input AUTO(it)): it
   {
-    VAR len SZ := 0;
-    input := DESERIALIZE_UINTANY(@INPUT_ITERATOR input, @VALUE len);
-    LOOP WHILE (.length != 0) DO
+    VAR length SZ := 0;
+    input := DESERIALIZE_UINTANY(@INPUT_ITERATOR input, @VALUE length);
+    .clear();
+    .reserve(length);
+    VAR destination MUT=>>TYPED_STORAGE(BYTE) := .slots();
+    VAR written MUT& SZ := .length();
+    LOOP WHILE (written < length) DO
     {
-      .pop_back();
-    }
-    .reserve(len);
-    VAR i SZ := 0;
-    LOOP WHILE (i < len) DO
-    {
-      .push_back((input++)->);
-      i++;
+      PLACE AT(destination[written]) BYTE := (input++)->;
+      written++;
     }
     RETURN input;
   }

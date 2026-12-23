@@ -17,8 +17,8 @@
 Overview pages are example-oriented. They introduce each feature through representative code, explain its purpose and typical applications, establish the relevant intuition, and summarize important performance or implementation tradeoffs. Overview pages omit exhaustive rules and minor edge cases.
 Reference pages specify the complete technical contract. They document syntax, accepted forms, semantic constraints, type behavior, overload resolution, lifetime effects, failure conditions, target restrictions, implementation status, and relevant edge cases. Their structure and level of detail should resemble cppreference.
 Both sections use the same formal technical voice. The sections differ by coverage and level of detail, rather than by tone.
-14. The use of double-underscore in symbols, like `__BODY` is restricted to implementation detail identifiers that cannot be declared normally in user code. For example, an unnamed variable might be given the name `__VAR0` or `__VAR1`, or `__VTABLE` or `__BASE` might be used to implement inheritance. 
-15. As a final step *after all other work is done*, the test bundle must always check ok with `qxc check` on all supported targets. If you make changes to the LLVM backend, ensure `qxc build` works instead of only using `qxc check`.
+14. The use of double-underscore in symbols, like `__BODY` is restricted to implementation detail identifiers that cannot be declared normally in user code. For example, an unnamed variable might be given the name `__VAR0` or `__VAR1`, or `__VTABLE` or `__BASE` might be used to implement inheritance.
+15. (removed)
 16. Optimize for readability, not for consistency with common practice. In particular, avoid unprouncable abbreviations like "file_mode::rusr" and instead prefer e.g. "file_mode::read_user" when porting APIs to Quxlang. Certain very common abbreviations may be allowed, like VTable, Ptr, etc. Ask if unsure. Existing usage of any particular abbreviation in the codebase doesn't establish that it should be used in new context, as much code predates this guideline.
 17. Optimize keywords and function names etc. for readability not density and writability. Avoid short abbreviations. With AI, most code is no longer human written, so short abbreviations that make code harder to read and review are problematic, and long keywords do not pose issues for AI.
 18. All new uses of PANIC must be manually approved by a human.
@@ -47,7 +47,7 @@ IF (foo) { bar; } // same line body with 1+ statements is banned, regardless of 
 ::empty FUNCTION() {} // empty functions still need to put braces on own lines.
 ```
 
-20. Keep tests focused on modified areas until the very end when your goal seems complete, then run `qxc check` on the whole test bundle or `qxc build` instead if you modified lowering/llvm codegen code. (qxc check only exercises the frontend).
+20. Keep tests focused on modified areas until the very end when your goal seems complete, if applicable to your changes, run `qxc check` on the whole test bundle or `qxc build` instead if you modified lowering/llvm codegen code. (qxc check only exercises the frontend).
 21. 
 
 Prefer: `LOOP VALUE(cycle SZ) FROM(0) UNTIL(cycles) DO`

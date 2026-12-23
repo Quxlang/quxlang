@@ -2,6 +2,12 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
+DOC <$ An owning string occupies one pointer and two size fields. $>
+::string_storage_size INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) STATIC_TEST
+{
+  TEST_ASSERT(SIZEOF(std::string) == SIZEOF(=>>TYPED_STORAGE(BYTE)) + 2 * SIZEOF(SZ));
+}
+
 DOC <$ Orders string keys by unsigned byte value, with a proper prefix sorting first. $>
 ::string_ordering_and_keys DUAL_TEST
 {
@@ -128,6 +134,61 @@ DOC <$
   TEST_ASSERT(source == "x");
   TEST_ASSERT(destination == "abde");
   TEST_ASSERT(copy == "abc");
+}
+
+DOC <$ Growth preserves all sixteen bytes, including an embedded zero. A swap
+  exchanges ownership even when the two strings have the same length. $>
+::string_growth_and_swap DUAL_TEST
+{
+  VAR value std::string := "0123456789abcde";
+  value.push_back(0);
+  VAR copy std::string := value;
+  value.push_back(255);
+  TEST_ASSERT(value.size() == 17 && value[15] == 0 && value[16] == 255);
+  value.reserve(64);
+  value.pop_back();
+  TEST_ASSERT(value == copy);
+  copy.pop_back();
+  copy.push_back(102);
+  value <-> copy;
+  TEST_ASSERT(value == "0123456789abcdef");
+  TEST_ASSERT(copy.size() == 16 && copy[15] == 0);
+  VAR moved std::string := MOVE(copy);
+  copy.push_back(65);
+  moved.push_back(66);
+  TEST_ASSERT(copy == "A");
+  TEST_ASSERT(moved.size() == 17 && moved[15] == 0 && moved[16] == 66);
+}
+
+DOC <$ A swap transfers the longer suffix and leaves both strings appendable. $>
+::string_swap_unequal_lengths DUAL_TEST
+{
+  VAR left std::string := "longer";
+  VAR right std::string := "a";
+  left <-> right;
+  left.push_back(98);
+  right.push_back(33);
+  TEST_ASSERT(left == "ab" && right == "longer!");
+  left <-> right;
+  TEST_ASSERT(left == "longer!" && right == "ab");
+}
+
+DOC <$ A serialized string preserves its bytes when the destination grows
+  or reuses a larger allocation. $>
+::string_serialization_across_capacities DUAL_TEST
+{
+  VAR prefix std::string := "01234567";
+  VAR value std::string := prefix;
+  value.push_back(56);
+  VAR complete std::string := value + prefix;
+  VAR encoded [32]BYTE;
+  complete.SERIALIZE(@OUTPUT_ITERATOR encoded[&0]);
+  VAR decoded std::string := "small";
+  decoded.DESERIALIZE(@INPUT_ITERATOR encoded[&0]);
+  TEST_ASSERT(decoded == "01234567801234567");
+  prefix.SERIALIZE(@OUTPUT_ITERATOR encoded[&0]);
+  decoded.DESERIALIZE(@INPUT_ITERATOR encoded[&0]);
+  TEST_ASSERT(decoded == prefix);
 }
 
 DOC <$
