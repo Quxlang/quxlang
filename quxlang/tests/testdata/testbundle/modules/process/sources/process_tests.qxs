@@ -1,0 +1,483 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::pipe_lifetime UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR writer pipe_writer;
+    writer <-> channel.writer;
+    TEST_ASSERT(channel.writer.is_open() == FALSE);
+    TEST_ASSERT(native::calls::fcntl(@socket writer.descriptor().native_handle(), @command 1, @argument 0) == 1);
+    TEST_ASSERT(writer.write_bytes(@buffer_ref "abc") == 3);
+    TEST_ASSERT(writer.close());
+    VAR storage [4]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size 4);
+    TEST_ASSERT(channel.reader.read(@buffer bytes) == 3);
+    TEST_ASSERT(bytes.subrange(@offset 0, @size 3).content_equals("abc"));
+    TEST_ASSERT(channel.reader.read(@buffer bytes) == 0);
+  }
+
+  ::launch UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.argument("-c");
+    program.argument("exit 127");
+    VAR child := program.start();
+    TEST_ASSERT(child.id() > 0);
+    TEST_ASSERT(child.wait().exit_code == 127);
+    TEST_ASSERT(child.try_wait().value().exit_code == 127);
+    TEST_ASSERT(child.kill() == FALSE);
+    VAR missing command :(@executable "/dev/null/missing");
+    TRY {
+      missing.run();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 20);
+    }
+  }
+
+  ::receive FUNCTION(@child CONST& subprocess, @destination io::buffer_ref) ASYNC: SZ
+  {
+    RETURN child.standard_output.read(@buffer destination);
+  }
+
+  ::send FUNCTION(@child MUT& subprocess) ASYNC: SZ
+  {
+    VAR count := child.standard_input.write_bytes(@buffer_ref "test");
+    child.standard_input.close();
+    RETURN count;
+  }
+
+  ::wait_for_exit FUNCTION(@child CONST& subprocess) ASYNC: exit_status
+  {
+    RETURN child.wait();
+  }
+
+  ::single_worker UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/cat");
+    VAR child := program.start(@standard_input stream::piped, @standard_output stream::piped);
+    VAR storage [16]BYTE;
+    VAR destination io::buffer_ref :(@data storage[&0], @size 16);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR status := child.submit_wait(@runtime runtime);
+    VAR second := ON(runtime) RUN wait_for_exit(@child child);
+    VAR read := ON(runtime) RUN receive(@child child, @destination destination);
+    TEST_ASSERT(status.is_ready() == FALSE);
+    VAR written := ON(runtime) RUN send(@child child);
+    TEST_ASSERT(written.get() == 4);
+    TEST_ASSERT(read.get() == 4);
+    TEST_ASSERT(destination.subrange(@offset 0, @size 4).content_equals("test"));
+    TEST_ASSERT(status.get().success());
+    TEST_ASSERT(second.get().success());
+    TEST_ASSERT(child.wait().success());
+  }
+
+  ::run_command FUNCTION(@program CONST& command) ASYNC: exit_status
+  {
+    RETURN program.run();
+  }
+
+  ::launch_worker UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.argument("-c");
+    program.argument("exit 0");
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR started := program.submit_start(@runtime runtime);
+    VAR child := started.get();
+    TEST_ASSERT(child.wait().success());
+    VAR status := ON(runtime) RUN run_command(@program program);
+    TEST_ASSERT(status.get().success());
+  }
+
+  ::broken_pipe UNIT_TEST
+  {
+    VAR channel pipe;
+    channel.reader.close();
+    TRY {
+      channel.writer.write_bytes(@buffer_ref "abc");
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::transfer_failure {
+      TEST_ASSERT(failure.code == 32);
+    }
+  }
+
+  ::read_all FUNCTION(@source CONST& pipe_reader): std::string
+  {
+    VAR output std::string;
+    VAR storage [256]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    LOOP DO {
+      VAR count := source.read(@buffer bytes);
+      IF (count == 0) {
+        RETURN output;
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        output.push_back(storage[index]);
+      }
+    }
+  }
+
+  ::literal_arguments_and_environment UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.directory := "/";
+    program.environment.emplace();
+    program.environment.value().push_back("MESSAGE=hello world");
+    program.argument("-c");
+    program.argument("printf '%s:%s:%s:%s' \"$MESSAGE\" \"$1\" \"$2\" \"$PWD\"; printf err >&2; exit 23");
+    program.argument("test");
+    program.argument("a $b * ;");
+    program.argument("");
+    VAR child := program.start(@standard_output stream::piped, @standard_error stream::piped);
+    TEST_ASSERT(read_all(@source child.standard_output) == "hello world:a $b * ;::/");
+    TEST_ASSERT(read_all(@source child.standard_error) == "err");
+    VAR status := child.wait();
+    TEST_ASSERT(status.exit_code == 23 && status.signal == 0 && status.success() == FALSE);
+    VAR merged := program.start(@standard_output stream::piped, @standard_error stream::merge_output);
+    TEST_ASSERT(read_all(@source merged.standard_output) == "hello world:a $b * ;::/err");
+    TEST_ASSERT(merged.standard_error.is_open() == FALSE);
+    TEST_ASSERT(merged.wait().exit_code == 23);
+  }
+
+  ::invalid_arguments UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.argument("bad\0argument");
+    TRY {
+      program.run();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 22);
+    }
+  }
+
+  ::invalid_environment UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.environment.emplace();
+    program.environment.value().push_back("missing separator");
+    TRY {
+      program.run();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 22);
+    }
+  }
+
+  ::redirection_validation UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/cat");
+    TRY {
+      program.start(@standard_input stream::merge_output);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 22);
+    }
+    VAR closed io::io_descriptor_ref;
+    {
+      VAR channel pipe;
+      closed := channel.reader.descriptor();
+    }
+    // The request for a new input pipe must not repopulate the invalid source.
+    TRY {
+      program.start(@standard_input stream::piped, @standard_output closed);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 9);
+    }
+  }
+
+  ::signal_and_move UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/cat");
+    VAR original := program.start(@standard_input stream::piped);
+    VAR identifier := original.id();
+    VAR child := MOVE(original);
+    TEST_ASSERT(child.id() == identifier);
+    TEST_ASSERT(child.try_wait().has_value() == FALSE);
+    TEST_ASSERT(child.kill());
+    TEST_ASSERT(child.wait().signal == 9 && child.wait().success() == FALSE);
+    TEST_ASSERT(child.terminate() == FALSE);
+  }
+
+  ::concurrent_wait_and_termination UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/cat");
+    VAR child := program.start(@standard_input stream::piped);
+    VAR runtime io::async_runtime :(@workers 2);
+    VAR first := child.submit_wait(@runtime runtime);
+    VAR second := child.submit_wait(@runtime runtime);
+    VAR source := child<-;
+    VAR outcome exit_status;
+    VAR destination := outcome<-;
+    VAR thread std::thread :(@ARG -< [=source, =destination] {
+      destination-> := source->.wait();
+    });
+    TEST_ASSERT(child.terminate());
+    thread.join();
+    TEST_ASSERT(outcome.signal == 15);
+    TEST_ASSERT(first.get().signal == 15 && second.get().signal == 15);
+    TEST_ASSERT(child.try_wait().value().signal == 15 && child.kill() == FALSE);
+  }
+
+  ::redirect_descriptor UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR program command :(@executable "/bin/sh");
+    program.argument("-c");
+    program.argument("printf abc");
+    VAR child := program.start(@standard_output channel.writer.descriptor());
+    TEST_ASSERT(channel.writer.close());
+    TEST_ASSERT(read_all(@source channel.reader) == "abc");
+    TEST_ASSERT(child.wait().success());
+  }
+
+  ::full_duplex UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/cat");
+    VAR child := program.start(@standard_input stream::piped, @standard_output stream::piped);
+    VAR input io::buffer;
+    input.resize(1048576);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size()) DO {
+      input[index] := index AS PARTIAL U8 AS BYTE;
+    }
+    VAR output io::buffer;
+    output.resize(input.size());
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR written := child.standard_input.submit_write_bytes(@runtime runtime, @buffer_ref io::buffer_const_ref(@buffer input));
+    VAR position SZ;
+    LOOP WHILE (position < output.size()) DO {
+      VAR bytes := io::buffer_ref(@buffer output).subrange(@offset position);
+      VAR read := child.standard_output.submit_read(@runtime runtime, @buffer bytes);
+      VAR count := read.get();
+      TEST_ASSERT(count != 0);
+      position += count;
+    }
+    TEST_ASSERT(written.get() == input.size());
+    child.standard_input.close();
+    TEST_ASSERT(child.wait().success());
+    TEST_ASSERT(io::buffer_ref(@buffer output).content_equals(io::buffer_const_ref(@buffer input)));
+  }
+
+  ::wait_survives_owner UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 2);
+    VAR completion std::future#exit_status;
+    {
+      VAR program command :(@executable "/bin/cat");
+      VAR child := program.start(@standard_input stream::piped);
+      completion := child.submit_wait(@runtime runtime);
+      TEST_ASSERT(completion.is_ready() == FALSE);
+    }
+    TEST_ASSERT(completion.get().signal == 9);
+  }
+
+  ::direct_pipeline UNIT_TEST
+  {
+    VAR channel pipeline;
+    VAR producer command :(@executable "/bin/sh");
+    producer.argument("-c");
+    producer.argument("printf 'pipeline data'");
+    VAR consumer command :(@executable "/bin/cat");
+    VAR second := consumer.start(@standard_input channel.read_end(), @standard_output stream::piped);
+    VAR first := producer.start(@standard_output channel.write_end());
+    TEST_ASSERT(channel.close());
+    TEST_ASSERT(read_all(@source second.standard_output) == "pipeline data");
+    TEST_ASSERT(first.wait().success() && second.wait().success());
+  }
+
+  ::capture FUNCTION(@program CONST& command) ASYNC: captured_output
+  {
+    RETURN program.output(@combined TRUE, @max_bytes 6);
+  }
+
+  ::output_capture UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.argument("-c");
+    program.argument("printf abc; printf xyz >&2; exit 2");
+    VAR output := program.output(@max_bytes 3);
+    TEST_ASSERT(output.status.exit_code == 2);
+    TEST_ASSERT(io::buffer_const_ref(@buffer output.bytes).content_equals("abc"));
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR pending := ON(runtime) RUN capture(@program program);
+    VAR combined := pending.get();
+    TEST_ASSERT(io::buffer_const_ref(@buffer combined.bytes).content_equals("abcxyz"));
+    TEST_ASSERT(combined.status.exit_code == 2);
+    TRY {
+      program.output(@max_bytes 2);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& output_limit_exceeded {
+    }
+  }
+
+  ::concurrent_launches UNIT_TEST
+  {
+    VAR program command :(@executable "/bin/sh");
+    program.argument("-c");
+    program.argument("printf hello; printf world >&2");
+    VAR shared := program<-;
+    VAR failed ATOMIC#BOOL;
+    VAR failure := failed<-;
+    VAR gate std::semaphore;
+    VAR start := gate<-;
+    VAR workers std::dynarr#std::thread;
+    LOOP VALUE(worker SZ) FROM(0) UNTIL(4) DO {
+      workers.push_back(std::thread(@ARG -< [=shared, =failure, =start] {
+        start->.acquire();
+        TRY {
+          LOOP VALUE(iteration SZ) FROM(0) UNTIL(4) DO {
+            VAR output := shared->.output(@combined TRUE);
+            IF (output.status.success() == FALSE ||
+              io::buffer_const_ref(@buffer output.bytes).content_equals("helloworld") == FALSE) {
+              failure->.STORE#ATOMIC_RELEASE(TRUE);
+            }
+          }
+        }
+        CATCH DEFAULT {
+          failure->.STORE#ATOMIC_RELEASE(TRUE);
+        }
+      }));
+    }
+    LOOP VALUE(worker SZ) FROM(0) UNTIL(workers.size()) DO {
+      gate.release();
+    }
+    LOOP VALUE(worker SZ) FROM(0) UNTIL(workers.size()) DO {
+      workers[worker].join();
+    }
+    TEST_ASSERT(failed.LOAD#ATOMIC_ACQUIRE() == FALSE);
+  }
+
+  DOC <$ An inheritable descriptor opened outside the process module must
+    still be absent in the executed program. $>
+  ::unrelated_descriptor UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR inherited := native::control(@descriptor channel.writer.descriptor().native_handle(), @command 0, @argument 20);
+    VAR owner := native::own(inherited);
+    TEST_ASSERT(native::control(@descriptor inherited, @command 1, @argument 0) == 0);
+    VAR program command :(@executable "/bin/cat");
+    VAR child := program.start(@standard_input stream::piped);
+    TEST_ASSERT(native::control(@descriptor inherited, @command 1, @argument 0) == 0);
+    TEST_ASSERT(owner.close() && channel.writer.close());
+    // A leaked writer would leave this nonblocking read at EAGAIN.
+    VAR storage [1]BYTE;
+    TEST_ASSERT(native::calls::read(@fd channel.reader.descriptor().native_handle(),
+      @buffer storage[&0], @count 1) == 0);
+    TEST_ASSERT(child.try_wait().has_value() == FALSE);
+    child.standard_input.close();
+    TEST_ASSERT(child.wait().success());
+  }
+
+  DOC <$ The set of open descriptors is unchanged after failed launches with
+    all three streams piped, including the high-numbered child copies. $>
+  ::failure_cleanup UNIT_TEST
+  {
+    VAR missing command :(@executable "/dev/null/no-such-program");
+    VAR previous [64]I32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(previous.SIZE()) DO {
+      previous[index] := native::calls::fcntl(@socket index AS ASSUME I32, @command 1, @argument 0);
+    }
+    LOOP VALUE(iteration SZ) FROM(0) UNTIL(4) DO {
+      TRY {
+        missing.start(@standard_input stream::piped, @standard_output stream::piped, @standard_error stream::piped);
+        TEST_ASSERT(FALSE);
+      }
+      CATCH failure CONST& error {
+        TEST_ASSERT(failure.code == 20);
+      }
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(previous.SIZE()) DO {
+      TEST_ASSERT(native::calls::fcntl(@socket index AS ASSUME I32, @command 1, @argument 0) == previous[index]);
+    }
+  }
+
+  ::broken_pipe_async UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR bytes io::buffer;
+    bytes.resize(1048576);
+    VAR runtime io::async_runtime :(@workers 2);
+    VAR result := channel.writer.submit_write_bytes(@runtime runtime, @buffer_ref io::buffer_const_ref(@buffer bytes));
+    TEST_ASSERT(result.is_ready() == FALSE);
+    channel.reader.close();
+    TRY {
+      result.get();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::transfer_failure {
+      TEST_ASSERT(failure.code == 32);
+    }
+  }
+}
+
+PRIVATE(MODULE) ::pipe_tests INCLUDE_IF(supported) NAMESPACE
+{
+  ::read_prefix FUNCTION(@reader CONST& pipe_reader, @destination io::buffer_ref) ASYNC: SZ
+  {
+    VAR count SZ;
+    reader.read_bytes(@buffer_ref destination, @read_count count);
+    RETURN count;
+  }
+
+  ::read_contract UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR storage [8]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR result := ON(runtime) RUN read_prefix(@reader channel.reader, @destination bytes);
+    TEST_ASSERT(channel.writer.write_bytes_partial(@buffer_ref "abc") == 3);
+    channel.writer.close();
+    TEST_ASSERT(result.get() == 3);
+    TEST_ASSERT(bytes.subrange(@offset 0, @size 3).content_equals("abc"));
+    TEST_ASSERT(channel.reader.read(@buffer bytes) == 0);
+    VAR count SZ := 1;
+    TEST_ASSERT(channel.reader.read_bytes_partial(@buffer_ref bytes, @read_count count) == 0 && count == 0);
+    TRY {
+      channel.reader.read_bytes(@buffer_ref bytes);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::unexpected_eof {
+    }
+    TRY {
+      channel.reader.read_bytes_partial(@buffer_ref bytes);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::unexpected_eof {
+    }
+  }
+
+  ::read_limits UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR storage [4]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    TEST_ASSERT(channel.writer.write_bytes(@buffer_ref "abcde") == 5);
+    channel.writer.close();
+    TRY {
+      channel.reader.read_bytes(@buffer_ref bytes, @exact_bytes 5);
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::invalid_transfer_size {
+    }
+    channel.reader.read_bytes(@buffer_ref bytes, @max_bytes 4);
+    TEST_ASSERT(bytes.content_equals("abcd"));
+    TEST_ASSERT(channel.reader.read_bytes_partial(@buffer_ref bytes) == 1);
+    TEST_ASSERT(storage[0] == 101);
+  }
+}

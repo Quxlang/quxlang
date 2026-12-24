@@ -1,0 +1,454 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+DOC <$ The target supplies native subprocess and pipe operations. $>
+::supported STATIC BOOL := OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS;
+
+DOC <$ The code is the positive native error number. $>
+::error STRUCT
+{
+  .code VAR I32;
+
+  .CONSTRUCTOR FUNCTION(@code I32)
+  {
+    .code := code;
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::calls INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux;
+  ::calls INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
+  ::calls INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
+  ::calls INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+
+  ::status FUNCTION(@ARG:result I32): I32
+  {
+    STATIC_IF(OS_IS_LINUX == FALSE) {
+      IF (result < 0) {
+        RETURN 0 - calls::errno_location()->;
+      }
+    }
+    RETURN result;
+  }
+
+  ::control FUNCTION(@descriptor I32, @command I32, @argument I32): I32
+  {
+    RETURN require_success(status(calls::fcntl(@socket descriptor, @command command, @argument argument)));
+  }
+
+  ::nonblocking INCLUDE_IF(OS_IS_LINUX) STATIC I32 := calls::descriptor_nonblocking;
+  ::nonblocking INCLUDE_IF(OS_IS_LINUX == FALSE) STATIC I32 := 4;
+  ::duplicate_command INCLUDE_IF(OS_IS_LINUX) STATIC I32 := 1030;
+  ::duplicate_command INCLUDE_IF(OS_IS_MACOS) STATIC I32 := 67;
+  ::duplicate_command INCLUDE_IF(OS_IS_BSD) STATIC I32 := calls::duplicate_close_on_exec;
+
+  ::require_success FUNCTION(@ARG:result I32): I32
+  {
+    IF (result < 0) {
+      THROW error(@code 0 - result);
+    }
+    RETURN result;
+  }
+
+  ::own FUNCTION(@ARG:descriptor I32): io::file
+  {
+    RETURN io::file(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptor)));
+  }
+
+  DOC <$ F_DUPFD_CLOEXEC reserves a source outside the child's four remapping destinations. $>
+  ::duplicate FUNCTION(@ARG:descriptor I32): io::file
+  {
+    RETURN own(control(@descriptor descriptor, @command duplicate_command, @argument 4));
+  }
+
+  ::pipe_pair STRUCT MOVE_ONLY
+  {
+    .reader VAR io::file;
+    .writer VAR io::file;
+
+    .CONSTRUCTOR FUNCTION(@standalone BOOL DEFAULT(FALSE), @parent_writes BOOL DEFAULT(FALSE))
+    {
+      VAR flags I32;
+      IF (standalone) {
+        flags := nonblocking;
+      }
+      VAR descriptors [2]I32;
+      STATIC_IF(OS_IS_OPENBSD) {
+        // A full pipe on OpenBSD can miss EVFILT_WRITE when its last reader
+        // closes. A unidirectional local stream also reports that transition
+        // to an already sleeping writer. Child-to-child pipes still use pipe2.
+        IF (standalone || parent_writes) {
+          require_success(status(calls::socket_pair(@family 1, @kind 1 #|| calls::socket_flags,
+            @protocol 0, @descriptors descriptors[&0])));
+          .reader := own(descriptors[0]);
+          .writer := own(descriptors[1]);
+          require_success(status(calls::shutdown(@socket descriptors[0], @direction 1)));
+          require_success(status(calls::shutdown(@socket descriptors[1], @direction 0)));
+          IF (standalone == FALSE) {
+            control(@descriptor descriptors[0], @command 4, @argument 0);
+          }
+          RETURN;
+        }
+      }
+      STATIC_IF(OS_IS_LINUX) {
+        require_success(calls::make_pipe(@descriptors descriptors[&0],
+          @flags flags #|| calls::descriptor_close_on_exec));
+      } STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+        require_success(status(calls::make_pipe(@descriptors descriptors[&0],
+          @flags flags #|| (calls::close_on_exec AS U32 AS ASSUME I32))));
+      } STATIC_ELSE {
+        // Darwin posix_spawn excludes all descriptors unless a file action names them.
+        require_success(status(calls::pipe(@descriptors descriptors[&0])));
+      }
+      .reader := own(descriptors[0]);
+      .writer := own(descriptors[1]);
+      STATIC_IF(OS_IS_MACOS) {
+        LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+          control(@descriptor descriptors[index], @command 2, @argument 1);
+          IF (flags != 0) {
+            control(@descriptor descriptors[index], @command 4, @argument flags);
+          }
+        }
+      }
+    }
+  }
+
+  ::wait_ready FUNCTION(@descriptor I32, @writing BOOL)
+  {
+    VAR entry system::poll_descriptor;
+    entry.descriptor := descriptor;
+    entry.events := 1;
+    IF (writing) {
+      entry.events := 4;
+    }
+    LOOP DO {
+      VAR result I32;
+      STATIC_IF(OS_IS_LINUX) {
+        result := calls::ppoll(@descriptors entry<-, @count 1, @timeout NULL, @signal_mask NULL, @signal_size 0);
+      } STATIC_ELSE {
+        result := status(calls::poll(@descriptors entry<-, @count 1, @timeout -1));
+      }
+      IF (result != -4) {
+        require_success(result);
+        RETURN;
+      }
+    }
+  }
+
+  DOC <$ The calling thread alone blocks SIGPIPE during write. An existing
+    pending signal remains pending. A short successful write can also raise
+    SIGPIPE when the last reader closes during the transfer. $>
+  ::write INCLUDE_IF(OS_IS_LINUX) FUNCTION(@descriptor I32, @bytes io::buffer_const_ref): SZ
+  {
+    VAR mask U64 := 4096;
+    VAR previous U64;
+    VAR signals := IBC_GETADDR(@PTR mask<-);
+    VAR original := IBC_GETADDR(@PTR previous<-);
+    require_success(system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 1, 0), @requested signals, @previous original, @size 8));
+    DEFER {
+      system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 4, 2), @requested original, @previous NULL, @size 8);
+    }
+    VAR pending U64;
+    require_success(system::linux::pending_signals(@pending IBC_GETADDR(@PTR pending<-), @size 8));
+    VAR count := system::linux::write(@fd descriptor, @buffer bytes.data, @count bytes.size);
+    IF ((pending #&& mask) == 0 && (count == (0 AS SZ) - 32 || (count > 0 && count < bytes.size))) {
+      VAR timeout [2]I64;
+      LOOP WHILE (system::linux::wait_for_signal(@signals signals, @information NULL,
+        @timeout IBC_GETADDR(@PTR timeout[&0]), @size 8) == -4) DO {}
+    }
+    RETURN count;
+  }
+
+  ::transfer TEMPLATE(@writing VALUE BOOL) STRUCT
+  {
+    ::value_type ALIAS SZ;
+    ::buffer_type INCLUDE_IF(writing) ALIAS io::buffer_const_ref;
+    ::buffer_type INCLUDE_IF(writing == FALSE) ALIAS io::buffer_ref;
+
+    .descriptor VAR io::io_descriptor_ref;
+    .bytes VAR buffer_type;
+    .complete VAR BOOL;
+    .result VAR SZ;
+
+    .CONSTRUCTOR FUNCTION(@descriptor io::io_descriptor_ref, @bytes buffer_type, @complete BOOL DEFAULT(FALSE))
+      :> .bytes:(@OTHER bytes)
+    {
+      .descriptor := descriptor;
+      .complete := complete;
+    }
+
+    .attempt FUNCTION() MUT: BOOL
+    {
+      IF (.descriptor.is_valid() == FALSE) {
+        THROW io::transfer_failure(@code 9);
+      }
+      LOOP WHILE (.result < .bytes.size) DO {
+        VAR remaining := .bytes.subrange(@offset .result);
+        VAR count SZ;
+        STATIC_IF(writing) {
+          count := write(@descriptor .descriptor.native_handle(), @bytes remaining);
+        } STATIC_ELSE {
+          count := calls::read(@fd .descriptor.native_handle(), @buffer remaining.data, @count remaining.size);
+        }
+        IF (count > remaining.size) {
+          VAR code := (0 AS SZ) - count;
+          STATIC_IF(OS_IS_MACOS || (OS_IS_BSD && writing == FALSE)) {
+            code := calls::errno_location()-> AS ASSUME SZ;
+          }
+          IF (code == 4) {
+            CONTINUE;
+          }
+          IF (code == STATIC_CHOOSE(OS_IS_LINUX, 11, 35)) {
+            RETURN FALSE;
+          }
+          THROW io::transfer_failure(@code code AS ASSUME U32);
+        }
+        STATIC_IF(writing) {
+          IF (count == 0) {
+            THROW io::incomplete_write();
+          }
+        }
+        .result += count;
+        IF (.complete == FALSE || count == 0) {
+          RETURN TRUE;
+        }
+      }
+      RETURN TRUE;
+    }
+
+    .execute FUNCTION() MUT: SZ
+    {
+      LOOP WHILE (.attempt() == FALSE) DO {
+        wait_ready(@descriptor .descriptor.native_handle(), @writing writing);
+      }
+      RETURN .result;
+    }
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
+{
+  ::endpoint TEMPLATE(@writing VALUE BOOL) STRUCT MOVE_ONLY
+  {
+    PRIVATE(MODULE) .owner VAR io::file;
+
+    .io_operation INCLUDE_IF(OS_IS_WINDOWS == FALSE) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
+    {
+      RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments));
+    }
+
+    .read INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing == FALSE)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer:bytes io::buffer_ref) SYNC CONST: AUTO
+    {
+      RETURN read_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+    }
+
+    .write_bytes_partial INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) SYNC CONST: AUTO
+    {
+      RETURN write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+    }
+
+    .write_bytes INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing)
+      FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) SYNC CONST: AUTO
+    {
+      RETURN write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes, @complete TRUE);
+    }
+
+    DOC <$ A nonempty destination receives one available prefix, or zero at EOF. $>
+    .read INCLUDE_IF(writing == FALSE) FUNCTION(@buffer:bytes io::buffer_ref) AUTOASYNC CONST: SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        VAR count SZ;
+        RETURN .owner.read_bytes_partial(@buffer_ref bytes, @offset 0, @read_count count);
+      } STATIC_ELSE {
+        VAR request transfer#(@writing FALSE) :(@descriptor .descriptor(), @bytes bytes);
+        RETURN request.execute();
+      }
+    }
+
+    .submit_read INCLUDE_IF(writing == FALSE)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer:bytes io::buffer_ref) CONST: std::future#SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN ON(runtime) RUN read_pipe(@file .owner.reference(), @bytes bytes);
+      } STATIC_ELSE {
+        RETURN io::submit_operation#read_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+      }
+    }
+
+    PRIVATE(CLASS) .receive INCLUDE_IF(writing == FALSE)
+      FUNCTION(@bytes io::buffer_ref, @request io::byte_count, @partial BOOL) AUTOASYNC CONST: SZ
+    {
+      bytes.size := request.prefix(@available bytes.size);
+      VAR total SZ;
+      LOOP WHILE (total < bytes.size) DO {
+        VAR count := .read(@buffer bytes.subrange(@offset total));
+        IF (count == 0) {
+          request.require_eof_allowed();
+          BREAK;
+        }
+        total += count;
+        IF (partial) {
+          BREAK;
+        }
+      }
+      request.finish_read(@transferred total);
+      RETURN total;
+    }
+
+    .read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): VOID
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      .receive(@bytes bytes, @request request, @partial FALSE);
+    }
+
+    .read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
+    {
+      VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
+      .receive(@bytes bytes, @request request, @partial FALSE);
+    }
+
+    .read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN .receive(@bytes bytes, @request request, @partial TRUE);
+    }
+
+    .read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): SZ
+    {
+      VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
+      RETURN .receive(@bytes bytes, @request request, @partial TRUE);
+    }
+
+    .write_bytes_partial INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN .owner.write_bytes_partial(@buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        VAR request transfer#(@writing TRUE) :(@descriptor .descriptor(), @bytes bytes);
+        RETURN request.execute();
+      }
+    }
+
+    .submit_write_bytes_partial INCLUDE_IF(writing)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) CONST: std::future#SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN runtime.submit_write_bytes_partial(@descriptor .descriptor(), @buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        RETURN io::submit_operation#write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+      }
+    }
+
+    .write_bytes INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN .owner.write_bytes(@buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        VAR request transfer#(@writing TRUE) :(@descriptor .descriptor(), @bytes bytes, @complete TRUE);
+        RETURN request.execute();
+      }
+    }
+
+    .submit_write_bytes INCLUDE_IF(writing)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) CONST: std::future#SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN runtime.submit_write_bytes(@descriptor .descriptor(), @buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        RETURN io::submit_operation#write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes, @complete TRUE);
+      }
+    }
+
+    .is_open FUNCTION() CONST: BOOL
+    {
+      RETURN .owner.is_open();
+    }
+
+    .descriptor FUNCTION() CONST: io::io_descriptor_ref
+    {
+      RETURN .owner.reference().descriptor;
+    }
+
+    .close FUNCTION() MUT: BOOL
+    {
+      RETURN .owner.close();
+    }
+  }
+}
+
+::pipe_reader INCLUDE_IF(supported) ALIAS native::endpoint#(@writing FALSE);
+::pipe_writer INCLUDE_IF(supported) ALIAS native::endpoint#(@writing TRUE);
+
+DOC <$ The two independently movable endpoints close automatically. $>
+::pipe INCLUDE_IF(supported) STRUCT MOVE_ONLY
+{
+  .reader VAR pipe_reader;
+  .writer VAR pipe_writer;
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    VAR pair native::pipe_pair :(@standalone TRUE);
+    .reader.owner <-> pair.reader;
+    .writer.owner <-> pair.writer;
+    STATIC_IF(OS_IS_MACOS) {
+      native::control(@descriptor .writer.descriptor().native_handle(), @command 73, @argument 1);
+    }
+  }
+}
+
+DOC <$ A pipeline connects two child processes with synchronous endpoints.
+  The parent closes both ends after the two launches to allow EOF and broken
+  pipe notifications when either child closes its end. $>
+::pipeline INCLUDE_IF(supported) STRUCT MOVE_ONLY
+{
+  PRIVATE(CLASS)
+  {
+    .reader VAR io::file;
+    .writer VAR io::file;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    STATIC_IF(OS_IS_WINDOWS) {
+      VAR reader ADDRESS;
+      VAR writer ADDRESS;
+      native::check(system::windows::create_pipe(@reader reader<-, @writer writer<-, @attributes NULL, @size 0));
+      .reader := native::own(reader);
+      .writer := native::own(writer);
+    } STATIC_ELSE {
+      VAR pair native::pipe_pair;
+      .reader <-> pair.reader;
+      .writer <-> pair.writer;
+    }
+  }
+
+  .read_end FUNCTION() CONST: io::io_descriptor_ref
+  {
+    RETURN .reader.reference().descriptor;
+  }
+
+  .write_end FUNCTION() CONST: io::io_descriptor_ref
+  {
+    RETURN .writer.reference().descriptor;
+  }
+
+  .close FUNCTION() MUT: BOOL
+  {
+    VAR read_closed := .reader.close();
+    RETURN .writer.close() && read_closed;
+  }
+}

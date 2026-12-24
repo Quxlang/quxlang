@@ -121,7 +121,8 @@ PRIVATE(MODULE)
     .unwatch FUNCTION(@target io_descriptor_ref) CONST
     {
       VAR status I32 := .control(@operation epoll_control_delete, @target target, @event NULL);
-      IF (status != 0 && status != epoll_missing_result && status != epoll_bad_descriptor_result)
+      // EPERM denotes reuse by a non-pollable file, which cannot own a watch.
+      IF (status != 0 && status != epoll_missing_result && status != epoll_bad_descriptor_result && status != -1)
       { PANIC "Cannot delete an epoll watch."; }
     }
 
@@ -278,7 +279,16 @@ DOC <$
       VAR generation U32 := .generation + 1;
       VAR status I32 := .queue.arm(@operation command, @target descriptor,
         @flags (interest AS U32) #|| epoll_one_shot, @generation generation);
-      IF (status < 0) { RETURN FALSE; }
+      // A callback can retire the last owner and register a new descriptor
+      // with the same number while dispatch still owns the table entry.
+      // The kernel keys its watch by both number and open file description.
+      IF (command == epoll_control_modify && status == epoll_missing_result) {
+        status := .queue.arm(@operation epoll_control_add, @target descriptor,
+          @flags (interest AS U32) #|| epoll_one_shot, @generation generation);
+      }
+      IF (status < 0) {
+        RETURN FALSE;
+      }
       .generation := generation;
       state.interest := interest;
       state.generation := generation;

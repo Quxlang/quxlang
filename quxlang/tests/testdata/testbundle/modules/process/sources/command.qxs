@@ -1,0 +1,330 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+DOC <$ The default stream connects to the null device. A piped stream exposes
+  its opposite endpoint on the returned subprocess. $>
+::stream ENUM [discard, inherit, piped, merge_output];
+
+::redirection INCLUDE_IF(supported) STRUCT
+{
+  PRIVATE(MODULE)
+  {
+    .mode VAR stream;
+    .source VAR io::io_descriptor_ref;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER stream) :> .mode:(@OTHER OTHER)
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER io::io_descriptor_ref) :> .mode:(@OTHER stream::discard)
+  {
+    IF (OTHER.is_valid() == FALSE) {
+      THROW error(@code STATIC_CHOOSE(OS_IS_WINDOWS, 6, 9));
+    }
+    .source := OTHER;
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
+{
+  ::validate_environment_entry FUNCTION(@ARG:entry CONST& std::string)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(entry.size()) DO {
+      IF (entry[index] == 61) {
+        IF (index != 0) {
+          RETURN;
+        }
+        BREAK;
+      }
+    }
+    THROW error(@code STATIC_CHOOSE(OS_IS_WINDOWS, 87, 22));
+  }
+
+  DOC <$ Every caller-supplied source is copied before the first new pipe or
+    null device is opened. In particular, a closed standard descriptor cannot
+    accidentally refer to another redirection created by the same launch. $>
+  ::stream_source STRUCT MOVE_ONLY
+  {
+    .file VAR io::file;
+    .mode VAR stream;
+    .number VAR I32;
+
+    .CONSTRUCTOR FUNCTION(@setting redirection, @number I32) :> .mode:(@OTHER setting.mode)
+    {
+      .number := number;
+      IF (setting.source.is_valid()) {
+        .file := duplicate(setting.source.native_handle());
+      } ELSE IF (.mode == stream::inherit) {
+        STATIC_IF(OS_IS_WINDOWS) {
+          .file := duplicate(system::windows::get_std_handle(@kind -10 - number));
+        } STATIC_ELSE {
+          .file := duplicate(number);
+        }
+      }
+    }
+
+    .attach FUNCTION(@ARG:parent MUT& io::file) MUT: AUTO
+    {
+      IF (.file.is_open() == FALSE) {
+        .file := open_stream(@mode .mode, @number .number, @parent parent);
+      }
+      RETURN .file.reference().descriptor.native_handle();
+    }
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  DOC <$ Strings share one byte allocation. Addresses are computed only after
+    the last append so that growth cannot invalidate an earlier pointer. $>
+  ::string_table STRUCT
+  {
+    .storage VAR std::dynarr#BYTE;
+    .offsets VAR std::dynarr#SZ;
+    .pointers VAR std::dynarr#ADDRESS;
+
+    .append FUNCTION(@ARG:value CONST& std::string) MUT
+    {
+      .offsets.push_back(.storage.size());
+      LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+        VAR byte := value[index];
+        IF (byte == 0) {
+          THROW error(@code 22);
+        }
+        .storage.push_back(byte);
+      }
+      .storage.push_back(0);
+    }
+
+    .finish FUNCTION() MUT: ADDRESS
+    {
+      .pointers.reserve(.offsets.size() + 1);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.offsets.size()) DO {
+        VAR offset := .offsets[index];
+        .pointers.push_back(IBC_GETADDR(@PTR .storage[&offset]));
+      }
+      .pointers.push_back(NULL);
+      RETURN IBC_GETADDR(@PTR .pointers[&0]);
+    }
+  }
+
+  DOC <$ Only the parent end of a redirected pipe becomes nonblocking. The
+    two ends have independent open file descriptions. $>
+  ::open_stream FUNCTION(@mode stream, @number I32, @parent MUT& io::file): io::file
+  {
+    IF (mode == stream::piped) {
+      VAR pair pipe_pair :(@parent_writes number == 0);
+      VAR child io::file;
+      IF (number == 0) {
+        parent <-> pair.writer;
+        child <-> pair.reader;
+      } ELSE {
+        parent <-> pair.reader;
+        child <-> pair.writer;
+      }
+      control(@descriptor parent.reference().descriptor.native_handle(), @command 4, @argument nonblocking);
+      STATIC_IF(OS_IS_MACOS) {
+        IF (number == 0) {
+          control(@descriptor parent.reference().descriptor.native_handle(), @command 73, @argument 1);
+        }
+      }
+      IF (child.reference().descriptor.native_handle() < 4) {
+        RETURN duplicate(child.reference().descriptor.native_handle());
+      }
+      RETURN MOVE(child);
+    }
+    IF (mode != stream::discard) {
+      THROW error(@code 22);
+    }
+    VAR path STRING_CONSTANT := "/dev/null\0";
+    VAR descriptor I32;
+    STATIC_IF(OS_IS_BSD) {
+      VAR flags := calls::close_on_exec;
+      IF (number != 0) {
+        flags #||= calls::open_flags::write_only;
+      }
+      descriptor := calls::open(@path path.BEGIN(), @flags flags, @mode calls::file_mode());
+    } STATIC_ELSE {
+      VAR flags := calls::open_flags::cloexec;
+      IF (number != 0) {
+        flags #||= calls::open_flags::wronly;
+      }
+      descriptor := calls::open(@path path.BEGIN(), @flags flags, @mode calls::file_mode());
+    }
+    VAR file := own(require_success(status(descriptor)));
+    IF (file.reference().descriptor.native_handle() < 4) {
+      RETURN duplicate(file.reference().descriptor.native_handle());
+    }
+    RETURN MOVE(file);
+  }
+}
+
+DOC <$ The command exceeded the capture limit. Destruction terminates and
+  reaps the child before the exception reaches the caller. $>
+::output_limit_exceeded STRUCT
+{
+}
+
+::captured_output STRUCT
+{
+  .bytes VAR io::buffer;
+  .status VAR exit_status;
+}
+
+DOC <$ A reusable command passes literal arguments to an explicit executable.
+  The executable supplies argument zero. The initial environment is inherited
+  unless environment contains a replacement sequence of NAME=value entries. $>
+::command INCLUDE_IF(supported) STRUCT
+{
+  .executable VAR std::string;
+  .arguments VAR std::dynarr#std::string;
+  .directory VAR std::string;
+  .environment VAR std::optional#(std::dynarr#std::string);
+
+  .CONSTRUCTOR FUNCTION(@executable std::string) :> .executable:(@OTHER MOVE(executable))
+  {
+  }
+
+  DOC <$ Appends one literal argument, including an empty argument. $>
+  .argument FUNCTION(@ARG:value std::string) MUT
+  {
+    .arguments.push_back(MOVE(value));
+  }
+
+  .start INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@standard_input redirection DEFAULT(stream::discard),
+    @standard_output redirection DEFAULT(stream::discard),
+    @standard_error redirection DEFAULT(stream::discard)) CONST: subprocess
+  {
+    RETURN native::launch(@program THIS, @input standard_input, @output standard_output, @diagnostics standard_error);
+  }
+
+  DOC <$ The caller keeps every explicit redirection source open until start
+    returns. Closing a pipe endpoint in the parent does not close the child copy. $>
+  .start INCLUDE_IF(OS_IS_WINDOWS == FALSE) FUNCTION(@standard_input redirection DEFAULT(stream::discard),
+    @standard_output redirection DEFAULT(stream::discard),
+    @standard_error redirection DEFAULT(stream::discard)) CONST: subprocess
+  {
+    VAR record native::launch_record;
+    VAR arguments native::string_table;
+    arguments.append(.executable);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.arguments.size()) DO {
+      arguments.append(.arguments[index]);
+    }
+    record.arguments := arguments.finish();
+    record.executable := arguments.pointers[0];
+    VAR directory native::string_table;
+    IF (.directory.size() != 0) {
+      directory.append(.directory);
+      record.directory := IBC_GETADDR(@PTR directory.storage[&0]);
+    }
+    VAR environment native::string_table;
+    IF (.environment??) {
+      VAR entries CONST& std::dynarr#std::string := .environment.value();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(entries.size()) DO {
+        native::validate_environment_entry(entries[index]);
+        environment.append(entries[index]);
+      }
+      record.environment := environment.finish();
+    } ELSE {
+      STATIC_IF(OS_IS_LINUX) {
+        record.environment := IBC_GETADDR(@PTR RUNTIME_MODULE::linux_environment);
+      } STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+        record.environment := IBC_GETADDR(@PTR RUNTIME_MODULE::bsd_environment);
+      } STATIC_ELSE {
+        record.environment := system::macos::environment()->;
+      }
+    }
+    VAR result subprocess;
+    VAR input native::stream_source :(@setting standard_input, @number 0);
+    VAR output native::stream_source :(@setting standard_output, @number 1);
+    VAR diagnostics native::stream_source :(@setting standard_error, @number 2);
+    record.input := input.attach(result.standard_input.owner);
+    record.output := output.attach(result.standard_output.owner);
+    IF (standard_error.mode == stream::merge_output) {
+      record.diagnostics := record.output;
+    } ELSE {
+      record.diagnostics := diagnostics.attach(result.standard_error.owner);
+    }
+    result.owner.state := std::make_shared#native::child_state();
+    record.launch(@state result.owner.state->);
+    RETURN MOVE(result);
+  }
+
+  DOC <$ Drains the output before waiting. Combined output shares one pipe
+    between the two child streams and preserves their native write order. $>
+  .output FUNCTION(@combined BOOL DEFAULT(FALSE), @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+    AUTOASYNC CONST: captured_output
+  {
+    VAR diagnostics stream := stream::discard;
+    IF (combined) {
+      diagnostics := stream::merge_output;
+    }
+    VAR child := .start(@standard_output stream::piped, @standard_error diagnostics);
+    VAR output captured_output;
+    VAR storage [8192]BYTE;
+    VAR buffer io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    LOOP DO {
+      VAR count := child.standard_output.read(@buffer buffer);
+      IF (count == 0) {
+        BREAK;
+      }
+      IF (count > max_bytes - output.bytes.size()) {
+        THROW output_limit_exceeded();
+      }
+      output.bytes.append(@source buffer.data, @count count);
+    }
+    output.status := child.wait();
+    RETURN MOVE(output);
+  }
+
+  .run FUNCTION() AUTOASYNC CONST: exit_status
+  {
+    VAR child := .start();
+    RETURN child.wait();
+  }
+
+  DOC <$ Only the launch handshake occupies a file worker. The resulting
+    subprocess waits for exit independently through its process descriptor. $>
+  .start FUNCTION(@standard_input redirection DEFAULT(stream::discard),
+    @standard_output redirection DEFAULT(stream::discard), @standard_error redirection DEFAULT(stream::discard))
+    ASYNC(AUTO& io::async_controller#AUTO(result_type)) CONST: subprocess
+  {
+    VAR operation io::worker_operation#native::launch_request :(@runtime CONTROLLER.io_runtime(),
+      @program THIS, @input standard_input, @output standard_output, @diagnostics standard_error);
+    RETURN AWAIT(operation);
+  }
+
+  .submit_start FUNCTION(@runtime MUT& io::async_runtime,
+    @standard_input redirection DEFAULT(stream::discard), @standard_output redirection DEFAULT(stream::discard),
+    @standard_error redirection DEFAULT(stream::discard)) CONST: std::future#subprocess
+  {
+    RETURN io::submit_operation#(io::worker_operation#native::launch_request)(@runtime runtime,
+      @program THIS, @input standard_input, @output standard_output, @diagnostics standard_error);
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
+{
+  ::launch_request STRUCT
+  {
+    ::value_type ALIAS subprocess;
+    .program VAR command;
+    .input VAR redirection;
+    .output VAR redirection;
+    .diagnostics VAR redirection;
+
+    .CONSTRUCTOR FUNCTION(@program CONST& command, @input redirection, @output redirection, @diagnostics redirection)
+      :> .program:(@OTHER program), .input:(@OTHER input), .output:(@OTHER output), .diagnostics:(@OTHER diagnostics)
+    {
+    }
+
+    .execute FUNCTION() CONST: subprocess
+    {
+      RETURN .program.start(@standard_input .input, @standard_output .output, @standard_error .diagnostics);
+    }
+  }
+}

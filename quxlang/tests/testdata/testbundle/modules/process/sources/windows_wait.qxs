@@ -1,0 +1,152 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ The process handle remains waitable and preserves the exit status
+    after termination. Exit code 259 is a valid result for a signaled process. $>
+  ::child_state STRUCT ROOTED
+  {
+    .identifier VAR I32;
+    .handle VAR io::file;
+
+    .process FUNCTION() CONST: ADDRESS
+    {
+      RETURN .handle.reference().descriptor.native_handle();
+    }
+
+    .wait_ready FUNCTION() CONST
+    {
+      IF (system::windows::wait_for_single_object(@handle .process(), @milliseconds 4294967295) != 0) {
+        check(0);
+      }
+    }
+
+    .outcome FUNCTION() CONST: exit_status
+    {
+      VAR code U32;
+      check(system::windows::get_exit_code_process(@process .process(), @exit_code code<-));
+      VAR result exit_status;
+      result.exit_code := code AS PARTIAL I32;
+      RETURN result;
+    }
+
+    .try_wait FUNCTION() CONST: std::optional#exit_status
+    {
+      VAR result := system::windows::wait_for_single_object(@handle .process(), @milliseconds 0);
+      IF (result == 258) {
+        RETURN NULL;
+      }
+      IF (result != 0) {
+        check(0);
+      }
+      RETURN .outcome();
+    }
+
+    .send FUNCTION(@signal I32) CONST: BOOL
+    {
+      IF (.try_wait().has_value()) {
+        RETURN FALSE;
+      }
+      IF (system::windows::terminate_process(@process .process(), @exit_code signal AS ASSUME U32) == 0) {
+        VAR code := system::windows::get_last_error();
+        IF (.try_wait().has_value()) {
+          RETURN FALSE;
+        }
+        THROW error(@code code AS PARTIAL I32);
+      }
+      RETURN TRUE;
+    }
+
+    .dispose FUNCTION() MUT
+    {
+      IF (.handle.is_open() && system::windows::wait_for_single_object(@handle .process(), @milliseconds 0) == 258) {
+        system::windows::terminate_process(@process .process(), @exit_code 9);
+        system::windows::wait_for_single_object(@handle .process(), @milliseconds 4294967295);
+      }
+    }
+  }
+
+  DOC <$ Each wait owns a separate completion packet. A signaled process
+    posts directly to the runtime's port without a waiter thread. $>
+  ::wait_operation STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type ALIAS exit_status;
+
+    PRIVATE(CLASS)
+    {
+      .completion VAR io::operation_completion;
+      .request VAR io::overlapped_request;
+      .packet VAR io::file;
+      .state VAR std::shared_ptr#child_state;
+    }
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @state CONST& std::shared_ptr#child_state)
+      :> .completion:(@runtime runtime), .request:(@operation THIS), .state:(@OTHER state)
+    {
+      IF (.state.has_value() == FALSE) {
+        THROW error(@code 10);
+      }
+    }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      IF (.state->.try_wait().has_value()) {
+        RETURN TRUE;
+      }
+      VAR packet ADDRESS;
+      VAR status := system::windows::create_wait_packet(@packet packet<-, @access 33554432, @attributes NULL);
+      IF (status < 0) {
+        THROW error(@code system::windows::nt_status_to_dos_error(@status status) AS PARTIAL I32);
+      }
+      .packet := own(packet);
+      .completion.begin();
+      TRY {
+        .completion.runtime().watch_handle(@packet packet, @target .state->.process(), @request .request);
+      }
+      CATCH DEFAULT {
+        .completion.abandon();
+        RETHROW;
+      }
+      RETURN FALSE;
+    }
+
+    .on_notify FUNCTION(@completion io::overlapped_completion_result) MUT NOEXCEPT
+    {
+      .completion.finish();
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    {
+      RETURN .completion.suspend(@continuation continuation);
+    }
+
+    .result FUNCTION() MUT: exit_status
+    {
+      RETURN .state->.outcome();
+    }
+
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+    {
+      RETURN .start();
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    {
+      RETURN .suspend(@continuation CO_CONTROLLER.continuation());
+    }
+
+    .AWAIT_RESUME FUNCTION() SYNC MUT: exit_status
+    {
+      RETURN .result();
+    }
+
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+    {
+      RETURN FALSE;
+    }
+  }
+}

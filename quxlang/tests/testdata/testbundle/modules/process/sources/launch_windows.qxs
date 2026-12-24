@@ -1,0 +1,214 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ Quoting follows the Windows C runtime argument grammar. A run of
+    backslashes doubles before a closing quote. An embedded quote also
+    requires one escaping backslash. $>
+  ::append_argument FUNCTION(@line MUT& std::string, @value CONST& std::string)
+  {
+    line.push_back(32);
+    VAR quote := value.size() == 0;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+      IF (value[index] == 32 || value[index] == 9 || value[index] == 34) {
+        quote := TRUE;
+      }
+    }
+    IF (quote) {
+      line.push_back(34);
+    }
+    VAR slashes SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+      VAR byte := value[index];
+      IF (byte == 34) {
+        LOOP VALUE(extra SZ) FROM(0) UNTIL(slashes + 1) DO {
+          line.push_back(92);
+        }
+      }
+      line.push_back(byte);
+      IF (byte == 92) {
+        slashes++;
+      } ELSE {
+        slashes := 0;
+      }
+    }
+    IF (quote) {
+      LOOP VALUE(extra SZ) FROM(0) UNTIL(slashes) DO {
+        line.push_back(92);
+      }
+      line.push_back(34);
+    }
+  }
+
+  ::command_line FUNCTION(@program CONST& command): std::dynarr#U16
+  {
+    VAR line std::string;
+    line.push_back(34);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(program.executable.size()) DO {
+      IF (program.executable[index] == 34) {
+        THROW error(@code 87);
+      }
+      line.push_back(program.executable[index]);
+    }
+    line.push_back(34);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(program.arguments.size()) DO {
+      append_argument(@line line, @value program.arguments[index]);
+    }
+    RETURN io::terminated_utf16(line);
+  }
+
+  ::environment_entry STRUCT
+  {
+    .text VAR std::dynarr#U16;
+    .name_size VAR I32;
+  }
+
+  DOC <$ Windows sorts the environment by variable name using case-insensitive
+    ordinal comparisons. The separator and value do not participate. $>
+  ::environment_order STRUCT
+  {
+    .OPERATOR() FUNCTION(@left CONST& environment_entry, @right CONST& environment_entry) CONST: ORDER
+    {
+      VAR order := system::windows::compare_string_ordinal(@first left.text[&0], @first_size left.name_size,
+        @second right.text[&0], @second_size right.name_size, @ignore_case 1);
+      check(order);
+      RETURN order <=> 2;
+    }
+  }
+
+  ::environment_block FUNCTION(@ARG:entries CONST& std::dynarr#std::string): std::dynarr#U16
+  {
+    VAR variables std::dynarr#environment_entry;
+    variables.reserve(entries.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(entries.size()) DO {
+      validate_environment_entry(entries[index]);
+      VAR entry environment_entry;
+      entry.text := io::terminated_utf16(entries[index]);
+      VAR length SZ;
+      LOOP WHILE (entry.text[length] != 61) DO {
+        length++;
+      }
+      entry.name_size := length AS CHECKED I32;
+      variables.push_back(MOVE(entry));
+    }
+    std::sort(@range variables, @compare environment_order());
+    VAR block std::dynarr#U16;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(variables.size()) DO {
+      VAR text CONST& std::dynarr#U16 := variables[index].text;
+      block.append(@source text[&0], @count text.size());
+    }
+    IF (variables.size() == 0) {
+      block.push_back(0);
+    }
+    block.push_back(0);
+    RETURN MOVE(block);
+  }
+
+  ::duplicate FUNCTION(@ARG:source ADDRESS): io::file
+  {
+    IF (io::io_descriptor_ref(@native_handle source).is_valid() == FALSE) {
+      THROW error(@code 6);
+    }
+    VAR target ADDRESS;
+    VAR current := (NULL AS ADDRESS) - (1 AS SZ);
+    check(system::windows::duplicate_handle(@source_process current, @source source,
+      @target_process current, @target target<-, @access 0, @inherit 1, @options 2));
+    RETURN own(target);
+  }
+
+  ::open_stream FUNCTION(@mode stream, @number I32, @parent MUT& io::file): io::file
+  {
+    IF (mode == stream::piped) {
+      VAR pair pipe_pair :(@parent_writes number == 0);
+      IF (number == 0) {
+        parent <-> pair.writer;
+        RETURN duplicate(pair.reader.reference().descriptor.native_handle());
+      }
+      parent <-> pair.reader;
+      RETURN duplicate(pair.writer.reference().descriptor.native_handle());
+    }
+    IF (mode != stream::discard) {
+      THROW error(@code 87);
+    }
+    VAR name [4]U16 :[78, 85, 76, 0]; // NUL
+    VAR access U32 := 1073741824;
+    IF (number == 0) {
+      access := 2147483648;
+    }
+    VAR device := own(system::windows::create_file_w(@path name[&0], @desired_access access, @share_mode 3,
+      @security_attributes NULL, @creation_disposition 3, @flags 128, @template_file NULL));
+    RETURN duplicate(device.reference().descriptor.native_handle());
+  }
+
+  DOC <$ Every launch owns its inheritable copies. The attribute list restricts
+    inheritance to exactly those copies even during simultaneous launches. $>
+  ::launch FUNCTION(@program CONST& command, @input redirection, @output redirection,
+    @diagnostics redirection): subprocess
+  {
+    VAR path := io::terminated_utf16(program.executable);
+    VAR line := command_line(@program program);
+    VAR directory std::dynarr#U16;
+    VAR working_directory ADDRESS;
+    IF (program.directory.size() != 0) {
+      directory := io::terminated_utf16(program.directory);
+      working_directory := IBC_GETADDR(@PTR directory[&0]);
+    }
+    VAR environment std::dynarr#U16;
+    VAR block ADDRESS;
+    IF (program.environment??) {
+      environment := environment_block(program.environment.value());
+      block := IBC_GETADDR(@PTR environment[&0]);
+    }
+
+    VAR child subprocess;
+    child.owner.state := std::make_shared#child_state();
+    VAR source stream_source :(@setting input, @number 0);
+    VAR destination stream_source :(@setting output, @number 1);
+    VAR errors stream_source :(@setting diagnostics, @number 2);
+    VAR handles [3]ADDRESS;
+    handles[0] := source.attach(child.standard_input.owner);
+    handles[1] := destination.attach(child.standard_output.owner);
+    VAR count SZ := 2;
+    IF (diagnostics.mode == stream::merge_output) {
+      handles[2] := handles[1];
+    } ELSE {
+      handles[2] := errors.attach(child.standard_error.owner);
+      count := 3;
+    }
+
+    VAR startup system::windows::startup_information;
+    startup.size := SIZEOF(system::windows::startup_information) AS ASSUME U32;
+    startup.flags := 256; // STARTF_USESTDHANDLES
+    startup.standard_input := handles[0];
+    startup.standard_output := handles[1];
+    startup.standard_error := handles[2];
+    VAR size SZ;
+    system::windows::initialize_attributes(@attributes NULL, @count 1, @flags 0, @size size<-);
+    IF (size == 0) {
+      check(0);
+    }
+    VAR storage std::dynarr#SZ;
+    storage.resize((size + SIZEOF(SZ) - 1) / SIZEOF(SZ));
+    startup.attributes := IBC_GETADDR(@PTR storage[&0]);
+    check(system::windows::initialize_attributes(@attributes startup.attributes, @count 1, @flags 0, @size size<-));
+    DEFER {
+      system::windows::delete_attributes(@attributes startup.attributes);
+    }
+    check(system::windows::update_attribute(@attributes startup.attributes, @flags 0,
+      @attribute 131074, @value IBC_GETADDR(@PTR handles[&0]), @size count * SIZEOF(ADDRESS),
+      @previous NULL, @returned_size NULL)); // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+    VAR information system::windows::process_information;
+    // EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
+    check(system::windows::create_process(@application path[&0], @command_line line[&0],
+      @process_attributes NULL, @thread_attributes NULL, @inherit 1, @flags 525312,
+      @environment block, @directory working_directory, @startup startup<-, @information information<-));
+    system::windows::close_handle(@handle information.thread);
+    child.owner.state->.identifier := information.process_identifier AS PARTIAL I32;
+    child.owner.state->.handle := own(information.process);
+    RETURN MOVE(child);
+  }
+}

@@ -523,3 +523,10 @@ PRIVATE(MODULE)
     @runtime CONTROLLER.io_runtime(), @bound MOVE(bound));
   RETURN AWAIT(operation);
 }
+
+DOC <$ A worker request supplies value_type and execute(). The runtime constructs
+  the request in operation storage and dispatches execute to its bounded file
+  worker pool. The request and all referenced storage survive completion.
+  The names prepare and try_complete are reserved for native optimizations. $>
+::worker_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  TEMPLATE(@T TYPE AUTO) ALIAS filesystem_operation#T;

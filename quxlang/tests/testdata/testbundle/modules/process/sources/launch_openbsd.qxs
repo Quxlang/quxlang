@@ -1,0 +1,90 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_OPENBSD) NAMESPACE
+{
+  DOC <$ OpenBSD lacks a closefrom spawn action. The child uses only
+    async-signal-safe functions between fork and execve. $>
+  ::openbsd_launch STRUCT
+  {
+    .record VAR CONST->launch_record;
+    .report VAR I32;
+    .original_mask VAR U32;
+
+    .check FUNCTION(@ARG:result I32) CONST NOEXCEPT
+    {
+      IF (result < 0) {
+        VAR code := calls::errno_location()->;
+        VAR bytes := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR code<-));
+        LOOP WHILE (calls::write(@fd .report, @buffer bytes, @count 4) != 4 && calls::errno_location()-> == 4) DO {}
+        LOOP DO {
+          calls::exit(@code 127);
+        }
+      }
+    }
+
+    .execute FUNCTION() MUT NOEXCEPT
+    {
+      .check(calls::duplicate_descriptor(@source .record->.input, @destination 0));
+      .check(calls::duplicate_descriptor(@source .record->.output, @destination 1));
+      .check(calls::duplicate_descriptor(@source .record->.diagnostics, @destination 2));
+      .check(calls::duplicate_descriptor(@source .report, @destination 3));
+      .report := 3;
+      .check(calls::fcntl(@socket 3, @command 2, @argument 1));
+      .check(calls::close_from(@first 4));
+      IF (.record->.directory??) {
+        .check(calls::change_directory(@path .record->.directory));
+      }
+      VAR action [2]U64;
+      VAR defaults [2]U64;
+      LOOP VALUE(number I32) FROM(1) UNTIL(32) DO {
+        IF (number != 9 && number != 17) {
+          .check(calls::signal_action(@number number, @requested NULL, @previous IBC_GETADDR(@PTR action[&0])));
+          IF (action[0] > 1) {
+            .check(calls::signal_action(@number number, @requested IBC_GETADDR(@PTR defaults[&0]), @previous NULL));
+          }
+        }
+      }
+      .check(calls::signal_mask(@operation 3, @requested IBC_GETADDR(@PTR .original_mask<-), @previous NULL));
+      .check(calls::execute_program(@path .record->.executable, @arguments .record->.arguments,
+        @environment .record->.environment));
+    }
+
+    .launch FUNCTION(@state MUT& child_state) MUT
+    {
+      VAR channel pipe_pair;
+      VAR writer := duplicate(channel.writer.reference().descriptor.native_handle());
+      channel.writer.close();
+      .report := writer.reference().descriptor.native_handle();
+      VAR blocked U32 := 2147483647;
+      VAR original := IBC_GETADDR(@PTR .original_mask<-);
+      check_spawn(calls::thread_mask(@operation 3, @requested IBC_GETADDR(@PTR blocked<-), @previous original));
+      VAR identifier := calls::fork_process();
+      IF (identifier == 0) {
+        .execute();
+      }
+      VAR result := status(identifier);
+      VAR restored := calls::thread_mask(@operation 3, @requested original, @previous NULL);
+      state.identifier := require_success(result);
+      check_spawn(restored);
+      writer.close();
+      VAR failure I32;
+      VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR failure<-));
+      LOOP DO {
+        VAR count := calls::read(@fd channel.reader.reference().descriptor.native_handle(), @buffer bytes, @count 4);
+        IF (count == 0) {
+          state.observe();
+          RETURN;
+        }
+        IF (count == 4) {
+          THROW error(@code failure);
+        }
+        IF (count < 4 || calls::errno_location()-> != 4) {
+          THROW error(@code 5);
+        }
+      }
+    }
+  }
+}

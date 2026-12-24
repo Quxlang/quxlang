@@ -1,0 +1,125 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ The parent constructs every pointer before clone. The child calls only
+    raw system interfaces. It never allocates, unwinds, or acquires inherited locks. $>
+  ::launch_record STRUCT
+  {
+    .input VAR I32;
+    .output VAR I32;
+    .diagnostics VAR I32;
+    .report VAR I32;
+    .directory VAR ADDRESS;
+    .executable VAR ADDRESS;
+    .arguments VAR ADDRESS;
+    .environment VAR ADDRESS;
+    .original_mask VAR U64;
+    .handlers_reset VAR BOOL;
+
+    DOC <$ A failed child reports one negative errno and exits without running
+      the parent's destructors. Successful exec closes the report descriptor. $>
+    .fail FUNCTION(@ARG:result I32) CONST NOEXCEPT
+    {
+      VAR bytes := IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR result<-));
+      LOOP WHILE (system::linux::write(@fd .report, @buffer bytes, @count 4) == (0 AS SZ) - 4) DO {}
+      LOOP DO {
+        system::linux::exit(@code 127);
+      }
+    }
+
+    .check FUNCTION(@ARG:result I32) CONST NOEXCEPT
+    {
+      IF (result < 0) {
+        .fail(result);
+      }
+    }
+
+    DOC <$ exec resets caught signals and preserves ignored signals. Resetting
+      handlers before unmasking prevents callbacks into the old runtime. $>
+    .reset_handlers FUNCTION() CONST NOEXCEPT
+    {
+      VAR action [8]SZ;
+      VAR defaults [8]SZ;
+      LOOP VALUE(number I32) FROM(1) UNTIL(65) DO {
+        IF (number != 9 && number != STATIC_CHOOSE(ARCH_IS_SPARC64, 17, 19)) {
+          .check(system::linux::signal_action(@signal number, @requested NULL,
+            @previous IBC_GETADDR(@PTR action[&0]), @size 8));
+          IF (action[0] > 1) {
+            .check(system::linux::signal_action(@signal number, @requested IBC_GETADDR(@PTR defaults[&0]),
+              @previous NULL, @size 8));
+          }
+        }
+      }
+    }
+
+    .execute FUNCTION() MUT NOEXCEPT
+    {
+      .check(system::linux::duplicate_descriptor(@source .input, @destination 0, @flags 0));
+      .check(system::linux::duplicate_descriptor(@source .output, @destination 1, @flags 0));
+      .check(system::linux::duplicate_descriptor(@source .diagnostics, @destination 2, @flags 0));
+      .check(system::linux::duplicate_descriptor(@source .report, @destination 3, @flags system::linux::descriptor_close_on_exec));
+      .report := 3;
+      .check(system::linux::close_range(@first 4, @last 4294967295, @flags 0));
+      IF (.directory??) {
+        .check(system::linux::change_directory(@path .directory));
+      }
+      IF (.handlers_reset == FALSE) {
+        .reset_handlers();
+      }
+      .check(system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 4, 2),
+        @requested IBC_GETADDR(@PTR .original_mask<-), @previous NULL, @size 8));
+      .fail(system::linux::execute_program(@path .executable, @arguments .arguments, @environment .environment));
+    }
+
+    .launch FUNCTION(@state MUT& child_state) MUT
+    {
+      VAR channel pipe_pair;
+      VAR writer := duplicate(channel.writer.reference().descriptor.native_handle());
+      channel.writer.close();
+      .report := writer.reference().descriptor.native_handle();
+      VAR descriptor I32;
+      VAR blocked U64 := (0 AS U64) #!!;
+      require_success(system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 4, 2), @requested IBC_GETADDR(@PTR blocked<-),
+        @previous IBC_GETADDR(@PTR .original_mask<-), @size 8));
+      // Both calls create a private address space and descriptor table.
+      // Some systems expose clone and pidfds without supporting clone3.
+      VAR identifier I32;
+      STATIC_IF(ARCH_IS_SPARC64 == FALSE) {
+        identifier := system::linux::clone_with_default_handlers(@process_descriptor descriptor<-);
+        .handlers_reset := identifier != (0 - system::linux::error_unimplemented) && identifier != -22;
+      }
+      IF (.handlers_reset == FALSE) {
+        identifier := system::linux::clone_process(@process_descriptor descriptor<-);
+      }
+      IF (identifier == 0) {
+        .execute();
+      }
+      VAR restored := system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 4, 2), @requested IBC_GETADDR(@PTR .original_mask<-),
+        @previous NULL, @size 8);
+      state.identifier := require_success(identifier);
+      state.handle := own(descriptor);
+      require_success(restored);
+      writer.close();
+      VAR failure I32;
+      VAR bytes := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR failure<-));
+      LOOP DO {
+        VAR count := system::linux::read(@fd channel.reader.reference().descriptor.native_handle(),
+          @buffer bytes, @count 4);
+        IF (count == 0) {
+          RETURN;
+        }
+        IF (count == 4) {
+          THROW error(@code 0 - failure);
+        }
+        IF (count != (0 AS SZ) - 4) {
+          THROW error(@code 5);
+        }
+      }
+    }
+  }
+}

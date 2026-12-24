@@ -1,0 +1,270 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  PRIVATE(MODULE)
+  {
+    DOC <$ The first five C arguments supply the native syscall words. The
+      sixth supplies the syscall number. The result is a signed status or ID. $>
+    ::call ASM_PROCEDURE X64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOV R10, RCX
+      MOV RAX, R9
+      SYSCALL
+      RET
+    }
+
+    ::call ASM_PROCEDURE ARM64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOV X8, X5
+      SVC 0
+      RET
+    }
+
+    ::call ASM_PROCEDURE X86
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      PUSH EBX
+      PUSH ESI
+      PUSH EDI
+      MOV EBX, [ESP+16]
+      MOV ECX, [ESP+20]
+      MOV EDX, [ESP+24]
+      MOV ESI, [ESP+28]
+      MOV EDI, [ESP+32]
+      MOV EAX, [ESP+36]
+      INT 0x80
+      POP EDI
+      POP ESI
+      POP EBX
+      RET
+    }
+
+    ::call ASM_PROCEDURE ARM32
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      SUB SP, SP, 8
+      STR R4, [SP, 0]
+      STR R7, [SP, 4]
+      LDR R4, [SP, 8]
+      LDR R7, [SP, 12]
+      SVC 0
+      LDR R4, [SP, 0]
+      LDR R7, [SP, 4]
+      ADD SP, SP, 8
+      BX LR
+    }
+
+    ::call ASM_PROCEDURE RISCV32
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MV a7, a5
+      ECALL
+      RET
+    }
+
+    ::call ASM_PROCEDURE RISCV64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MV a7, a5
+      ECALL
+      RET
+    }
+
+    ::call ASM_PROCEDURE Z_ARCH
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      LG %r1, 160(%r15)
+      SVC 0
+      BR %r14
+    }
+
+    ::call ASM_PROCEDURE POWERPC64LE
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MR 0, 8
+      SC
+      BNSLR
+      NEG 3, 3
+      BLR
+    }
+
+    ::call ASM_PROCEDURE LOONGARCH64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOVE $a7, $a5
+      SYSCALL 0
+      JR $ra
+    }
+
+    ::call ASM_PROCEDURE SPARC64
+      CALLABLE CALLCONV CCALL(@first SZ, @second SZ, @third SZ, @fourth SZ, @fifth SZ, @number SZ; RETURN I32)
+    {
+      MOV %o5, %g1
+      TA 0x6d
+      SUB %g0, %o0, %g1
+      RETL
+      MOVCS %xcc, %g1, %o0
+    }
+
+    ::word FUNCTION(@ARG:address ADDRESS) NOEXCEPT: SZ
+    {
+      RETURN IBC_LOAD#SZ(@ADDR IBC_GETADDR(@PTR address<-));
+    }
+
+    ::number FUNCTION(@generic SZ, @x64 SZ, @x86 SZ, @arm SZ, @power SZ, @mainframe SZ, @sparc SZ) NOEXCEPT: SZ
+    {
+      STATIC_IF(ARCH_IS_X64) {
+        RETURN x64;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_X86) {
+        RETURN x86;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_ARM32) {
+        RETURN arm;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_POWERPC64LE) {
+        RETURN power;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_Z_ARCH) {
+        RETURN mainframe;
+      } STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) {
+        RETURN sparc;
+      } STATIC_ELSE {
+        RETURN generic;
+      }
+    }
+  }
+
+  ::make_pipe INCLUDE_IF(ARCH_IS_X64 == FALSE) FUNCTION(@descriptors MUT=>>I32, @flags I32) NOEXCEPT: I32
+  {
+    RETURN call(@first word(IBC_GETADDR(@PTR descriptors)), @second flags AS ASSUME SZ,
+      @third 0, @fourth 0, @fifth 0, @number number(@generic 59, @x64 293, @x86 331,
+        @arm 359, @power 317, @mainframe 325, @sparc 321));
+  }
+
+  DOC <$ The first eight fields of clone_args form the kernel's version-zero
+    layout. CLONE_CLEAR_SIGHAND resets caught signals during process creation
+    and preserves ignored dispositions. $>
+  ::clone_with_default_handlers INCLUDE_IF(ARCH_IS_SPARC64 == FALSE)
+    FUNCTION(@process_descriptor MUT->I32) NOEXCEPT: I32
+  {
+    VAR arguments [8]U64;
+    arguments[0] := (4294967296 AS U64) #|| 4096; // CLONE_CLEAR_SIGHAND | CLONE_PIDFD
+    arguments[1] := word(IBC_GETADDR(@PTR process_descriptor)) AS U64;
+    arguments[4] := 17; // SIGCHLD
+    RETURN call(@first word(IBC_GETADDR(@PTR arguments[&0])), @second 64, @third 0,
+      @fourth 0, @fifth 0, @number 435);
+  }
+
+  DOC <$ CLONE_PIDFD and SIGCHLD request a process with private memory, files
+    and signal handlers. Linux s390 reverses the flags and stack arguments. $>
+  ::clone_process INCLUDE_IF(ARCH_IS_SPARC64 == FALSE) FUNCTION(@process_descriptor MUT->I32) NOEXCEPT: I32
+  {
+    VAR address := word(IBC_GETADDR(@PTR process_descriptor));
+    STATIC_IF(ARCH_IS_Z_ARCH) {
+      RETURN call(@first 0, @second 4113, @third address, @fourth 0, @fifth 0, @number 120);
+    } STATIC_ELSE {
+      RETURN call(@first 4113, @second 0, @third address, @fourth 0, @fifth 0,
+        @number number(@generic 220, @x64 56, @x86 120, @arm 120, @power 120, @mainframe 120, @sparc 217));
+    }
+  }
+
+  DOC <$ SPARC reports the child branch in o1 and assigns signal 20 to SIGCHLD. $>
+  ::clone_process INCLUDE_IF(ARCH_IS_SPARC64) ASM_PROCEDURE SPARC64
+    CALLABLE CALLCONV CCALL(@process_descriptor MUT->I32; RETURN I32)
+  {
+    MOV %o0, %o2
+    MOV 1, %o0
+    SLLX %o0, 12, %o0
+    ADD %o0, 20, %o0
+    MOV 0, %o1
+    MOV 217, %g1
+    TA 0x6d
+    BCS %xcc, failed
+    NOP
+    CMP %o1, 0
+    BE %xcc, parent
+    NOP
+    RETL
+    MOV 0, %o0
+    LABEL failed;
+    NEG %o0
+    LABEL parent;
+    RETL
+    NOP
+  }
+
+  ::duplicate_descriptor FUNCTION(@source I32, @destination I32, @flags I32) NOEXCEPT: I32
+  {
+    RETURN call(@first source AS ASSUME SZ, @second destination AS ASSUME SZ, @third flags AS ASSUME SZ,
+      @fourth 0, @fifth 0, @number number(@generic 24, @x64 292, @x86 330, @arm 358,
+        @power 316, @mainframe 326, @sparc 320));
+  }
+
+  ::close_range FUNCTION(@first U32, @last U32, @flags U32) NOEXCEPT: I32
+  {
+    RETURN call(@first first AS SZ, @second last AS SZ, @third flags AS SZ, @fourth 0, @fifth 0, @number 436);
+  }
+
+  ::change_directory FUNCTION(@path ADDRESS) NOEXCEPT: I32
+  {
+    RETURN call(@first word(path), @second 0, @third 0, @fourth 0, @fifth 0,
+      @number number(@generic 49, @x64 80, @x86 12, @arm 12, @power 12, @mainframe 12, @sparc 12));
+  }
+
+  ::execute_program FUNCTION(@path ADDRESS, @arguments ADDRESS, @environment ADDRESS) NOEXCEPT: I32
+  {
+    RETURN call(@first word(path), @second word(arguments), @third word(environment), @fourth 0, @fifth 0,
+      @number number(@generic 221, @x64 59, @x86 11, @arm 11, @power 11, @mainframe 11, @sparc 59));
+  }
+
+  ::wait_for_process FUNCTION(@kind I32, @identifier I32, @information ADDRESS, @options I32, @usage ADDRESS) NOEXCEPT: I32
+  {
+    RETURN call(@first kind AS ASSUME SZ, @second identifier AS ASSUME SZ, @third word(information),
+      @fourth options AS ASSUME SZ, @fifth word(usage), @number number(@generic 95, @x64 247,
+        @x86 284, @arm 280, @power 272, @mainframe 281, @sparc 279));
+  }
+
+  ::send_process_signal FUNCTION(@process_descriptor I32, @signal I32, @information ADDRESS, @flags U32) NOEXCEPT: I32
+  {
+    RETURN call(@first process_descriptor AS ASSUME SZ, @second signal AS ASSUME SZ,
+      @third word(information), @fourth flags AS SZ, @fifth 0, @number 424);
+  }
+
+  ::signal_action FUNCTION(@signal I32, @requested ADDRESS, @previous ADDRESS, @size SZ) NOEXCEPT: I32
+  {
+    STATIC_IF(ARCH_IS_SPARC64) {
+      RETURN call(@first signal AS ASSUME SZ, @second word(requested), @third word(previous),
+        @fourth 0, @fifth size, @number 102);
+    } STATIC_ELSE {
+      RETURN call(@first signal AS ASSUME SZ, @second word(requested), @third word(previous),
+        @fourth size, @fifth 0, @number number(@generic 134, @x64 13, @x86 174, @arm 174,
+          @power 173, @mainframe 174, @sparc 102));
+    }
+  }
+
+  ::signal_mask INCLUDE_IF(ARCH_IS_X64 == FALSE && ARCH_IS_ARM64 == FALSE)
+    FUNCTION(@operation I32, @requested ADDRESS, @previous ADDRESS, @size SZ) NOEXCEPT: I32
+  {
+    RETURN call(@first operation AS ASSUME SZ, @second word(requested), @third word(previous),
+      @fourth size, @fifth 0, @number number(@generic 135, @x64 14, @x86 175, @arm 175,
+        @power 174, @mainframe 175, @sparc 103));
+  }
+
+  ::pending_signals FUNCTION(@pending ADDRESS, @size SZ) NOEXCEPT: I32
+  {
+    RETURN call(@first word(pending), @second size, @third 0, @fourth 0, @fifth 0,
+      @number number(@generic 136, @x64 127, @x86 176, @arm 176, @power 175, @mainframe 176, @sparc 104));
+  }
+
+  ::wait_for_signal FUNCTION(@signals ADDRESS, @information ADDRESS, @timeout ADDRESS, @size SZ) NOEXCEPT: I32
+  {
+    STATIC_IF(BITS(SZ) == 32) {
+      RETURN call(@first word(signals), @second word(information), @third word(timeout),
+        @fourth size, @fifth 0, @number 421); // rt_sigtimedwait_time64
+    } STATIC_ELSE {
+      RETURN call(@first word(signals), @second word(information), @third word(timeout),
+        @fourth size, @fifth 0, @number number(@generic 137, @x64 128, @x86 177, @arm 177,
+          @power 176, @mainframe 177, @sparc 105));
+    }
+  }
+}

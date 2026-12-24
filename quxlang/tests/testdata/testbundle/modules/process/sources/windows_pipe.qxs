@@ -1,0 +1,80 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::check FUNCTION(@ARG:result I32)
+  {
+    IF (result == 0) {
+      THROW error(@code system::windows::get_last_error() AS PARTIAL I32);
+    }
+  }
+
+  ::own FUNCTION(@ARG:handle ADDRESS): io::file
+  {
+    VAR descriptor io::io_descriptor_ref :(@native_handle handle);
+    IF (descriptor.is_valid() == FALSE) {
+      THROW error(@code system::windows::get_last_error() AS PARTIAL I32);
+    }
+    RETURN io::file(@native_ref io::file_ref(@descriptor descriptor));
+  }
+
+  DOC <$ The server is the parent endpoint. A single local instance and
+    FILE_FLAG_FIRST_PIPE_INSTANCE prevent attachment to an existing pipe.
+    The child receives a synchronous handle for ordinary standard I/O. $>
+  ::pipe_pair STRUCT MOVE_ONLY
+  {
+    .reader VAR io::file;
+    .writer VAR io::file;
+
+    .CONSTRUCTOR FUNCTION(@standalone BOOL DEFAULT(FALSE), @parent_writes BOOL DEFAULT(FALSE))
+    {
+      VAR random [16]BYTE;
+      IF (system::windows::process_random(@output random[&0], @length random.SIZE()) == 0) {
+        THROW error(@code 31);
+      }
+      VAR name std::string := "\\\\.\\pipe\\quxlang-";
+      VAR digits std::string := "0123456789abcdef";
+      LOOP VALUE(index SZ) FROM(0) UNTIL(random.SIZE()) DO {
+        VAR value := random[index] AS U8 AS SZ;
+        name.push_back(digits[value #-- 4]);
+        name.push_back(digits[value #&& 15]);
+      }
+      VAR path := io::terminated_utf16(name);
+      VAR direction U32 := 1; // PIPE_ACCESS_INBOUND
+      VAR access U32 := 1073741824; // GENERIC_WRITE
+      IF (parent_writes) {
+        direction := 2;
+        access := 2147483648;
+      }
+      // FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE and PIPE_REJECT_REMOTE_CLIENTS.
+      VAR server := own(system::windows::create_named_pipe(@name path[&0],
+        @access direction #|| 1074266112, @mode 8, @instances 1,
+        @output_size 65536, @input_size 65536, @timeout 0, @security NULL));
+      VAR flags U32 := 1048576; // SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS
+      IF (standalone) {
+        flags #||= 1073741824;
+      }
+      VAR client := own(system::windows::create_file_w(@path path[&0], @desired_access access,
+        @share_mode 0, @security_attributes NULL, @creation_disposition 3, @flags flags, @template_file NULL));
+      IF (parent_writes) {
+        .writer <-> server;
+        .reader <-> client;
+      } ELSE {
+        .reader <-> server;
+        .writer <-> client;
+      }
+    }
+  }
+
+  DOC <$ The explicit offset selects overlapped I/O. A named pipe ignores the
+    file position. The coroutine frame retains the EOF count through completion. $>
+  ::read_pipe FUNCTION(@file io::file_ref, @bytes io::buffer_ref) ASYNC: SZ
+  {
+    VAR count SZ;
+    RETURN file.read_bytes_partial(@buffer_ref bytes, @offset 0, @read_count count);
+  }
+}

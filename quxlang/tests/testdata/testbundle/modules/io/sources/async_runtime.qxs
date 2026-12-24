@@ -172,6 +172,13 @@ DOC <$
   .watch_epoll INCLUDE_IF(OS_IS_LINUX) FUNCTION(@ARG:operation epoll_operation_ref) MUT
   { .backend.epoll->.processor.add(operation); }
 
+  DOC <$ Registers an idle Windows wait completion packet. The target and
+    request survive the single notification delivered by the completion port. $>
+  .watch_handle INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@packet ADDRESS, @target ADDRESS, @request MUT& overlapped_request) MUT
+  {
+    .backend.processor.watch_handle(@packet packet, @target target, @request request);
+  }
+
   DOC <$ Associates an open overlapped descriptor with this runtime for one submission. The descriptor must use ordinary completion notifications and belong to this port or have no association. $>
   .associate INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref) MUT: overlapped_handle_ref
   { RETURN .backend.processor.associate(@descriptor descriptor); }

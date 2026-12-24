@@ -86,6 +86,14 @@ The EOF rule also applies to allocating reads and to `@exact_bytes` requests. Em
 
 TCP listeners, TCP connections and UDP sessions expose asynchronous member operations through their owners and references. The `async_accept`, `async_connect`, `async_read`, `async_write`, `async_send` and `async_receive` members return futures. The corresponding coroutine members use the runtime selected by `ON(runtime) RUN`. An accepted connection transfers ownership to the caller. A pending socket operation retains its native request until completion. [Socket operations](../net/socket-operations.md)
 
+## Process operations
+
+The [`process` module](../process/index.md) adapts command launches, pipe transfers and exit waits to the runtime. A pending pipe transfer or exit wait leaves the file worker pool available to other operations.
+
+`io::worker_operation#Request` constructs a request from the arguments following `@runtime`. A request defines `value_type` and an `execute()` member that returns that type. The operation runs the member in the bounded file worker pool and delivers its result or exception through `AWAIT` or `io::submit_operation`. A non-void result type requires default construction and move assignment. The operation owns the request. Storage referenced by the request must remain valid through completion. The runtime reserves the request member names `prepare` and `try_complete` for native optimizations.
+
+On Windows, `watch_handle(@packet ADDRESS, @target ADDRESS, @request MUT& io::overlapped_request)` submits one wait to the runtime's [completion port](overlapped-processor.md#processor-members).
+
 ## Scheduling and shutdown
 
 `ON(runtime) RUN` launches a coroutine and returns a future for its result. The runtime assigns an [I/O controller](async-controller.md) that preserves the selected runtime across nested calls and `GO` expressions.

@@ -1,0 +1,215 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::write INCLUDE_IF(OS_IS_MACOS) FUNCTION(@descriptor I32, @bytes io::buffer_const_ref): SZ
+  {
+    RETURN calls::write(@fd descriptor, @buffer bytes.data, @count bytes.size);
+  }
+
+  ::write INCLUDE_IF(OS_IS_OPENBSD) FUNCTION(@descriptor I32, @bytes io::buffer_const_ref): SZ
+  {
+    VAR result := calls::send(@socket descriptor, @buffer bytes.data, @count bytes.size, @flags calls::no_signal);
+    IF (result < 0) {
+      RETURN (0 AS SZ) - (calls::errno_location()-> AS ASSUME SZ);
+    }
+    RETURN result AS ASSUME SZ;
+  }
+
+  ::write INCLUDE_IF(OS_IS_FREEBSD) FUNCTION(@descriptor I32, @bytes io::buffer_const_ref): SZ
+  {
+    VAR signals [4]U32;
+    VAR previous [4]U32;
+    VAR pending [4]U32;
+    signals[0] := 4096;
+    VAR mask := IBC_GETADDR(@PTR signals[&0]);
+    VAR original := IBC_GETADDR(@PTR previous[&0]);
+    VAR saved := IBC_GETADDR(@PTR pending[&0]);
+    VAR code := calls::thread_mask(@operation 1, @requested mask, @previous original);
+    IF (code != 0) {
+      THROW error(@code code);
+    }
+    DEFER {
+      calls::thread_mask(@operation 3, @requested original, @previous NULL);
+    }
+    require_success(status(calls::pending_signals(@pending saved)));
+    VAR count := calls::write(@fd descriptor, @buffer bytes.data, @count bytes.size);
+    VAR failure := calls::errno_location()->;
+    IF (count <= bytes.size) {
+      RETURN count;
+    }
+    // BSD sends SIGPIPE to this thread on EPIPE. An ignored signal may
+    // never become pending, so an unconditional sigwait could block.
+    IF ((pending[0] #&& 4096) == 0 && failure == 32) {
+      VAR timeout system::timespec64;
+      VAR information [16]U64;
+      LOOP WHILE (status(calls::wait_for_signal(@signals mask,
+        @information IBC_GETADDR(@PTR information[&0]), @timeout timeout<-)) == -4) DO {}
+    }
+    RETURN (0 AS SZ) - (failure AS ASSUME SZ);
+  }
+
+  DOC <$ The mutex serializes waitpid(WNOHANG) and kill, so the child's PID
+    cannot be recycled between a liveness check and signal delivery. The
+    unread NOTE_EXIT event keeps the queue readable for concurrent waiters. $>
+  ::child_state STRUCT ROOTED
+  {
+    .identifier VAR I32;
+    .handle VAR io::file;
+    .mutex VAR std::unfair_mutex;
+    .outcome VAR std::optional#exit_status;
+    .lost VAR BOOL;
+
+    .observe FUNCTION() MUT
+    {
+      STATIC_IF(OS_IS_BSD) {
+        .handle := own(require_success(status(calls::kqueue_with_flags(@flags calls::close_on_exec))));
+      } STATIC_ELSE {
+        .handle := own(require_success(status(calls::kqueue())));
+        control(@descriptor .handle.reference().descriptor.native_handle(), @command 2, @argument 1);
+      }
+      VAR queue := .handle.reference().descriptor.native_handle();
+      VAR event calls::kernel_event;
+      event.identifier := .identifier AS ASSUME U64;
+      event.filter := -5; // EVFILT_PROC
+      event.flags := 17; // EV_ADD | EV_ONESHOT
+      event.filter_flags := 2147483648; // NOTE_EXIT
+      VAR code := status(calls::kevent(@queue_descriptor queue, @change_list event<-, @change_count 1,
+        @event_list NULL, @event_count 0, @timeout NULL));
+      IF (code != 0 && .try_wait().has_value() == FALSE) {
+        THROW error(@code 0 - code);
+      }
+    }
+
+    .send FUNCTION(@signal I32) MUT: BOOL
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.outcome?? || .lost) {
+        RETURN FALSE;
+      }
+      VAR result := status(calls::send_signal(@identifier .identifier, @signal signal));
+      IF (result == -3) {
+        RETURN FALSE;
+      }
+      require_success(result);
+      RETURN TRUE;
+    }
+
+    .try_wait FUNCTION() MUT: std::optional#exit_status
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.outcome??) {
+        RETURN .outcome;
+      }
+      IF (.lost) {
+        THROW error(@code 10);
+      }
+      require_success(.collect(@options 1));
+      RETURN .outcome;
+    }
+
+    .collect FUNCTION(@options I32) MUT: I32
+    {
+      VAR value I32;
+      LOOP DO {
+        VAR result := status(calls::wait_child(@identifier .identifier, @status value<-, @options options));
+        IF (result == -4) {
+          CONTINUE;
+        }
+        IF (result == -10) {
+          .lost := TRUE;
+        }
+        IF (result > 0) {
+          VAR outcome exit_status;
+          outcome.signal := value #&& 127;
+          IF (outcome.signal == 0) {
+            outcome.exit_code := (value #-- 8) #&& 255;
+          } ELSE {
+            outcome.core_dumped := (value #&& 128) != 0;
+          }
+          .outcome.emplace(@OTHER outcome);
+        }
+        RETURN result;
+      }
+    }
+
+    .dispose FUNCTION() MUT
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.identifier > 0 && .outcome.has_value() == FALSE && .lost == FALSE) {
+        calls::send_signal(@identifier .identifier, @signal 9);
+        .collect(@options 0);
+      }
+    }
+  }
+
+  ::check_spawn FUNCTION(@ARG:code I32)
+  {
+    IF (code != 0) {
+      THROW error(@code code);
+    }
+  }
+
+  ::launch_record STRUCT
+  {
+    .input VAR I32;
+    .output VAR I32;
+    .diagnostics VAR I32;
+    .directory VAR ADDRESS;
+    .executable VAR ADDRESS;
+    .arguments VAR ADDRESS;
+    .environment VAR ADDRESS;
+
+    .launch INCLUDE_IF(OS_IS_OPENBSD) FUNCTION(@state MUT& child_state) CONST
+    {
+      VAR invocation openbsd_launch;
+      invocation.record := THIS<-;
+      invocation.launch(@state state);
+    }
+
+    .launch INCLUDE_IF(OS_IS_MACOS || OS_IS_FREEBSD) FUNCTION(@state MUT& child_state) CONST
+    {
+      VAR actions ADDRESS;
+      check_spawn(calls::initialize_actions(@actions actions<-));
+      DEFER {
+        calls::destroy_actions(@actions actions<-);
+      }
+      check_spawn(calls::add_duplicate(@actions actions<-, @source .input, @destination 0));
+      check_spawn(calls::add_duplicate(@actions actions<-, @source .output, @destination 1));
+      check_spawn(calls::add_duplicate(@actions actions<-, @source .diagnostics, @destination 2));
+      IF (.directory??) {
+        check_spawn(calls::add_directory(@actions actions<-, @path .directory));
+      }
+      VAR identifier I32;
+      STATIC_IF(OS_IS_MACOS) {
+        VAR attributes ADDRESS;
+        check_spawn(calls::initialize_attributes(@attributes attributes<-));
+        DEFER {
+          calls::destroy_attributes(@attributes attributes<-);
+        }
+        check_spawn(calls::set_flags(@attributes attributes<-, @flags 16384)); // POSIX_SPAWN_CLOEXEC_DEFAULT
+        check_spawn(calls::spawn(@identifier identifier<-, @path .executable, @actions actions<-,
+          @attributes attributes<-, @arguments .arguments, @environment .environment));
+      } STATIC_ELSE {
+        check_spawn(calls::add_close_from(@actions actions<-, @first 3));
+        check_spawn(calls::spawn(@identifier identifier<-, @path .executable, @actions actions<-,
+          @attributes NULL, @arguments .arguments, @environment .environment));
+      }
+      state.identifier := identifier;
+      state.observe();
+    }
+  }
+}

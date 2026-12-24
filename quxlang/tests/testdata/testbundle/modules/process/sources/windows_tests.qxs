@@ -1,0 +1,259 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ The second filter selects this test alone. The first verifies the
+    literal argument after CreateProcess and CommandLineToArgvW. $>
+  ::windows_pipe_child UNIT_TEST
+  {
+    IF (std::args::count() == 3 && std::args::at(@index 2) == "--test-filter=windows_pipe_child") {
+      TEST_ASSERT(std::args::at(@index 1) == "--test-filter=a b\\\"c\\");
+      VAR name := io::terminated_utf16("PROCESS_TEST_MESSAGE");
+      VAR value [6]U16;
+      TEST_ASSERT(system::windows::get_environment_variable(@name name[&0], @value value[&0], @size 6) == 5);
+      TEST_ASSERT(value[0] == 104 && value[4] == 111);
+      VAR bytes [4]BYTE;
+      VAR count U32;
+      TEST_ASSERT(system::windows::read_file(@handle system::windows::get_std_handle(@kind -10),
+        @buffer bytes[&0], @count 4, @transferred count<-, @overlapped NULL) != 0);
+      TEST_ASSERT(count == 4);
+      TEST_ASSERT(system::windows::write_file(@handle system::windows::get_std_handle(@kind -12),
+        @buffer bytes[&0], @count 4, @transferred count<-, @overlapped NULL) != 0);
+      TEST_ASSERT(count == 4);
+    }
+  }
+
+  ::program FUNCTION(): command
+  {
+    VAR child command :(@executable std::args::at(@index 0));
+    child.argument("--test-filter=a b\\\"c\\");
+    child.argument("--test-filter=windows_pipe_child");
+    child.environment.emplace();
+    child.environment.value().push_back("z=last");
+    child.environment.value().push_back("PROCESS_TEST_MESSAGE=hello");
+    child.environment.value().push_back("a=first");
+    RETURN child;
+  }
+
+  ::send FUNCTION(@child MUT& subprocess) ASYNC: SZ
+  {
+    VAR count := child.standard_input.write_bytes(@buffer_ref "data");
+    child.standard_input.close();
+    RETURN count;
+  }
+
+  ::receive FUNCTION(@child CONST& subprocess, @destination io::buffer_ref) ASYNC: SZ
+  {
+    RETURN child.standard_error.read(@buffer destination);
+  }
+
+  ::wait_child FUNCTION(@child CONST& subprocess) ASYNC: exit_status
+  {
+    RETURN child.wait();
+  }
+
+  ::overlapped_process UNIT_TEST
+  {
+    VAR invocation := program();
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR started := invocation.submit_start(@runtime runtime, @standard_input stream::piped,
+      @standard_error stream::piped);
+    VAR child := started.get();
+    VAR bytes [16]BYTE;
+    VAR destination io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    VAR first := child.submit_wait(@runtime runtime);
+    VAR second := ON(runtime) RUN wait_child(@child child);
+    VAR read := ON(runtime) RUN receive(@child child, @destination destination);
+    VAR written := ON(runtime) RUN send(@child child);
+    TEST_ASSERT(written.get() == 4);
+    TEST_ASSERT(read.get() == 4);
+    TEST_ASSERT(destination.subrange(@offset 0, @size 4).content_equals("data"));
+    TEST_ASSERT(first.get().success() && second.get().success() && child.wait().success());
+  }
+
+  ::standalone_pipe UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR storage [16]BYTE;
+    VAR destination io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    TEST_ASSERT(channel.writer.write_bytes(@buffer_ref "ok") == 2);
+    TEST_ASSERT(channel.reader.read(@buffer destination) == 2);
+    TEST_ASSERT(destination.subrange(@offset 0, @size 2).content_equals("ok"));
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR read := channel.reader.submit_read(@runtime runtime, @buffer destination);
+    VAR written := channel.writer.submit_write_bytes(@runtime runtime, @buffer_ref "xyz");
+    TEST_ASSERT(written.get() == 3 && read.get() == 3);
+    channel.writer.close();
+    TEST_ASSERT(channel.reader.read(@buffer destination) == 0);
+    VAR end := channel.reader.submit_read(@runtime runtime, @buffer destination);
+    TEST_ASSERT(end.get() == 0);
+  }
+
+  ::invalid_environment UNIT_TEST
+  {
+    VAR invocation := program();
+    invocation.environment.value().push_back("=missing");
+    TRY {
+      invocation.run();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == 87);
+    }
+  }
+
+  ::handle_count FUNCTION(): U32
+  {
+    VAR count U32;
+    native::check(system::windows::get_process_handle_count(@process (NULL AS ADDRESS) - (1 AS SZ), @count count<-));
+    RETURN count;
+  }
+
+  DOC <$ The initial launches initialize any cached system handles. Each
+    subsequent successful and failed launch releases its temporary copies. $>
+  ::launch_cleanup UNIT_TEST
+  {
+    VAR before U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(10) DO {
+      IF (index == 2) {
+        before := handle_count();
+      }
+      VAR program command :(@executable std::args::at(@index 0));
+      program.argument("--help");
+      TEST_ASSERT(program.output(@combined TRUE).status.success());
+      VAR missing command :(@executable program.executable + "\\does-not-exist.exe");
+      TRY {
+        missing.start(@standard_input stream::piped, @standard_output stream::piped, @standard_error stream::piped);
+        TEST_ASSERT(FALSE);
+      }
+      CATCH failure CONST& error {
+        TEST_ASSERT(failure.code != 0);
+      }
+    }
+    TEST_ASSERT(handle_count() == before);
+  }
+
+  ::blocked_writer UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR source io::buffer;
+    source.resize(1048576);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(source.size()) DO {
+      source[index] := index AS PARTIAL U8 AS BYTE;
+    }
+    VAR destination io::buffer;
+    destination.resize(source.size());
+    VAR bytes io::buffer_ref :(@buffer destination);
+    VAR channel pipe;
+    VAR written := channel.writer.submit_write_bytes(@runtime runtime, @buffer_ref io::buffer_const_ref(@buffer source));
+    VAR read := ON(runtime) RUN pipe_tests::read_prefix(@reader channel.reader, @destination bytes);
+    TEST_ASSERT(written.get() == source.size());
+    TEST_ASSERT(read.get() == source.size());
+    TEST_ASSERT(bytes.content_equals(io::buffer_const_ref(@buffer source)));
+    VAR broken := channel.writer.submit_write_bytes(@runtime runtime, @buffer_ref io::buffer_const_ref(@buffer source));
+    TEST_ASSERT(broken.is_ready() == FALSE);
+    channel.reader.close();
+    TRY {
+      broken.get();
+      TEST_ASSERT(FALSE);
+    }
+    CATCH failure CONST& io::transfer_failure {
+      TEST_ASSERT(failure.code != 0);
+    }
+  }
+
+  ::unrelated_handle UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR writer := native::duplicate(channel.writer.descriptor().native_handle());
+    VAR invocation := program();
+    VAR child := invocation.start(@standard_input stream::piped);
+    TEST_ASSERT(channel.writer.close() && writer.close());
+    // The unrelated pipe must already be broken while the child is alive.
+    VAR available U32;
+    VAR result := system::windows::peek_named_pipe(@pipe channel.reader.descriptor().native_handle(),
+      @buffer NULL, @size 0, @read NULL, @available available<-, @remaining NULL);
+    VAR code := system::windows::get_last_error();
+    TEST_ASSERT(result == 0 && code == 109);
+    TEST_ASSERT(child.try_wait().has_value() == FALSE);
+    TEST_ASSERT(child.standard_input.write_bytes(@buffer_ref "data") == 4);
+    child.standard_input.close();
+    TEST_ASSERT(child.wait().success());
+  }
+
+  ::kill_child UNIT_TEST
+  {
+    VAR invocation := program();
+    VAR child := invocation.start(@standard_input stream::piped);
+    TEST_ASSERT(child.try_wait().has_value() == FALSE);
+    TEST_ASSERT(child.kill());
+    TEST_ASSERT(child.wait().success() == FALSE);
+    TEST_ASSERT(child.terminate() == FALSE);
+  }
+
+  ::wait_survives_owner UNIT_TEST
+  {
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR pending std::future#exit_status;
+    {
+      VAR invocation := program();
+      VAR child := invocation.start(@standard_input stream::piped);
+      pending := child.submit_wait(@runtime runtime);
+      TEST_ASSERT(pending.is_ready() == FALSE);
+    }
+    TEST_ASSERT(pending.get().exit_code == 9);
+  }
+
+  ::capture FUNCTION(@invocation CONST& command) ASYNC: captured_output
+  {
+    RETURN invocation.output(@combined TRUE);
+  }
+
+  ::capture_output UNIT_TEST
+  {
+    VAR invocation command :(@executable std::args::at(@index 0));
+    invocation.argument("--help");
+    VAR direct := invocation.output();
+    TEST_ASSERT(direct.status.success() && direct.bytes.size() > 0);
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR pending := ON(runtime) RUN capture(@invocation invocation);
+    VAR output := pending.get();
+    TEST_ASSERT(output.status.success());
+    TEST_ASSERT(io::buffer_const_ref(@buffer output.bytes).content_equals(io::buffer_const_ref(@buffer direct.bytes)));
+  }
+
+  ::direct_pipeline UNIT_TEST
+  {
+    VAR producer command :(@executable std::args::at(@index 0));
+    producer.argument("--help");
+    VAR consumer := program();
+    VAR channel pipeline;
+    VAR second := consumer.start(@standard_input channel.read_end(), @standard_error stream::piped);
+    VAR first := producer.start(@standard_output channel.write_end());
+    TEST_ASSERT(channel.close());
+    VAR storage [4]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    TEST_ASSERT(second.standard_error.read(@buffer bytes) == 4);
+    TEST_ASSERT(bytes.content_equals("Test"));
+    TEST_ASSERT(first.wait().success() && second.wait().success());
+  }
+
+  ::concurrent_launches UNIT_TEST
+  {
+    VAR invocation command :(@executable std::args::at(@index 0));
+    invocation.argument("--help");
+    VAR runtime io::async_runtime :(@workers 2, @file_workers 4);
+    VAR jobs std::dynarr#(std::future#captured_output);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      jobs.push_back(ON(runtime) RUN capture(@invocation invocation));
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(jobs.size()) DO {
+      VAR result := jobs[index].get();
+      TEST_ASSERT(result.status.success() && result.bytes.size() > 0);
+    }
+  }
+}

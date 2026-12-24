@@ -1,0 +1,95 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::startup_information IBC_STRUCT
+  {
+    .size VAR U32;
+    .reserved VAR ADDRESS;
+    .desktop VAR ADDRESS;
+    .title VAR ADDRESS;
+    .position_x VAR U32;
+    .position_y VAR U32;
+    .width VAR U32;
+    .height VAR U32;
+    .columns VAR U32;
+    .rows VAR U32;
+    .fill_attributes VAR U32;
+    .flags VAR U32;
+    .show_window VAR U16;
+    .reserved_count VAR U16;
+    .reserved_bytes VAR ADDRESS;
+    .standard_input VAR ADDRESS;
+    .standard_output VAR ADDRESS;
+    .standard_error VAR ADDRESS;
+    .attributes VAR ADDRESS;
+  }
+
+  ::process_information IBC_STRUCT
+  {
+    .process VAR ADDRESS;
+    .thread VAR ADDRESS;
+    .process_identifier VAR U32;
+    .thread_identifier VAR U32;
+  }
+
+  ::process_layout INCLUDE_IF(ARCH_IS_X64) STATIC_TEST
+  {
+    TEST_ASSERT(SIZEOF(startup_information) == 112);
+    TEST_ASSERT(SIZEOF(process_information) == 24);
+  }
+
+  ::compare_string_ordinal EXTERN_PROCEDURE["kernel32":"CompareStringOrdinal"]
+    CALLABLE CALLCONV CCALL(@first CONST=>>U16, @first_size I32, @second CONST=>>U16,
+      @second_size I32, @ignore_case I32; RETURN I32);
+
+  ::get_environment_variable EXTERN_PROCEDURE["kernel32":"GetEnvironmentVariableW"]
+    CALLABLE CALLCONV CCALL(@name CONST=>>U16, @value MUT=>>U16, @size U32; RETURN U32);
+
+  ::create_pipe EXTERN_PROCEDURE["kernel32":"CreatePipe"]
+    CALLABLE CALLCONV CCALL(@reader MUT->ADDRESS, @writer MUT->ADDRESS, @attributes ADDRESS, @size U32; RETURN I32);
+
+  ::peek_named_pipe EXTERN_PROCEDURE["kernel32":"PeekNamedPipe"]
+    CALLABLE CALLCONV CCALL(@pipe ADDRESS, @buffer ADDRESS, @size U32,
+      @read ADDRESS, @available MUT->U32, @remaining ADDRESS; RETURN I32);
+
+  ::create_named_pipe EXTERN_PROCEDURE["kernel32":"CreateNamedPipeW"]
+    CALLABLE CALLCONV CCALL(@name CONST=>>U16, @access U32, @mode U32, @instances U32,
+      @output_size U32, @input_size U32, @timeout U32, @security ADDRESS; RETURN ADDRESS);
+
+  ::duplicate_handle EXTERN_PROCEDURE["kernel32":"DuplicateHandle"]
+    CALLABLE CALLCONV CCALL(@source_process ADDRESS, @source ADDRESS, @target_process ADDRESS,
+      @target MUT->ADDRESS, @access U32, @inherit I32, @options U32; RETURN I32);
+
+  ::initialize_attributes EXTERN_PROCEDURE["kernel32":"InitializeProcThreadAttributeList"]
+    CALLABLE CALLCONV CCALL(@attributes ADDRESS, @count U32, @flags U32, @size MUT->SZ; RETURN I32);
+
+  ::update_attribute EXTERN_PROCEDURE["kernel32":"UpdateProcThreadAttribute"]
+    CALLABLE CALLCONV CCALL(@attributes ADDRESS, @flags U32, @attribute SZ, @value ADDRESS,
+      @size SZ, @previous ADDRESS, @returned_size ADDRESS; RETURN I32);
+
+  ::delete_attributes EXTERN_PROCEDURE["kernel32":"DeleteProcThreadAttributeList"]
+    CALLABLE CALLCONV CCALL(@attributes ADDRESS);
+
+  ::create_process EXTERN_PROCEDURE["kernel32":"CreateProcessW"]
+    CALLABLE CALLCONV CCALL(@application CONST=>>U16, @command_line MUT=>>U16,
+      @process_attributes ADDRESS, @thread_attributes ADDRESS, @inherit I32, @flags U32,
+      @environment ADDRESS, @directory ADDRESS, @startup MUT->startup_information,
+      @information MUT->process_information; RETURN I32);
+
+  ::terminate_process EXTERN_PROCEDURE["kernel32":"TerminateProcess"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @exit_code U32; RETURN I32);
+
+  ::get_process_handle_count EXTERN_PROCEDURE["kernel32":"GetProcessHandleCount"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @count MUT->U32; RETURN I32);
+
+  ::get_exit_code_process EXTERN_PROCEDURE["kernel32":"GetExitCodeProcess"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @exit_code MUT->U32; RETURN I32);
+
+  ::create_wait_packet EXTERN_PROCEDURE["ntdll":"NtCreateWaitCompletionPacket"]
+    CALLABLE CALLCONV CCALL(@packet MUT->ADDRESS, @access U32, @attributes ADDRESS; RETURN I32);
+
+  ::associate_wait_packet EXTERN_PROCEDURE["ntdll":"NtAssociateWaitCompletionPacket"]
+    CALLABLE CALLCONV CCALL(@packet ADDRESS, @port ADDRESS, @target ADDRESS, @key ADDRESS,
+      @context MUT->overlapped, @status I32, @information SZ, @signaled ADDRESS; RETURN I32);
+}
