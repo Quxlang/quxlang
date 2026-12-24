@@ -49,7 +49,7 @@ For an executable with CPU steppings, the compiler exposes:
 - `STEPPING_COUNT`, the configured number of steppings;
 - `ACTIVE_STEPPING`, the runtime-selected `SZ` index;
 - `MAIN_FUNCTION_ARRAY`, an array of `PROCEDURE(: I32)` entries indexed by
-  stepping;
+  stepping that only the runtime module can name;
 - `POST_DETECT_FUNCTION_ARRAY`, the corresponding array of `PROCEDURE()`
   entries; and
 - generated `DETECT_CPU_ARCHINFO` and `PICK_STEPPING` procedures.
@@ -58,6 +58,16 @@ The bootstrap path chooses the highest compatible stepping, records it in
 `ACTIVE_STEPPING`, and invokes the matching post-detection function. The normal
 runtime post-detection function then invokes
 `MAIN_FUNCTION_ARRAY[ACTIVE_STEPPING]`.
+
+The runtime may invoke the application entry function at most once, using
+the selected stepping. Invoking the entry function more than once or through
+another stepping has undefined behavior.
+
+Post-detection code and application code share the address of each procedure
+in the selected stepping. Early initialization may use a different address
+for the same procedure. A global object accessed from multiple phases has
+the same storage in each phase. A thread-local object has this property
+within each thread.
 
 Application code may read `ACTIVE_STEPPING` when it needs to report or inspect
 the selected path:

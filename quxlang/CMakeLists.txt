@@ -372,6 +372,7 @@ set(QUXLANG_QUERY_SPEC_HEADERS
         include/quxlang/queries/specs/interface_defaultable_spec.hpp
         include/quxlang/queries/specs/interface_slot_list_spec.hpp
         include/quxlang/queries/specs/llvm_compiler_builtin_manifest_spec.hpp
+        include/quxlang/queries/specs/llvm_component_local_symbols_spec.hpp
         include/quxlang/queries/specs/cortado_output_binary_artifact_spec.hpp
         include/quxlang/queries/specs/llvm_output_component_identities_spec.hpp
         include/quxlang/queries/specs/llvm_post_codegen_spec.hpp
@@ -693,6 +694,7 @@ set(QUXLANG_QUERY_SOURCES
         sources/queries/user_swap_exists.cpp
         sources/queries/variable_type.cpp
         sources/queries/vm_procedure3.cpp
+        sources/queries/llvm_component_local_symbols.cpp
 )
 
 
