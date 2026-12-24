@@ -3,84 +3,133 @@
 #define QUXLANG_MANIPULATORS_BODY_CONTEXT_HEADER_GUARD
 #include <quxlang/macros.hpp>
 
-#include <quxlang/queries/body_parent.hpp>
 #include <quxlang/queries/published_name_info.hpp>
 #include <quxlang/manipulators/typeutils.hpp>
 #include <rpnx/querygraph/querygraph.hpp>
 #include <quxlang/manipulators/body_symbols.hpp>
+#include <utility>
 
 namespace quxlang
 {
-    /// Retrieves the explicit lexical parent, or the ordinary parent of a non-body symbol.
+    /// Searches one procedure and leaves the context at the matching body or its enclosing procedure.
     template < typename Coroutine >
-    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_body_parent(type_symbol context) -> typename Coroutine::template cosubroutine< std::optional< type_symbol > >
+    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_in_procedure_body(type_symbol& context, std::uint64_t number, std::string const& name)
+        -> typename Coroutine::template cosubroutine< published_name const* >
     {
-        std::optional< std::uint64_t > number = body_number(context);
-        if (!number.has_value()) co_return type_parent(context);
-        type_symbol owner = as< submember >(context).of;
-        std::optional< std::uint64_t > parent = co_await rpnx::querygraph::subquery_request< body_parent >(as< instanciation_reference >(owner), *number);
-        co_return parent.has_value() ? body_symbol(owner, *parent) : owner;
+        vm_procedure3_query::input_type owner(std::move(as< instanciation_reference >(as< submember >(context).of)));
+        for (;;)
+        {
+            auto const& publication = co_await rpnx::querygraph::subquery_request< published_name_info >(owner, number);
+            auto found = publication.names.find(name);
+            if (found != publication.names.end())
+            {
+                context = body_symbol(std::move(owner.edit()), number);
+                co_return &found->second;
+            }
+            if (!publication.parent)
+            {
+                context = std::move(owner.edit());
+                co_return nullptr;
+            }
+            number = *publication.parent;
+        }
     }
 
-    /// Finds the nearest published name without waiting for its procedure to finish.
-    template < typename Coroutine >
-    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_body_name(type_symbol context, std::string const& name) -> typename Coroutine::template cosubroutine< std::optional< submember > >
+    /// Visits each publication once, starting with the innermost scope.
+    template < typename Coroutine, typename Visitor >
+    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_visit_body_publications(type_symbol context, Visitor visit) -> typename Coroutine::template cosubroutine< void >
     {
         std::optional< type_symbol > current = std::move(context);
-        while (current.has_value())
+        while (current)
         {
-            if (std::optional< std::uint64_t > number = body_number(*current))
+            auto number = body_number(*current);
+            if (!number)
             {
-                type_symbol owner = as< submember >(*current).of;
-                const auto& names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(owner), *number);
-                if (names.contains(name)) co_return submember{.of = *current, .name = name};
+                current = type_parent(*current);
+                continue;
             }
-            current = co_await co_body_parent< Coroutine >(*current);
+            vm_procedure3_query::input_type owner(std::move(as< instanciation_reference >(as< submember >(*current).of)));
+            do
+            {
+                auto const& publication = co_await rpnx::querygraph::subquery_request< published_name_info >(owner, *number);
+                if (!visit(publication.names))
+                {
+                    co_return;
+                }
+                number = publication.parent;
+            } while (number);
+            current = owner.get().temploid;
         }
-        co_return std::nullopt;
+    }
+
+    /// The memoized VM procedure retains the immutable declaration throughout dependent queries.
+    template < typename Coroutine >
+    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_body_name(type_symbol context, std::string const& name) -> typename Coroutine::template cosubroutine< published_name const* >
+    {
+        published_name const* result = nullptr;
+        co_await co_visit_body_publications< Coroutine >(std::move(context), [&](auto const& names)
+        {
+            auto found = names.find(name);
+            if (found == names.end())
+            {
+                return true;
+            }
+            result = &found->second;
+            return false;
+        });
+        co_return result;
     }
 
     /// Reads one already-resolved declaration from its publication.
     template < typename Coroutine >
-    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_read_body_name(submember const& symbol) -> typename Coroutine::template cosubroutine< published_name >
+    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_read_body_name(submember const& symbol) -> typename Coroutine::template cosubroutine< published_name const* >
     {
-        const auto& names = co_await rpnx::querygraph::subquery_request< published_name_info >(
+        auto const& publication = co_await rpnx::querygraph::subquery_request< published_name_info >(
             as< instanciation_reference >(as< submember >(symbol.of).of), body_number(symbol.of).value());
-        co_return names.at(symbol.name);
+        co_return &publication.names.at(symbol.name);
     }
 
-    /// Extracts an object's publication while preserving type-only bindings.
-    inline auto published_static_object(published_name const& name) -> std::optional< publish_static_var >
+    /// Locates an object's publication without copying its value during a scope search.
+    inline auto find_published_static_object(published_name const& name) -> publish_static_var const*
     {
-        if (typeis< publish_static_var >(name)) return as< publish_static_var >(name);
+        if (typeis< publish_static_var >(name))
+        {
+            return &as< publish_static_var >(name);
+        }
         if (typeis< publish_static >(name))
         {
             const auto& binding = as< publish_static >(name).binding;
-            if (typeis< publish_static_var >(binding)) return as< publish_static_var >(binding);
+            if (typeis< publish_static_var >(binding))
+            {
+                return &as< publish_static_var >(binding);
+            }
         }
-        return std::nullopt;
+        return nullptr;
     }
 
     /// Resolves an object's latest value by storage identity, including shadowed pointer targets.
     template < typename Coroutine >
-    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_body_static(type_symbol context, static_local_ref const& symbol) -> typename Coroutine::template cosubroutine< constexpr_static >
+    QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_find_body_static(type_symbol context, static_local_ref const& symbol) -> typename Coroutine::template cosubroutine< constexpr_static const* >
     {
-        std::optional< type_symbol > current = std::move(context);
-        while (current.has_value())
+        constexpr_static const* result = nullptr;
+        co_await co_visit_body_publications< Coroutine >(std::move(context), [&](auto const& names)
         {
-            if (std::optional< std::uint64_t > number = body_number(*current))
+            for (auto const& [name, declaration] : names)
             {
-                type_symbol owner = as< submember >(*current).of;
-                const auto& names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(owner), *number);
-                for (const auto& [name, declaration] : names)
+                auto const* object = find_published_static_object(declaration);
+                if (object && object->symbol == symbol)
                 {
-                    std::optional< publish_static_var > object = published_static_object(declaration);
-                    if (object.has_value() && object->symbol == symbol) co_return object->object;
+                    result = &object->object;
+                    return false;
                 }
             }
-            current = co_await co_body_parent< Coroutine >(*current);
+            return true;
+        });
+        if (!result)
+        {
+            throw semantic_compilation_error("Static object is unavailable: " + symbol.name);
         }
-        throw semantic_compilation_error("Static object is unavailable: " + symbol.name);
+        co_return result;
     }
-}
+} // namespace quxlang
 #endif

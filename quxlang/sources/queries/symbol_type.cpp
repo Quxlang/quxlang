@@ -9,16 +9,14 @@
 
 #include "quxlang/manipulators/typeutils.hpp"
 
-rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_impl(type_symbol input)
+rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_impl(type_symbol const& input)
 {
-   // auto type_str = to_string(input);
-
     if (snapshot_number(input).has_value()) co_return symbol_kind::global_variable;
     if (body_number(input).has_value()) co_return symbol_kind::namespace_;
     if (typeis< submember >(input) && body_number(as< submember >(input).of).has_value() && !parse_lambda_closure_symbol(input).has_value())
     {
         auto name = co_await co_find_body_name< rpnx::querygraph::coroutine< symbol_type_spec > >(as< submember >(input).of, as< submember >(input).name);
-        co_return name.has_value() ? symbol_kind::global_variable : symbol_kind::noexist;
+        co_return name ? symbol_kind::global_variable : symbol_kind::noexist;
     }
     if (typeis< nvalue_slot >(input) || typeis< dvalue_slot >(input) || typeis< array_initializer_type >(input) ||
         typeis< auto_temploidic >(input) || typeis< type_temploidic >(input) || typeis< decay_temploidic >(input))
@@ -168,10 +166,10 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
         co_return co_await rpnx::querygraph::request< symbol_type_query >(binding->get_as< parameter_type_instantiation >().type);
     }
 
-    auto functions = co_await rpnx::querygraph::request< functum_overloads_query >(input);
-    if (functions.size() > 0)
+    auto const& functions = co_await rpnx::querygraph::request< functum_overloads_query >(input);
+    if (!functions.empty())
     {
-      co_return symbol_kind::functum;
+        co_return symbol_kind::functum;
     }
 
     if (typeis< absolute_module_reference >(input))
@@ -189,7 +187,7 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
     }
     else if (typeis< submember >(input) || typeis< subsymbol >(input))
     {
-        auto parent = type_parent(input).value();
+        type_symbol const& parent = typeis< subsymbol >(input) ? as< subsymbol >(input).of : as< submember >(input).of;
 
         auto parent_kind = co_await rpnx::querygraph::request< symbol_type_query >(parent);
 
@@ -205,7 +203,7 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
             std::string const& value_name = typeis< subsymbol >(input) ? as< subsymbol >(input).name : as< submember >(input).name;
             if (typeis< builtin_symbol >(parent))
             {
-                enum_info const info = co_await rpnx::querygraph::request< enum_info_query >(parent);
+                enum_info const& info = co_await rpnx::querygraph::request< enum_info_query >(parent);
                 if (info.values.contains(value_name))
                 {
                     co_return symbol_kind::enum_value;
@@ -213,7 +211,7 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
             }
             else
             {
-                ast2_symboid declaration = co_await rpnx::querygraph::request< symboid_query >(parent);
+                ast2_symboid const& declaration = co_await rpnx::querygraph::request< symboid_query >(parent);
                 for (ast2_enum_entry const& entry : as< ast2_enum_declaration >(declaration).entries)
                 {
                     if (typeis< ast2_enum_value_declaration >(entry) && as< ast2_enum_value_declaration >(entry).name == value_name)
@@ -227,7 +225,7 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
         if (parent_class_kind == class_kind::flagset)
         {
             std::string const& value_name = typeis< subsymbol >(input) ? as< subsymbol >(input).name : as< submember >(input).name;
-            ast2_symboid declaration = co_await rpnx::querygraph::request< symboid_query >(parent);
+            ast2_symboid const& declaration = co_await rpnx::querygraph::request< symboid_query >(parent);
             for (ast2_flagset_entry const& entry : as< ast2_flagset_declaration >(declaration).entries)
             {
                 if (typeis< ast2_flagset_value_declaration >(entry) && as< ast2_flagset_value_declaration >(entry).name == value_name)
@@ -237,26 +235,7 @@ rpnx::querygraph::coroutine< quxlang::symbol_type_spec > quxlang::symbol_type_im
             }
         }
 
-        if (parent_kind == symbol_kind::class_)
-        {
-            auto decls = co_await rpnx::querygraph::request< functum_overloads_query >(input);
-
-            if (decls.size() > 0)
-            {
-                co_return symbol_kind::functum;
-            }
-        }
-        if (parent_kind == symbol_kind::interface_)
-        {
-            auto decls = co_await rpnx::querygraph::request< functum_overloads_query >(input);
-
-            if (decls.size() > 0)
-            {
-                co_return symbol_kind::functum;
-            }
-        }
-
-        auto s = co_await rpnx::querygraph::request< symboid_query >(input);
+        auto const& s = co_await rpnx::querygraph::request< symboid_query >(input);
 
         if (typeis< ast2_alias_declaration >(s))
         {

@@ -11,12 +11,12 @@
 
 namespace quxlang::detail
 {
-    void record_functanoid(dependencies& result, type_symbol const& symbol, std::optional< source_location > location)
+    void record_functanoid(dependencies& result, type_symbol const& symbol, std::optional< source_location > const& location)
     {
-        std::pair< std::map< quxlang::type_symbol, std::optional< quxlang::source_location > >::iterator, bool > const insertion = result.functanoids.emplace(symbol, location);
-        if (!insertion.second && !insertion.first->second.has_value() && location.has_value())
+        auto& first_location = result.functanoids[symbol];
+        if (!first_location)
         {
-            insertion.first->second = location;
+            first_location = location;
         }
     }
 } // namespace quxlang::detail
@@ -25,17 +25,18 @@ namespace quxlang::detail
 {
     auto scan_routine_dependencies(vmir2::functanoid_routine3 const& routine, dependency_set set) -> dependencies
     {
-        vmir2::validate_dependency_path(routine, set);
+        vmir2::routine_dependency_path const path{routine, set};
+        path.validate();
         dependencies result;
-        result.antestatal_globals = vmir2::directly_referenced_antestatal_globals(routine, set);
-        result.global_roots = vmir2::directly_referenced_global_roots(routine, set);
-        result.type_placements = vmir2::directly_required_type_placements(routine, set);
-        result.struct_layouts = vmir2::directly_required_struct_layouts(routine, set);
-        result.struct_runtime_infos = vmir2::directly_required_struct_runtime_infos(routine, set);
-        result.fusion_layouts = vmir2::directly_required_fusion_layouts(routine, set);
-        result.static_snapshots = vmir2::directly_required_static_snapshots(routine, set);
+        result.static_snapshots = path.static_snapshots();
+        result.antestatal_globals = path.antestatal_globals(result.static_snapshots);
+        result.global_roots = path.global_roots();
+        result.type_placements = path.type_placements(result.static_snapshots);
+        result.struct_layouts = vmir2::directly_required_struct_layouts(result.type_placements);
+        result.struct_runtime_infos = path.struct_runtime_infos();
+        result.fusion_layouts = path.fusion_layouts();
 
-        for (vmir2::block_index const index : vmir2::reachable_blocks(routine, set))
+        for (vmir2::block_index const index : path.reachable)
         {
             vmir2::executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
             if (set == dependency_set::native)
@@ -63,7 +64,6 @@ namespace quxlang::detail
             }
             for (vmir2::vm_instruction const& instruction : block.instructions)
             {
-                std::optional< source_location > const location = vmir2::get_location(instruction);
                 rpnx::apply_visitor< void >(instruction, [&](auto const& concrete)
                 {
                     using instruction_type = std::decay_t< decltype(concrete) >;
@@ -71,13 +71,13 @@ namespace quxlang::detail
                     {
                         if (concrete.overflow == vmir2::overflow_mode::assume_inbounds) result.runtime_dependencies.insert(vmir_runtime_dependency::panic);
                     }
-                    if constexpr (std::is_same_v< instruction_type, vmir2::invoke >) record_functanoid(result, concrete.what, location);
-                    else if constexpr (std::is_same_v< instruction_type, vmir2::get_procedure_ptr >) record_functanoid(result, concrete.routine, location);
+                    if constexpr (std::is_same_v< instruction_type, vmir2::invoke >) record_functanoid(result, concrete.what, concrete.location);
+                    else if constexpr (std::is_same_v< instruction_type, vmir2::get_procedure_ptr >) record_functanoid(result, concrete.routine, concrete.location);
                     else if constexpr (std::is_same_v< instruction_type, vmir2::interface_init >)
-                        for (auto const& [_, function] : concrete.functions) record_functanoid(result, function, location);
+                        for (auto const& [_, function] : concrete.functions) record_functanoid(result, function, concrete.location);
                     else if constexpr (std::is_same_v< instruction_type, vmir2::interface_invoke >)
                     {
-                        if (concrete.default_function.has_value()) record_functanoid(result, *concrete.default_function, location);
+                        if (concrete.default_function.has_value()) record_functanoid(result, *concrete.default_function, concrete.location);
                     }
                     else if constexpr (std::is_same_v< instruction_type, vmir2::access_array > || std::is_same_v< instruction_type, vmir2::unimplemented >) result.runtime_dependencies.insert(vmir_runtime_dependency::panic);
                     else if constexpr (std::is_same_v< instruction_type, vmir2::assert_instr >) result.runtime_dependencies.insert(vmir_runtime_dependency::assert_fail);
@@ -85,7 +85,7 @@ namespace quxlang::detail
                     else if constexpr (std::is_same_v< instruction_type, vmir2::initguard_abort >) result.runtime_dependencies.insert(vmir_runtime_dependency::initguard_abort);
                     else if constexpr (std::is_same_v< instruction_type, vmir2::thread_destructor_register >)
                     {
-                        record_functanoid(result, concrete.deinitializer, location);
+                        record_functanoid(result, concrete.deinitializer, concrete.location);
                         result.runtime_dependencies.insert(vmir_runtime_dependency::thread_destructor_register);
                     }
                 });
@@ -101,9 +101,11 @@ namespace quxlang::detail
                 result.runtime_dependencies.insert(vmir_runtime_dependency::panic);
             }
         }
-        for (type_symbol const& functanoid : vmir2::directly_instantiated_functanoids(routine, set))
+        auto implicit_calls = path.instantiated_functanoids(result.static_snapshots);
+        while (!implicit_calls.empty())
         {
-            record_functanoid(result, functanoid, std::nullopt);
+            auto call = implicit_calls.extract(implicit_calls.begin());
+            result.functanoids.try_emplace(std::move(call.value()));
         }
         return result;
     }
@@ -120,7 +122,7 @@ namespace quxlang::detail
     }
 } // namespace quxlang::detail
 
-rpnx::querygraph::coroutine< quxlang::direct_dependencies_spec > quxlang::direct_dependencies_impl(direct_dependencies_input input)
+rpnx::querygraph::coroutine< quxlang::direct_dependencies_spec > quxlang::direct_dependencies_impl(direct_dependencies_input const& input)
 {
     symbol_kind const kind = co_await rpnx::querygraph::request< symbol_type_query >(input.symbol);
     ast2_symboid const& symboid = co_await rpnx::querygraph::request< symboid_query >(input.symbol);
@@ -265,7 +267,7 @@ rpnx::querygraph::coroutine< quxlang::direct_dependencies_spec > quxlang::direct
         co_return dependencies{};
     }
 
-    type_symbol const type = co_await rpnx::querygraph::request< variable_type_query >(input.symbol);
+    type_symbol const& type = co_await rpnx::querygraph::request< variable_type_query >(input.symbol);
     antestatal_value const& value = co_await rpnx::querygraph::request< antestatal_static_value_query >(input.symbol);
     dependencies value_dependencies;
     class_kind const type_kind = co_await rpnx::querygraph::request< class_type_query >(type);
@@ -318,8 +320,7 @@ rpnx::querygraph::coroutine< quxlang::direct_dependencies_spec > quxlang::direct
         {
             detail::record_functanoid(value_dependencies, functanoid, std::nullopt);
         }
-        std::set< type_symbol > const payload_globals = vmir2::directly_referenced_antestatal_globals(*fusion_payload, *fusion_payload_type);
-        value_dependencies.antestatal_globals.insert(payload_globals.begin(), payload_globals.end());
+        value_dependencies.antestatal_globals = vmir2::directly_referenced_antestatal_globals(*fusion_payload, *fusion_payload_type);
     }
     else
     {

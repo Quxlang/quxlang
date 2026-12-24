@@ -1,5 +1,4 @@
 // Copyright 2026 Ryan P. Nicholl, rnicholl@protonmail.com
-#include <quxlang/queries/output_llvm_catalog.hpp>
 
 #include <gtest/gtest.h>
 #include <quxlang/queries/llvm_output_binary_artifact.hpp>
@@ -49,6 +48,9 @@
 #include <quxlang/queries/list_unit_tests.hpp>
 #include <quxlang/queries/llvm_compilation_unit_identities.hpp>
 #include <quxlang/queries/llvm_compiler_builtin_manifest.hpp>
+#include <quxlang/queries/llvm_component_objects.hpp>
+#include <quxlang/queries/llvm_component_procedures.hpp>
+#include <quxlang/queries/llvm_output_component_identities.hpp>
 #include <quxlang/queries/llvm_function_module.hpp>
 #include <quxlang/queries/llvm_post_codegen.hpp>
 #include <quxlang/queries/llvm_postoptimize.hpp>
@@ -60,6 +62,7 @@
 #include <quxlang/queries/module_source_name.hpp>
 #include <quxlang/queries/module_source_name_map.hpp>
 #include <quxlang/queries/module_sources.hpp>
+#include <quxlang/queries/output_binaries_check.hpp>
 #include <quxlang/queries/output_binaries_information.hpp>
 #include <quxlang/queries/output_binary_artifacts.hpp>
 #include <quxlang/queries/output_binary_information.hpp>
@@ -67,6 +70,7 @@
 #include <quxlang/queries/output_list.hpp>
 #include <quxlang/queries/output_llvm_backend_options.hpp>
 #include <quxlang/queries/output_llvm_input.hpp>
+#include <quxlang/queries/procedure_linksymbol.hpp>
 #include <quxlang/queries/output_steppings.hpp>
 #include <quxlang/queries/source_bundle.hpp>
 #include <quxlang/queries/source_file_id.hpp>
@@ -1327,6 +1331,56 @@ TEST(querygraph_queries, output_steppings_quick_defaults_to_one_on_every_platfor
     }
 }
 
+TEST(querygraph_queries, llvm_component_enumeration_does_not_require_procedure_bodies)
+{
+    rpnx::querygraph::scheduler scheduler;
+    auto bundle = make_single_main_source_bundle(R"QX(
+::main FUNCTION(): I32
+{
+  RETURN undefined_result;
+}
+)QX");
+    auto graph = make_x64_graph(scheduler, bundle);
+    auto const components = graph.make_request< quxlang::llvm_output_component_identities_query >("default");
+    ASSERT_EQ(components.size(), 2U);
+    EXPECT_EQ(components.back().component, quxlang::llvm_output_component::main_program);
+    EXPECT_THROW(graph.make_request< quxlang::output_binaries_check_query >(std::monostate{}), quxlang::compilation_error);
+}
+
+TEST(querygraph_queries, llvm_check_preserves_the_reachable_call_path)
+{
+    rpnx::querygraph::scheduler scheduler;
+    auto bundle = make_main_source_bundle_with_runtime(R"QX(
+::failing_leaf FUNCTION(): I32
+{
+  RETURN undefined_result;
+}
+
+::caller FUNCTION(): I32
+{
+  RETURN failing_leaf();
+}
+
+::main FUNCTION(): I32
+{
+  RETURN caller();
+}
+)QX");
+    auto graph = make_x64_graph(scheduler, bundle);
+    try
+    {
+        graph.make_request< quxlang::output_binaries_check_query >(std::monostate{});
+        FAIL() << "Expected the unresolved result in the reachable leaf to fail";
+    }
+    catch (quxlang::compilation_error const& error)
+    {
+        ASSERT_GE(error.traceback.size(), 2U) << error.what();
+        auto const& immediate = error.traceback[error.traceback.size() - 2];
+        EXPECT_NE(immediate.trace_context.find("referenced from MODULE(main)::caller"), std::string::npos);
+        EXPECT_NE(error.traceback.back().trace_context.find("referenced from MODULE(main)::main"), std::string::npos);
+    }
+}
+
 TEST(querygraph_queries, output_llvm_input_preserves_multiple_runtime_asm_object_refs)
 {
     rpnx::querygraph::scheduler scheduler;
@@ -1344,7 +1398,7 @@ TEST(querygraph_queries, output_llvm_input_preserves_multiple_runtime_asm_object
 
     quxlang::compiler_querygraph graph = make_x64_graph(scheduler, bundle);
 
-    quxlang::llvm_component_catalog const unit = graph.make_request< quxlang::output_llvm_catalog_query >(quxlang::llvm_component_query_input{.output_name = "default"});
+    auto const& objects = graph.make_request< quxlang::llvm_component_objects_query >(quxlang::llvm_component_query_input{.output_name = "default"});
     quxlang::type_symbol const first = quxlang::subsymbol{
         .of = quxlang::absolute_module_reference{.module_name = "RUNTIME"},
         .name = "first",
@@ -1360,8 +1414,8 @@ TEST(querygraph_queries, output_llvm_input_preserves_multiple_runtime_asm_object
     quxlang::dependencies const& direct_dependencies = graph.make_request< quxlang::direct_dependencies_query >(
         quxlang::direct_dependencies_input{.symbol = runtime_start, .set = quxlang::dependency_set::native});
 
-    EXPECT_TRUE(unit.object_reference_types.contains(first));
-    EXPECT_TRUE(unit.object_reference_types.contains(second));
+    EXPECT_TRUE(objects.contains(first));
+    EXPECT_TRUE(objects.contains(second));
     std::string optimized = collect_output_llvm_ir< quxlang::llvm_postoptimize_query >(graph, "default");
     EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::first\" = common global"), std::string::npos);
     EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::second\" = common global"), std::string::npos);
@@ -1446,9 +1500,9 @@ TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_st
     {
         optimized_bundle.targets.at("x64").llvm_options.build_type = policy;
         quxlang::compiler_querygraph optimized_graph = make_x64_graph(scheduler, optimized_bundle);
-        quxlang::llvm_component_catalog const& catalog = optimized_graph.make_request< quxlang::output_llvm_catalog_query >({input.output_name, input.component});
+        auto const& procedures = optimized_graph.make_request< quxlang::llvm_component_procedures_query >({input.output_name, input.component});
         bool inspected_increment = false;
-        for (quxlang::type_symbol const& procedure : catalog.inlinable_functions)
+        for (quxlang::type_symbol const& procedure : procedures.inlinable_functions)
         {
             if (quxlang::to_string(procedure).find("increment_value") == std::string::npos)
             {
@@ -1801,6 +1855,7 @@ TEST(querygraph_queries, llvm_preoptimize_rejects_post_detect_array_without_post
     {
         EXPECT_NE(std::string(error.what()).find("POST_DETECT_FUNCTION_ARRAY requires"), std::string::npos);
     }
+    EXPECT_THROW(graph.make_request< quxlang::output_binaries_check_query >(std::monostate{}), quxlang::compilation_error);
 }
 
 TEST(querygraph_queries, asm_callable_flagset_parameter_lowers_by_value)
@@ -1907,7 +1962,7 @@ TEST(querygraph_queries, output_llvm_input_initializes_one_runtime_assert_fail_f
 
     quxlang::compiler_querygraph graph = make_x64_graph(scheduler, bundle);
 
-    quxlang::llvm_component_catalog const unit = graph.make_request< quxlang::output_llvm_catalog_query >(quxlang::llvm_component_query_input{
+    auto const& procedures = graph.make_request< quxlang::llvm_component_procedures_query >(quxlang::llvm_component_query_input{
         .output_name = "default",
         .component = quxlang::llvm_output_component::main_program,
     });
@@ -1915,13 +1970,13 @@ TEST(querygraph_queries, output_llvm_input_initializes_one_runtime_assert_fail_f
         .procedure = quxlang::llvm_backend::runtime_procedure::assert_fail,
     };
 
-    ASSERT_EQ(unit.runtime_procedures.size(), 1);
-    ASSERT_TRUE(unit.runtime_procedures.contains(assert_fail_ref));
-    quxlang::type_symbol const& assert_fail_symbol = unit.runtime_procedures.at(assert_fail_ref);
+    ASSERT_EQ(procedures.runtime_procedures.size(), 1);
+    ASSERT_TRUE(procedures.runtime_procedures.contains(assert_fail_ref));
+    quxlang::type_symbol const& assert_fail_symbol = procedures.runtime_procedures.at(assert_fail_ref);
     EXPECT_TRUE(assert_fail_symbol.type_is< quxlang::instanciation_reference >());
-    EXPECT_TRUE(unit.inlinable_functions.contains(assert_fail_symbol));
-    EXPECT_TRUE(unit.procedure_linksymbols.contains(assert_fail_symbol));
-    EXPECT_EQ(unit.procedure_linksymbols.at(assert_fail_symbol), quxlang::to_string(assert_fail_symbol));
+    EXPECT_TRUE(procedures.inlinable_functions.contains(assert_fail_symbol));
+    auto const& link_symbol = graph.make_request< quxlang::procedure_linksymbol_query >({.cc = "", .functanoid = assert_fail_symbol});
+    EXPECT_EQ(link_symbol, quxlang::to_string(assert_fail_symbol));
 }
 
 TEST(querygraph_queries, unimplemented_lowering_policy_is_selected_per_output)

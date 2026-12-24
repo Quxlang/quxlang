@@ -3,6 +3,7 @@
 #ifndef QUXLANG_QUERIES_OUTPUT_BINARY_ARTIFACT_HEADER_GUARD
 #define QUXLANG_QUERIES_OUTPUT_BINARY_ARTIFACT_HEADER_GUARD
 
+#include <quxlang/cow.hpp>
 #include <quxlang/data/target_configuration.hpp>
 
 #include <cstddef>
@@ -12,14 +13,12 @@
 
 namespace quxlang
 {
-
-
     /// output_binary_artifact_query returns the final artifact for one configured output.
     struct output_binary_artifact_query
     {
         static constexpr auto query_id = "output_binary_artifact";
         using input_type = std::string;
-        using output_type = std::vector< std::byte >;
+        using output_type = cow< std::vector< std::byte > >;
     };
 } // namespace quxlang
 

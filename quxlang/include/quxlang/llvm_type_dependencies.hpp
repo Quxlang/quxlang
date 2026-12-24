@@ -6,6 +6,13 @@
 
 namespace quxlang::llvm_backend
 {
+    inline auto requires_type_declaration(type_symbol const& type) -> bool
+    {
+        return type.type_is< composite_type >() || type.type_is< subsymbol >() || type.type_is< submember >() ||
+               type.type_is< subtag_type >() || type.type_is< instanciation_reference >() || type.type_is< readonly_constant >() ||
+               (type.type_is< builtin_symbol >() && (is_builtin_enum_name(type.get_as< builtin_symbol >().name) || is_builtin_struct_name(type.get_as< builtin_symbol >().name)));
+    }
+
     /** Visits directly contained native types and reports whether the containing type needs a storage placement. */
     template < typename Visitor >
     auto visit_storage_type_dependencies(type_symbol const& type, Visitor&& visit) -> bool

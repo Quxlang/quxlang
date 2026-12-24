@@ -995,8 +995,7 @@ namespace quxlang
             if constexpr (rpnx::querygraph::query_handler_produced_subqueries_t< handler_spec >::template contains< published_name_info >())
             {
                 std::uint64_t number = body_count++;
-                co_yield rpnx::querygraph::subquery_result< body_parent >(number, active_body);
-                co_yield rpnx::querygraph::subquery_result< published_name_info >(number, std::move(names));
+                co_yield rpnx::querygraph::subquery_result< published_name_info >(number, body_publication{.parent = active_body, .names = std::move(names)});
                 active_body = number;
             }
             co_return;
@@ -1020,10 +1019,12 @@ namespace quxlang
             std::map< std::string, published_name > updates;
             for (static_local_ref const& symbol : modified)
             {
-                std::optional< submember > visible = co_await co_find_body_name< CoroutineBaseType >(body_context(), symbol.name);
-                if (!visible.has_value()) continue;
-                std::optional< publish_static_var > object = published_static_object(co_await co_read_body_name< CoroutineBaseType >(*visible));
-                if (object.has_value() && object->symbol == symbol) updates[symbol.name] = static_name_info(symbol);
+                auto const* visible = co_await co_find_body_name< CoroutineBaseType >(body_context(), symbol.name);
+                auto const* object = visible ? find_published_static_object(*visible) : nullptr;
+                if (object && object->symbol == symbol)
+                {
+                    updates[symbol.name] = static_name_info(symbol);
+                }
             }
             if (!updates.empty()) co_await co_publish_names(std::move(updates));
         }
@@ -1042,6 +1043,7 @@ namespace quxlang
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_publish_runtime_names(block_index block) -> co_type< void >
         {
             std::map< std::string, published_name > names;
+            std::map< std::string, published_name > candidates;
             std::map< std::string, value_index > visible = state.top_level_lookups;
             for (const auto& [name, value] : state.blocks.at(block).lookup_values) visible[name] = value;
             for (std::string const& name : state.blocks.at(block).lookup_tombstones)
@@ -1075,9 +1077,32 @@ namespace quxlang
                         .is_parameter = is_parameter,
                     };
                 }
-                auto previous = co_await co_find_body_name< CoroutineBaseType >(body_context(), name);
-                if (previous.has_value() && co_await co_read_body_name< CoroutineBaseType >(*previous) == info) continue;
-                names[name] = std::move(info);
+                candidates.emplace(name, std::move(info));
+            }
+            if (!candidates.empty())
+            {
+                // Resolve all visible names in one walk. The innermost declaration wins for each name.
+                co_await co_visit_body_publications< CoroutineBaseType >(body_context(), [&](auto const& declarations)
+                {
+                    for (auto const& [name, declaration] : declarations)
+                    {
+                        auto found = candidates.find(name);
+                        if (found == candidates.end())
+                        {
+                            continue;
+                        }
+                        if (found->second == declaration)
+                        {
+                            candidates.erase(found);
+                        }
+                        else
+                        {
+                            names.insert(candidates.extract(found));
+                        }
+                    }
+                    return !candidates.empty();
+                });
+                names.merge(candidates);
             }
             if (!names.empty()) co_await co_publish_names(std::move(names));
         }
@@ -1096,8 +1121,6 @@ namespace quxlang
             this->state.blocks.push_back(codegen_block{});
             auto current_block = block_index(0);
             auto location_scope = this->scoped_source_location(get_location(expr));
-            std::string type_str = to_string(type);
-            std::string expr_str = to_string(expr);
             auto result_val = co_await this->co_generate_typed_expr(current_block, expr, type);
             assert(current_block == block_index(0) || this->state.blocks.at(0).terminator.has_value());
             assert(result_val != value_index(0));
@@ -1519,7 +1542,6 @@ namespace quxlang
             block_index current_block = body_block;
             generate_jump(block_index(0), body_block);
             auto location_scope = this->scoped_source_location(get_location(expr));
-            std::string expr_str = to_string(expr);
             std::optional< type_symbol > deduced_type;
             std::optional< type_symbol > type_binding_result;
             if (expected_result_type.has_value())
@@ -1586,7 +1608,7 @@ namespace quxlang
             {
                 auto result_val = co_await this->co_generate_void_expr(current_block, expr);
                 auto result_type = this->current_type(current_block, result_val);
-                if (is_ref(result_type) && !parameter_runtime_type(result_type).has_value()) result_type = remove_ref(result_type);
+                if (is_ref(result_type) && !parameter_has_runtime_type(result_type)) result_type = remove_ref(result_type);
                 if (typeis< attached_type_reference >(result_type))
                 {
                     auto const& attached = as< attached_type_reference >(result_type);
@@ -1695,7 +1717,6 @@ namespace quxlang
                                                                                  {
                                                                                      return co_generate(bidx, std::forward< decltype(val) >(val));
                                                                                  });
-            std::string expr_str = to_string(expr);
             assert(bidx == block_index(0) || this->state.blocks.at(0).terminator.has_value());
             co_return result;
         }
@@ -1709,7 +1730,7 @@ namespace quxlang
         {
             auto value_type = this->current_type(bidx, val);
 
-            if (!parameter_runtime_type(value_type).has_value() && !parameter_runtime_type(target_type).has_value() &&
+            if (!parameter_has_runtime_type(value_type) && !parameter_has_runtime_type(target_type) &&
                 remove_ref(value_type) == remove_ref(target_type))
             {
                 if (remove_ref(target_type).template type_is< attached_type_reference >())
@@ -1805,17 +1826,18 @@ namespace quxlang
                 co_return co_await co_gen_reference_conversion(bidx, val, target_type);
             }
 
-            bool pointer_reference_objectization = is_ref(value_type) && !is_write_ref(value_type) && !is_ref(target_type) && is_ptr(remove_ref(value_type)) && is_ptr(target_type);
+            type_symbol const& referenced_type = is_ref(value_type) ? as< ptrref_type >(value_type).target : value_type;
+            bool pointer_reference_objectization = is_ref(value_type) && !is_write_ref(value_type) && is_ptr(referenced_type) && is_ptr(target_type);
             if (pointer_reference_objectization)
             {
-                ptrref_type const& source_pointer = as< ptrref_type >(remove_ref(value_type));
+                ptrref_type const& source_pointer = as< ptrref_type >(referenced_type);
                 ptrref_type const& destination_pointer = as< ptrref_type >(target_type);
                 pointer_reference_objectization = source_pointer.ptr_class == pointer_class::instance &&
                                                   destination_pointer.ptr_class == pointer_class::instance &&
                                                   qualifier_template_match(destination_pointer.qual, source_pointer.qual).has_value();
             }
 
-            type_symbol const inheritance_source_type = pointer_reference_objectization ? remove_ref(value_type) : value_type;
+            type_symbol const& inheritance_source_type = pointer_reference_objectization ? referenced_type : value_type;
             bool const reference_inheritance_conversion = is_ref(inheritance_source_type) && is_ref(target_type);
             bool const pointer_inheritance_conversion = is_ptr(inheritance_source_type) && is_ptr(target_type);
             if (reference_inheritance_conversion || pointer_inheritance_conversion)
@@ -1959,7 +1981,7 @@ namespace quxlang
                 type_of_this = as< submember >(func).of;
             }
 
-            std::optional< instatype > const accepted = co_await rpnx::querygraph::request< function_ensig_init_with_query >(ensig_initialization{
+            std::optional< instatype > const& accepted = co_await rpnx::querygraph::request< function_ensig_init_with_query >(ensig_initialization{
                 .ensig = ensig,
                 .params = params,
                 .adaptations = adaptations,
@@ -2141,13 +2163,17 @@ namespace quxlang
         }
 
         /** Requires a selected declaration to be accessible from the supplied lexical scope. */
-        auto co_require_accessible_declaration(type_symbol const& selected_declaration, type_symbol accessor_context) -> co_type< void >
+        auto co_require_accessible_declaration(type_symbol const& selected_declaration, std::optional< type_symbol > context = std::nullopt) -> co_type< void >
         {
-            bool accessible = (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration)) ||
-                (co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
-                    .accessor_context = accessor_context,
-                    .selected_declaration = selected_declaration,
-                }));
+            if (co_await rpnx::querygraph::request< declaration_is_public_query >(selected_declaration))
+            {
+                co_return;
+            }
+            auto accessor_context = context ? std::move(*context) : body_context();
+            bool const accessible = co_await rpnx::querygraph::request< declaration_is_accessible_query >(declaration_access_request{
+                .accessor_context = accessor_context,
+                .selected_declaration = selected_declaration,
+            });
             if (!accessible)
             {
                 throw semantic_compilation_error("Selected overload " + to_string(selected_declaration) + " is private in context " + to_string(accessor_context));
@@ -2421,7 +2447,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error(co_await this->co_invalid_call_message(func, calltype, call_parameters, overloads, adaptations));
             }
-            co_await co_require_accessible_declaration(*instanciation, args.access_context.value_or(body_context()));
+            co_await co_require_accessible_declaration(*instanciation, args.access_context);
 
             if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
             {
@@ -2454,43 +2480,28 @@ namespace quxlang
 
             if (slot.template type_is< codegen_binding >())
             {
-                if (slot.template get_as< codegen_binding >().static_reference.has_value())
+                auto const& binding = slot.template get_as< codegen_binding >();
+                if (binding.static_reference)
                 {
-                    return *slot.template get_as< codegen_binding >().static_reference;
+                    return *binding.static_reference;
                 }
-                auto bound_value = slot.template get_as< codegen_binding >().bound_value;
-                auto attached_symbol = slot.template get_as< codegen_binding >().attached_symbol;
-                assert(!type_is_contextual(attached_symbol));
-                auto bound_type = this->current_type(bidx, bound_value);
-                return attached_type_reference{.carrying_type = bound_type, .attached_symbol = attached_symbol,
-                    .access_context = slot.template get_as< codegen_binding >().access_context};
-            }
-
-            auto local_idx = get_local_index(idx);
-            auto& slot_state = block.current_state[local_idx];
-
-            if (slot.template type_is< codegen_binding >())
-            {
-                auto& binding = slot.template get_as< codegen_binding >();
+                assert(!type_is_contextual(binding.attached_symbol));
                 return attached_type_reference{.carrying_type = current_type(bidx, binding.bound_value), .attached_symbol = binding.attached_symbol,
                     .access_context = binding.access_context};
             }
 
-            auto type = state.locals.at(slot.template get_as< codegen_local >().local_index).type;
-
-            // NValue and DValue types appear only in the parameter types, the locals
-            // are never nvalue or dvalue slots.
+            auto const local = get_local_index(idx);
+            auto const& slot_state = block.current_state[local];
+            auto const& type = state.locals.at(local).type;
             assert(!type.template type_is< nvalue_slot >() && !type.template type_is< dvalue_slot >());
-
             if (slot_state.destroy_delegate)
             {
-                type = dvalue_slot{.target = type};
+                return dvalue_slot{.target = type};
             }
-            else if (!slot_state.alive())
+            if (!slot_state.alive())
             {
-                type = create_nslot(type);
+                return create_nslot(type);
             }
-
             return type;
         }
 
@@ -2750,7 +2761,7 @@ namespace quxlang
                     throw semantic_compilation_error("Procedure pointer target function could not be instantiated");
                 }
                 routine = *instantiated;
-                co_await co_require_accessible_declaration(routine, body_context());
+                co_await co_require_accessible_declaration(routine);
             }
             if (!typeis< instanciation_reference >(routine))
             {
@@ -2795,7 +2806,7 @@ namespace quxlang
                 throw semantic_compilation_error(co_await this->co_invalid_call_message(func, calltype, call_parameters, functum_overloads, adaptations));
             }
 
-            co_await co_require_accessible_declaration(*instanciation, body_context());
+            co_await co_require_accessible_declaration(*instanciation);
             co_return *instanciation;
         }
 
@@ -2830,7 +2841,7 @@ namespace quxlang
                 auto selected = co_await rpnx::querygraph::request< instanciation_query >({.initializee = what.temploid, .arguments = parameters, .adaptations = adaptations, .lookup_kind = function_lookup_kind::invocation});
                 if (selected)
                 {
-                    co_await co_require_accessible_declaration(*selected, body_context());
+                    co_await co_require_accessible_declaration(*selected);
                     auto argument = args.named.extract("ARG");
                     argument.key() = name;
                     args.named.insert(std::move(argument));
@@ -2843,10 +2854,10 @@ namespace quxlang
         auto co_adapt_args_for_instanciation(block_index& bidx, instanciation_reference what, codegen_invocation_args expression_args, std::set< std::string > skip_named = {}) -> co_type< codegen_invocation_args >
         {
             codegen_invocation_args invocation_args;
-            auto concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            auto const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
             co_await co_bind_constructor_conversion_argument(bidx, what, expression_args, allowed_adaptations::destination_rebinding);
 
-            auto create_arg_value = [&](value_index arg_expr_index, type_symbol arg_target_type) -> co_type< value_index >
+            auto create_arg_value = [&](value_index arg_expr_index, type_symbol const& arg_target_type) -> co_type< value_index >
             {
                 auto arg_expr_type = this->current_type(bidx, arg_expr_index);
                 bool arg_alive = this->value_alive(bidx, arg_expr_index);
@@ -2878,7 +2889,7 @@ namespace quxlang
 
             for (std::size_t i = 0; i < concrete_params.positional.size(); i++)
             {
-                auto arg_accepted_type = parameter_instantiation_type(concrete_params.positional.at(i));
+                auto const& arg_accepted_type = parameter_instantiation_type(concrete_params.positional.at(i));
                 if (is_omitted_argument_type(arg_accepted_type)) break;
                 auto arg_expr_index = expression_args.positional.at(i);
                 invocation_args.positional.push_back(co_await create_arg_value(arg_expr_index, arg_accepted_type));
@@ -2996,11 +3007,17 @@ namespace quxlang
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_load_body_static(static_local_ref const& symbol) -> co_type< void >
         {
             if (state.statics.contains(symbol)) co_return;
-            constexpr_static object = co_await co_find_body_static< CoroutineBaseType >(body_context(), symbol);
-            if (static_evaluation && !mutable_static_evaluation) object.mutation_result_id.reset();
+            auto const& object = *(co_await co_find_body_static< CoroutineBaseType >(body_context(), symbol));
             state.statics.emplace(symbol, codegen_static{
-                .type = object.type, .value = object.value, .mutation_result_id = object.mutation_result_id, .minimum_alignment = object.minimum_alignment});
-            if (typeis< antestatal_value >(object.value)) co_await co_load_static_targets(constexpr_value_as_antestatal(object.value));
+                .type = object.type,
+                .value = object.value,
+                .mutation_result_id = static_evaluation && !mutable_static_evaluation ? std::nullopt : object.mutation_result_id,
+                .minimum_alignment = object.minimum_alignment,
+            });
+            if (typeis< antestatal_value >(object.value))
+            {
+                co_await co_load_static_targets(as< antestatal_value >(object.value));
+            }
         }
 
         /// Loads static storage reached by one compile-time pointer path.
@@ -3046,7 +3063,7 @@ namespace quxlang
         /// Materializes a resolved publication through the ordinary binding rules.
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_body_name(block_index& block, submember const& symbol) -> co_type< value_index >
         {
-            published_name declaration = co_await co_read_body_name< CoroutineBaseType >(symbol);
+            auto const& declaration = *(co_await co_read_body_name< CoroutineBaseType >(symbol));
             if (typeis< publish_decltype >(declaration))
             {
                 type_symbol const& expression_type = as< publish_decltype >(declaration).expression_type;
@@ -3072,7 +3089,12 @@ namespace quxlang
                     co_return create_binding(value_index(0), type);
                 }
             }
-            publish_static_var object = published_static_object(declaration).value();
+            auto const* published = find_published_static_object(declaration);
+            if (!published)
+            {
+                throw semantic_compilation_error("Body declaration is not a static object: " + symbol.name);
+            }
+            auto const& object = *published;
             co_await co_load_body_static(object.symbol);
             codegen_static const& binding = state.statics.at(object.symbol);
             if (static_evaluation && binding.mutation_result_id.has_value())
@@ -3226,7 +3248,7 @@ namespace quxlang
 
         static auto storage_type_for_attached_field(type_symbol const& field_type) -> std::optional< type_symbol >
         {
-            if (is_ref(field_type) && !parameter_runtime_type(field_type).has_value()) return std::nullopt;
+            if (is_ref(field_type) && !parameter_has_runtime_type(field_type)) return std::nullopt;
             if (!typeis< attached_type_reference >(field_type))
             {
                 return field_type;
@@ -3277,7 +3299,7 @@ namespace quxlang
         /** Materializes a value whose identity is fully represented by its static type. */
         auto create_static_value(type_symbol const& type) -> value_index
         {
-            type_symbol const& binding_type = is_ref(type) && !parameter_runtime_type(type).has_value() ?
+            type_symbol const& binding_type = is_ref(type) && !parameter_has_runtime_type(type) ?
                 type.template get_as< ptrref_type >().target : type;
             if (typeis< void_type >(binding_type))
             {
@@ -3320,7 +3342,7 @@ namespace quxlang
             {
                 throw compiler_bug("Expected a reference type");
             }
-            if (!parameter_runtime_type(val_type).has_value()) return copy_static_binding(val, val_type);
+            if (!parameter_has_runtime_type(val_type)) return copy_static_binding(val, val_type);
 
             value_index copy_idx = this->create_local_value(vptr);
             this->emit(current_block, vmir2::copy_reference{.from_index = get_local_index(val), .to_index = get_local_index(copy_idx)});
@@ -3397,12 +3419,12 @@ namespace quxlang
                 throw invalid_instruction_transition_error(std::string(error.what()) + " while emitting " + instruction);
             }
 
-            state.blocks.at(bidx).instructions.push_back(val);
+            state.blocks.at(bidx).instructions.push_back(std::move(val));
         }
 
         auto create_reference(block_index& bidx, value_index index, type_symbol const& new_type)
         {
-            if (!parameter_runtime_type(new_type).has_value()) return copy_static_binding(index, new_type);
+            if (!parameter_has_runtime_type(new_type)) return copy_static_binding(index, new_type);
             // This function is used to handle the case where we have an index and need to force it into a
             // reference type.
             // This is mainly used in three places, implied ctor "THIS" argument, dtor, and when a symbol
@@ -3427,7 +3449,7 @@ namespace quxlang
             // This is mainly used in three places, implied ctor "THIS" argument, dtor, and when a symbol
             // is encountered during an expression.
             auto ty = this->current_type(bidx, index);
-            if (!parameter_runtime_type(ty).has_value()) return copy_static_binding(index, ty);
+            if (!parameter_has_runtime_type(ty)) return copy_static_binding(index, ty);
 
             auto temp = create_local_value(ty);
 
@@ -3441,7 +3463,7 @@ namespace quxlang
 
         auto cast_ptrref(block_index bidx, value_index index, type_symbol const& ty)
         {
-            if (!parameter_runtime_type(ty).has_value()) return copy_static_binding(index, ty);
+            if (!parameter_has_runtime_type(ty)) return copy_static_binding(index, ty);
             auto temp = create_local_value(ty);
             vmir2::cast_ptrref ref;
             ref.source_index = get_local_index(index);
@@ -3876,19 +3898,6 @@ namespace quxlang
             }
             if (typeis< submember >(sym) && body_number(as< submember >(sym).of).has_value() && !parse_lambda_closure_symbol(sym).has_value())
                 co_return co_await co_generate_body_name(idx, as< submember >(sym));
-            std::string symbol_str = to_string(sym);
-
-            bool a = typeis< subsymbol >(sym);
-            bool b;
-            if (typeis< subsymbol >(sym))
-            {
-                b = typeis< context_reference >(as< subsymbol >(sym).of);
-            }
-            else
-            {
-                b = false;
-            }
-
             if (typeis< freebound_identifier >(sym))
             {
                 std::string const& name = as< freebound_identifier >(sym).name;
@@ -3912,7 +3921,7 @@ namespace quxlang
                     }
                 }
             }
-            auto canonical_symbol_opt = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = sym});
+            auto const& canonical_symbol_opt = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = sym});
 
             if (!canonical_symbol_opt)
             {
@@ -3921,7 +3930,7 @@ namespace quxlang
 
             assert(!type_is_contextual(canonical_symbol_opt.value()));
 
-            auto canonical_symbol = canonical_symbol_opt.value();
+            auto const& canonical_symbol = canonical_symbol_opt.value();
             if (typeis< attached_type_reference >(canonical_symbol) &&
                 typeis< void_type >(as< attached_type_reference >(canonical_symbol).carrying_type))
             {
@@ -3933,14 +3942,14 @@ namespace quxlang
             }
             if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
             {
-                co_yield rpnx::querygraph::debug_message("co_lookup_symbol({}) -> {}", symbol_str, quxlang::to_string(canonical_symbol));
+                co_yield rpnx::querygraph::debug_message("co_lookup_symbol({}) -> {}", quxlang::to_string(sym), quxlang::to_string(canonical_symbol));
             }
 
             auto kind = co_await rpnx::querygraph::request< symbol_type_query >(canonical_symbol);
 
             if (kind == quxlang::symbol_kind::option)
             {
-                auto option_symboid = co_await rpnx::querygraph::request< symboid_query >(canonical_symbol);
+                auto const& option_symboid = co_await rpnx::querygraph::request< symboid_query >(canonical_symbol);
                 if (!option_symboid.template type_is< ast2_option >())
                 {
                     throw compiler_bug("Option symbol did not resolve to ast2_option");
@@ -4105,7 +4114,7 @@ namespace quxlang
                 co_return std::nullopt;
             }
 
-            co_await co_require_accessible_declaration(*instanciation, body_context());
+            co_await co_require_accessible_declaration(*instanciation);
             auto new_object = create_local_value(new_type);
             args.named["THIS"] = new_object;
             auto retval = co_await this->co_gen_call_functanoid(bidx, *instanciation, args, allowed_adaptations::destination_rebinding, true, std::nullopt, selection.uses_implicit_controller);
@@ -4962,7 +4971,7 @@ namespace quxlang
             auto callee = co_await co_generate_expr(bidx, call.callee);
 
             type_symbol callee_type = this->current_type(bidx, callee);
-            if (is_ref(callee_type) && !parameter_runtime_type(callee_type).has_value())
+            if (is_ref(callee_type) && !parameter_has_runtime_type(callee_type))
             {
                 callee_type = remove_ref(callee_type);
                 callee = copy_static_binding(callee, callee_type);
@@ -4971,8 +4980,6 @@ namespace quxlang
             {
                 co_yield rpnx::querygraph::debug_message("gen_call_expr B() -> callee_type={}", quxlang::to_string(callee_type));
             }
-
-            std::string callee_type_string = to_string(callee_type);
 
             if (!typeis< attached_type_reference >(callee_type))
             {
@@ -4989,11 +4996,8 @@ namespace quxlang
 
             codegen_invocation_args args;
             args.access_context = as< attached_type_reference >(callee_type).access_context;
-            std::string callee_type_string2 = to_string(as< attached_type_reference >(callee_type));
 
             // co_yield rpnx::querygraph::debug_message("requesting generate call to bindval={} bindsym={}", to_string(carrying_type), to_string(attached_symbol));
-
-            std::string callee_type_string3 = to_string(callee_type);
 
             co_await co_append_arguments(bidx, args, call.args);
 
@@ -5041,7 +5045,7 @@ namespace quxlang
                     .arguments = instatype{.named = {{"T", make_type_instantiation(payload)}}}};
                 std::optional< instanciation_reference > marker = co_await rpnx::querygraph::request< instanciation_query >(std::move(application));
                 if (!marker) throw semantic_compilation_error("Cannot form SUSPEND_NEVER for " + to_string(payload));
-                co_await co_require_accessible_declaration(*marker, body_context());
+                co_await co_require_accessible_declaration(*marker);
                 if (payload.template type_is< void_type >()) args.named.clear();
                 co_return co_await co_gen_call_ctor(bidx, *marker, std::move(args), execution);
             }
@@ -5325,7 +5329,8 @@ namespace quxlang
                             std::nullopt, execution, permit_virtual_dispatch);
                 }
             }
-            auto call_args_types = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            auto const& call_args_types = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            std::map< std::string, value_index > pack_arguments;
             auto expand_pack_arguments = [&](auto&& self, std::string const& name, value_index value) -> void
             {
                 if (!state.genvalues.at(value).template type_is< codegen_field_pack >()) return;
@@ -5333,13 +5338,13 @@ namespace quxlang
                 for (std::pair< std::string const, value_index > const& field : pack.fields.named)
                 {
                     std::string component = pack_parameter_field_name(name, field.first);
-                    expression_args.named.emplace(component, field.second);
+                    pack_arguments.emplace(component, field.second);
                     self(self, component, field.second);
                 }
             };
-            std::map< std::string, value_index > pack_arguments = expression_args.named;
-            for (std::pair< std::string const, value_index > const& argument : pack_arguments)
+            for (std::pair< std::string const, value_index > const& argument : expression_args.named)
                 expand_pack_arguments(expand_pack_arguments, argument.first, argument.second);
+            expression_args.named.merge(pack_arguments);
             co_await co_bind_constructor_conversion_argument(bidx, what, expression_args, adaptations);
             if (expression_args.positional.size() > call_args_types.positional.size())
                 throw semantic_compilation_error("Too many positional arguments for the selected function");
@@ -5350,9 +5355,8 @@ namespace quxlang
             }
 
             codegen_invocation_args invocation_args;
-            auto function_decl_opt = co_await rpnx::querygraph::request< function_declaration_query >(what.temploid);
 
-            auto create_arg_value = [&](std::string const& arg_name, value_index arg_expr_index, type_symbol arg_target_type) -> co_type< value_index >
+            auto create_arg_value = [&](std::string const& arg_name, value_index arg_expr_index, type_symbol const& arg_target_type) -> co_type< value_index >
             {
                 auto arg_expr_type = this->current_type(bidx, arg_expr_index);
                 bool arg_alive = this->value_alive(bidx, arg_expr_index);
@@ -5407,9 +5411,9 @@ namespace quxlang
 
             std::map< std::string, expression const* > named_defaults;
             std::vector< expression const* > positional_defaults;
-            if (function_decl_opt.has_value())
+            if (selected_declaration.has_value())
             {
-                for (auto const& param : function_decl_opt->header.call_parameters)
+                for (auto const& param : selected_declaration->header.call_parameters)
                 {
                     if (param.is_named_rest)
                     {
@@ -5454,7 +5458,7 @@ namespace quxlang
 
             for (std::size_t i = 0; i < call_args_types.positional.size(); i++)
             {
-                auto arg_accepted_type = parameter_instantiation_type(call_args_types.positional.at(i));
+                auto const& arg_accepted_type = parameter_instantiation_type(call_args_types.positional.at(i));
                 if (is_omitted_argument_type(arg_accepted_type)) break;
 
                 value_index arg_expr_index(0);
@@ -5497,7 +5501,7 @@ namespace quxlang
                     if (type.template type_is< nvalue_slot >() || type.template type_is< dvalue_slot >())
                         throw semantic_compilation_error("BIND_CALL cannot capture an initialization or destruction destination");
                     captured_type.fields.emplace(name, type);
-                    if (parameter_runtime_type(type).has_value() && !is_ref(type))
+                    if (parameter_has_runtime_type(type) && !is_ref(type))
                         value = create_reference(bidx, value, make_tref(type));
                     captured_values.named.emplace(std::move(name), value);
                 };
@@ -5516,12 +5520,12 @@ namespace quxlang
             }
 
             assert(!type_is_contextual(what));
-            auto return_type = co_await rpnx::querygraph::request< functanoid_return_type_query >(what);
+            auto const& return_type = co_await rpnx::querygraph::request< functanoid_return_type_query >(what);
 
             // Index 0 is defined to be the special "void" value.
             value_index retval(0);
 
-            if (!parameter_runtime_type(return_type).has_value())
+            if (!parameter_has_runtime_type(return_type))
             {
                 retval = create_static_value(return_type);
             }
@@ -5539,7 +5543,7 @@ namespace quxlang
             //  assert(what.parameters.size() == args.size());
 
             if (destruction_target.has_value()) emit(bidx, vmir2::begin_destruction{.of = *destruction_target});
-            co_await co_gen_invoke(bidx, what, invocation_args, permit_virtual_dispatch);
+            co_await co_gen_invoke(bidx, std::move(what), std::move(invocation_args), permit_virtual_dispatch);
 
             co_return retval;
         }
@@ -5547,9 +5551,6 @@ namespace quxlang
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_gen_reinterpret_reference(block_index& bidx, value_index ref_index, type_symbol target_ref_type) -> co_type< value_index >
         {
             auto ref_type = this->current_type(bidx, ref_index);
-
-            std::string ref_type_str = to_string(ref_type);
-            std::string target_ref_type_str = to_string(target_ref_type);
 
             if (!is_ref(target_ref_type) || !is_ref(ref_type))
             {
@@ -5615,7 +5616,7 @@ namespace quxlang
         {
             /// THIS IS THE MAIN BIND POINT FOR NEW INSTRUCTIONS AND BUILTIN TYPES
             /// DO NOT GENERATE NEW FUNCTIONS THAT ONLY OUTPUT ONE INSTRUCTION THEN RETURN
-            instatype concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            instatype const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
             invotype concrete_call = invotype_from_instatype(concrete_params);
             builtin_function_kind const builtin_kind = co_await rpnx::querygraph::request< function_builtin_query >(what.temploid);
 
@@ -5782,13 +5783,11 @@ namespace quxlang
             // such as builtin SERIALIZE/DESERIALIZE operations that
             // don't make sense to implement with a single instruction.
 
-            std::string what_str = to_string(what);
-            // std::string args_str = to_string(args);
             vmir2::invoke ivk;
-            ivk.what = what;
+            ivk.what = std::move(what);
             ivk.args = get_invocation_args(concrete_params, args);
 
-            this->emit(bidx, ivk);
+            this->emit(bidx, std::move(ivk));
 
             co_return;
         }
@@ -5802,7 +5801,7 @@ namespace quxlang
             }
             submember const& member = as< submember >(what.temploid.templexoid);
             key.name = member.name;
-            auto concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            auto const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
             key.concrete_params = invotype_from_instatype(concrete_params);
             key.concrete_params.named.erase("THIS");
 
@@ -5925,7 +5924,7 @@ namespace quxlang
                 args.named["RETURN"] = *return_value;
             }
 
-            instatype concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            instatype const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
             invotype concrete_call = invotype_from_instatype(concrete_params);
             co_return co_await this->co_try_emit_interface_builtin(bidx, what, concrete_call, args);
         }
@@ -6390,7 +6389,6 @@ namespace quxlang
                     }
                 }
             }
-            std::string funcname = to_string(func);
 
             {
                 auto instanciation = func.cast_ptr< instanciation_reference >();
@@ -6588,10 +6586,6 @@ namespace quxlang
                 return typeis< int_type >(type) || is_arry_pointer(type);
             };
 
-            if (funcname == "[4] I64::.OPERATOR[] #{@THIS CONST& [4] I64, U64}")
-            {
-                int debugpoint = 0;
-            }
             auto cls = func_class(func);
             if (!cls)
             {
@@ -7623,7 +7617,7 @@ namespace quxlang
             auto builtin_kind = co_await rpnx::querygraph::request< function_builtin_query >(what.temploid);
             if (builtin_kind != builtin_function_kind::not_builtin)
             {
-                co_return co_await co_gen_invoke_builtin(bidx, what, args);
+                co_return co_await co_gen_invoke_builtin(bidx, std::move(what), args);
             }
 
             if (typeis< submember >(what.temploid.templexoid))
@@ -7648,13 +7642,13 @@ namespace quxlang
                     type_symbol erased_value_type = remove_ref(current_type(bidx, erased_value_reference));
                     value_index erased_value = load_reference_value(bidx, erased_value_reference, erased_value_type);
 
-                    instatype generic_method_parameters = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+                    instatype const& generic_method_parameters = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
                     auto generic_this_parameter = generic_method_parameters.named.find("THIS");
                     if (generic_this_parameter == generic_method_parameters.named.end())
                     {
                         throw compiler_bug("Generic method has no concrete THIS parameter");
                     }
-                    type_symbol generic_this_reference_type = parameter_instantiation_type(generic_this_parameter->second);
+                    type_symbol const& generic_this_reference_type = parameter_instantiation_type(generic_this_parameter->second);
                     if (!generic_this_reference_type.type_is< ptrref_type >())
                     {
                         throw compiler_bug("Generic method THIS parameter is not a reference");
@@ -7676,14 +7670,13 @@ namespace quxlang
                     interface_slot_key key = co_await co_interface_slot_key_from_functanoid(what);
                     key.concrete_params.named["GENERIC_THIS"] = generic_this_type;
 
-                    codegen_invocation_args call_args = args;
-                    call_args.named.erase("THIS");
-                    call_args.named["GENERIC_THIS"] = erased_value;
+                    args.named.erase("THIS");
+                    args.named["GENERIC_THIS"] = erased_value;
 
                     this->emit(bidx, vmir2::interface_invoke{
                                          .interface_value = get_local_index(interface_value),
                                          .slot = std::move(key),
-                                         .args = get_invocation_args(call_args),
+                                         .args = get_invocation_args(args),
                                      });
                     co_return;
                 }
@@ -7711,18 +7704,17 @@ namespace quxlang
                     }
 
                     interface_slot_key key = co_await co_interface_slot_key_from_functanoid(what);
-                    codegen_invocation_args call_args = args;
-                    call_args.named.erase("THIS");
+                    args.named.erase("THIS");
 
                     vmir2::interface_invoke inv;
                     inv.interface_value = get_local_index(interface_value);
-                    inv.slot = key;
-                    inv.args = get_invocation_args(call_args);
-                    if (co_await co_interface_slot_has_default_body(member.of, key))
+                    inv.slot = std::move(key);
+                    inv.args = get_invocation_args(args);
+                    if (co_await co_interface_slot_has_default_body(member.of, inv.slot))
                     {
-                        inv.default_function = what;
+                        inv.default_function = std::move(what);
                     }
-                    this->emit(bidx, inv);
+                    this->emit(bidx, std::move(inv));
                     co_return;
                 }
             }
@@ -7764,20 +7756,18 @@ namespace quxlang
                     }
                 }
             }
-            std::string what_invoke = to_string(what);
-            instatype concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
+            instatype const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(what);
 
             vmir2::invoke ivk;
-            ivk.what = what;
+            ivk.what = std::move(what);
             ivk.args = get_invocation_args(concrete_params, args);
 
-            this->emit(bidx, ivk);
+            this->emit(bidx, std::move(ivk));
             co_return;
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_symbol_reference expr) -> co_type< value_index >
         {
-            std::string sym = quxlang::to_string(expr.symbol);
             auto value_opt = (co_await this->co_lookup_symbol(bidx, expr.symbol));
 
             if (!value_opt.has_value())
@@ -7790,10 +7780,9 @@ namespace quxlang
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_have_argument const& expr) -> co_type< value_index >
         {
-            auto symbol = co_await co_find_body_name< CoroutineBaseType >(body_context(), expr.name);
-            if (symbol.has_value())
+            if (auto const* visible = co_await co_find_body_name< CoroutineBaseType >(body_context(), expr.name))
             {
-                auto declaration = co_await co_read_body_name< CoroutineBaseType >(*symbol);
+                auto const& declaration = *visible;
                 if (typeis< publish_decltype >(declaration) && as< publish_decltype >(declaration).is_parameter)
                     co_return create_bool_value(bidx, !is_omitted_argument_type(as< publish_decltype >(declaration).declared_type));
                 if (typeis< publish_static >(declaration) && as< publish_static >(declaration).is_parameter)
@@ -7882,17 +7871,18 @@ namespace quxlang
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_snapshot expr) -> co_type< value_index >
         {
-            std::optional< type_symbol > name = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = freebound_identifier{.name = expr.name}});
-            std::optional< publish_static_var > object;
+            auto const& name = co_await rpnx::querygraph::request< lookup_query >(contextual_type_reference{.context = body_context(), .type = freebound_identifier{.name = expr.name}});
+            publish_static_var const* object = nullptr;
             if (name.has_value() && typeis< submember >(*name) && body_number(as< submember >(*name).of).has_value())
             {
-                object = published_static_object(co_await co_read_body_name< CoroutineBaseType >(as< submember >(*name)));
+                object = find_published_static_object(*(co_await co_read_body_name< CoroutineBaseType >(as< submember >(*name))));
             }
-            if (!object.has_value()) throw semantic_compilation_error("SNAPSHOT requires a visible function-local static: " + expr.name);
-            std::optional< static_local_ref > symbol = object->symbol;
-            co_await co_load_body_static(*symbol);
-
-            co_return co_await co_generate_static_snapshot(bidx, *symbol, true);
+            if (!object)
+            {
+                throw semantic_compilation_error("SNAPSHOT requires a visible function-local static: " + expr.name);
+            }
+            co_await co_load_body_static(object->symbol);
+            co_return co_await co_generate_static_snapshot(bidx, object->symbol, true);
         }
 
         /// Names one concrete pack element for lexical publication and lambda capture.
@@ -7915,7 +7905,8 @@ namespace quxlang
                     auto found = info.packs.find(name);
                     if (found != info.packs.end()) co_return found->second.size;
                 }
-                context = co_await co_body_parent< CoroutineBaseType >(*context);
+                // Pack information belongs to the enclosing procedure, independently of its active body.
+                context = type_parent(*context);
             }
             co_return std::nullopt;
         }
@@ -9015,12 +9006,17 @@ namespace quxlang
             std::map< std::string, published_name > shadows;
             for (const auto& [symbol, value] : updates)
             {
-                std::optional< submember > visible = co_await co_find_body_name< CoroutineBaseType >(body_context(), symbol.name);
-                if (visible.has_value() && !shadows.contains(symbol.name))
+                if (!shadows.contains(symbol.name))
                 {
-                    published_name declaration = co_await co_read_body_name< CoroutineBaseType >(*visible);
-                    std::optional< publish_static_var > object = published_static_object(declaration);
-                    if (!object.has_value() || object->symbol != symbol) shadows.emplace(symbol.name, std::move(declaration));
+                    auto const* visible = co_await co_find_body_name< CoroutineBaseType >(body_context(), symbol.name);
+                    if (visible)
+                    {
+                        auto const* object = find_published_static_object(*visible);
+                        if (!object || object->symbol != symbol)
+                        {
+                            shadows.emplace(symbol.name, *visible);
+                        }
+                    }
                 }
                 co_await co_load_body_static(symbol);
                 state.statics.at(symbol).value = value;
@@ -9035,8 +9031,11 @@ namespace quxlang
             if (!names.empty()) co_await co_publish_names(std::move(names));
             for (auto& [name, declaration] : shadows)
             {
-                std::optional< publish_static_var > object = published_static_object(declaration);
-                if (object.has_value() && updates.contains(object->symbol)) declaration = static_name_info(object->symbol);
+                auto const* object = find_published_static_object(declaration);
+                if (object && updates.contains(object->symbol))
+                {
+                    declaration = static_name_info(object->symbol);
+                }
             }
             if (!shadows.empty()) co_await co_publish_names(std::move(shadows));
             co_return;
@@ -11323,7 +11322,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error("Generator must accept INITVAL NVALUE[T], optionally with INDEX SZ");
             }
-            co_await co_require_accessible_declaration(*invocation, body_context());
+            co_await co_require_accessible_declaration(*invocation);
             type_symbol result_type = co_await rpnx::querygraph::request< functanoid_return_type_query >(*invocation);
             if (!typeis< void_type >(result_type))
             {
@@ -11925,7 +11924,10 @@ namespace quxlang
                 .arguments = instatype_from_invotype(lookup.codegen_args_to_invotype(current, arguments)),
                 .adaptations = allowed_adaptations::destination_rebinding,
             });
-            if (selected.operation.has_value()) co_await lookup.co_require_accessible_declaration(*selected.operation, lookup.body_context());
+            if (selected.operation.has_value())
+            {
+                co_await lookup.co_require_accessible_declaration(*selected.operation);
+            }
             co_return selected.operation.has_value();
         }
 
@@ -11988,7 +11990,6 @@ namespace quxlang
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_typed_expr(block_index& bidx, expression expr, type_symbol target_type) -> co_type< value_index >
         {
             auto location_scope = this->scoped_source_location(get_location(expr));
-            std::string expr_str = quxlang::to_string(expr);
             auto expr_val = co_await co_generate_expr(bidx, expr);
             assert(bidx == block_index(0) || this->state.blocks.at(0).terminator.has_value());
 
@@ -13500,7 +13501,7 @@ namespace quxlang
             {
                 throw semantic_compilation_error("DEFER requires an owned callable with OPERATOR() accepting a mutable receiver and no arguments");
             }
-            co_await co_require_accessible_declaration(*invocation, body_context());
+            co_await co_require_accessible_declaration(*invocation);
             type_symbol guard_type = instanciation_reference{
                 .temploid = temploid_reference{.templexoid = builtin_symbol{"__DEFERRED"}},
                 .params = instatype{.named = {{"T", make_type_instantiation(callable_type)}}},
@@ -13883,9 +13884,6 @@ namespace quxlang
                 minimum_alignment = declaration_alignment_bytes(value, st.alignment->is_exponent);
             }
 
-            std::string type_str = quxlang::to_string(st.type);
-            std::string context_str = quxlang::to_string(ctx);
-
             if (typeis< auto_temploidic >(st.type))
             {
                 if (!st.initializers.empty() || !st.equals_initializer.has_value())
@@ -13993,8 +13991,6 @@ namespace quxlang
             auto idx = this->generate_variable_local(new_expr_block, st.name, var_type);
             this->state.locals.at(get_local_index(idx)).minimum_alignment = minimum_alignment;
 
-            std::string var_type_name = quxlang::to_string(var_type);
-
             codegen_invocation_args args;
 
             args.named["THIS"] = idx;
@@ -14076,10 +14072,8 @@ namespace quxlang
             if (state.genvalues.at(base).template type_is< codegen_field_pack >())
                 throw semantic_compilation_error("Pack fields require explicit pack operations");
             auto base_type = this->current_type(bidx, base);
-            std::string base_type_str = quxlang::to_string(base_type);
             auto base_type_noref = quxlang::remove_ref(base_type);
 
-            std::string base_type_noref_string = quxlang::to_string(base_type_noref);
             symbol_kind const base_kind = co_await rpnx::querygraph::request< symbol_type_query >(base_type_noref);
             class_kind const base_class_kind = base_kind == symbol_kind::class_ ? co_await rpnx::querygraph::request< class_type_query >(base_type_noref) : class_kind::noexist;
 
@@ -14181,7 +14175,7 @@ namespace quxlang
                             if (inherited_field != inherited_fields.end())
                             {
                                 receiver_reference_type.as< ptrref_type >().is_ibc = receiver_reference_type.as< ptrref_type >().is_ibc.value() || inherited_field->ibc_access;
-                                if (is_ref(inherited_field->type) && !parameter_runtime_type(inherited_field->type).has_value())
+                                if (is_ref(inherited_field->type) && !parameter_has_runtime_type(inherited_field->type))
                                 {
                                     type_symbol const binding_type = remove_ref(inherited_field->type);
                                     attached_type_reference const& attached = binding_type.template get_as< attached_type_reference >();
@@ -14246,7 +14240,7 @@ namespace quxlang
                     }
                     ptrref_type field_receiver = base_type.template get_as< ptrref_type >();
                     field_receiver.is_ibc = field_receiver.is_ibc.value() || ibc_access;
-                    if (is_ref(candidate_type) && !parameter_runtime_type(candidate_type).has_value())
+                    if (is_ref(candidate_type) && !parameter_has_runtime_type(candidate_type))
                     {
                         type_symbol const binding_type = remove_ref(candidate_type);
                         attached_type_reference const& attached = binding_type.template get_as< attached_type_reference >();
@@ -15187,7 +15181,7 @@ namespace quxlang
             block_index current_block = block_index(0);
 
             auto global_symbol = func.temploid.templexoid.get_as< submember >().of;
-            auto global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
+            auto const& global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
             auto decl = co_await rpnx::querygraph::request< symboid_query >(global_symbol);
             if (!typeis< ast2_variable_declaration >(decl))
             {
@@ -15253,7 +15247,7 @@ namespace quxlang
             {
                 throw compiler_bug("Generated global DEINIT requires PER_THREAD storage: " + to_string(global_symbol));
             }
-            type_symbol const global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
+            type_symbol const& global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
             if (!(co_await rpnx::querygraph::request< class_default_dtor_query >(global_type)).has_value())
             {
                 throw compiler_bug("Generated global DEINIT requires a nontrivial destructor: " + to_string(global_symbol));
@@ -15284,7 +15278,7 @@ namespace quxlang
 
             auto entry_block = block_index(0);
             auto global_symbol = func.temploid.templexoid.get_as< submember >().of;
-            auto global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
+            auto const& global_type = co_await rpnx::querygraph::request< variable_type_query >(global_symbol);
 
             if (co_await rpnx::querygraph::request< global_is_antestatal_static_query >(global_symbol))
             {
@@ -15509,7 +15503,6 @@ namespace quxlang
             auto thisval = (co_await this->co_lookup_symbol(current_block, freebound_identifier{"THIS"})).value();
 
             auto retval = co_await this->co_generate_dot_access(current_block, thisval, member_name);
-            std::string retval_type_str = quxlang::to_string(this->current_type(current_block, retval));
 
             co_await this->co_return_value(current_block, retval);
 
@@ -15545,7 +15538,7 @@ namespace quxlang
         /// Emits a load_from_ref instruction and returns the new local containing the referenced value.
         auto load_reference_value(block_index& current_block, value_index ref, type_symbol const& value_type) -> value_index
         {
-            if (!parameter_runtime_type(value_type).has_value() && value_type.template type_is< attached_type_reference >())
+            if (!parameter_has_runtime_type(value_type) && value_type.template type_is< attached_type_reference >())
                 return copy_static_binding(ref, value_type);
             auto value = this->create_local_value(value_type);
             this->emit(current_block, vmir2::load_from_ref{.from_reference = get_local_index(ref), .to_value = get_local_index(value)});
@@ -17515,7 +17508,7 @@ namespace quxlang
                 codegen_invocation_args args;
                 args.named["THIS"] = *thisidx;
                 args.named["OTHER"] = *otheridx;
-                instatype concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(func);
+                instatype const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(func);
                 invotype concrete_call = invotype_from_instatype(concrete_params);
                 if (typeis< submember >(func.temploid.templexoid))
                 {
@@ -17648,7 +17641,7 @@ namespace quxlang
                 codegen_invocation_args args;
                 args.named["THIS"] = *thisidx;
                 args.named["OTHER"] = *otheridx;
-                instatype concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(func);
+                instatype const& concrete_params = co_await rpnx::querygraph::request< instanciation_concrete_params_query >(func);
                 invotype concrete_call = invotype_from_instatype(concrete_params);
                 if (typeis< submember >(func.temploid.templexoid))
                 {
@@ -18086,7 +18079,7 @@ namespace quxlang
                 {
                     if (!operation->owned_positional_parameters.contains(index)) continue;
                     value_index source = state.positional_arguments.at(concrete_index);
-                    if (!parameter_runtime_type(current_type(current, source)).has_value()) continue;
+                    if (!parameter_has_runtime_type(current_type(current, source))) continue;
                     type_symbol type = remove_ref(current_type(current, source));
                     value_index owned = co_await co_gen_call_ctor(current, type,
                         codegen_invocation_args{.named = {{"OTHER", copy_ref_value(current, source)}}});
@@ -18096,7 +18089,7 @@ namespace quxlang
             for (std::string const& name : operation->owned_named_parameters)
             {
                 value_index source = state.top_level_lookups.at(name);
-                if (!parameter_runtime_type(current_type(current, source)).has_value()) continue;
+                if (!parameter_has_runtime_type(current_type(current, source))) continue;
                 type_symbol type = remove_ref(current_type(current, source));
                 value_index owned = co_await co_gen_call_ctor(current, type,
                     codegen_invocation_args{.named = {{"OTHER", copy_ref_value(current, source)}}});
@@ -18154,9 +18147,9 @@ namespace quxlang
 
             auto& function_ref = inst.temploid;
 
-            auto function_decl_opt = co_await rpnx::querygraph::request< function_declaration_query >(function_ref);
+            auto const& function_decl_opt = co_await rpnx::querygraph::request< function_declaration_query >(function_ref);
             assert(function_decl_opt.has_value());
-            ast2_function_declaration& function_decl = function_decl_opt.value();
+            ast2_function_declaration const& function_decl = function_decl_opt.value();
             this->state.completion = function_decl.definition.body.completion;
             this->state.is_noexcept = co_await rpnx::querygraph::request< functanoid_is_noexcept_query >(func);
 
@@ -18271,7 +18264,7 @@ namespace quxlang
                     throw semantic_compilation_error(std::move(message));
                 }
                 callable = *descriptor;
-                co_await co_require_accessible_declaration(callable, body_context());
+                co_await co_require_accessible_declaration(callable);
             }
             composite_type argument_type;
             codegen_invocation_args argument_values;
@@ -18282,7 +18275,7 @@ namespace quxlang
             {
                 value_index value = arguments.positional.at(ordinal);
                 type_symbol type = current_type(block, value);
-                if (parameter_runtime_type(type).has_value())
+                if (parameter_has_runtime_type(type))
                     value = is_ref(type) ? copy_ref_value(block, value) : create_reference(block, value, make_tref(type));
                 std::string name = std::to_string(ordinal);
                 argument_type.fields.emplace(name, current_type(block, value));
@@ -18302,7 +18295,7 @@ namespace quxlang
                     emit(block, vmir2::make_reference{.value_index = get_local_index(value), .reference_index = get_local_index(*destination), .storage_only = true});
                     continue;
                 }
-                if (parameter_runtime_type(type).has_value())
+                if (parameter_has_runtime_type(type))
                     value = is_ref(type) ? copy_ref_value(block, value) : create_reference(block, value, make_tref(type));
                 if (bind_function_receiver && argument.first == "THIS")
                 {
@@ -18791,7 +18784,7 @@ namespace quxlang
                     throw semantic_compilation_error("A pack cannot be returned as an ordinary value");
                 type_symbol deduced_return_type = co_await this->co_deduce_return_type_from_expression(*this->state.declared_return_type, expr_type);
                 co_await co_publish_deduced_return_type(deduced_return_type);
-                if (!parameter_runtime_type(deduced_return_type).has_value())
+                if (!parameter_has_runtime_type(deduced_return_type))
                 {
                     generate_return(current_block);
                 }
@@ -18802,7 +18795,7 @@ namespace quxlang
                 }
             }
             else if (st.expr.has_value() && state.declared_return_type.has_value() &&
-                !state.declared_return_type->template type_is< void_type >() && !parameter_runtime_type(*state.declared_return_type).has_value())
+                !state.declared_return_type->template type_is< void_type >() && !parameter_has_runtime_type(*state.declared_return_type))
             {
                 value_index value = co_await co_generate_expr(current_block, *st.expr);
                 if (remove_ref(current_type(current_block, value)) != *state.declared_return_type)
@@ -19058,7 +19051,7 @@ namespace quxlang
                 co_return co_await rpnx::querygraph::request< functanoid_return_type_query >(inst);
             }
 
-            std::optional< ast2_function_declaration > declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
+            std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
             if (!declaration.has_value())
             {
                 throw compiler_bug("No function declaration");
@@ -19122,14 +19115,14 @@ namespace quxlang
             type_symbol return_type = co_await co_lookup_declared_return_type(inst);
             this->state.declared_return_type = return_type;
 
-            if (!this->state.coroutine.has_value() && !is_template(return_type) && parameter_runtime_type(return_type).has_value())
+            if (!this->state.coroutine.has_value() && !is_template(return_type) && parameter_has_runtime_type(return_type))
             {
                 this->create_return_parameter(std::move(return_type));
             }
             auto create_parameter_lookup = [&](type_symbol const& param_type, auto publish_runtime_parameter) -> value_index
             {
                 validate_codegen_type(param_type, "Routine parameter type");
-                if (!parameter_runtime_type(param_type).has_value()) return create_static_value(param_type);
+                if (!parameter_has_runtime_type(param_type)) return create_static_value(param_type);
                 type_symbol const& binding_type = param_type;
                 if (typeis< attached_type_reference >(binding_type))
                 {
@@ -19199,7 +19192,7 @@ namespace quxlang
                 }
             };
 
-            auto declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
+            auto const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
             if (declaration.has_value())
             {
                 std::size_t positional_index = 0;
@@ -19466,10 +19459,9 @@ namespace quxlang
                     this->state.top_level_lookups[name] = field_ref;
                 }
 
-                auto source = co_await co_find_body_name< CoroutineBaseType >(lambda->parent_body, name);
-                if (source.has_value())
+                if (auto const* source = co_await co_find_body_name< CoroutineBaseType >(lambda->parent_body, name))
                 {
-                    auto declaration = co_await co_read_body_name< CoroutineBaseType >(*source);
+                    auto const& declaration = *source;
                     if (typeis< publish_decltype >(declaration) && as< publish_decltype >(declaration).is_parameter)
                         this->state.parameter_lookups[name] = this->state.top_level_lookups.at(name);
                 }
@@ -19854,9 +19846,8 @@ namespace quxlang
                     continue;
                 }
 
-                type_symbol param_type = parameter_instantiation_type(concrete_params.named.at(name));
-                std::optional< type_symbol > runtime_type = parameter_runtime_type(param_type);
-                if (!runtime_type.has_value())
+                type_symbol const& param_type = parameter_instantiation_type(concrete_params.named.at(name));
+                if (!parameter_has_runtime_type(param_type))
                 {
                     continue;
                 }
@@ -19866,9 +19857,8 @@ namespace quxlang
 
             for (std::size_t index = 0; index < args.positional.size(); index++)
             {
-                type_symbol param_type = parameter_instantiation_type(concrete_params.positional.at(index));
-                std::optional< type_symbol > runtime_type = parameter_runtime_type(param_type);
-                if (!runtime_type.has_value())
+                type_symbol const& param_type = parameter_instantiation_type(concrete_params.positional.at(index));
+                if (!parameter_has_runtime_type(param_type))
                 {
                     continue;
                 }

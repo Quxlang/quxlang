@@ -3,7 +3,7 @@
 #ifndef QUXLANG_QUERIES_LLVM_COMPONENT_LOCAL_SYMBOLS_HEADER_GUARD
 #define QUXLANG_QUERIES_LLVM_COMPONENT_LOCAL_SYMBOLS_HEADER_GUARD
 
-#include <quxlang/queries/output_llvm_catalog.hpp>
+#include <quxlang/queries/output_llvm_input.hpp>
 
 namespace quxlang
 {

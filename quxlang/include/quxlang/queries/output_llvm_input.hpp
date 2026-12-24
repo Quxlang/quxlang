@@ -16,6 +16,14 @@ RPNX_ENUM(quxlang, llvm_output_component, std::uint8_t, early_init, main_program
 
 namespace quxlang
 {
+    /** Identifies a component closure independently of its machine-code stepping. */
+    struct llvm_component_query_input
+    {
+        std::string output_name;
+        llvm_output_component component = llvm_output_component::early_init;
+        RPNX_MEMBER_METADATA(llvm_component_query_input, output_name, component);
+    };
+
     /** Selects the non-procedure portion of a partitioned component. */
     struct llvm_support_data_unit
     {

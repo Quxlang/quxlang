@@ -15,7 +15,7 @@ rpnx::querygraph::coroutine< quxlang::llvm_output_component_identities_spec > qu
         .output_name = input,
         .component = llvm_output_component::early_init,
     };
-    llvm_component_catalog const& early_init_input = co_await rpnx::querygraph::request< output_llvm_catalog_query >({early_init_identity.output_name, early_init_identity.component});
+    llvm_component_entry const& early_init_input = co_await rpnx::querygraph::request< llvm_component_entry_query >({early_init_identity.output_name, early_init_identity.component});
 
     bool stepped_output = is_executable_output(output_info.type);
     if (stepped_output && output_steppings.empty())

@@ -85,7 +85,7 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_spec > quxlang::constexpr_e
     }
     rpnx::cow< vmir2::source_index > const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
     interp.set_source_index(indexed_source_bundle);
-    machine_target_info machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
+    machine_target_info const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
     bool layoutless_target = cpu_is_layoutless(machine_info.cpu_type);
     if (!layoutless_target)
     {
@@ -300,7 +300,7 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_spec > quxlang::constexpr_e
     enqueue_antestatal_globals(root_dependencies.antestatal_globals);
     co_await add_zero_initialized_global_storages(root_dependencies);
 
-    interp.add_functanoid3(void_type{}, ir3, root_dependencies.static_snapshots);
+    interp.add_functanoid3_view(void_type{}, std::cref(ir3), root_dependencies.static_snapshots);
     loaded_functanoids.insert(type_symbol(void_type{}));
 
     while (!pending_functanoids.empty() || !pending_antestatal_globals.empty())
@@ -385,7 +385,7 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_spec > quxlang::constexpr_e
             vmir2::functanoid_routine3 const& ir2_other = co_await rpnx::querygraph::request< vm_procedure3_query >(functanoid);
             dependencies const& dependencies = co_await rpnx::querygraph::request< direct_dependencies_query >(
                 direct_dependencies_input{.symbol = funcname, .set = dependency_set::constexpr_});
-            interp.add_functanoid3(funcname, ir2_other, dependencies.static_snapshots);
+            interp.add_functanoid3_view(funcname, std::cref(ir2_other), dependencies.static_snapshots);
             loaded_functanoids.insert(funcname);
             enqueue_layouts(dependencies.type_placements);
             enqueue_layouts(dependencies.struct_layouts);

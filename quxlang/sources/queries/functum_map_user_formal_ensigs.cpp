@@ -27,21 +27,14 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
     }
     std::map< temploid_ensig, std::size_t > output;
 
-    type_symbol member_symbol = input;
-    while (typeis< instanciation_reference >(member_symbol))
-    {
-        member_symbol = as< instanciation_reference >(member_symbol).temploid.templexoid;
-    }
-    bool is_member_functum = typeis< submember >(member_symbol);
-    std::optional< type_symbol > class_type;
+    auto const* member = function_member(input);
     type_symbol thistype_type = thistype{};
     bool is_ctor = false;
     bool is_dtor = false;
     bool is_destructor_body = false;
-    if (is_member_functum)
+    if (member)
     {
-        submember const& m = as< submember >(member_symbol);
-        class_type = m.of;
+        submember const& m = *member;
         if (m.name == "CONSTRUCTOR" || m.name == "FULLOBJECT_CONSTRUCTOR" || m.name == "SUBOBJECT_CONSTRUCTOR")
         {
             is_ctor = true;
@@ -53,11 +46,9 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
         }
     }
 
-    type_symbol declared_type_context = type_parent(input).value_or(void_type{});
-    if (typeis< instanciation_reference >(input))
-    {
-        declared_type_context = input;
-    }
+    auto const* parent = typeis< instanciation_reference >(input) ? &input : detail::enclosing_type(input);
+    type_symbol const no_context = void_type{};
+    type_symbol const& declared_type_context = parent ? *parent : no_context;
 
     for (std::size_t i = 0; i < decls.size(); i++)
     {
@@ -75,7 +66,7 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
             // We can't look at the typedefs of the function while we are resolving the function's formal ensig, as this would cause a circular dependency.
             declared_type_with_context.context = declared_type_context;
 
-            auto const& formal_type_opt = co_await rpnx::querygraph::request< lookup_query >(declared_type_with_context);
+            auto const& formal_type_opt = co_await rpnx::querygraph::request< lookup_query >(std::move(declared_type_with_context));
             if (!formal_type_opt.has_value())
             {
                 throw quxlang::semantic_compilation_error("Type not found");
@@ -89,7 +80,7 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
             contextual_type_reference declared_type_with_context;
             declared_type_with_context.type = param.type;
             declared_type_with_context.context = declared_type_context;
-            auto const& formal_type_opt = co_await rpnx::querygraph::request< lookup_query >(declared_type_with_context);
+            auto const& formal_type_opt = co_await rpnx::querygraph::request< lookup_query >(std::move(declared_type_with_context));
             if (!formal_type_opt.has_value())
             {
                 throw quxlang::semantic_compilation_error("Type not found");
@@ -99,7 +90,7 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
             formal_ensig.interface.positional.push_back(std::move(resolved));
         }
 
-        if (is_member_functum && !formal_ensig.interface.named.contains("THIS"))
+        if (member && !formal_ensig.interface.named.contains("THIS"))
         {
             argif this_argif;
 
@@ -116,13 +107,13 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
                 this_argif.type = ptrref_type{.target = thistype_type, .ptr_class = pointer_class::ref, .qual = qualifier::auto_};
             }
 
-            formal_ensig.interface.named["THIS"] = this_argif;
+            formal_ensig.interface.named["THIS"] = std::move(this_argif);
         }
 
         if (is_ctor && formal_ensig.interface.named.contains("OTHER"))
         {
             auto const& other_type = formal_ensig.interface.named.at("OTHER").type;
-            if (!is_ref(other_type) && other_type == class_type.value())
+            if (!is_ref(other_type) && other_type == member->of)
             {
                 throw quxlang::semantic_compilation_error("Constructors cannot declare @OTHER with the same value type as the constructed class; use a reference form such as CONST& or TEMP& instead.");
             }
@@ -130,12 +121,10 @@ rpnx::querygraph::coroutine< quxlang::functum_map_user_formal_ensigs_spec > quxl
 
         formal_ensig = strip_source_locations(std::move(formal_ensig));
 
-        if (output.contains(formal_ensig))
+        if (!output.emplace(std::move(formal_ensig), i).second)
         {
             throw quxlang::semantic_compilation_error("Duplicate overload");
         }
-
-        output.insert({formal_ensig, i});
     }
 
     co_return output;

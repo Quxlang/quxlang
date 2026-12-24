@@ -9370,7 +9370,8 @@ TEST(quxlang, executable_output_links_macos_macho_artifact)
     sources.targets["macos-arm64"] = target;
 
     quxlang::compiler_querygraph graph(scheduler, sources, "macos-arm64", target.target_output_config, quxlang::tests::current_test_graph_dump_path());
-    std::vector< std::byte > const artifact = graph.make_request< quxlang::output_binary_artifact_query >("app");
+    auto const output = graph.make_request< quxlang::output_binary_artifact_query >("app");
+    auto const& artifact = output.get();
 
     ASSERT_GE(artifact.size(), static_cast< std::size_t >(4));
     EXPECT_EQ(artifact.at(0), std::byte{0xcf});

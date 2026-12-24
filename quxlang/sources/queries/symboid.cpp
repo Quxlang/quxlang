@@ -118,7 +118,7 @@ namespace quxlang
     }
 }
 
-rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_symbol input)
+rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_symbol const& input)
 {
     if (input.type_is< subsymbol >())
     {
@@ -295,7 +295,7 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
     // Test bodies use ordinary function identities so their closures share the function query path.
     if (input.type_is< subsymbol >() && input.get_as< subsymbol >().name == "__TEST_BODY")
     {
-        ast2_symboid parent = co_await rpnx::querygraph::request< symboid_query >(input.get_as< subsymbol >().of);
+        ast2_symboid const& parent = co_await rpnx::querygraph::request< symboid_query >(input.get_as< subsymbol >().of);
         if (parent.type_is< ast2_test >())
         {
             ast2_function_declaration declaration;
@@ -516,7 +516,6 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
 
     if (typeis< absolute_module_reference >(input))
     {
-        auto const & module_ref = as< absolute_module_reference >(input);
         co_return co_await rpnx::querygraph::request< module_ast_query >(as< absolute_module_reference >(input).module_name);
     }
 
@@ -576,12 +575,12 @@ rpnx::querygraph::coroutine< quxlang::symboid_spec > quxlang::symboid_impl(type_
         }
     }
 
-    auto declarations = co_await rpnx::querygraph::request< declarations_query >(input);
-    machine_target_info const machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
+    auto const& declarations = co_await rpnx::querygraph::request< declarations_query >(input);
+    machine_target_info const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
 
     ast2_symboid output;
 
-    for (auto& decl : declarations)
+    for (auto const& decl : declarations)
     {
         if (decl.type_is< ast2_asm_procedure_declaration >() && !asm_procedure_matches_target(decl.get_as< ast2_asm_procedure_declaration >(), machine_info))
         {

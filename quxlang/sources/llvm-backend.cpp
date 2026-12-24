@@ -2142,12 +2142,11 @@ namespace quxlang::llvm_backend::detail
         {
             llvm::IntegerType* integer_type = llvm::IntegerType::get(context, float_info.bits);
             llvm::Value* raw_bits = ir_builder.CreateBitCast(value, integer_type);
-            llvm::ConstantInt* sign_mask = llvm::cast< llvm::ConstantInt >(llvm::ConstantInt::get(integer_type, llvm::APInt::getOneBitSet(float_info.bits, float_info.bits - 1)));
-            llvm::ConstantInt* zero = llvm::cast< llvm::ConstantInt >(llvm::ConstantInt::get(integer_type, llvm::APInt(float_info.bits, 0)));
-            llvm::Value* is_negative = ir_builder.CreateICmpNE(ir_builder.CreateAnd(raw_bits, sign_mask), zero);
-            llvm::Value* negative_key = ir_builder.CreateNot(raw_bits);
-            llvm::Value* nonnegative_key = ir_builder.CreateXor(raw_bits, sign_mask);
-            return ir_builder.CreateSelect(is_negative, negative_key, nonnegative_key);
+            // Negative encodings invert every bit. Nonnegative encodings invert only the sign bit.
+            // A separate sign-bit XOR can become an LLVM fneg that needs a runtime conversion for bfloat.
+            llvm::Value* sign_fill = ir_builder.CreateAShr(raw_bits, float_info.bits - 1);
+            llvm::Value* mask = ir_builder.CreateOr(sign_fill, llvm::APInt::getSignMask(float_info.bits));
+            return ir_builder.CreateXor(raw_bits, mask);
         }
 
         auto byte_array_type(std::uint64_t size) -> llvm::ArrayType*

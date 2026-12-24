@@ -18,7 +18,7 @@ namespace quxlang
     };
 
     /// Generates a constexpr v3 VMIR routine and primary-result type metadata.
-    rpnx::querygraph::coroutine< constexpr_routine_v3_spec > constexpr_routine_v3_impl(constexpr_input_v3 input);
+    rpnx::querygraph::coroutine< constexpr_routine_v3_spec > constexpr_routine_v3_impl(constexpr_input_v3 const& input);
 } // namespace quxlang
 
 #endif // QUXLANG_QUERIES_SPECS_CONSTEXPR_ROUTINE_V3_SPEC_HEADER_GUARD

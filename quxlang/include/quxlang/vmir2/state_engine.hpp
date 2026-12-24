@@ -115,8 +115,12 @@ namespace quxlang::vmir2
                     validate_initialization_parameter(parameter.second);
                 }
             }
+            if (current.empty() || current.snapshot_root() == target.snapshot_root())
+            {
+                return {};
+            }
             lifetime_transition_graph graph(routine);
-            return graph.flatten(graph.select(current, target, kind));
+            return graph.actions(current, target, kind);
         }
 
         codegen_state_engine(state_map& state, std::vector< vmir2::local_type > const& slot_info, vmir2::routine_parameters const& params) : state(state), slot_info(slot_info), routine_params(params)
@@ -154,105 +158,43 @@ namespace quxlang::vmir2
         void apply_entry()
         {
             check_state_valid();
-            for (local_index i = local_index(0); i < routine_params.positional.size(); i++)
+            auto enter = [&](routine_parameter const& parameter)
             {
-                auto const& param = routine_params.positional[i];
-                local_index param_slot_index = param.local_index;
-
-                if (param.type.template type_is< nvalue_slot >())
-                {
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                }
-                else
-                {
-                    state[param_slot_index].stage = slot_stage::full;
-                    state[param_slot_index].storage_valid = true;
-                }
+                auto& slot = state[parameter.local_index];
+                slot.stage = parameter.type.type_is< nvalue_slot >() ? slot_stage::dead : slot_stage::full;
+                slot.storage_valid = true;
+            };
+            for (auto const& parameter : routine_params.positional)
+            {
+                enter(parameter);
             }
-
-            for (auto const& [name, param] : routine_params.named)
+            for (auto const& [name, parameter] : routine_params.named)
             {
-                auto param_slot_index = param.local_index;
-
-                if (param.type.template type_is< nvalue_slot >())
-                {
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                }
-                else
-                {
-                    state[param_slot_index].stage = slot_stage::full;
-                    state[param_slot_index].storage_valid = true;
-                }
+                enter(parameter);
             }
             check_state_valid();
         }
 
-        // apply_normal_exit is used to apply the normal exit state of a function,
-        // when it returns without an exception.
-        // Any values passed by value are destroyed, NVALUE[T] parameters are set to alive.
+        /** A normal return initializes NVALUE outputs and preserves the storage of DESTROY parameters. */
         void apply_normal_exit()
         {
             check_state_valid();
-            for (local_index i = local_index(0); i < routine_params.positional.size(); i++)
+            auto leave = [&](routine_parameter const& parameter)
             {
-                auto const& param = routine_params.positional[i];
-                local_index param_slot_index = param.local_index;
-
-                if (param.type.template type_is< nvalue_slot >())
-                {
-                    // NVALUE[T] parameters are set to alive
-                    state[param_slot_index].stage = slot_stage::full;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                    state[param_slot_index].storage_valid = true;
-                }
-                else if (param.type.template type_is< dvalue_slot >())
-                {
-                    // DESTROY&& values are destroyed, but their storage remains valid upon exit
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                }
-                else
-                {
-                    // other values no longer exist after the function returns
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = false;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                }
+                auto& slot = state[parameter.local_index];
+                bool const initialized = parameter.type.type_is< nvalue_slot >();
+                slot.stage = initialized ? slot_stage::full : slot_stage::dead;
+                slot.storage_valid = initialized || parameter.type.type_is< dvalue_slot >();
+                slot.struct_delegates.reset();
+                slot.array_delegates.reset();
+            };
+            for (auto const& parameter : routine_params.positional)
+            {
+                leave(parameter);
             }
-            for (auto const& [name, param] : routine_params.named)
+            for (auto const& [name, parameter] : routine_params.named)
             {
-                auto param_slot_index = param.local_index;
-
-                if (param.type.template type_is< nvalue_slot >())
-                {
-                    // NVALUE[T] parameters are set to alive
-                    state[param_slot_index].stage = slot_stage::full;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                    state[param_slot_index].storage_valid = true;
-                }
-                else if (param.type.template type_is< dvalue_slot >())
-                {
-                    // DESTROY& values are destroyed, but their storage remains valid upon exit
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                }
-                else
-                {
-                    // other values are destroyed
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = false;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                }
+                leave(parameter);
             }
             check_state_valid();
         }
@@ -263,54 +205,54 @@ namespace quxlang::vmir2
             for (local_index i = local_index(0); i < routine_params.positional.size(); i++)
             {
                 auto const& param = routine_params.positional[i];
-                local_index param_slot_index = param.local_index;
+                auto& slot = state[param.local_index];
 
                 if (param.type.template type_is< nvalue_slot >())
                 {
                     // NVALUE[T] parameters are not set to alive
-                    state[param_slot_index].stage = slot_stage::dead;
+                    slot.stage = slot_stage::dead;
 
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
-                    state[param_slot_index].storage_valid = true;
+                    slot.struct_delegates = std::nullopt;
+                    slot.array_delegates = std::nullopt;
+                    slot.storage_valid = true;
                 }
                 else if (param.type.template type_is< dvalue_slot >())
                 {
                     // DESTROY& values are destroyed, but their storage remains valid upon exit
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
+                    slot.stage = slot_stage::dead;
+                    slot.storage_valid = true;
                 }
                 else
                 {
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = false;
+                    slot.stage = slot_stage::dead;
+                    slot.storage_valid = false;
                 }
             }
             for (auto const& [name, param] : routine_params.named)
             {
-                auto param_slot_index = param.local_index;
+                auto& slot = state[param.local_index];
 
                 if (param.type.template type_is< nvalue_slot >())
                 {
                     // NVALUE[T] parameters are *not* initialized when an exception is thrown,
                     // but their storage remains valid
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
+                    slot.stage = slot_stage::dead;
+                    slot.storage_valid = true;
+                    slot.struct_delegates = std::nullopt;
+                    slot.array_delegates = std::nullopt;
                 }
                 else if (param.type.template type_is< dvalue_slot >())
                 {
                     // DESTROY&& values are destroyed, but their storage remains valid upon exit
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = true;
-                    state[param_slot_index].struct_delegates = std::nullopt;
-                    state[param_slot_index].array_delegates = std::nullopt;
+                    slot.stage = slot_stage::dead;
+                    slot.storage_valid = true;
+                    slot.struct_delegates = std::nullopt;
+                    slot.array_delegates = std::nullopt;
                 }
                 else
                 {
-                    state[param_slot_index].stage = slot_stage::dead;
-                    state[param_slot_index].storage_valid = false;
+                    slot.stage = slot_stage::dead;
+                    slot.storage_valid = false;
                 }
             }
             check_state_valid();
@@ -728,17 +670,18 @@ namespace quxlang::vmir2
         void apply_internal(vmir2::storage_init_start const& sis)
         {
             readonly(sis.on_storage);
-            if (state[sis.target_value].alive()) [[unlikely]]
+            auto& target = state[sis.target_value];
+            if (target.alive()) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("storage init delegate already alive");
             }
-            state[sis.target_value].destroy_delegate = false;
-            state[sis.target_value].is_projection = !sis.owns_lifetime;
-            state[sis.target_value].retained_storage = sis.persistent;
-            state[sis.target_value].storage_origin = sis.on_storage;
-            state[sis.target_value].persistent_storage = sis.persistent && !sis.owns_lifetime;
-            state[sis.target_value].storage_valid = true;
-            state[sis.target_value].stage = slot_stage::dead;
+            target.destroy_delegate = false;
+            target.is_projection = !sis.owns_lifetime;
+            target.retained_storage = sis.persistent;
+            target.storage_origin = sis.on_storage;
+            target.persistent_storage = sis.persistent && !sis.owns_lifetime;
+            target.storage_valid = true;
+            target.stage = slot_stage::dead;
         }
         /** Restores initialization metadata for one already bound retained object. */
         void restore_storage_delegates(storage_delegate_rebind const& instruction, bool persistent, bool retained)
@@ -835,17 +778,18 @@ namespace quxlang::vmir2
         void apply_internal(vmir2::storage_deinit_start const& sds)
         {
             readonly(sds.on_storage);
-            if (state[sds.target_value].alive()) [[unlikely]]
+            auto& target = state[sds.target_value];
+            if (target.alive()) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("storage deinit delegate already alive");
             }
-            state[sds.target_value].destroy_delegate = true;
-            state[sds.target_value].is_projection = false;
-            state[sds.target_value].persistent_storage = false;
-            state[sds.target_value].retained_storage = false;
-            state[sds.target_value].storage_origin = sds.on_storage;
-            state[sds.target_value].storage_valid = true;
-            state[sds.target_value].stage = slot_stage::full;
+            target.destroy_delegate = true;
+            target.is_projection = false;
+            target.persistent_storage = false;
+            target.retained_storage = false;
+            target.storage_origin = sds.on_storage;
+            target.storage_valid = true;
+            target.stage = slot_stage::full;
         }
         void apply_internal(vmir2::storage_pun const& spn)
         {
@@ -1742,7 +1686,8 @@ namespace quxlang::vmir2
 
         void readonly(local_index idx)
         {
-            if (state[idx].stage == slot_stage::dead || !state[idx].storage_valid) [[unlikely]]
+            auto const current = state.find(idx);
+            if (current == state.end() || !current->second.alive() || !current->second.storage_valid) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("readonly input not alive state");
             }
@@ -1779,54 +1724,56 @@ namespace quxlang::vmir2
             {
                 validate_parameter(parameter.second);
             }
-            if (!initialization_rollback && state[idx].delegate_of.has_value())
+            auto& slot = state[idx];
+            if (!initialization_rollback && slot.delegate_of.has_value())
             {
                 throw invalid_instruction_transition_error("delegates are not consumable");
             }
-            if ((!end_partial_storage && state[idx].stage != slot_stage::full) || !state[idx].storage_valid) [[unlikely]]
+            if ((!end_partial_storage && slot.stage != slot_stage::full) || !slot.storage_valid) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("consume input slot " + std::to_string(idx) + " has stage " +
-                    std::to_string(static_cast< unsigned >(state[idx].stage)) + " and storage " + (state[idx].storage_valid ? "allocated" : "unallocated"));
+                    std::to_string(static_cast< unsigned >(slot.stage)) + " and storage " + (slot.storage_valid ? "allocated" : "unallocated"));
             }
-            state[idx].stage = slot_stage::dead;
-            state[idx].storage_valid = false;
-            state[idx].nontrivial_dtor.reset();
-            state[idx].lifecycle_phase.reset();
-            state[idx].destruction_started = false;
-            state[idx].construction_pending = false;
-            state[idx].destroy_delegate = false;
-            state[idx].is_projection = false;
-            state[idx].persistent_storage = false;
-            state[idx].retained_storage = false;
-            state[idx].storage_origin.reset();
+            slot.stage = slot_stage::dead;
+            slot.storage_valid = false;
+            slot.nontrivial_dtor.reset();
+            slot.lifecycle_phase.reset();
+            slot.destruction_started = false;
+            slot.construction_pending = false;
+            slot.destroy_delegate = false;
+            slot.is_projection = false;
+            slot.persistent_storage = false;
+            slot.retained_storage = false;
+            slot.storage_origin.reset();
         }
         void output(local_index idx)
         {
-            if (state[idx].alive()) [[unlikely]]
+            auto& slot = state[idx];
+            if (slot.alive()) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("output already set");
             }
-            if (state[idx].is_projection && !state[idx].retained_storage)
+            if (slot.is_projection && !slot.retained_storage)
             {
-                if (!state[idx].storage_valid) [[unlikely]]
+                if (!slot.storage_valid) [[unlikely]]
                 {
                     throw invalid_instruction_transition_error("projection output not valid");
                 }
                 state.erase(idx);
                 return;
             }
-            if (!state[idx].storage_valid)
+            if (!slot.storage_valid)
             {
-                state[idx].is_projection = false;
+                slot.is_projection = false;
             }
-            state[idx].stage = slot_stage::full;
-            state[idx].destruction_started = false;
-            state[idx].construction_pending = false;
-            if (!state[idx].storage_valid && state[idx].delegate_of.has_value()) [[unlikely]]
+            slot.stage = slot_stage::full;
+            slot.destruction_started = false;
+            slot.construction_pending = false;
+            if (!slot.storage_valid && slot.delegate_of.has_value()) [[unlikely]]
             {
                 throw invalid_instruction_transition_error("output not valid");
             }
-            state[idx].storage_valid = true;
+            slot.storage_valid = true;
         }
     };
 

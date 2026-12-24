@@ -29,7 +29,7 @@ namespace quxlang
 rpnx::querygraph::coroutine< quxlang::constexpr_routine_antestatal_spec > quxlang::constexpr_routine_antestatal_impl(constexpr_input2 input)
 {
     auto v3_input = make_v3_input(std::move(input));
-    auto const machine_info = co_await rpnx::querygraph::request< machine_info_query >(machine_info_query::input_type{});
+    auto const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(machine_info_query::input_type{});
     co_vmir_generator2< rpnx::querygraph::coroutine< quxlang::constexpr_routine_antestatal_spec > > emitter(machine_info, v3_input.context);
     emitter.set_static_evaluation(v3_input.mutable_statics);
     auto result = co_await emitter.co_generate_constexpr_eval_v3(v3_input.expr, v3_input.expected_result_type);
@@ -38,16 +38,16 @@ rpnx::querygraph::coroutine< quxlang::constexpr_routine_antestatal_spec > quxlan
 }
 
 /// Generates a constexpr v3 routine and primary AUTO deduction metadata.
-rpnx::querygraph::coroutine< quxlang::constexpr_routine_v3_spec > quxlang::constexpr_routine_v3_impl(constexpr_input_v3 input)
+rpnx::querygraph::coroutine< quxlang::constexpr_routine_v3_spec > quxlang::constexpr_routine_v3_impl(constexpr_input_v3 const& input)
 {
-    auto const machine_info = co_await rpnx::querygraph::request< machine_info_query >(machine_info_query::input_type{});
+    auto const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(machine_info_query::input_type{});
     co_vmir_generator2< rpnx::querygraph::coroutine< quxlang::constexpr_routine_v3_spec > > emitter(machine_info, input.context);
     emitter.set_static_evaluation(input.mutable_statics);
     constexpr_routine_v3_result result = co_await emitter.co_generate_constexpr_eval_v3(input.expr, input.expected_result_type);
     result.direct_dependencies = detail::scan_routine_dependencies(result.routine, dependency_set::constexpr_);
     for (static_local_ref const& symbol : emitter.materialized_static_symbols())
     {
-        constexpr_static object = co_await co_find_body_static< rpnx::querygraph::coroutine< constexpr_routine_v3_spec > >(input.context, symbol);
+        auto const& object = *(co_await co_find_body_static< rpnx::querygraph::coroutine< constexpr_routine_v3_spec > >(input.context, symbol));
         dependencies object_dependencies;
         if (typeis< antestatal_value >(object.value))
         {

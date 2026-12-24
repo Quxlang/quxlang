@@ -10,10 +10,6 @@
 
 rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_spec > quxlang::functum_list_user_overload_declarations_impl(type_symbol input)
 {
-    std::string name = to_string(input);
-
-    auto const& func_addr = input;
-
     std::vector< ast2_function_declaration > result;
 
     if (auto lambda = parse_lambda_operator_symbol(input); lambda.has_value())
@@ -24,7 +20,7 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_sp
 
     if (auto lambda = parse_lambda_constructor_symbol(input); lambda.has_value())
     {
-        auto captures = co_await rpnx::querygraph::subquery_request< lambda_capture_set_subquery >(as< instanciation_reference >(as< submember >(lambda->parent_body).of), lambda->index);
+        auto const& captures = co_await rpnx::querygraph::subquery_request< lambda_capture_set_subquery >(as< instanciation_reference >(as< submember >(lambda->parent_body).of), lambda->index);
         ast2_function_declaration declaration;
         for (std::size_t i = 0; i < captures.size(); i++)
         {
@@ -42,12 +38,12 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_sp
     if (typeis< submember >(input))
     {
         submember const& member = as< submember >(input);
+        auto const& parent_sym = co_await rpnx::querygraph::request< symboid_query >(member.of);
         if (member.name == "CONSTRUCTOR" || member.name == "FULLOBJECT_CONSTRUCTOR" || member.name == "SUBOBJECT_CONSTRUCTOR")
         {
-            ast2_symboid constructor_owner = co_await rpnx::querygraph::request< symboid_query >(member.of);
-            if (constructor_owner.type_is< ast2_struct_declaration >())
+            if (parent_sym.type_is< ast2_struct_declaration >())
             {
-                struct_constructor_forms forms = co_await rpnx::querygraph::request< struct_constructor_forms_query >(member.of);
+                auto const& forms = co_await rpnx::querygraph::request< struct_constructor_forms_query >(member.of);
                 if (forms.uses_split_abi)
                 {
                     if (member.name == "CONSTRUCTOR")
@@ -62,7 +58,6 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_sp
                 }
             }
         }
-        auto parent_sym = co_await rpnx::querygraph::request< symboid_query >(member.of);
         if (typeis< ast2_interface_declaration >(parent_sym))
         {
             ast2_interface_declaration const& interface_decl = as< ast2_interface_declaration >(parent_sym);
@@ -114,7 +109,7 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_sp
         }
     }
 
-    auto maybe_functum_ast = co_await rpnx::querygraph::request< symboid_query >(input);
+    auto const& maybe_functum_ast = co_await rpnx::querygraph::request< symboid_query >(input);
 
     if (maybe_functum_ast.type_is< ast2_asm_procedure_declaration >())
     {
@@ -170,12 +165,5 @@ rpnx::querygraph::coroutine< quxlang::functum_list_user_overload_declarations_sp
         co_return {};
     }
 
-    auto const& functum_v = as< functum >(maybe_functum_ast);
-
-    for (auto const& func : functum_v.functions)
-    {
-        result.push_back(func);
-    }
-
-    co_return result;
+    co_return as< functum >(maybe_functum_ast).functions;
 }

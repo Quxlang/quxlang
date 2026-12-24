@@ -24,7 +24,7 @@ namespace quxlang::detail
 
 rpnx::querygraph::coroutine< quxlang::constexpr_u64_spec > quxlang::constexpr_u64_impl(constexpr_input input)
 {
-    auto eval = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_u64_helpers::make_v3_input(std::move(input)));
+    auto const& eval = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_u64_helpers::make_v3_input(std::move(input)));
     auto result_it = eval.values.find(constexpr_primary_result_id);
     if (result_it == eval.values.end())
     {

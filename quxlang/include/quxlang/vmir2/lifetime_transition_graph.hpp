@@ -3,6 +3,7 @@
 #ifndef QUXLANG_VMIR2_LIFETIME_TRANSITION_GRAPH_HEADER_GUARD
 #define QUXLANG_VMIR2_LIFETIME_TRANSITION_GRAPH_HEADER_GUARD
 
+#include <quxlang/vmir2/lifetime_state_difference.hpp>
 #include <quxlang/vmir2/vmir2.hpp>
 #include <quxlang/exception.hpp>
 
@@ -11,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 /** Selects the lifetime contract applied at a transition boundary. */
@@ -82,6 +84,39 @@ namespace quxlang::vmir2
             selected.target = target;
             selected.kind = kind;
             return visit(selected, source, source.snapshot_root());
+        }
+
+        /** Computes a single transition without retaining a graph of intermediate snapshots and sequences. */
+        std::vector< lifetime_action > actions(state_map const& source, state_map const& target, lifetime_transition_kind kind)
+        {
+            context selected{.target = target, .kind = kind};
+            std::vector< lifetime_action > delegates;
+            std::vector< lifetime_action > ordinary;
+            std::vector< lifetime_action > publication;
+            visit_lifetime_state_difference(source, target, [&](state_map::value_type const& entry, slot_state const* destination)
+            {
+                auto const cleanup = classify(selected, source, entry, destination);
+                if (cleanup.destroy_delegate)
+                {
+                    delegates.push_back({lifetime_action_kind::destroy_object, entry.first});
+                }
+                auto& group = cleanup.completed ? publication : ordinary;
+                if (cleanup.action)
+                {
+                    group.push_back({*cleanup.action, entry.first, cleanup.completed});
+                }
+                if (cleanup.end_lifetime)
+                {
+                    group.push_back({lifetime_action_kind::end_lifetime, entry.first});
+                }
+            });
+            if (!delegates.empty())
+            {
+                delegates.insert(delegates.end(), ordinary.begin(), ordinary.end());
+                ordinary = std::move(delegates);
+            }
+            ordinary.insert(ordinary.end(), publication.begin(), publication.end());
+            return ordinary;
         }
 
         /** Returns one immutable action node; sequence zero denotes the empty sequence. */
@@ -207,28 +242,35 @@ namespace quxlang::vmir2
         }
 
         /** Classifies one departing object using the generic lifetime ownership rules. */
-        plan classify(context& selected, state_map const& source, state_map::snapshot const& leaf)
+        struct slot_cleanup
         {
-            local_index index = leaf->value->first;
-            slot_state const& slot = leaf->value->second;
-            state_map::const_iterator destination = selected.target.find(index);
-            if (destination != selected.target.end() && (destination->second.alive() ||
-                (slot.construction_pending && destination->second.construction_pending && destination->second.storage_valid) ||
-                (!slot.alive() && destination->second.retained_storage && destination->second.storage_valid))) return {};
+            bool reads_ancestry = false;
+            bool destroy_delegate = false;
+            std::optional< lifetime_action_kind > action;
+            bool completed = false;
+            bool end_lifetime = false;
+        };
+
+        slot_cleanup classify(context& selected, state_map const& source, state_map::value_type const& entry, slot_state const* destination)
+        {
+            auto const& [index, slot] = entry;
+            if (destination && (destination->alive() ||
+                (slot.construction_pending && destination->construction_pending && destination->storage_valid) ||
+                (!slot.alive() && destination->retained_storage && destination->storage_valid))) return {};
             if (slot.persistent_storage || (selected.kind == lifetime_transition_kind::retained_exit && slot.retained_storage)) return {};
-            plan result;
+            slot_cleanup result;
             if (selected.kind != lifetime_transition_kind::instruction && slot.delegate_of.has_value() && slot.struct_delegate_selector.has_value() &&
                 !slot.destruction_started && slot.dtor_enabled() && slot.nontrivial_dtor.has_value())
             {
                 result.reads_ancestry = true;
-                if (!owner_survives(selected, source, *slot.delegate_of)) result.delegates = append(lifetime_action_kind::destroy_object, leaf);
+                result.destroy_delegate = !owner_survives(selected, source, *slot.delegate_of);
             }
             if (!slot.alive() && !(slot.retained_storage && slot.storage_valid)) return result;
             type_symbol const& type = routine_.local_types.at(index).type;
             bool alias = !slot.owns_subobject_lifetime && (slot.delegate_of.has_value() || slot.array_delegate_of_initializer.has_value() || slot.destroy_delegate || slot.is_projection);
             if (selected.kind != lifetime_transition_kind::instruction && type.type_is< array_initializer_type >())
             {
-                result.ordinary = append(lifetime_action_kind::destroy_array_prefix, leaf);
+                result.action = lifetime_action_kind::destroy_array_prefix;
             }
             else if (!alias && selected.kind != lifetime_transition_kind::instruction)
             {
@@ -236,27 +278,42 @@ namespace quxlang::vmir2
                     selected.kind == lifetime_transition_kind::exceptional_exit) && destroy_parameters_.contains(index);
                 if (slot.lifecycle_phase.has_value())
                 {
-                    bool completed = slot.lifecycle_phase->publish_on_normal_exit && selected.kind == lifetime_transition_kind::normal_exit;
-                    sequence action = append(lifetime_action_kind::restore_phase, leaf, false, completed);
-                    if (completed) result.publication = action;
-                    else result.ordinary = action;
+                    result.action = lifetime_action_kind::restore_phase;
+                    result.completed = slot.lifecycle_phase->publish_on_normal_exit && selected.kind == lifetime_transition_kind::normal_exit;
                 }
-                else if (type.type_is< initguard_lock_type >()) result.ordinary = append(lifetime_action_kind::abort_initguard, leaf);
+                else if (type.type_is< initguard_lock_type >()) result.action = lifetime_action_kind::abort_initguard;
                 else if (!slot.destruction_started && slot.dtor_enabled() && routine_.asynchronous_cleanup_slots.contains(index) && !exit_preserves_parameter)
                 {
-                    result.ordinary = append(lifetime_action_kind::require_asynchronous_cleanup, leaf);
+                    result.action = lifetime_action_kind::require_asynchronous_cleanup;
                 }
                 else if (!slot.destruction_started && slot.dtor_enabled() && (slot.nontrivial_dtor.has_value() || routine_.non_trivial_dtors.contains(type)) && !exit_preserves_parameter)
                 {
-                    result.ordinary = append(lifetime_action_kind::destroy_object, leaf);
+                    result.action = lifetime_action_kind::destroy_object;
                 }
             }
-            if (!alias)
+            result.end_lifetime = !alias;
+            return result;
+        }
+
+        /** Retains an individual slot's actions when several transitions can reuse the same sequences. */
+        plan retain(context& selected, state_map const& source, state_map::snapshot const& leaf)
+        {
+            auto destination = selected.target.find(leaf->value->first);
+            auto const cleanup = classify(selected, source, *leaf->value, destination == selected.target.end() ? nullptr : &destination->second);
+            plan result{.reads_ancestry = cleanup.reads_ancestry};
+            if (cleanup.destroy_delegate)
             {
-                bool redundant = result.ordinary != 0 || result.delegates != 0 || result.publication != 0;
-                sequence end = append(lifetime_action_kind::end_lifetime, leaf, redundant);
-                if (result.publication != 0) result.publication = concatenate(result.publication, end);
-                else result.ordinary = concatenate(result.ordinary, end);
+                result.delegates = append(lifetime_action_kind::destroy_object, leaf);
+            }
+            auto& group = cleanup.completed ? result.publication : result.ordinary;
+            if (cleanup.action)
+            {
+                group = append(*cleanup.action, leaf, false, cleanup.completed);
+            }
+            if (cleanup.end_lifetime)
+            {
+                bool const redundant = cleanup.action.has_value() || cleanup.destroy_delegate;
+                group = concatenate(group, append(lifetime_action_kind::end_lifetime, leaf, redundant));
             }
             return result;
         }
@@ -279,7 +336,7 @@ namespace quxlang::vmir2
             if (previous != selected.sources.end()) return previous->second.value;
             ++snapshot_visits_;
             plan result;
-            if (root->value) result = classify(selected, source, root);
+            if (root->value) result = retain(selected, source, root);
             else
             {
                 plan lower = visit(selected, source, root->left);

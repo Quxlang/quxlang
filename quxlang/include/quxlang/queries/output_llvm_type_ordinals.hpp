@@ -11,5 +11,14 @@ namespace quxlang
         using input_type = std::string;
         using output_type = rpnx::cow< std::map< type_symbol, std::uint64_t > >;
     };
+
+    /** All units share the capacity required by the largest runtime descriptor in this output. */
+    struct llvm_struct_phase_assignment_capacity
+    {
+        static constexpr auto subquery_id = "llvm_struct_phase_assignment_capacity";
+        using parent_query = output_llvm_type_ordinals_query;
+        using input_type = std::monostate;
+        using output_type = std::size_t;
+    };
 } // namespace quxlang
 #endif

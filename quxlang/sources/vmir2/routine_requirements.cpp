@@ -17,38 +17,30 @@
 
 namespace quxlang::vmir2::detail
 {
-    auto concrete_functanoid_from_symbol(quxlang::type_symbol const& symbol) -> std::optional< quxlang::type_symbol >
+    static auto is_concrete_functanoid(quxlang::type_symbol const& symbol) -> bool
     {
-        if (symbol.type_is< quxlang::instanciation_reference >())
-        {
-            return symbol;
-        }
-
         if (symbol.type_is< quxlang::temploid_reference >())
         {
             throw quxlang::compiler_bug("VMIR2 routine requirements encountered an uninstantiated overload reference: " + quxlang::to_string(symbol));
         }
-
-        return std::nullopt;
+        return symbol.type_is< quxlang::instanciation_reference >();
     }
 
     void add_functanoid(std::set< quxlang::type_symbol >& result, quxlang::type_symbol const& symbol)
     {
-        auto concrete = concrete_functanoid_from_symbol(symbol);
-        if (!concrete.has_value())
+        if (!is_concrete_functanoid(symbol))
         {
             throw quxlang::compiler_bug("VMIR2 routine references a non-functanoid symbol: " + quxlang::to_string(symbol));
         }
 
-        result.insert(std::move(*concrete));
+        result.insert(symbol);
     }
 
     void add_optional_functanoid(std::set< quxlang::type_symbol >& result, quxlang::type_symbol const& symbol)
     {
-        auto concrete = concrete_functanoid_from_symbol(symbol);
-        if (concrete.has_value())
+        if (is_concrete_functanoid(symbol))
         {
-            result.insert(std::move(*concrete));
+            result.insert(symbol);
         }
     }
 
@@ -72,58 +64,63 @@ namespace quxlang::vmir2::detail
         result.insert(symbol);
     }
 
-    void add_type_and_components(std::set< quxlang::type_symbol >& result, quxlang::type_symbol type)
+    void add_type_and_components(std::set< quxlang::type_symbol >& result, quxlang::type_symbol const& type)
     {
-        std::vector< quxlang::type_symbol > pending{std::move(type)};
+        // Set entries stay stable while their component types are discovered.
+        std::vector< quxlang::type_symbol const* > pending;
+        auto add = [&](auto&& component)
+        {
+            auto [entry, inserted] = result.insert(std::forward< decltype(component) >(component));
+            if (inserted)
+            {
+                pending.push_back(&*entry);
+            }
+        };
+        add(type);
         while (!pending.empty())
         {
-            quxlang::type_symbol current = std::move(pending.back());
+            quxlang::type_symbol const& current = *pending.back();
             pending.pop_back();
-
-            if (!result.insert(current).second)
-            {
-                continue;
-            }
 
             if (current.type_is< quxlang::nvalue_slot >())
             {
-                pending.push_back(current.get_as< quxlang::nvalue_slot >().target);
+                add(current.get_as< quxlang::nvalue_slot >().target);
             }
             else if (current.type_is< quxlang::dvalue_slot >())
             {
-                pending.push_back(current.get_as< quxlang::dvalue_slot >().target);
+                add(current.get_as< quxlang::dvalue_slot >().target);
             }
             else if (current.type_is< quxlang::ptrref_type >())
             {
-                pending.push_back(current.get_as< quxlang::ptrref_type >().target);
+                add(current.get_as< quxlang::ptrref_type >().target);
             }
             else if (current.type_is< quxlang::attached_type_reference >())
             {
-                pending.push_back(current.get_as< quxlang::attached_type_reference >().carrying_type);
+                add(current.get_as< quxlang::attached_type_reference >().carrying_type);
             }
             else if (current.type_is< quxlang::initguard_lock_type >())
             {
-                pending.push_back(quxlang::initguard_type{});
+                add(quxlang::initguard_type{});
             }
             else if (current.type_is< quxlang::procedure_type >())
             {
                 quxlang::procedure_type identity_type;
                 identity_type.calling_convention = current.get_as< quxlang::procedure_type >().calling_convention;
-                pending.push_back(std::move(identity_type));
+                add(std::move(identity_type));
             }
             else if (current.type_is< quxlang::array_type >())
             {
-                pending.push_back(current.get_as< quxlang::array_type >().element_type);
+                add(current.get_as< quxlang::array_type >().element_type);
             }
             else if (auto atomic_value_type = quxlang::atomic_type_argument(current); atomic_value_type.has_value())
             {
-                pending.push_back(std::move(*atomic_value_type));
+                add(std::move(*atomic_value_type));
             }
             else if (current.type_is< quxlang::storage >())
             {
                 for (quxlang::type_symbol const& storable_type : current.get_as< quxlang::storage >().storable_types)
                 {
-                    pending.push_back(storable_type);
+                    add(storable_type);
                 }
             }
         }
@@ -505,6 +502,11 @@ auto quxlang::vmir2::reachable_blocks(functanoid_routine3 const& routine, depend
 
 auto quxlang::vmir2::reachable_local_slots(functanoid_routine3 const& routine, dependency_set set) -> std::set< local_index >
 {
+    return routine_dependency_path{routine, set}.local_slots();
+}
+
+auto quxlang::vmir2::routine_dependency_path::local_slots() const -> std::set< local_index >
+{
     std::set< local_index > result;
     for (routine_parameter const& parameter : routine.parameters.positional)
     {
@@ -529,7 +531,7 @@ auto quxlang::vmir2::reachable_local_slots(functanoid_routine3 const& routine, d
         }
     };
 
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         state_map state = block.entry_state;
@@ -568,21 +570,27 @@ auto quxlang::vmir2::reachable_local_slots(functanoid_routine3 const& routine, d
 
 auto quxlang::vmir2::directly_required_static_snapshots(functanoid_routine3 const& routine, dependency_set set) -> std::set< static_snapshot_ref >
 {
+    return routine_dependency_path{routine, set}.static_snapshots();
+}
+
+auto quxlang::vmir2::routine_dependency_path::static_snapshots() const -> std::set< static_snapshot_ref >
+{
     std::set< static_snapshot_ref > result;
-    std::vector< static_snapshot_ref > pending;
+    std::vector< static_snapshot_ref const* > pending;
     auto enqueue = [&](static_snapshot_ref const& snapshot)
     {
         if (!routine.static_snapshots.contains(snapshot))
         {
             throw compiler_bug("VMIR2 routine references a static snapshot that it does not carry: " + to_string(type_symbol(snapshot)));
         }
-        if (result.insert(snapshot).second)
+        auto [position, inserted] = result.insert(snapshot);
+        if (inserted)
         {
-            pending.push_back(snapshot);
+            pending.push_back(&*position);
         }
     };
 
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -601,7 +609,7 @@ auto quxlang::vmir2::directly_required_static_snapshots(functanoid_routine3 cons
 
     while (!pending.empty())
     {
-        static_snapshot_ref snapshot = std::move(pending.back());
+        static_snapshot_ref const& snapshot = *pending.back();
         pending.pop_back();
         std::set< static_snapshot_ref > referenced;
         add_static_snapshots_from_antestatal_value(referenced, routine.static_snapshots.at(snapshot).value);
@@ -615,7 +623,12 @@ auto quxlang::vmir2::directly_required_static_snapshots(functanoid_routine3 cons
 
 void quxlang::vmir2::validate_dependency_path(functanoid_routine3 const& routine, dependency_set set)
 {
-    for (block_index const index : reachable_blocks(routine, set))
+    routine_dependency_path{routine, set}.validate();
+}
+
+void quxlang::vmir2::routine_dependency_path::validate() const
+{
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -630,8 +643,13 @@ void quxlang::vmir2::validate_dependency_path(functanoid_routine3 const& routine
 
 auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    routine_dependency_path const path{routine, set};
+    return path.instantiated_functanoids(path.static_snapshots());
+}
+
+auto quxlang::vmir2::routine_dependency_path::instantiated_functanoids(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
-    std::set< block_index > const reachable = reachable_blocks(routine, set);
 
     auto add_slot_destructor = [&](local_index slot, slot_state const& state)
     {
@@ -640,7 +658,6 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
         {
             add_functanoid(result, state.nontrivial_dtor->func);
             return;
-            // test
         }
         type_symbol const& slot_type = routine.local_types.at(static_cast< std::uint64_t >(slot)).type;
         std::map< type_symbol, type_symbol >::const_iterator const dtor = routine.non_trivial_dtors.find(slot_type);
@@ -649,6 +666,16 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
             add_functanoid(result, dtor->second);
         }
     };
+    std::optional< state_map > exceptional_exit;
+    auto exception_target = [&]() -> state_map const&
+    {
+        if (!exceptional_exit)
+        {
+            codegen_state_engine(exceptional_exit.emplace(), routine.local_types, routine.parameters).apply_exception_exit();
+        }
+        return *exceptional_exit;
+    };
+
     auto add_edge_destructors = [&](state_map const& current, state_map const& target, lifetime_transition_kind kind)
     {
         std::vector< lifetime_action > actions = codegen_state_engine::plan_transition(routine, current, target, kind);
@@ -660,9 +687,7 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
         if (invokes_cleanup && kind != lifetime_transition_kind::exceptional_exit)
         {
             // A destructor can fail before the edge transfers completed outputs to the caller.
-            state_map exceptional_exit;
-            codegen_state_engine(exceptional_exit, routine.local_types, routine.parameters).apply_exception_exit();
-            std::vector< lifetime_action > exceptional_actions = codegen_state_engine::plan_transition(routine, current, exceptional_exit, lifetime_transition_kind::exceptional_exit);
+            std::vector< lifetime_action > exceptional_actions = codegen_state_engine::plan_transition(routine, current, exception_target(), lifetime_transition_kind::exceptional_exit);
             actions.insert(actions.end(), exceptional_actions.begin(), exceptional_actions.end());
         }
         for (lifetime_action action : actions)
@@ -758,9 +783,7 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
             {
                 if (!block.catcher.has_value() || !block.catcher->terminate_before_capture)
                 {
-                    state_map exceptional_exit;
-                    codegen_state_engine(exceptional_exit, routine.local_types, routine.parameters).apply_exception_exit();
-                    add_edge_destructors(exit_state, exceptional_exit, lifetime_transition_kind::exceptional_exit);
+                    add_edge_destructors(exit_state, exception_target(), lifetime_transition_kind::exceptional_exit);
                     if (block.catcher.has_value())
                     {
                         add_edge_destructors(exit_state, routine.blocks.at(static_cast< std::uint64_t >(block.catcher->handler)).entry_state, lifetime_transition_kind::control_flow);
@@ -769,15 +792,6 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
             }
 
             state_engine.apply(instruction);
-            if (instruction.type_is< defer_nontrivial_dtor >())
-            {
-                defer_nontrivial_dtor const& deferred = instruction.as< defer_nontrivial_dtor >();
-                exit_state.at(deferred.on_value).nontrivial_dtor = dtor_spec{
-                    .func = deferred.func,
-                    .args = deferred.args,
-                    .subobject_context = deferred.subobject_context,
-                };
-            }
         }
 
         if (!block.terminator.has_value() || block.terminator->type_is< panic >() || block.terminator->type_is< unreachable >())
@@ -798,9 +812,7 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
         if (block.catcher) targets.push_back(block.catcher->handler);
         if (terminator.type_is< throw_exception >())
         {
-            state_map exceptional_exit;
-            codegen_state_engine(exceptional_exit, routine.local_types, routine.parameters).apply_exception_exit();
-            add_edge_destructors(exit_state, exceptional_exit, lifetime_transition_kind::exceptional_exit);
+            add_edge_destructors(exit_state, exception_target(), lifetime_transition_kind::exceptional_exit);
         }
         if (terminator.type_is< jump >())
         {
@@ -838,7 +850,7 @@ auto quxlang::vmir2::directly_instantiated_functanoids(functanoid_routine3 const
         }
     }
 
-    for (static_snapshot_ref const& snapshot : directly_required_static_snapshots(routine, set))
+    for (static_snapshot_ref const& snapshot : snapshots)
     {
         localdata_entry const& localdata = routine.static_snapshots.at(snapshot);
         add_functanoids_from_antestatal_value(result, localdata.value, localdata.type);
@@ -856,16 +868,22 @@ auto quxlang::vmir2::directly_instantiated_functanoids(antestatal_value const& v
 
 auto quxlang::vmir2::directly_referenced_antestatal_globals(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    routine_dependency_path const path{routine, set};
+    return path.antestatal_globals(path.static_snapshots());
+}
+
+auto quxlang::vmir2::routine_dependency_path::antestatal_globals(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
     std::set< type_symbol > localdata_roots;
-    for (static_snapshot_ref const& snapshot : directly_required_static_snapshots(routine, set))
+    for (static_snapshot_ref const& snapshot : snapshots)
     {
         localdata_entry const& localdata = routine.static_snapshots.at(snapshot);
         localdata_roots.insert(type_symbol(snapshot));
         add_antestatal_globals_from_antestatal_value(result, localdata.value, localdata.type);
     }
 
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -890,8 +908,13 @@ auto quxlang::vmir2::directly_referenced_antestatal_globals(functanoid_routine3 
 
 auto quxlang::vmir2::directly_referenced_global_roots(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    return routine_dependency_path{routine, set}.global_roots();
+}
+
+auto quxlang::vmir2::routine_dependency_path::global_roots() const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -915,15 +938,26 @@ auto quxlang::vmir2::directly_referenced_antestatal_globals(antestatal_value con
 
 auto quxlang::vmir2::directly_required_type_placements(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    routine_dependency_path const path{routine, set};
+    return path.type_placements(path.static_snapshots());
+}
+
+auto quxlang::vmir2::routine_dependency_path::type_placements(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
-    add_routine_surface_types(result, routine, reachable_local_slots(routine, set), directly_required_static_snapshots(routine, set));
+    add_routine_surface_types(result, routine, local_slots(), snapshots);
     return result;
 }
 
 auto quxlang::vmir2::directly_required_struct_layouts(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    return directly_required_struct_layouts(directly_required_type_placements(routine, set));
+}
+
+auto quxlang::vmir2::directly_required_struct_layouts(std::set< type_symbol > const& placements) -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
-    for (type_symbol const& type : directly_required_type_placements(routine, set))
+    for (type_symbol const& type : placements)
     {
         if (type_might_have_layout(type))
         {
@@ -935,30 +969,34 @@ auto quxlang::vmir2::directly_required_struct_layouts(functanoid_routine3 const&
 
 auto quxlang::vmir2::directly_required_struct_runtime_infos(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    return routine_dependency_path{routine, set}.struct_runtime_infos();
+}
+
+auto quxlang::vmir2::routine_dependency_path::struct_runtime_infos() const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
     auto add_slot_object_type = [&](local_index slot)
     {
-        type_symbol type = routine.local_types.at(static_cast< std::uint64_t >(slot)).type;
+        type_symbol const& type = routine.local_types.at(static_cast< std::uint64_t >(slot)).type;
         if (typeis< nvalue_slot >(type))
         {
-            type = as< nvalue_slot >(type).target;
+            result.insert(as< nvalue_slot >(type).target);
         }
         else if (typeis< dvalue_slot >(type))
         {
-            type = as< dvalue_slot >(type).target;
+            result.insert(as< dvalue_slot >(type).target);
         }
-        else if (is_ref(type))
+        else if (typeis< ptrref_type >(type))
         {
-            type = remove_ref(type);
+            result.insert(as< ptrref_type >(type).target);
         }
-        else if (is_ptr(type))
+        else
         {
-            type = remove_ptr(type);
+            result.insert(type);
         }
-        result.insert(std::move(type));
     };
 
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -1026,18 +1064,19 @@ auto quxlang::vmir2::directly_required_struct_runtime_infos(functanoid_routine3 
 
 auto quxlang::vmir2::directly_required_fusion_layouts(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    return routine_dependency_path{routine, set}.fusion_layouts();
+}
+
+auto quxlang::vmir2::routine_dependency_path::fusion_layouts() const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
     auto add_slot_type = [&](local_index slot)
     {
-        type_symbol type = routine.local_types.at(static_cast< std::uint64_t >(slot)).type;
-        if (is_ref(type))
-        {
-            type = remove_ref(type);
-        }
-        result.insert(std::move(type));
+        type_symbol const& type = routine.local_types.at(static_cast< std::uint64_t >(slot)).type;
+        result.insert(is_ref(type) ? as< ptrref_type >(type).target : type);
     };
 
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -1070,8 +1109,14 @@ auto quxlang::vmir2::directly_required_fusion_layouts(functanoid_routine3 const&
 
 auto quxlang::vmir2::directly_materialized_type_indices(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >
 {
+    routine_dependency_path const path{routine, set};
+    return path.materialized_type_indices(path.static_snapshots());
+}
+
+auto quxlang::vmir2::routine_dependency_path::materialized_type_indices(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >
+{
     std::set< type_symbol > result;
-    for (block_index const index : reachable_blocks(routine, set))
+    for (block_index const index : reachable)
     {
         executable_block const& block = routine.blocks.at(static_cast< std::uint64_t >(index));
         for (vm_instruction const& instruction : block.instructions)
@@ -1082,10 +1127,9 @@ auto quxlang::vmir2::directly_materialized_type_indices(functanoid_routine3 cons
             }
         }
     }
-    for (static_snapshot_ref const& snapshot : directly_required_static_snapshots(routine, set))
+    for (static_snapshot_ref const& snapshot : snapshots)
     {
-        std::set< type_symbol > const snapshot_types = directly_materialized_type_indices(routine.static_snapshots.at(snapshot).value);
-        result.insert(snapshot_types.begin(), snapshot_types.end());
+        result.merge(directly_materialized_type_indices(routine.static_snapshots.at(snapshot).value));
     }
     return result;
 }

@@ -57,7 +57,7 @@ rpnx::querygraph::coroutine< quxlang::ensig_argument_initialize_spec > quxlang::
     }
 
     bool runtime_attachment = (typeis< attached_type_reference >(from) || typeis< attached_type_reference >(to)) &&
-        (parameter_runtime_type(from).has_value() || parameter_runtime_type(to).has_value());
+        (parameter_has_runtime_type(from) || parameter_has_runtime_type(to));
     if (runtime_attachment || typeis< nvalue_slot >(from) || typeis< nvalue_slot >(to))
     {
         co_return std::nullopt;

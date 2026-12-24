@@ -21,10 +21,10 @@ namespace quxlang
     struct symbol_type_spec
     {
         using query = symbol_type_query;
-        using dependencies = rpnx::typelist< body_parent, published_name_info, vm_procedure3_query, class_type_query, enum_info_query, flagset_info_query, functum_overloads_query, subtag_binding_query, symboid_query, symbol_type_query, templex_builtins_query >;
+        using dependencies = rpnx::typelist< published_name_info, vm_procedure3_query, class_type_query, enum_info_query, flagset_info_query, functum_overloads_query, subtag_binding_query, symboid_query, symbol_type_query, templex_builtins_query >;
     };
 
-    rpnx::querygraph::coroutine< symbol_type_spec > symbol_type_impl(type_symbol input);
+    rpnx::querygraph::coroutine< symbol_type_spec > symbol_type_impl(type_symbol const& input);
 } // namespace quxlang
 
 #endif // QUXLANG_QUERIES_SPECS_SYMBOL_TYPE_SPEC_HEADER_GUARD

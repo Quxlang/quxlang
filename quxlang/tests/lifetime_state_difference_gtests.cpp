@@ -100,6 +100,43 @@ namespace quxlang::vmir2
         RecordProperty("cleanup_sequence_nodes", static_cast<int>(graph.node_count()));
     }
 
+    TEST(LifetimeTransitionGraph, DirectAndSharedPlansAgreeOnCleanupOrder)
+    {
+        functanoid_routine3 routine;
+        routine.local_types.resize(13, {.type = int_type{.bits = 32, .has_sign = false}});
+        state_map source;
+        for (std::uint64_t index = 0; index < routine.local_types.size(); ++index)
+        {
+            source[local_index(index)] = {.stage = slot_stage::full, .storage_valid = true};
+        }
+        source[local_index(2)].nontrivial_dtor = dtor_spec{.func = submember{.of = absolute_module_reference{"TEST"}, .name = "DESTROY"}};
+        source[local_index(2)].delegate_of = local_index(1);
+        source[local_index(2)].struct_delegate_selector = struct_init_field_selector{.field_ordinal = 0};
+        source[local_index(6)].persistent_storage = true;
+        source[local_index(7)].retained_storage = true;
+        source[local_index(9)].lifecycle_phase = struct_lifecycle_phase{.on_value = local_index(8), .publish_on_normal_exit = true};
+        routine.asynchronous_cleanup_slots.insert(local_index(10));
+        lifetime_transition_graph graph(routine);
+        state_map target = source;
+        for (std::uint64_t step = 0; step <= routine.local_types.size(); ++step)
+        {
+            for (auto kind : {lifetime_transition_kind::normal_exit, lifetime_transition_kind::control_flow, lifetime_transition_kind::exceptional_exit,
+                              lifetime_transition_kind::instruction, lifetime_transition_kind::retained_exit})
+            {
+                auto expected = graph.flatten(graph.select(source, target, kind));
+                auto actual = graph.actions(source, target, kind);
+                ASSERT_EQ(expected.size(), actual.size());
+                for (std::size_t index = 0; index < expected.size(); ++index)
+                {
+                    EXPECT_EQ(expected[index].kind, actual[index].kind);
+                    EXPECT_EQ(expected[index].slot, actual[index].slot);
+                    EXPECT_EQ(expected[index].completed, actual[index].completed);
+                }
+            }
+            target.erase(local_index((step * 5) % routine.local_types.size()));
+        }
+    }
+
     TEST(LifetimeTransitionGraph, SparseTransitionsSkipSharedSourceSubtrees)
     {
         functanoid_routine3 routine;

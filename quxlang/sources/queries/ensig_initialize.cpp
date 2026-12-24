@@ -7,6 +7,7 @@
 #include <quxlang/macros.hpp>
 #include <quxlang/manipulators/typeutils.hpp>
 
+#include <algorithm>
 #include <limits>
 
 rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_initialize_impl(ensig_initialization input)
@@ -115,11 +116,8 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         {
             return std::nullopt;
         }
-        type_symbol target = this_type.template get_as< nvalue_slot >().target;
-        if (typeis< thistype >(target) && !typeis< void_type >(input.type_of_this))
-        {
-            target = input.type_of_this;
-        }
+        type_symbol const& declared_target = this_type.template get_as< nvalue_slot >().target;
+        type_symbol const& target = typeis< thistype >(declared_target) ? input.type_of_this : declared_target;
         if (!target.template type_is< array_type >())
         {
             return std::nullopt;
@@ -146,91 +144,50 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
     instatype result;
     temploid_instanciation_parameter_set deduced_templates;
 
-    auto co_substitute_formal_this_type =
-        [&](auto&& self, type_symbol type) -> rpnx::querygraph::coroutine< ensig_initialize_spec >::cosubroutine< type_symbol >
+    auto substitute_formal_this_type = [&](auto&& self, type_symbol& type) -> void
     {
         if (typeis< thistype >(type))
         {
-            co_return input.type_of_this;
+            type = input.type_of_this;
         }
-        if (typeis< ptrref_type >(type))
+        else if (typeis< ptrref_type >(type))
         {
-            ptrref_type output = as< ptrref_type >(type);
-            output.target = co_await self(self, output.target);
-            co_return output;
+            self(self, as< ptrref_type >(type).target);
         }
-        if (typeis< nvalue_slot >(type))
+        else if (typeis< nvalue_slot >(type))
         {
-            nvalue_slot output = as< nvalue_slot >(type);
-            output.target = co_await self(self, output.target);
-            co_return output;
+            self(self, as< nvalue_slot >(type).target);
         }
-        if (typeis< dvalue_slot >(type))
+        else if (typeis< dvalue_slot >(type))
         {
-            dvalue_slot output = as< dvalue_slot >(type);
-            output.target = co_await self(self, output.target);
-            co_return output;
+            self(self, as< dvalue_slot >(type).target);
         }
-        if (typeis< attached_type_reference >(type))
+        else if (typeis< attached_type_reference >(type))
         {
-            attached_type_reference output = as< attached_type_reference >(type);
-            output.carrying_type = co_await self(self, output.carrying_type);
-            output.attached_symbol = co_await self(self, output.attached_symbol);
-            co_return output;
+            auto& attached = as< attached_type_reference >(type);
+            self(self, attached.carrying_type);
+            self(self, attached.attached_symbol);
         }
-        if (typeis< array_type >(type))
+        else if (typeis< array_type >(type))
         {
-            array_type output = as< array_type >(type);
-            output.element_type = co_await self(self, output.element_type);
-            co_return output;
+            self(self, as< array_type >(type).element_type);
         }
-        if (typeis< procedure_type >(type))
+        else if (typeis< procedure_type >(type))
         {
-            procedure_type output = as< procedure_type >(type);
-            for (type_symbol& param_type : output.signature.params.positional)
+            auto& signature = as< procedure_type >(type).signature;
+            for (auto& parameter : signature.params.positional)
             {
-                param_type = co_await self(self, param_type);
+                self(self, parameter);
             }
-            for (auto& [name, param_type] : output.signature.params.named)
+            for (auto& [name, parameter] : signature.params.named)
             {
-                (void)name;
-                param_type = co_await self(self, param_type);
+                self(self, parameter);
             }
-            if (output.signature.return_type.has_value())
+            if (signature.return_type)
             {
-                output.signature.return_type = co_await self(self, *output.signature.return_type);
-            }
-            co_return output;
-        }
-        co_return type;
-    };
-
-    auto co_initialize_argument_type =
-        [&](type_symbol const& from, type_symbol const& to) -> rpnx::querygraph::coroutine< ensig_initialize_spec >::cosubroutine< std::optional< type_symbol > >
-    {
-        bool binds_complete_type = typeis< type_temploidic >(to) || typeis< thistype >(to);
-        if (binds_complete_type || is_ref(from) == is_ref(to))
-        {
-            std::optional< pseudotype_match_result > matched = co_await rpnx::querygraph::request< pseudotype_match_query >(pseudotype_match_input{
-                .pseudotype = to,
-                .type = from,
-            });
-            if (matched.has_value())
-            {
-                co_return from;
+                self(self, *signature.return_type);
             }
         }
-
-        if (input.adaptations == allowed_adaptations::none)
-        {
-            co_return std::nullopt;
-        }
-
-        co_return co_await rpnx::querygraph::request< ensig_argument_initialize_query >(argument_init_input{
-            .from = from,
-            .to = to,
-            .adaptations = input.adaptations,
-        });
     };
 
     auto co_initialize_parameter =
@@ -247,7 +204,7 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         type_symbol formal_type = formal.type;
         if (!typeis< void_type >(input.type_of_this))
         {
-            formal_type = co_await co_substitute_formal_this_type(co_substitute_formal_this_type, formal_type);
+            substitute_formal_this_type(substitute_formal_this_type, formal_type);
         }
 
         type_symbol actual_type = parameter_instantiation_type(actual);
@@ -261,44 +218,67 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         if (!formal.template_parameter.has_value() && named_pack != actual_pack) co_return std::nullopt;
         if (formal.is_execution_controller)
         {
-            if (!is_ref(formal_type)) actual_type = remove_ref(actual_type);
+            if (!is_ref(formal_type)) actual_type = remove_ref(std::move(actual_type));
             else if (!is_ref(actual_type)) actual_type = make_mref(std::move(actual_type));
         }
-        std::optional< type_symbol > initialized_type;
         if (formal.template_parameter.has_value())
         {
             if (*formal.template_parameter == template_parameter_kind::class_ && is_ref(actual_type))
             {
                 co_return std::nullopt;
             }
-            initialized_type = actual_type;
         }
         else
         {
-            initialized_type = co_await co_initialize_argument_type(actual_type, formal_type);
-        }
-        if (!initialized_type.has_value())
-        {
-            co_return std::nullopt;
+            bool const binds_complete_type = typeis< type_temploidic >(formal_type) || typeis< thistype >(formal_type);
+            if (binds_complete_type || is_ref(actual_type) == is_ref(formal_type))
+            {
+                auto const& direct_match = co_await rpnx::querygraph::request< pseudotype_match_query >(pseudotype_match_input{
+                    .pseudotype = formal_type,
+                    .type = actual_type,
+                });
+                if (direct_match)
+                {
+                    if (!merge_pseudotype_matches(deduced_templates, *direct_match))
+                    {
+                        co_return std::nullopt;
+                    }
+                    co_return make_type_instantiation(std::move(actual_type));
+                }
+            }
+            if (input.adaptations == allowed_adaptations::none)
+            {
+                co_return std::nullopt;
+            }
+            auto const& adapted = co_await rpnx::querygraph::request< ensig_argument_initialize_query >(argument_init_input{
+                .from = std::move(actual_type),
+                .to = formal_type,
+                .adaptations = input.adaptations,
+            });
+            if (!adapted)
+            {
+                co_return std::nullopt;
+            }
+            actual_type = *adapted;
         }
 
-        std::optional< pseudotype_match_result > match_results = co_await rpnx::querygraph::request< pseudotype_match_query >(pseudotype_match_input{
-            .pseudotype = formal_type,
-            .type = *initialized_type,
+        auto const& match_results = co_await rpnx::querygraph::request< pseudotype_match_query >(pseudotype_match_input{
+            .pseudotype = std::move(formal_type),
+            .type = actual_type,
         });
-        if (!match_results.has_value() || !merge_pseudotype_matches(deduced_templates, *match_results))
+        if (!match_results || !merge_pseudotype_matches(deduced_templates, *match_results))
         {
             co_return std::nullopt;
         }
 
         if (actual_is_value)
         {
-            auto value = actual.template get_as< parameter_value_instantiation >();
-            value.type = *initialized_type;
-            co_return value;
+            co_return parameter_value_instantiation{
+                .type = std::move(actual_type),
+                .value = as< parameter_value_instantiation >(actual).value,
+            };
         }
-
-        co_return make_type_instantiation(*initialized_type);
+        co_return make_type_instantiation(std::move(actual_type));
     };
 
     auto co_defaulted_parameter =
@@ -312,7 +292,7 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         type_symbol formal_type = formal.type;
         if (!typeis< void_type >(input.type_of_this))
         {
-            formal_type = co_await co_substitute_formal_this_type(co_substitute_formal_this_type, formal_type);
+            substitute_formal_this_type(substitute_formal_this_type, formal_type);
         }
         if (formal.is_execution_controller && is_ref(formal_type))
         {
@@ -363,6 +343,7 @@ rpnx::querygraph::coroutine< quxlang::ensig_initialize_spec > quxlang::ensig_ini
         result.named[name] = co_await co_defaulted_parameter(formal);
     }
 
+    result.positional.reserve(std::max(preargs.positional.size(), fixed_positional_count));
     for (std::size_t i = 0; i < preargs.positional.size(); i++)
     {
         auto const& formal = positional_formal_for(ensig.interface, pack_index, i);

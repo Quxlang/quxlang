@@ -24,7 +24,7 @@ namespace quxlang::detail
 
 rpnx::querygraph::coroutine< quxlang::constexpr_bool_spec > quxlang::constexpr_bool_impl(constexpr_input input)
 {
-    auto eval = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_bool_helpers::make_v3_input(std::move(input)));
+    auto const& eval = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_bool_helpers::make_v3_input(std::move(input)));
     auto result_it = eval.values.find(constexpr_primary_result_id);
     if (result_it == eval.values.end())
     {
@@ -37,19 +37,13 @@ rpnx::querygraph::coroutine< quxlang::constexpr_bool_spec > quxlang::constexpr_b
     }
     auto const& bytes = as< antestatal_primitive >(value).value;
 
-    if (bytes == std::vector{std::byte{0}})
+    if (bytes.size() == 1 && bytes.front() == std::byte{0})
     {
-
         co_return false;
     }
-    else if (bytes == std::vector{std::byte{1}})
+    if (bytes.size() == 1 && bytes.front() == std::byte{1})
     {
         co_return true;
     }
-    else
-
-    {
-        throw compiler_bug("shouldnt get here");
-    }
-
+    throw compiler_bug("shouldnt get here");
 }

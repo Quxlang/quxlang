@@ -24,7 +24,10 @@
 #include <quxlang/queries/specs/output_cortado_input_spec.hpp>
 #include <quxlang/queries/specs/output_list_spec.hpp>
 #include <quxlang/queries/specs/output_llvm_backend_options_spec.hpp>
-#include <quxlang/queries/specs/output_llvm_catalog_spec.hpp>
+#include <quxlang/queries/specs/llvm_component_entry_spec.hpp>
+#include <quxlang/queries/specs/llvm_component_objects_spec.hpp>
+#include <quxlang/queries/specs/llvm_component_procedures_spec.hpp>
+#include <quxlang/queries/specs/llvm_component_types_spec.hpp>
 #include <quxlang/queries/specs/output_llvm_type_ordinals_spec.hpp>
 #include <quxlang/queries/specs/output_steppings_spec.hpp>
 #include <quxlang/queries/specs/subdeclarations_of_spec.hpp>
@@ -65,7 +68,16 @@ auto quxlang::detail::register_compiler_querygraph_handlers_14(compiler_querygra
     graph.register_memoized_handler< output_llvm_backend_options_spec >(output_llvm_backend_options_impl);
     graph.register_memoized_handler< output_cortado_backend_options_spec >(output_cortado_backend_options_impl);
     graph.register_memoized_handler< output_cortado_input_spec >(output_cortado_input_impl);
-    graph.register_memoized_handler< output_llvm_catalog_spec >(output_llvm_catalog_impl);
+    graph.register_memoized_handler< llvm_output_unit_tests_spec >(llvm_output_unit_tests_impl);
+    graph.register_memoized_handler< llvm_attribute_detectors_spec >(llvm_attribute_detectors_impl);
+    graph.register_memoized_handler< llvm_component_entry_spec >(llvm_component_entry_impl);
+    graph.register_memoized_handler< llvm_procedure_prefetch_spec >(llvm_procedure_prefetch_impl);
+    graph.register_memoized_handler< llvm_runtime_procedure_spec >(llvm_runtime_procedure_impl);
+    graph.register_memoized_handler< llvm_component_procedures_spec >(llvm_component_procedures_impl);
+    graph.register_memoized_handler< llvm_component_imports_spec >(llvm_component_imports_impl);
+    graph.register_memoized_handler< llvm_component_objects_spec >(llvm_component_objects_impl);
+    graph.register_memoized_handler< llvm_type_declaration_spec >(llvm_type_declaration_impl);
+    graph.register_memoized_handler< llvm_component_implicit_types_spec >(llvm_component_implicit_types_impl);
     graph.register_memoized_handler< llvm_compilation_unit_identities_spec >(llvm_compilation_unit_identities_impl);
     graph.register_memoized_handler< output_llvm_type_ordinals_spec >(output_llvm_type_ordinals_impl);
     graph.register_memoized_handler< output_list_spec >(output_list_impl);

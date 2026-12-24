@@ -9,11 +9,9 @@
 
 #include "quxlang/manipulators/typeutils.hpp"
 
-
-
-
-rpnx::querygraph::coroutine< quxlang::vm_procedure3_spec > quxlang::vm_procedure3_impl(instanciation_reference input)
+rpnx::querygraph::coroutine< quxlang::vm_procedure3_spec > quxlang::vm_procedure3_impl(vm_procedure3_query::input_type const& key)
 {
+    auto const& input = key.get();
     assert(!type_is_contextual(input));
     if (input.temploid.templexoid.type_is< subsymbol >())
     {

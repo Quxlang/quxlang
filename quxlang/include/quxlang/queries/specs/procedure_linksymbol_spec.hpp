@@ -16,7 +16,7 @@ namespace quxlang
         using dependencies = rpnx::typelist< symboid_query >;
     };
 
-    rpnx::querygraph::coroutine< procedure_linksymbol_spec > procedure_linksymbol_impl(ast2_procedure_ref input);
+    rpnx::querygraph::coroutine< procedure_linksymbol_spec > procedure_linksymbol_impl(ast2_procedure_ref const& input);
 } // namespace quxlang
 
 #endif // QUXLANG_QUERIES_SPECS_PROCEDURE_LINKSYMBOL_SPEC_HEADER_GUARD

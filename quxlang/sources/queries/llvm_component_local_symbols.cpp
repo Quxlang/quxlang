@@ -8,14 +8,18 @@ rpnx::querygraph::coroutine< quxlang::llvm_global_is_local_to_component_spec > q
 {
     llvm_component_query_input const& component = input.component;
     type_symbol const& symbol = input.symbol;
-    llvm_component_catalog const& catalog = co_await rpnx::querygraph::request< output_llvm_catalog_query >(component);
-    if (symbol.type_is< builtin_symbol >() || !catalog.object_reference_types.contains(symbol) ||
-        !catalog.whole_module_output_kind.has_value() || !is_executable_output(*catalog.whole_module_output_kind))
+    auto const& entry = co_await rpnx::querygraph::request< llvm_component_entry_query >(component);
+    if (symbol.type_is< builtin_symbol >() || !is_executable_output(entry.kind))
+    {
+        co_return false;
+    }
+    auto const& objects = co_await rpnx::querygraph::request< llvm_component_objects_query >(component);
+    if (!objects.contains(symbol))
     {
         co_return false;
     }
 
-    // Each phase has a single catalog for all of its steppings.
+    // Each component shares its object definitions across steppings.
     std::vector< llvm_output_query_input > const& identities = co_await rpnx::querygraph::request< llvm_output_component_identities_query >(component.output_name);
     for (llvm_output_query_input const& identity : identities)
     {
@@ -23,8 +27,8 @@ rpnx::querygraph::coroutine< quxlang::llvm_global_is_local_to_component_spec > q
         {
             continue;
         }
-        llvm_component_catalog const& other = co_await rpnx::querygraph::request< output_llvm_catalog_query >({component.output_name, identity.component});
-        if (other.object_reference_types.contains(symbol))
+        auto const& other = co_await rpnx::querygraph::request< llvm_component_objects_query >({component.output_name, identity.component});
+        if (other.contains(symbol))
         {
             co_return false;
         }
@@ -36,9 +40,9 @@ rpnx::querygraph::coroutine< quxlang::llvm_procedure_is_local_to_component_spec 
 {
     llvm_component_query_input const& component = input.component;
     type_symbol const& symbol = input.symbol;
-    llvm_component_catalog const& catalog = co_await rpnx::querygraph::request< output_llvm_catalog_query >(component);
-    if (!catalog.inlinable_functions.contains(symbol) || catalog.assembly_referenced_procedures.contains(symbol) ||
-        !catalog.whole_module_output_kind.has_value() || !is_executable_output(*catalog.whole_module_output_kind))
+    auto const& entry = co_await rpnx::querygraph::request< llvm_component_entry_query >(component);
+    auto const& procedures = co_await rpnx::querygraph::request< llvm_component_procedures_query >(component);
+    if (!is_executable_output(entry.kind) || !procedures.inlinable_functions.contains(symbol) || procedures.assembly_referenced_procedures.contains(symbol))
     {
         co_return false;
     }
@@ -55,8 +59,11 @@ rpnx::querygraph::coroutine< quxlang::llvm_procedure_is_local_to_component_spec 
         {
             continue;
         }
-        llvm_component_catalog const& other = co_await rpnx::querygraph::request< output_llvm_catalog_query >({component.output_name, identity.component});
-        if (other.procedure_linksymbols.contains(symbol))
+        llvm_component_query_input key{component.output_name, identity.component};
+        auto const& other_entry = co_await rpnx::querygraph::request< llvm_component_entry_query >(key);
+        auto const& other = co_await rpnx::querygraph::request< llvm_component_procedures_query >(key);
+        if (symbol == other_entry.target_name || other.inlinable_functions.contains(symbol) ||
+            other.asm_functions.contains(symbol) || other.asm_callable_interfaces.contains(symbol))
         {
             co_return false;
         }

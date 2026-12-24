@@ -7,8 +7,6 @@
 
 namespace quxlang::vmir2::detail
 {
-    /** Returns the concrete functanoid represented by a symbol, if any. */
-    auto concrete_functanoid_from_symbol(type_symbol const& symbol) -> std::optional< type_symbol >;
     /** Adds a required concrete functanoid or reports an invalid VMIR reference. */
     void add_functanoid(std::set< type_symbol >& result, type_symbol const& symbol);
     /** Adds a symbol when it represents a concrete functanoid. */
@@ -20,7 +18,7 @@ namespace quxlang::vmir2::detail
     /** Adds a non-local, non-functanoid antestatal global. */
     void add_antestatal_global(std::set< type_symbol >& result, type_symbol const& symbol);
     /** Adds a type and recursively contained type components. */
-    void add_type_and_components(std::set< type_symbol >& result, type_symbol type);
+    void add_type_and_components(std::set< type_symbol >& result, type_symbol const& type);
     /** Returns whether a type can require a separately queried layout. */
     auto type_might_have_layout(type_symbol const& type) -> bool;
     /** Adds types exposed by a routine's reachable surface. */

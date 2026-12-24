@@ -5,9 +5,10 @@
 
 #include <quxlang/vmir2/lifetime_state_map.hpp>
 
+#include <array>
 #include <cstddef>
-#include <utility>
-#include <vector>
+#include <cstdint>
+#include <limits>
 
 namespace quxlang::vmir2
 {
@@ -25,15 +26,20 @@ namespace quxlang::vmir2
         using node = typename lifetime_state_map< Key, Value >::snapshot_node;
         typename lifetime_state_map< Key, Value >::snapshot source_root = source.snapshot_root();
         typename lifetime_state_map< Key, Value >::snapshot target_root = target.snapshot_root();
-        std::vector< std::pair< node const*, node const* > > pending{{source_root.get(), target_root.get()}};
-        std::size_t work = 0;
-        while (!pending.empty())
+        // A compressed radix path has at most one pending sibling for each bit of the source key.
+        struct comparison
         {
-            std::pair< node const*, node const* > current = pending.back();
-            pending.pop_back();
+            node const* left;
+            node const* right;
+        };
+        std::array< comparison, std::numeric_limits< std::uint64_t >::digits + 1 > pending;
+        std::size_t count = 0;
+        pending[count++] = {source_root.get(), target_root.get()};
+        std::size_t work = 0;
+        while (count != 0)
+        {
+            auto [left, right] = pending[--count];
             ++work;
-            node const* left = current.first;
-            node const* right = current.second;
             if (left == nullptr || left == right) continue;
             if (right != nullptr && (left->maximum_key < right->minimum_key || right->maximum_key < left->minimum_key))
             {
@@ -61,17 +67,17 @@ namespace quxlang::vmir2
                 // The target occupies at most one side of the source's split.
                 node const* lower = right != nullptr && (right->minimum_key & left->branch_bit) == 0 ? right : nullptr;
                 node const* upper = right != nullptr && (right->minimum_key & left->branch_bit) != 0 ? right : nullptr;
-                pending.emplace_back(left->left.get(), lower);
-                pending.emplace_back(left->right.get(), upper);
+                pending[count++] = {left->left.get(), lower};
+                pending[count++] = {left->right.get(), upper};
             }
             else if (left->branch_bit < right->branch_bit)
             {
-                pending.emplace_back(left, (left->minimum_key & right->branch_bit) == 0 ? right->left.get() : right->right.get());
+                pending[count++] = {left, (left->minimum_key & right->branch_bit) == 0 ? right->left.get() : right->right.get()};
             }
             else
             {
-                pending.emplace_back(left->left.get(), right->left.get());
-                pending.emplace_back(left->right.get(), right->right.get());
+                pending[count++] = {left->left.get(), right->left.get()};
+                pending[count++] = {left->right.get(), right->right.get()};
             }
         }
         return work;

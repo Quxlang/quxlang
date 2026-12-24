@@ -58,6 +58,8 @@ namespace quxlang
             void add_functanoid3(type_symbol addr, functanoid_routine3 func);
             /// Adds a routine while materializing only the function-local snapshots selected by dependency scanning.
             void add_functanoid3(type_symbol addr, functanoid_routine3 func, std::set< static_snapshot_ref > const& required_snapshots);
+            /// Registers immutable VMIR whose owner outlives this interpreter. Snapshot storage remains local to this evaluation.
+            void add_functanoid3_view(type_symbol addr, std::reference_wrapper< functanoid_routine3 const > routine, std::set< static_snapshot_ref > const& required_snapshots);
             /// Registers an ASM procedure invocable that may be formed but cannot be called during constexpr evaluation.
             void add_constexpr_asm_procedure(type_symbol symbol);
             /// Shares the source index for diagnostics and instruction traces.

@@ -91,11 +91,11 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
     {
         throw detail::static_test_diagnostics::static_test_failure_error(input, "evaluating SKIP_TEST_IF", error.what());
     }
-    std::optional< vmir2::functanoid_routine3 > routine;
+    vmir2::functanoid_routine3 const* routine = nullptr;
 
     try
     {
-        routine = co_await rpnx::querygraph::request< quxlang::static_test_vmir_query >(input);
+        routine = &(co_await rpnx::querygraph::request< quxlang::static_test_vmir_query >(input));
     }
     catch (compiler_bug const& error)
     {
@@ -132,7 +132,7 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
 
         vmir2::ir2_constexpr_interpreter interp;
         interp.set_source_index(indexed_source_bundle);
-        machine_target_info machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
+        machine_target_info const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
         bool layoutless_target = cpu_is_layoutless(machine_info.cpu_type);
         if (!layoutless_target)
         {
@@ -303,7 +303,7 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
                         run_under_profiling_void("run_static_test add functanoid3",
                                                  [&]
                                                  {
-                                                     interp.add_functanoid3(funcname, dependency_routine, dependencies.static_snapshots);
+                                                     interp.add_functanoid3_view(funcname, std::cref(dependency_routine), dependencies.static_snapshots);
                                                  });
                         for (type_symbol const& symbol : dependencies.antestatal_globals)
                         {
@@ -397,7 +397,7 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
         run_under_profiling_void("run_static_test add root functanoid3",
                                  [&]
                                  {
-                                     interp.add_functanoid3(void_type{}, *routine, root_dependencies.static_snapshots);
+                                     interp.add_functanoid3_view(void_type{}, std::cref(*routine), root_dependencies.static_snapshots);
                                  });
 
         for (type_symbol const& root_type : layout_types)

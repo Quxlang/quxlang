@@ -15,7 +15,7 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
         throw quxlang::compiler_bug("Internal Compiler Error(this is a compiler bug): Cannot instanciate a non-function with 'function_instanciation' resolver");
     }
 
-    temploid_reference const& sel_ref = as< temploid_reference >(input.initializee);
+    temploid_reference& sel_ref = as< temploid_reference >(input.initializee);
     auto selected_kind = co_await rpnx::querygraph::request< symbol_type_query >(sel_ref);
 
     if (selected_kind == symbol_kind::template_)
@@ -30,28 +30,19 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
 
 
     // Get the overload?
-    auto formal_ensig = co_await rpnx::querygraph::request< temploid_formal_ensig_query >(sel_ref);
+    auto const& formal_ensig = co_await rpnx::querygraph::request< temploid_formal_ensig_query >(sel_ref);
     if (!formal_ensig.has_value())
     {
         throw quxlang::compiler_bug("function_instanciation received an overload reference without a resolvable formal ensig");
     }
-    type_symbol type_of_this = void_type{};
-    type_symbol member_symbol = sel_ref.templexoid;
-    while (typeis< instanciation_reference >(member_symbol))
-    {
-        member_symbol = as< instanciation_reference >(member_symbol).temploid.templexoid;
-    }
-    if (typeis< submember >(member_symbol))
-    {
-        type_of_this = as< submember >(member_symbol).of;
-    }
-    auto call_set = co_await rpnx::querygraph::request< function_ensig_init_with_query >(ensig_initialization{
-                                                                       .ensig = *formal_ensig,
-                                                                       .params = input.arguments,
-                                                                       .adaptations = input.adaptations,
-                                                                       .type_of_this = type_of_this,
-                                                                       .lookup_kind = input.lookup_kind,
-                                                                   });
+    auto const* member = function_member(sel_ref.templexoid);
+    auto const& call_set = co_await rpnx::querygraph::request< ensig_initialize_query >(ensig_initialization{
+        .ensig = *formal_ensig,
+        .params = std::move(input.arguments),
+        .adaptations = input.adaptations,
+        .type_of_this = member ? member->of : type_symbol(void_type{}),
+        .lookup_kind = input.lookup_kind,
+    });
 
     if (!call_set)
     {
@@ -61,7 +52,7 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
 
     instatype canonical_params = call_set.value();
 
-    auto declaration = co_await rpnx::querygraph::request< function_declaration_query >(sel_ref);
+    auto const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(sel_ref);
     if (declaration.has_value())
     {
         bool has_explicit_this = false;
@@ -76,56 +67,30 @@ rpnx::querygraph::coroutine< quxlang::function_instanciation_spec > quxlang::fun
 
         if (!has_explicit_this)
         {
-            auto rewrite_implied_this = [](parameter_instantiation& actual) -> void
-            {
-                auto rewrite_type = [](type_symbol type) -> std::optional< type_symbol >
-                {
-                    if (type.template type_is< ptrref_type >())
-                    {
-                        ptrref_type rewritten = type.template get_as< ptrref_type >();
-                        rewritten.target = thistype{};
-                        return rewritten;
-                    }
-                    if (type.template type_is< nvalue_slot >())
-                    {
-                        nvalue_slot rewritten = type.template get_as< nvalue_slot >();
-                        rewritten.target = thistype{};
-                        return rewritten;
-                    }
-                    if (type.template type_is< dvalue_slot >())
-                    {
-                        dvalue_slot rewritten = type.template get_as< dvalue_slot >();
-                        rewritten.target = thistype{};
-                        return rewritten;
-                    }
-                    return std::nullopt;
-                };
-
-                auto rewritten = rewrite_type(parameter_instantiation_type(actual));
-                if (!rewritten.has_value())
-                {
-                    return;
-                }
-
-                if (actual.template type_is< parameter_value_instantiation >())
-                {
-                    actual.template get_as< parameter_value_instantiation >().type = *rewritten;
-                }
-                else
-                {
-                    actual = make_type_instantiation(*rewritten);
-                }
-            };
-
             auto this_it = canonical_params.named.find("THIS");
             if (this_it != canonical_params.named.end())
             {
-                rewrite_implied_this(this_it->second);
+                auto& actual = this_it->second;
+                type_symbol& type = typeis< parameter_value_instantiation >(actual)
+                    ? as< parameter_value_instantiation >(actual).type
+                    : as< parameter_type_instantiation >(actual).type;
+                if (typeis< ptrref_type >(type))
+                {
+                    as< ptrref_type >(type).target = thistype{};
+                }
+                else if (typeis< nvalue_slot >(type))
+                {
+                    as< nvalue_slot >(type).target = thistype{};
+                }
+                else if (typeis< dvalue_slot >(type))
+                {
+                    as< dvalue_slot >(type).target = thistype{};
+                }
             }
         }
     }
 
-    instanciation_reference result{.temploid = sel_ref, .params = std::move(canonical_params)};
+    instanciation_reference result{.temploid = std::move(sel_ref), .params = std::move(canonical_params)};
     bool deferred_controller = declaration.has_value() && declaration->header.executes_as_coroutine(result.params) &&
         is_template(parameter_instantiation_type(result.params.named.at("CONTROLLER")));
     if (deferred_controller)

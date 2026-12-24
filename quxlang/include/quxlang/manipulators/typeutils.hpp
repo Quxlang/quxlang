@@ -9,6 +9,7 @@
 #include <quxlang/data/basic_types.hpp>
 #include "quxlang/macros.hpp"
 #include "quxlang/variant_utils.hpp"
+#include <utility>
 
 namespace quxlang
 {
@@ -33,6 +34,8 @@ namespace quxlang
         auto strip_intertype_locations(intertype inter) -> intertype;
         /** Removes source locations from a signature type. */
         auto strip_sigtype_locations(sigtype sig) -> sigtype;
+        /** Finds the enclosing type symbol, skipping the intermediate overload selection of an instantiation. */
+        auto enclosing_type(type_symbol const& input) -> type_symbol const*;
     } // namespace detail
 
     struct codegen_invocation_args;
@@ -54,6 +57,9 @@ namespace quxlang
     std::string to_string(argif const& ref);
     std::string to_string(expression const& expr);
     std::string to_string(expression const& expr, bool print_locations);
+    /** Determines whether a parameter has a runtime carrier without copying its type. */
+    auto parameter_has_runtime_type(type_symbol const& parameter_type) -> bool;
+
     /** Returns a runtime carrier, excluding literal values and VOID symbol bindings or references to those bindings. */
     auto parameter_runtime_type(type_symbol const& parameter_type) -> std::optional< type_symbol >;
 
@@ -67,7 +73,7 @@ namespace quxlang
     temploid_ensig strip_source_locations(temploid_ensig ref);
     paratype strip_source_locations(paratype ref);
 
-    bool is_ref(type_symbol type);
+    bool is_ref(type_symbol const& type);
 
     bool is_template(type_symbol const& ref);
 
@@ -100,7 +106,7 @@ namespace quxlang
         // for case 2, that should be a mutable reference.
         if (!is_ref(t))
         {
-            return make_mref(t);
+            return make_mref(std::move(t));
         }
         else
         {
@@ -114,18 +120,19 @@ namespace quxlang
         {
             if (ref.get_as< ptrref_type >().ptr_class == pointer_class::ref)
             {
-                auto const& pref = ref.get_as< ptrref_type >();
+                auto& pref = ref.get_as< ptrref_type >();
                 if (pref.qual == qualifier::constant)
                 {
                     throw quxlang::semantic_compilation_error("can't convert from CONST to MUT");
                 }
-                return ptrref_type{.target = pref.target, .ptr_class = pointer_class::ref, .qual = qualifier::mut, .is_ibc = pref.is_ibc};
+                pref.qual = qualifier::mut;
+                return ref;
             }
-            return ptrref_type{.target = ref, .ptr_class = pointer_class::ref, .qual = qualifier::mut};
+            return ptrref_type{.target = std::move(ref), .ptr_class = pointer_class::ref, .qual = qualifier::mut};
         }
         else if (typeis< nvalue_slot >(ref))
         {
-            return ptrref_type{.target = ref.get_as< nvalue_slot >().target, .ptr_class = pointer_class::ref, .qual = qualifier::mut};
+            return ptrref_type{.target = std::move(ref.get_as< nvalue_slot >().target), .ptr_class = pointer_class::ref, .qual = qualifier::mut};
         }
         else
         {
@@ -133,19 +140,30 @@ namespace quxlang
         }
     }
 
+    /** Reuses the existing reference and its aliasing qualification when only the access qualifier changes. */
+    inline type_symbol make_qualified_ref(type_symbol ref, qualifier access)
+    {
+        if (is_ref(ref))
+        {
+            as< ptrref_type >(ref).qual = access;
+            return ref;
+        }
+        return ptrref_type{.target = remove_ref(std::move(ref)), .ptr_class = pointer_class::ref, .qual = access};
+    }
+
     inline type_symbol make_wref(type_symbol ref)
     {
-        return ptrref_type{.target = remove_ref(ref), .ptr_class = pointer_class::ref, .qual = qualifier::write, .is_ibc = is_ref(ref) ? ref.as< ptrref_type >().is_ibc : std::optional< bool >{false}};
+        return make_qualified_ref(std::move(ref), qualifier::write);
     }
 
     inline type_symbol make_tref(type_symbol ref)
     {
-        return ptrref_type{.target = remove_ref(ref), .ptr_class = pointer_class::ref, .qual = qualifier::temp, .is_ibc = is_ref(ref) ? ref.as< ptrref_type >().is_ibc : std::optional< bool >{false}};
+        return make_qualified_ref(std::move(ref), qualifier::temp);
     }
 
     inline type_symbol make_cref(type_symbol ref)
     {
-        return ptrref_type{.target = remove_ref(ref), .ptr_class = pointer_class::ref, .qual = qualifier::constant, .is_ibc = is_ref(ref) ? ref.as< ptrref_type >().is_ibc : std::optional< bool >{false}};
+        return make_qualified_ref(std::move(ref), qualifier::constant);
     }
 
     inline type_symbol create_nslot(type_symbol ref, cxx_source_location loc = cxx_source_location::current())
@@ -157,9 +175,7 @@ namespace quxlang
         return nvalue_slot{std::move(ref)};
     }
 
-    bool is_ref(type_symbol type);
-
-    inline bool is_ref_implicitly_convertible_by_syntax(type_symbol from, type_symbol to)
+    inline bool is_ref_implicitly_convertible_by_syntax(type_symbol const& from, type_symbol const& to)
     {
         QUXLANG_ASSERT(is_ref(from));
         QUXLANG_ASSERT(is_ref(to));
@@ -206,7 +222,7 @@ namespace quxlang
         return false;
     }
 
-    inline bool is_ref(type_symbol type)
+    inline bool is_ref(type_symbol const& type)
     {
         if (!typeis< ptrref_type >(type))
         {
@@ -223,7 +239,7 @@ namespace quxlang
         return true;
     }
 
-    inline bool is_ptr(type_symbol type)
+    inline bool is_ptr(type_symbol const& type)
     {
         if (typeis< ptrref_type >(type))
         {
@@ -263,7 +279,7 @@ namespace quxlang
     {
         if (typeis< ptrref_type >(type))
         {
-            return as< ptrref_type >(type).target;
+            return std::move(as< ptrref_type >(type).target);
         }
         else
         {
@@ -271,7 +287,7 @@ namespace quxlang
         }
     }
 
-    inline bool is_const_ref(type_symbol type)
+    inline bool is_const_ref(type_symbol const& type)
     {
         if (typeis< ptrref_type >(type))
         {
@@ -280,7 +296,7 @@ namespace quxlang
         return false;
     }
 
-    inline bool is_write_ref(type_symbol type)
+    inline bool is_write_ref(type_symbol const& type)
     {
         if (typeis< ptrref_type >(type))
         {
@@ -289,7 +305,7 @@ namespace quxlang
         return false;
     }
 
-    inline bool is_temp_ref(type_symbol type)
+    inline bool is_temp_ref(type_symbol const& type)
     {
         if (typeis< ptrref_type >(type))
         {
@@ -298,7 +314,7 @@ namespace quxlang
         return false;
     }
 
-    inline bool is_mut_ref(type_symbol type)
+    inline bool is_mut_ref(type_symbol const& type)
     {
 
         if (typeis< ptrref_type >(type))
@@ -308,7 +324,7 @@ namespace quxlang
         return false;
     }
 
-    inline bool is_auto_ref(type_symbol type)
+    inline bool is_auto_ref(type_symbol const& type)
     {
         if (typeis< ptrref_type >(type))
         {
@@ -323,21 +339,32 @@ namespace quxlang
         {
             if (as< ptrref_type >(type).ptr_class == pointer_class::ref)
             {
-                return as< ptrref_type >(type).target;
+                return std::move(as< ptrref_type >(type).target);
             }
         }
         else if (typeis< nvalue_slot >(type))
         {
-            return as< nvalue_slot >(type).target;
+            return std::move(as< nvalue_slot >(type).target);
         }
         else if (typeis< dvalue_slot >(type))
         {
-            return as< dvalue_slot >(type).target;
+            return std::move(as< dvalue_slot >(type).target);
         }
         return type;
     }
 
-    std::optional< type_symbol > type_parent(type_symbol input);
+    std::optional< type_symbol > type_parent(type_symbol const& input);
+
+    /** Returns the member that declares a function, including nested instantiations. */
+    inline auto function_member(type_symbol const& input) -> submember const*
+    {
+        type_symbol const* symbol = &input;
+        while (typeis< instanciation_reference >(*symbol))
+        {
+            symbol = &as< instanciation_reference >(*symbol).temploid.templexoid;
+        }
+        return typeis< submember >(*symbol) ? &as< submember >(*symbol) : nullptr;
+    }
 
     inline bool type_is_contextual(type_symbol const& ref);
     inline bool is_contextual(type_symbol const& ref)
@@ -382,14 +409,11 @@ namespace quxlang
             }
             return std::nullopt;
         }
-        else if (auto parent = type_parent(ref); !parent.has_value())
+        if (auto const* parent = detail::enclosing_type(ref))
         {
-            return std::nullopt;
+            return get_root_module(*parent);
         }
-        else
-        {
-            return get_root_module(parent.value());
-        }
+        return std::nullopt;
     }
 
     inline bool type_is_contextual(type_symbol const& ref)
@@ -432,19 +456,9 @@ namespace quxlang
         {
             return true;
         }
-        else if (auto parent = type_parent(ref); !parent.has_value())
-        {
-            return false;
-        }
-        else
-        {
-            auto parent2 = type_parent(ref);
-            assert(parent2.has_value());
-            return type_is_contextual(parent2.value());
-        }
+        auto const* parent = detail::enclosing_type(ref);
+        return parent && type_is_contextual(*parent);
     }
-
-    std::optional< type_symbol > type_parent(type_symbol input);
 
     type_symbol with_context(type_symbol const& ref, type_symbol const& context);
 
@@ -458,7 +472,7 @@ namespace quxlang
      */
     instatype instantiate_declared_overload(temploid_ensig const& ensig);
 
-    inline bool is_primitive(type_symbol sym)
+    inline bool is_primitive(type_symbol const& sym)
     {
         return typeis< int_type >(sym) || typeis< float_type >(sym) || typeis< bool_type >(sym) || typeis< ptrref_type >(sym) || typeis< readonly_constant >(sym) || typeis< byte_type >(sym) || typeis< address_type >(sym);
     }

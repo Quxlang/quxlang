@@ -16,6 +16,25 @@ namespace quxlang::vmir2
     /** Returns blocks reachable for dependency gathering in the selected execution mode. */
     auto reachable_blocks(functanoid_routine3 const& routine, dependency_set set, std::optional< compilation_policies > const& policies = std::nullopt) -> std::set< block_index >;
 
+    /** A dependency scan reuses the same reachable blocks across all requirements of one routine. */
+    struct routine_dependency_path
+    {
+        functanoid_routine3 const& routine;
+        dependency_set set;
+        std::set< block_index > reachable = reachable_blocks(routine, set);
+
+        auto local_slots() const -> std::set< local_index >;
+        auto static_snapshots() const -> std::set< static_snapshot_ref >;
+        void validate() const;
+        auto instantiated_functanoids(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >;
+        auto antestatal_globals(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >;
+        auto global_roots() const -> std::set< type_symbol >;
+        auto type_placements(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >;
+        auto struct_runtime_infos() const -> std::set< type_symbol >;
+        auto fusion_layouts() const -> std::set< type_symbol >;
+        auto materialized_type_indices(std::set< static_snapshot_ref > const& snapshots) const -> std::set< type_symbol >;
+    };
+
     /** Returns ABI and instruction slots required by blocks reachable in the selected execution mode. */
     auto reachable_local_slots(functanoid_routine3 const& routine, dependency_set set) -> std::set< local_index >;
 
@@ -54,6 +73,9 @@ namespace quxlang::vmir2
      * Returns type-placement inputs directly required by one VMIR2 routine.
      */
     auto directly_required_type_placements(functanoid_routine3 const& routine, dependency_set set) -> std::set< type_symbol >;
+
+    /** Selects class-layout inputs from previously computed type placements. */
+    auto directly_required_struct_layouts(std::set< type_symbol > const& placements) -> std::set< type_symbol >;
 
     /**
      * Returns class-layout inputs directly required by one VMIR2 routine.

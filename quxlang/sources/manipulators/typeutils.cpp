@@ -97,36 +97,45 @@ namespace quxlang
             expand(expand, parameter.first, parameter_instantiation_type(parameter.second));
     }
 
-
-    auto parameter_runtime_type(type_symbol const& parameter_type) -> std::optional< type_symbol >
+    static auto find_parameter_runtime_type(type_symbol const& parameter_type) -> type_symbol const*
     {
         if (is_omitted_argument_type(parameter_type))
-            return std::nullopt;
+            return nullptr;
         if (parameter_type.type_is< composite_type >() && parameter_type.get_as< composite_type >().is_pack_schema)
-            return std::nullopt;
+            return nullptr;
         if (is_ref(parameter_type))
         {
             type_symbol const& target = parameter_type.get_as< ptrref_type >().target;
             if (target.type_is< attached_type_reference >() && target.get_as< attached_type_reference >().carrying_type.type_is< void_type >())
             {
-                return std::nullopt;
+                return nullptr;
             }
         }
         if (typeis< void_type >(parameter_type) || typeis< null_type >(parameter_type) || typeis< numeric_literal_type >(parameter_type) || typeis< string_literal_type >(parameter_type))
         {
-            return std::nullopt;
+            return nullptr;
         }
         if (!typeis< attached_type_reference >(parameter_type))
         {
-            return parameter_type;
+            return &parameter_type;
         }
 
         attached_type_reference const& attached = as< attached_type_reference >(parameter_type);
-        if (typeis< void_type >(attached.carrying_type))
+        return typeis< void_type >(attached.carrying_type) ? nullptr : &attached.carrying_type;
+    }
+
+    auto parameter_has_runtime_type(type_symbol const& parameter_type) -> bool
+    {
+        return find_parameter_runtime_type(parameter_type) != nullptr;
+    }
+
+    auto parameter_runtime_type(type_symbol const& parameter_type) -> std::optional< type_symbol >
+    {
+        if (type_symbol const* carrier = find_parameter_runtime_type(parameter_type))
         {
-            return std::nullopt;
+            return *carrier;
         }
-        return attached.carrying_type;
+        return std::nullopt;
     }
 
     /** Formats a value-template argument while preserving its value identity. */
@@ -1331,52 +1340,65 @@ namespace quxlang
         return rpnx::apply_visitor< bool >(ref, is_template_visitor{});
     }
 
-    std::optional< type_symbol > type_parent(type_symbol input)
+    auto detail::enclosing_type(type_symbol const& input) -> type_symbol const*
     {
         if (input.template type_is< subsymbol >())
         {
-            return as< subsymbol >(input).of;
+            return &as< subsymbol >(input).of;
         }
         else if (input.template type_is< subtag_type >())
         {
-            return as< subtag_type >(input).of;
+            return &as< subtag_type >(input).of;
         }
         else if (input.template type_is< ptrref_type >())
         {
-            return as< ptrref_type >(input).target;
+            return &as< ptrref_type >(input).target;
         }
         else if (input.template type_is< initialization_expression >())
         {
-            return as< initialization_expression >(input).initializee;
+            return &as< initialization_expression >(input).initializee;
         }
         else if (input.template type_is< initialization_reference >())
         {
-            return as< initialization_reference >(input).initializee;
+            return &as< initialization_reference >(input).initializee;
         }
         else if (input.template type_is< instanciation_reference >())
         {
-            return as< instanciation_reference >(input).temploid;
+            return &as< instanciation_reference >(input).temploid.templexoid;
         }
         else if (input.template type_is< temploid_reference >())
         {
-            return as< temploid_reference >(input).templexoid;
+            return &as< temploid_reference >(input).templexoid;
         }
         else if (input.template type_is< submember >())
         {
-            return as< submember >(input).of;
+            return &as< submember >(input).of;
         }
         else if (input.template type_is< static_local_ref >())
         {
-            return as< static_local_ref >(input).functanoid;
+            return &as< static_local_ref >(input).functanoid;
         }
         else if (input.template type_is< static_snapshot_ref >())
         {
-            return as< static_snapshot_ref >(input).functanoid;
+            return &as< static_snapshot_ref >(input).functanoid;
         }
         else
         {
-            return std::nullopt;
+            return nullptr;
         }
+    }
+
+    std::optional< type_symbol > type_parent(type_symbol const& input)
+    {
+        if (typeis< instanciation_reference >(input))
+        {
+            return as< instanciation_reference >(input).temploid;
+        }
+        if (auto const* parent = detail::enclosing_type(input))
+        {
+            return *parent;
+        }
+        return std::nullopt;
     }
 
     type_symbol with_context(type_symbol const& ref, type_symbol const& context)

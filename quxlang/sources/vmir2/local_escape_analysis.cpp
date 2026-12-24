@@ -184,7 +184,7 @@ auto quxlang::vmir2::analyze_local_escapes(functanoid_routine3 const& routine,
                         {
                             spend(1);
                             type_symbol type = parameter_instantiation_type(parameter);
-                            if (!parameter_runtime_type(type).has_value()) continue;
+                            if (!parameter_has_runtime_type(type)) continue;
                             if (summary == calls.end() || !summary->second.nonescaping_positional.contains(positional))
                             {
                                 parameter_address(value.args.positional.at(positional), type);
@@ -195,7 +195,7 @@ auto quxlang::vmir2::analyze_local_escapes(functanoid_routine3 const& routine,
                         {
                             spend(1);
                             type_symbol type = parameter_instantiation_type(parameter.second);
-                            if (parameter_runtime_type(type).has_value() && !named_nonescaping(parameter.first)) parameter_address(value.args.named.at(parameter.first), type);
+                            if (parameter_has_runtime_type(type) && !named_nonescaping(parameter.first)) parameter_address(value.args.named.at(parameter.first), type);
                         }
                         std::map< std::string, local_index >::const_iterator output = value.args.named.find("RETURN");
                         if (output != value.args.named.end() && !named_nonescaping("RETURN")) record_address_use(output->second);

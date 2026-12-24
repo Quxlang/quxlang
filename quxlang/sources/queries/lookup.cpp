@@ -217,18 +217,15 @@ namespace quxlang::detail
         {
             if (std::optional< std::uint64_t > number = body_number(*current_context))
             {
-                const auto& names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(as< submember >(*current_context).of), *number);
-                auto found = names.find(fb.name);
-                if (found != names.end())
+                if (auto const* declaration = co_await co_find_in_procedure_body< rpnx::querygraph::coroutine< lookup_spec > >(*current_context, *number, fb.name))
                 {
-                    if (typeis< publish_static >(found->second))
+                    if (typeis< publish_static >(*declaration))
                     {
-                        const auto& binding = as< publish_static >(found->second).binding;
+                        auto const& binding = as< publish_static >(*declaration).binding;
                         if (typeis< type_symbol >(binding)) co_return as< type_symbol >(binding);
                     }
-                    co_return submember{.of = *current_context, .name = fb.name};
+                    co_return submember{.of = std::move(*current_context), .name = fb.name};
                 }
-                current_context = co_await co_body_parent< rpnx::querygraph::coroutine< lookup_spec > >(*current_context);
                 continue;
             }
             subsymbol sub2{current_context.value(), fb.name};
@@ -938,15 +935,16 @@ namespace quxlang::detail
             {
                 if (std::optional< std::uint64_t > number = body_number(*current_context))
                 {
-                    published_name_info::output_type const& names = co_await rpnx::querygraph::subquery_request< published_name_info >(as< instanciation_reference >(as< submember >(*current_context).of), *number);
-                    auto found = names.find(name);
-                    if (found != names.end())
+                    if (auto const* declaration = co_await co_find_in_procedure_body< rpnx::querygraph::coroutine< lookup_spec > >(*current_context, *number, name))
                     {
-                        if (typeis< publish_decltype >(found->second)) co_return as< publish_decltype >(found->second).declared_type;
-                        std::optional< publish_static_var > object = published_static_object(found->second);
-                        if (object.has_value()) co_return object->object.type;
+                        if (typeis< publish_decltype >(*declaration)) co_return as< publish_decltype >(*declaration).declared_type;
+                        if (auto const* object = find_published_static_object(*declaration))
+                        {
+                            co_return object->object.type;
+                        }
                         throw semantic_compilation_error("DECLTYPE requires a value binding");
                     }
+                    continue;
                 }
                 if (typeis< instanciation_reference >(*current_context))
                 {
@@ -1027,7 +1025,7 @@ namespace quxlang::detail
                     }
                 }
 
-                current_context = co_await co_body_parent< rpnx::querygraph::coroutine< lookup_spec > >(*current_context);
+                current_context = type_parent(*current_context);
             }
 
             co_return std::nullopt;
@@ -1128,7 +1126,7 @@ namespace quxlang::detail
     }
 } // namespace quxlang::detail
 
-rpnx::querygraph::coroutine< quxlang::lookup_spec > quxlang::lookup_impl(contextual_type_reference input)
+rpnx::querygraph::coroutine< quxlang::lookup_spec > quxlang::lookup_impl(contextual_type_reference const& input)
 {
     if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
     {

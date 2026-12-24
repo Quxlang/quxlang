@@ -11,6 +11,7 @@
 #include "quxlang/vmir2/ir2_constexpr_interpreter.hpp"
 #include "quxlang/vmir2/source_index.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <set>
 #include <stdexcept>
@@ -84,7 +85,7 @@ namespace quxlang::detail
         }
 
         /// Adds nested value types that may require struct layout during antestatal materialization.
-        static auto add_type_for_layout_scan(std::vector< type_symbol >& pending, type_symbol type) -> void
+        static auto add_type_for_layout_scan(std::vector< type_symbol >& pending, type_symbol const& type) -> void
         {
         if (type.type_is< quxlang::nvalue_slot >())
         {
@@ -136,7 +137,7 @@ namespace quxlang::detail
 } // namespace quxlang::detail
 
 /// Evaluates a constexpr v3 expression and returns every requested result ID.
-rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexpr_eval_v3_impl(constexpr_input_v3 input)
+rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexpr_eval_v3_impl(constexpr_input_v3 const& input)
 {
     vmir2::ir2_constexpr_interpreter interp;
     [[maybe_unused]] std::vector< std::string > debug_lines;
@@ -149,7 +150,7 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
     }
     rpnx::cow< vmir2::source_index > const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
     interp.set_source_index(indexed_source_bundle);
-    machine_target_info machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
+    machine_target_info const& machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
     bool layoutless_target = cpu_is_layoutless(machine_info.cpu_type);
     if (!layoutless_target)
     {
@@ -160,13 +161,11 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
 
     std::set< type_symbol > layout_types;
     std::set< type_symbol > loaded_types;
-    std::vector< instanciation_reference > pending_functanoids;
+    // Each set owns the discovered symbols until evaluation finishes, including those in earlier rounds.
     std::set< type_symbol > queued_functanoids;
-    std::set< type_symbol > loaded_functanoids;
-    std::set< type_symbol > asm_procedure_symbols;
-    std::vector< type_symbol > pending_antestatal_globals;
+    std::vector< type_symbol const* > pending_functanoids;
     std::set< type_symbol > queued_antestatal_globals;
-    std::set< type_symbol > loaded_antestatal_globals;
+    std::vector< type_symbol const* > pending_antestatal_globals;
 
     auto enqueue_functanoid = [&](type_symbol const& funcname)
     {
@@ -174,18 +173,10 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
         {
             throw compiler_bug("functanoid dependency is not an instanciation reference: " + to_string(funcname));
         }
-        if (loaded_functanoids.contains(funcname) || !queued_functanoids.insert(funcname).second)
+        auto [position, inserted] = queued_functanoids.insert(funcname);
+        if (inserted)
         {
-            return;
-        }
-        pending_functanoids.push_back(funcname.get_as< instanciation_reference >());
-    };
-
-    auto enqueue_functanoids = [&](std::set< type_symbol > const& functanoids)
-    {
-        for (type_symbol const& funcname : functanoids)
-        {
-            enqueue_functanoid(funcname);
+            pending_functanoids.push_back(&*position);
         }
     };
 
@@ -195,11 +186,11 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
         {
             return;
         }
-        if (loaded_antestatal_globals.contains(symbol) || !queued_antestatal_globals.insert(symbol).second)
+        auto [position, inserted] = queued_antestatal_globals.insert(symbol);
+        if (inserted)
         {
-            return;
+            pending_antestatal_globals.push_back(&*position);
         }
-        pending_antestatal_globals.push_back(symbol);
     };
 
     auto enqueue_antestatal_globals = [&](std::set< type_symbol > const& symbols)
@@ -221,19 +212,19 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
     /// Adds all queued struct layouts needed to materialize or execute constexpr values.
     auto add_queued_layouts = [&]() -> rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec >::cosubroutine< void >
     {
-        for (type_symbol const& root_type : layout_types)
+        std::vector< type_symbol > pending;
+        while (!layout_types.empty())
         {
-            std::vector< type_symbol > pending{root_type};
-
+            pending.push_back(std::move(layout_types.extract(layout_types.begin()).value()));
             while (!pending.empty())
             {
-                type_symbol type = std::move(pending.back());
+                auto [position, inserted] = loaded_types.insert(std::move(pending.back()));
                 pending.pop_back();
-
-                if (!loaded_types.insert(type).second)
+                if (!inserted)
                 {
                     continue;
                 }
+                auto const& type = *position;
                 if (!layoutless_target && !typeis< nvalue_slot >(type) && !typeis< dvalue_slot >(type) && !typeis< virtual_storage >(type))
                 {
                     class_placement_info const& placement = co_await rpnx::querygraph::request< class_placement_info_query >(type);
@@ -250,13 +241,13 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
                 class_kind const kind = co_await rpnx::querygraph::request< class_type_query >(type);
                 if (kind == class_kind::enum_)
                 {
-                    enum_info const info = co_await rpnx::querygraph::request< enum_info_query >(type);
+                    enum_info const& info = co_await rpnx::querygraph::request< enum_info_query >(type);
                     interp.add_enum_info(type, info);
                     continue;
                 }
                 if (kind == class_kind::flagset)
                 {
-                    flagset_info const info = co_await rpnx::querygraph::request< flagset_info_query >(type);
+                    flagset_info const& info = co_await rpnx::querygraph::request< flagset_info_query >(type);
                     interp.add_nominal_integer_type(type, info.bits);
                     continue;
                 }
@@ -318,26 +309,27 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
     };
 
     /// Provides one querygraph-backed global antestatal static requested by the dependency scanner.
-    auto provide_antestatal_global = [&](type_symbol const& symbol) -> rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec >::cosubroutine< std::pair< std::set< type_symbol >, std::set< type_symbol > > >
+    auto provide_antestatal_global = [&](type_symbol const& symbol) -> rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec >::cosubroutine< void >
     {
         if (!(co_await rpnx::querygraph::request< global_is_antestatal_static_query >(symbol)))
         {
             throw quxlang::compiler_bug("constexpr interpreter requested non-antestatal global data: " + quxlang::to_string(symbol));
         }
 
-        type_symbol type = co_await rpnx::querygraph::request< variable_type_query >(symbol);
+        type_symbol const& type = co_await rpnx::querygraph::request< variable_type_query >(symbol);
         layout_types.insert(type);
-        antestatal_value value = co_await rpnx::querygraph::request< antestatal_static_value_query >(symbol);
+        antestatal_value const& value = co_await rpnx::querygraph::request< antestatal_static_value_query >(symbol);
         dependencies const& dependencies = co_await rpnx::querygraph::request< direct_dependencies_query >(
             direct_dependencies_input{.symbol = symbol, .set = dependency_set::constexpr_});
         enqueue_layouts(dependencies.type_placements);
         enqueue_layouts(dependencies.struct_layouts);
         enqueue_layouts(dependencies.fusion_layouts);
-        std::set< type_symbol > value_functanoids;
-        for (auto const& [functanoid, _] : dependencies.functanoids) value_functanoids.insert(functanoid);
-        std::set< type_symbol > value_antestatal_globals = dependencies.antestatal_globals;
-        interp.add_constexpr_antestatal_global(symbol, type, std::move(value), false);
-        co_return std::pair(std::move(value_functanoids), std::move(value_antestatal_globals));
+        interp.add_constexpr_antestatal_global(symbol, type, value, false);
+        for (auto const& [functanoid, location] : dependencies.functanoids)
+        {
+            enqueue_functanoid(functanoid);
+        }
+        enqueue_antestatal_globals(dependencies.antestatal_globals);
     };
 
     auto add_zero_initialized_global_storages = [&](dependencies const& dependencies) -> rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec >::cosubroutine< void >
@@ -351,18 +343,23 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
                 continue;
             }
 
-            type_symbol type = co_await rpnx::querygraph::request< variable_type_query >(symbol);
+            type_symbol const& type = co_await rpnx::querygraph::request< variable_type_query >(symbol);
             layout_types.insert(type);
             interp.add_zero_initialized_global(symbol, type);
         }
     };
 
-    constexpr_routine_v3_result routine_result = co_await rpnx::querygraph::request< constexpr_routine_v3_query >(input);
+    constexpr_routine_v3_result const& routine_result = co_await rpnx::querygraph::request< constexpr_routine_v3_query >(input);
     vmir2::functanoid_routine3 const& ir3 = routine_result.routine;
     dependencies const& root_dependencies = routine_result.direct_dependencies;
     if (input.expected_result_type.has_value() && !typeis< auto_temploidic >(*input.expected_result_type))
     {
         layout_types.insert(*input.expected_result_type);
+    }
+    // Local statics are provided from the enclosing body's publication instead of the global initializer.
+    for (auto const& [symbol, local_dependencies] : routine_result.static_dependencies)
+    {
+        queued_antestatal_globals.emplace(symbol);
     }
     enqueue_layouts(root_dependencies.type_placements);
     enqueue_layouts(root_dependencies.struct_layouts);
@@ -370,110 +367,70 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
     for (auto const& [functanoid, _] : root_dependencies.functanoids) enqueue_functanoid(functanoid);
     enqueue_antestatal_globals(root_dependencies.antestatal_globals);
     co_await add_zero_initialized_global_storages(root_dependencies);
-    std::map< static_local_ref, constexpr_static > loaded_statics;
+    std::map< static_local_ref, constexpr_static const* > mutable_statics;
     for (const auto& [symbol, local_dependencies] : routine_result.static_dependencies)
     {
-        constexpr_static localdata = co_await co_find_body_static< rpnx::querygraph::coroutine< constexpr_eval_v3_spec > >(input.context, symbol);
-        if (!input.mutable_statics) localdata.mutation_result_id.reset();
+        auto const& localdata = *(co_await co_find_body_static< rpnx::querygraph::coroutine< constexpr_eval_v3_spec > >(input.context, symbol));
+        bool const is_mutable = input.mutable_statics && localdata.mutation_result_id.has_value();
         layout_types.insert(localdata.type);
         enqueue_layouts(local_dependencies.type_placements);
         enqueue_layouts(local_dependencies.struct_layouts);
         enqueue_layouts(local_dependencies.fusion_layouts);
-        loaded_antestatal_globals.insert(type_symbol(symbol));
         if (typeis< antestatal_value >(localdata.value))
         {
-            interp.add_constexpr_antestatal_global(type_symbol(symbol), localdata.type, as< antestatal_value >(localdata.value), localdata.mutation_result_id.has_value());
+            interp.add_constexpr_antestatal_global(type_symbol(symbol), localdata.type, as< antestatal_value >(localdata.value), is_mutable);
         }
         for (const auto& [functanoid, count] : local_dependencies.functanoids) enqueue_functanoid(functanoid);
         enqueue_antestatal_globals(local_dependencies.antestatal_globals);
-        loaded_statics.emplace(symbol, std::move(localdata));
+        if (is_mutable)
+        {
+            mutable_statics.emplace(symbol, &localdata);
+        }
     }
-    interp.add_functanoid3(void_type{}, ir3, root_dependencies.static_snapshots);
-    loaded_functanoids.insert(type_symbol(void_type{}));
+    interp.add_functanoid3_view(void_type{}, std::cref(ir3), root_dependencies.static_snapshots);
 
     while (!pending_functanoids.empty() || !pending_antestatal_globals.empty())
     {
-        std::vector< type_symbol > round_antestatal_globals;
-        while (!pending_antestatal_globals.empty())
+        auto globals = std::exchange(pending_antestatal_globals, {});
+        std::reverse(globals.begin(), globals.end());
+        for (auto const* symbol : globals)
         {
-            type_symbol symbol = std::move(pending_antestatal_globals.back());
-            pending_antestatal_globals.pop_back();
-            if (loaded_antestatal_globals.contains(symbol))
-            {
-                continue;
-            }
-            round_antestatal_globals.push_back(std::move(symbol));
+            co_yield rpnx::querygraph::dependency< global_is_antestatal_static_query >(*symbol);
+            co_yield rpnx::querygraph::dependency< variable_type_query >(*symbol);
+            co_yield rpnx::querygraph::dependency< antestatal_static_value_query >(*symbol);
         }
 
-        for (type_symbol const& symbol : round_antestatal_globals)
+        auto functions = std::exchange(pending_functanoids, {});
+        std::reverse(functions.begin(), functions.end());
+        for (auto const* symbol : functions)
         {
-            co_yield rpnx::querygraph::dependency< global_is_antestatal_static_query >(rpnx::querygraph::request< global_is_antestatal_static_query >(symbol));
-            co_yield rpnx::querygraph::dependency< variable_type_query >(rpnx::querygraph::request< variable_type_query >(symbol));
-            co_yield rpnx::querygraph::dependency< antestatal_static_value_query >(rpnx::querygraph::request< antestatal_static_value_query >(symbol));
+            co_yield rpnx::querygraph::dependency< symboid_query >(symbol->as< instanciation_reference >().temploid.templexoid);
         }
-
-        std::vector< instanciation_reference > round_functanoids;
-        while (!pending_functanoids.empty())
+        std::vector< std::pair< type_symbol const*, rpnx::querygraph::request< vm_procedure3_query > > > routines;
+        routines.reserve(functions.size());
+        for (auto const* symbol : functions)
         {
-            instanciation_reference functanoid = std::move(pending_functanoids.back());
-            pending_functanoids.pop_back();
-
-            type_symbol funcname = functanoid;
-            if (loaded_functanoids.contains(funcname))
-            {
-                continue;
-            }
-            round_functanoids.push_back(std::move(functanoid));
-        }
-
-        std::vector< instanciation_reference > round_functions;
-        for (instanciation_reference const& invocable : round_functanoids)
-        {
-            type_symbol const symbol = invocable;
-            ast2_symboid const& symboid = co_await rpnx::querygraph::request< symboid_query >(invocable.temploid.templexoid);
+            auto const& invocable = symbol->as< instanciation_reference >();
+            auto const& symboid = co_await rpnx::querygraph::request< symboid_query >(invocable.temploid.templexoid);
             if (typeis< ast2_asm_procedure_declaration >(symboid) || typeis< ast2_extern_procedure >(symboid))
             {
-                if (asm_procedure_symbols.insert(symbol).second)
-                {
-                    interp.add_constexpr_asm_procedure(symbol);
-                }
-                loaded_functanoids.insert(symbol);
+                interp.add_constexpr_asm_procedure(*symbol);
                 continue;
             }
-
-            round_functions.push_back(invocable);
+            auto& request = routines.emplace_back(symbol, rpnx::querygraph::request< vm_procedure3_query >(invocable));
+            co_yield rpnx::querygraph::dependency(request.second);
         }
 
-        for (instanciation_reference const& functanoid : round_functions)
+        for (auto const* symbol : globals)
         {
-            co_yield rpnx::querygraph::dependency< vm_procedure3_query >(rpnx::querygraph::request< vm_procedure3_query >(functanoid));
+            co_await provide_antestatal_global(*symbol);
         }
-
-        for (type_symbol const& symbol : round_antestatal_globals)
+        for (auto& [symbol, request] : routines)
         {
-            if (loaded_antestatal_globals.contains(symbol))
-            {
-                continue;
-            }
-            std::pair< std::set< type_symbol >, std::set< type_symbol > > requirements = co_await provide_antestatal_global(symbol);
-            loaded_antestatal_globals.insert(symbol);
-            enqueue_functanoids(requirements.first);
-            enqueue_antestatal_globals(requirements.second);
-        }
-
-        for (instanciation_reference const& functanoid : round_functions)
-        {
-            type_symbol funcname = functanoid;
-            if (loaded_functanoids.contains(funcname))
-            {
-                continue;
-            }
-
-            vmir2::functanoid_routine3 const& ir2_other = co_await rpnx::querygraph::request< vm_procedure3_query >(functanoid);
-            dependencies const& dependencies = co_await rpnx::querygraph::request< direct_dependencies_query >(
-                direct_dependencies_input{.symbol = funcname, .set = dependency_set::constexpr_});
-            interp.add_functanoid3(funcname, ir2_other, dependencies.static_snapshots);
-            loaded_functanoids.insert(funcname);
+            auto const& routine = co_await std::move(request);
+            auto const& dependencies = co_await rpnx::querygraph::request< direct_dependencies_query >(
+                direct_dependencies_input{.symbol = *symbol, .set = dependency_set::constexpr_});
+            interp.add_functanoid3_view(*symbol, std::cref(routine), dependencies.static_snapshots);
             enqueue_layouts(dependencies.type_placements);
             enqueue_layouts(dependencies.struct_layouts);
             enqueue_layouts(dependencies.fusion_layouts);
@@ -536,21 +493,20 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
     }
     // The generator emits mutable objects in the same ordered storage-identity traversal.
     std::uint64_t mutation_result_id = constexpr_primary_result_id;
-    for (const auto& [symbol, object] : loaded_statics)
+    for (const auto& [symbol, object] : mutable_statics)
     {
-        if (!object.mutation_result_id.has_value()) continue;
         auto updated = result.values.find(++mutation_result_id);
-        if (updated != result.values.end() && updated->second != object.value) result.static_updates.emplace(symbol, updated->second);
+        if (updated != result.values.end() && updated->second != object->value) result.static_updates.emplace(symbol, updated->second);
     }
-    result.deduced_type = std::move(routine_result.deduced_type);
-    result.type_binding_result = std::move(routine_result.type_binding_result);
+    result.deduced_type = routine_result.deduced_type;
+    result.type_binding_result = routine_result.type_binding_result;
     co_return result;
 }
 
 /// Adapts multi-result antestatal constexpr evaluation to the legacy single-result query.
 rpnx::querygraph::coroutine< quxlang::constexpr_eval_antestatal_spec > quxlang::constexpr_eval_antestatal_impl(constexpr_input2 input)
 {
-    auto result = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_antestatal_materialization::make_v3_input(std::move(input)));
+    auto const& result = co_await rpnx::querygraph::request< constexpr_eval_v3_query >(detail::constexpr_antestatal_materialization::make_v3_input(std::move(input)));
     if (result.values.contains(constexpr_primary_result_id))
     {
         co_return constexpr_value_as_antestatal(result.values.at(constexpr_primary_result_id));

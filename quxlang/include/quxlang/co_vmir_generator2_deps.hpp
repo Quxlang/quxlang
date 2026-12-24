@@ -10,7 +10,6 @@
 #include <quxlang/queries/coroutine_frame.hpp>
 #include <quxlang/queries/functanoid_is_noexcept.hpp>
 #include <quxlang/queries/type_operation_is_noexcept.hpp>
-#include <quxlang/queries/body_parent.hpp>
 #include <quxlang/queries/published_name_info.hpp>
 #include <quxlang/queries/snapshot_value.hpp>
 #include <quxlang/queries/builtin_vm_procedure3.hpp>
@@ -110,7 +109,7 @@ namespace quxlang
         using type = rpnx::typelist< Existing..., Extra... >;
     };
 
-    using co_vmir_generator2_query_deps = rpnx::typelist< vm_procedure3_query, body_parent, published_name_info, builtin_vm_procedure3_query, lambda_capture_set_subquery, lambda_environment_subquery,
+    using co_vmir_generator2_query_deps = rpnx::typelist< vm_procedure3_query, published_name_info, builtin_vm_procedure3_query, lambda_capture_set_subquery, lambda_environment_subquery,
         class_default_dtor_query,
         class_requires_gen_assignment_query,
         class_requires_gen_swap_query,
@@ -190,7 +189,6 @@ namespace quxlang
 
     using co_vmir_generator2_builtin_vm_query_deps = rpnx::typelist<
         vm_procedure3_query,
-        body_parent,
         published_name_info,
         lambda_capture_set_subquery,
         lambda_environment_subquery,

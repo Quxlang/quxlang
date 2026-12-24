@@ -5,14 +5,11 @@
 
 #include "quxlang/manipulators/typeutils.hpp"
 
-rpnx::querygraph::coroutine< quxlang::procedure_linksymbol_spec > quxlang::procedure_linksymbol_impl(ast2_procedure_ref input)
+rpnx::querygraph::coroutine< quxlang::procedure_linksymbol_spec > quxlang::procedure_linksymbol_impl(ast2_procedure_ref const& input)
 {
-    type_symbol asm_declaration_symbol = input.functanoid;
-    if (input.functanoid.type_is< instanciation_reference >())
-    {
-        asm_declaration_symbol = input.functanoid.get_as< instanciation_reference >().temploid.templexoid;
-    }
-
+    auto const& asm_declaration_symbol = input.functanoid.type_is< instanciation_reference >()
+        ? input.functanoid.as< instanciation_reference >().temploid.templexoid
+        : input.functanoid;
     ast2_symboid const& symboid = co_await rpnx::querygraph::request< symboid_query >(asm_declaration_symbol);
     if (typeis< ast2_asm_procedure_declaration >(symboid))
     {

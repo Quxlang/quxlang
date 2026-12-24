@@ -72,7 +72,7 @@ rpnx::querygraph::coroutine< quxlang::class_placement_info_spec > quxlang::class
     }
 
     if (type.template type_is< void_type >() || typeis< numeric_literal_type >(type) || typeis< string_literal_type >(type) ||
-        (is_ref(type) && !parameter_runtime_type(type).has_value()))
+        (is_ref(type) && !parameter_has_runtime_type(type)))
     {
         co_return validate_placement(class_placement_info{.size = 0, .alignment = 1});
     }

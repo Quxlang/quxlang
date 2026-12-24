@@ -614,9 +614,18 @@ set(QUXLANG_QUERY_SOURCES
         sources/queries/output_llvm_backend_options.cpp
         sources/queries/output_cortado_backend_options.cpp
         sources/queries/output_cortado_input.cpp
-        include/quxlang/queries/output_llvm_catalog.hpp
-        include/quxlang/queries/specs/output_llvm_catalog_spec.hpp
-        sources/queries/output_llvm_catalog.cpp
+        include/quxlang/queries/llvm_component_entry.hpp
+        include/quxlang/queries/specs/llvm_component_entry_spec.hpp
+        sources/queries/llvm_component_entry.cpp
+        include/quxlang/queries/llvm_component_procedures.hpp
+        include/quxlang/queries/specs/llvm_component_procedures_spec.hpp
+        sources/queries/llvm_component_procedures.cpp
+        include/quxlang/queries/llvm_component_objects.hpp
+        include/quxlang/queries/specs/llvm_component_objects_spec.hpp
+        sources/queries/llvm_component_objects.cpp
+        include/quxlang/queries/llvm_component_types.hpp
+        include/quxlang/queries/specs/llvm_component_types_spec.hpp
+        sources/queries/llvm_component_types.cpp
         include/quxlang/queries/llvm_compilation_unit_identities.hpp
         include/quxlang/queries/specs/llvm_compilation_unit_identities_spec.hpp
         sources/queries/llvm_compilation_unit_identities.cpp

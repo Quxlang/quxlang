@@ -7,7 +7,7 @@
 
 namespace quxlang
 {
-    /** Evaluates every frontend query that lowering one LLVM unit consumes, without invoking the LLVM backend. */
+    /** Validates a configured LLVM unit and its reachable frontend dependencies. */
     struct llvm_unit_check_query
     {
         static constexpr auto query_id = "llvm_unit_check";

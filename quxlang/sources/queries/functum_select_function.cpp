@@ -22,8 +22,8 @@ namespace quxlang::detail
         struct function_overload_candidate
         {
             std::uint64_t overload_id;
-            temploid_ensig ensig;
-            std::optional< instatype > initialized_params;
+            // The cached overload sets outlive the selection coroutine.
+            temploid_ensig const* ensig = nullptr;
         };
 
         /// Returns the index of a selected interface's positional pack, if it has one.
@@ -110,26 +110,14 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
     auto const& builtin_overloads = co_await rpnx::querygraph::request< functum_builtin_overloads_query >(input.initializee);
 
     overloads.reserve(user_overloads.size() + builtin_overloads.size());
-    for (std::size_t user_index = 0; user_index < user_overloads.size(); user_index++)
+    overloads.resize(user_overloads.size());
+    for (auto const& [ensig, index] : user_overloads)
     {
-        bool found = false;
-        for (auto const& [ensig, index] : user_overloads)
-        {
-            if (index == user_index)
-            {
-                overloads.push_back(detail::functum_select_function_helpers::function_overload_candidate{
-                    .overload_id = static_cast< std::uint64_t >(user_index),
-                    .ensig = ensig,
-                });
-                found = true;
-                break;
-            }
-        }
-
-        if (!found)
+        if (index >= user_overloads.size() || overloads[index].ensig != nullptr)
         {
             throw compiler_bug("User functum overload IDs are not contiguous");
         }
+        overloads[index] = {.overload_id = static_cast< std::uint64_t >(index), .ensig = &ensig};
     }
 
     std::uint64_t builtin_index = static_cast< std::uint64_t >(user_overloads.size());
@@ -137,7 +125,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
     {
         overloads.push_back(detail::functum_select_function_helpers::function_overload_candidate{
             .overload_id = builtin_index,
-            .ensig = ensig,
+            .ensig = &ensig,
         });
         builtin_index++;
     }
@@ -147,7 +135,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         return quxlang::to_string(temploid_reference{
             .templexoid = input.initializee,
             .overload_id = candidate.overload_id,
-        }) + " " + quxlang::to_string(candidate.ensig.interface);
+        }) + " " + quxlang::to_string(candidate.ensig->interface);
     };
 
     std::vector< detail::functum_select_function_helpers::function_overload_candidate > best_match;
@@ -175,16 +163,9 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         co_yield rpnx::querygraph::debug_message("Select for {} in {}", quxlang::to_string(input), context_type);
     }
 
-    type_symbol selection_type_of_this = void_type{};
-    type_symbol member_symbol = input.initializee;
-    while (typeis< instanciation_reference >(member_symbol))
-    {
-        member_symbol = as< instanciation_reference >(member_symbol).temploid.templexoid;
-    }
-    if (typeis< submember >(member_symbol))
-    {
-        selection_type_of_this = as< submember >(member_symbol).of;
-    }
+    auto const* declaring_member = function_member(input.initializee);
+    type_symbol const no_this = void_type{};
+    type_symbol const& selection_type_of_this = declaring_member ? declaring_member->of : no_this;
 
     auto ranked_this_param_type = [&](auto&& self, type_symbol type) -> type_symbol
     {
@@ -194,28 +175,28 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         }
         if (typeis< ptrref_type >(type))
         {
-            ptrref_type output = as< ptrref_type >(type);
-            output.target = self(self, output.target);
-            return output;
+            auto& output = as< ptrref_type >(type);
+            output.target = self(self, std::move(output.target));
+            return type;
         }
         if (typeis< nvalue_slot >(type))
         {
-            nvalue_slot output = as< nvalue_slot >(type);
-            output.target = self(self, output.target);
-            return output;
+            auto& output = as< nvalue_slot >(type);
+            output.target = self(self, std::move(output.target));
+            return type;
         }
         if (typeis< dvalue_slot >(type))
         {
-            dvalue_slot output = as< dvalue_slot >(type);
-            output.target = self(self, output.target);
-            return output;
+            auto& output = as< dvalue_slot >(type);
+            output.target = self(self, std::move(output.target));
+            return type;
         }
         if (typeis< attached_type_reference >(type))
         {
-            attached_type_reference output = as< attached_type_reference >(type);
-            output.carrying_type = self(self, output.carrying_type);
-            output.attached_symbol = self(self, output.attached_symbol);
-            return output;
+            auto& output = as< attached_type_reference >(type);
+            output.carrying_type = self(self, std::move(output.carrying_type));
+            output.attached_symbol = self(self, std::move(output.attached_symbol));
+            return type;
         }
         return type;
     };
@@ -244,15 +225,19 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
             co_yield rpnx::querygraph::debug_message("  {}", ss.str());
         }
 
-        std::optional< instatype > candidate = co_await rpnx::querygraph::request< function_ensig_init_with_query >({
-            .ensig = o.ensig,
+        auto const& candidate = co_await rpnx::querygraph::request< ensig_initialize_query >({
+            .ensig = *o.ensig,
             .params = input.arguments,
             .adaptations = input.adaptations,
             .type_of_this = selection_type_of_this,
             .lookup_kind = input.lookup_kind,
         });
 
-        if (candidate && typeis< submember >(input.initializee))
+        if (!candidate)
+        {
+            continue;
+        }
+        if (typeis< submember >(input.initializee))
         {
             auto const& member = as< submember >(input.initializee);
             if (keywords::is_constructor_name(member.name) && candidate->named.contains("OTHER") && input.arguments.named.contains("OTHER"))
@@ -261,12 +246,12 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                 type_symbol const& actual_other_type = parameter_instantiation_type(input.arguments.named.at("OTHER"));
                 if (!is_ref(other_type) && other_type == member.of && actual_other_type == member.of)
                 {
-                    candidate.reset();
+                    continue;
                 }
             }
         }
 
-        if (candidate && o.ensig.enable_if)
+        if (o.ensig->enable_if)
         {
             std::optional< ast2_function_declaration > const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(
                 temploid_reference{.templexoid = input.initializee, .overload_id = o.overload_id});
@@ -283,38 +268,30 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
             if (!deferred_controller)
             {
                 constexpr_input cx_input;
-                cx_input.expr = *o.ensig.enable_if;
+                cx_input.expr = *o.ensig->enable_if;
                 temploid_reference tr{
                     .templexoid = input.initializee,
                     .overload_id = o.overload_id,
                 };
-                instanciation_reference inst{.temploid = tr, .params = *candidate};
                 // Use the instantiated function context so pack type inspection can see the expanded parameters.
-                cx_input.context = inst;
-                bool include = co_await rpnx::querygraph::request< constexpr_bool_query >(cx_input);
+                cx_input.context = instanciation_reference{.temploid = std::move(tr), .params = *candidate};
+                bool include = co_await rpnx::querygraph::request< constexpr_bool_query >(std::move(cx_input));
                 if (!include)
                 {
-                    candidate.reset();
+                    continue;
                 }
             }
         }
 
-        if (candidate)
+        std::int64_t const priority = o.ensig->priority.value_or(0);
+        if (!highest_priority || priority > *highest_priority)
         {
-            detail::functum_select_function_helpers::function_overload_candidate accepted = o;
-            accepted.initialized_params = *candidate;
-            std::int64_t const priority = o.ensig.priority.value_or(0);
-
-            if (!highest_priority || priority > *highest_priority)
-            {
-                highest_priority = priority;
-                best_match.clear();
-                best_match.push_back(std::move(accepted));
-            }
-            else if (priority == *highest_priority)
-            {
-                best_match.push_back(std::move(accepted));
-            }
+            highest_priority = priority;
+            best_match.clear();
+        }
+        if (priority == *highest_priority)
+        {
+            best_match.push_back(o);
         }
     }
 
@@ -347,8 +324,8 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                 for (auto const& [name, arg] : input.arguments.named)
                 {
                     auto const& arg_type = parameter_instantiation_type(arg);
-                    type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, candidate.ensig.interface.named.contains(name) ? candidate.ensig.interface.named.at(name).type : arg_type);
-                    type_symbol other_param = ranked_this_param_type(ranked_this_param_type, other.ensig.interface.named.contains(name) ? other.ensig.interface.named.at(name).type : arg_type);
+                    type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, candidate.ensig->interface.named.contains(name) ? candidate.ensig->interface.named.at(name).type : arg_type);
+                    type_symbol other_param = ranked_this_param_type(ranked_this_param_type, other.ensig->interface.named.contains(name) ? other.ensig->interface.named.at(name).type : arg_type);
                     auto other_beats_candidate = co_await rpnx::querygraph::request< argument_adaptation_is_better_fit_query >(argument_adaptation_better_fit_input{
                         .from = arg_type,
                         .better_to = other_param,
@@ -358,8 +335,8 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
 
                     auto candidate_beats_other = co_await rpnx::querygraph::request< argument_adaptation_is_better_fit_query >(argument_adaptation_better_fit_input{
                         .from = arg_type,
-                        .better_to = candidate_param,
-                        .worse_to = other_param,
+                        .better_to = std::move(candidate_param),
+                        .worse_to = std::move(other_param),
                         .adaptations = input.adaptations,
                     });
 
@@ -370,8 +347,8 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
                 for (std::size_t i = 0; i < input.arguments.positional.size(); i++)
                 {
                     auto const& arg_type = parameter_instantiation_type(input.arguments.positional.at(i));
-                    type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(candidate.ensig, i).type);
-                    type_symbol other_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(other.ensig, i).type);
+                    type_symbol candidate_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(*candidate.ensig, i).type);
+                    type_symbol other_param = ranked_this_param_type(ranked_this_param_type, detail::functum_select_function_helpers::positional_formal_for(*other.ensig, i).type);
 
                     auto other_beats_candidate = co_await rpnx::querygraph::request< argument_adaptation_is_better_fit_query >(argument_adaptation_better_fit_input{
                         .from = arg_type,
@@ -382,8 +359,8 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
 
                     auto candidate_beats_other = co_await rpnx::querygraph::request< argument_adaptation_is_better_fit_query >(argument_adaptation_better_fit_input{
                         .from = arg_type,
-                        .better_to = candidate_param,
-                        .worse_to = other_param,
+                        .better_to = std::move(candidate_param),
+                        .worse_to = std::move(other_param),
                         .adaptations = input.adaptations,
                     });
 
@@ -415,18 +392,18 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
             std::size_t fixed_count = 0;
             for (std::pair< std::string const, parameter_instantiation > const& argument : input.arguments.named)
             {
-                fixed_count += candidate.ensig.interface.named.contains(argument.first);
+                fixed_count += candidate.ensig->interface.named.contains(argument.first);
             }
-            best_rank = std::max(best_rank, std::pair{!candidate.ensig.interface.accepts_named_rest, fixed_count});
+            best_rank = std::max(best_rank, std::pair{!candidate.ensig->interface.accepts_named_rest, fixed_count});
         }
         std::erase_if(best_match, [&](detail::functum_select_function_helpers::function_overload_candidate const& candidate)
         {
             std::size_t fixed_count = 0;
             for (std::pair< std::string const, parameter_instantiation > const& argument : input.arguments.named)
             {
-                fixed_count += candidate.ensig.interface.named.contains(argument.first);
+                fixed_count += candidate.ensig->interface.named.contains(argument.first);
             }
-            return std::pair{!candidate.ensig.interface.accepts_named_rest, fixed_count} < best_rank;
+            return std::pair{!candidate.ensig->interface.accepts_named_rest, fixed_count} < best_rank;
         });
     }
 
@@ -435,7 +412,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         std::vector< detail::functum_select_function_helpers::function_overload_candidate > non_variadic;
         for (auto const& item : best_match)
         {
-            if (!detail::functum_select_function_helpers::has_positional_pack(item.ensig))
+            if (!detail::functum_select_function_helpers::has_positional_pack(*item.ensig))
             {
                 non_variadic.push_back(item);
             }
@@ -452,12 +429,12 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         bool saw_variadic = false;
         for (auto const& item : best_match)
         {
-            if (!detail::functum_select_function_helpers::has_positional_pack(item.ensig))
+            if (!detail::functum_select_function_helpers::has_positional_pack(*item.ensig))
             {
                 continue;
             }
             saw_variadic = true;
-            best_fixed_prefix = std::max(best_fixed_prefix, detail::functum_select_function_helpers::fixed_positional_prefix_count(item.ensig));
+            best_fixed_prefix = std::max(best_fixed_prefix, detail::functum_select_function_helpers::fixed_positional_prefix_count(*item.ensig));
         }
 
         if (saw_variadic)
@@ -465,8 +442,8 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
             std::vector< detail::functum_select_function_helpers::function_overload_candidate > largest_fixed_prefix;
             for (auto const& item : best_match)
             {
-                if (detail::functum_select_function_helpers::has_positional_pack(item.ensig) &&
-                    detail::functum_select_function_helpers::fixed_positional_prefix_count(item.ensig) == best_fixed_prefix)
+                if (detail::functum_select_function_helpers::has_positional_pack(*item.ensig) &&
+                    detail::functum_select_function_helpers::fixed_positional_prefix_count(*item.ensig) == best_fixed_prefix)
                 {
                     largest_fixed_prefix.push_back(item);
                 }
@@ -481,7 +458,7 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         auto execution_rank = [supplied_controller](detail::functum_select_function_helpers::function_overload_candidate const& candidate)
             -> std::uint8_t
         {
-            auto const& parameters = candidate.ensig.interface.named;
+            auto const& parameters = candidate.ensig->interface.named;
             auto controller = parameters.find("CONTROLLER");
             if (controller == parameters.end() || !controller->second.is_execution_controller) return 2;
             if (controller->second.is_omittable) return 1;
@@ -494,14 +471,14 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
 
     if (best_match.size() > 1)
     {
-        std::int64_t highest_weak_priority = best_match.front().ensig.weak_priority.value_or(0);
+        std::int64_t highest_weak_priority = best_match.front().ensig->weak_priority.value_or(0);
         for (detail::functum_select_function_helpers::function_overload_candidate const& candidate : best_match)
         {
-            highest_weak_priority = std::max(highest_weak_priority, candidate.ensig.weak_priority.value_or(0));
+            highest_weak_priority = std::max(highest_weak_priority, candidate.ensig->weak_priority.value_or(0));
         }
         std::erase_if(best_match, [&](detail::functum_select_function_helpers::function_overload_candidate const& candidate)
         {
-            return candidate.ensig.weak_priority.value_or(0) < highest_weak_priority;
+            return candidate.ensig->weak_priority.value_or(0) < highest_weak_priority;
         });
     }
 
@@ -523,14 +500,13 @@ rpnx::querygraph::coroutine< quxlang::functum_select_function_spec > quxlang::fu
         }
         throw semantic_compilation_error(message.str());
     }
-    auto best_ref = temploid_reference{
-        .templexoid = input.initializee,
-        .overload_id = best_match.front().overload_id,
-    };
     if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
     {
         co_yield rpnx::querygraph::debug_message(" Best match for {} is {}", to_string(input), describe_overload(best_match.front()));
     }
 
-    co_return best_ref;
+    co_return temploid_reference{
+        .templexoid = std::move(input.initializee),
+        .overload_id = best_match.front().overload_id,
+    };
 }

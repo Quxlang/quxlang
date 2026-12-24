@@ -58,11 +58,8 @@ namespace quxlang
 {
     struct interp_addr
     {
-        cow< type_symbol > func;
-        vmir2::block_index block = {};
+        vmir2::block_index block = vmir2::block_index(0);
         std::size_t instruction_index = {};
-
-        RPNX_MEMBER_METADATA(interp_addr, func, block, instruction_index);
     };
 } // namespace quxlang
 
@@ -91,14 +88,16 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
 
     std::size_t exec_mode = 1;
     bool physical_layout_required = false;
-    std::unordered_map< cow< type_symbol >, class_placement_info, rpnx::serial4::hash > type_placements;
-    std::unordered_map< cow< type_symbol >, constexpr_struct_definition, rpnx::serial4::hash > struct_definitions;
-    std::unordered_map< cow< type_symbol >, struct_runtime_info, rpnx::serial4::hash > struct_runtime_infos;
-    std::unordered_map< cow< type_symbol >, constexpr_fusion_definition, rpnx::serial4::hash > fusion_definitions;
-    std::unordered_map< cow< type_symbol >, fusion_layout, rpnx::serial4::hash > fusion_layouts;
-    std::unordered_map< cow< type_symbol >, std::uint64_t, rpnx::serial4::hash > nominal_integer_bits;
-    std::unordered_map< cow< type_symbol >, enum_info, rpnx::serial4::hash > enum_infos;
-    std::unordered_map< cow< type_symbol >, cow< functanoid_routine3 >, rpnx::serial4::hash > functanoids3;
+    std::unordered_map< type_symbol, class_placement_info, rpnx::serial4::hash > type_placements;
+    std::unordered_map< type_symbol, constexpr_struct_definition, rpnx::serial4::hash > struct_definitions;
+    std::unordered_map< type_symbol, struct_runtime_info, rpnx::serial4::hash > struct_runtime_infos;
+    std::unordered_map< type_symbol, constexpr_fusion_definition, rpnx::serial4::hash > fusion_definitions;
+    std::unordered_map< type_symbol, fusion_layout, rpnx::serial4::hash > fusion_layouts;
+    std::unordered_map< type_symbol, std::uint64_t, rpnx::serial4::hash > nominal_integer_bits;
+    std::unordered_map< type_symbol, enum_info, rpnx::serial4::hash > enum_infos;
+    // Query results live for the entire evaluation. Standalone registrations need stable storage of their own.
+    std::deque< functanoid_routine3 > owned_routines;
+    std::unordered_map< type_symbol, std::reference_wrapper< functanoid_routine3 const >, rpnx::serial4::hash > functanoids3;
     std::vector< std::byte > constexpr_result_v;
     std::optional< type_symbol > constexpr_result_type;
     std::optional< type_symbol > constexpr_result_type_value;
@@ -303,8 +302,8 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
 
     struct stack_frame
     {
-        cow< type_symbol > type;
-        cow< functanoid_routine3 > ir3;
+        type_symbol const& type;
+        functanoid_routine3 const& ir3;
         interp_addr address;
         /** Stores the sparse static lifetime state at one instruction boundary. */
         state_map expected_lifetimes;
@@ -329,8 +328,8 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
         std::map< local_index, local_index > storage_origins;
         /** Retains the selected destination while block cleanup executes destructor frames. */
         std::optional< block_index > pending_block;
-        /** Identifies the instruction whose normal completion publishes array progress. */
-        std::optional< interp_addr > pending_instruction;
+        /** Normal completion of a pending instruction publishes array progress. */
+        bool pending_instruction = false;
         /** Associates pending element destinations with initializers owned by this frame. */
         std::map< local_index, local_index > pending_array_elements;
         /** Suspended exceptional cleanup belongs to its frame, allowing nested handlers. */
@@ -365,7 +364,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     std::unordered_map< local*, std::size_t > constexpr_allocation_lookup;
 
     /** Invokes a routine using caller slots and optional directly owned slot bindings. */
-    void call_func(cow< type_symbol > functype, vmir2::invocation_args args, std::map< std::string, std::shared_ptr< local > > bound_arguments = {});
+    void call_func(type_symbol const& functype, vmir2::invocation_args const& args, std::map< std::string, std::shared_ptr< local > > bound_arguments = {});
     type_symbol load_indirect_callable_symbol(local_index slot, bool consume);
     void exec();
     void exec3();
@@ -384,8 +383,8 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
 
     void raise_fault(std::string const& fault_name);
 
-    type_symbol get_local_type(local_index slot);
-    type_symbol get_local_type(std::size_t frame, local_index slot);
+    type_symbol const& get_local_type(local_index slot);
+    type_symbol const& get_local_type(std::size_t frame, local_index slot);
 
     stack_frame& get_current_frame()
     {
@@ -428,7 +427,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     using mut_bitwise_binary_op = std::uint8_t (*)(std::uint8_t, std::uint8_t);
 
     std::size_t get_type_size(const type_symbol& type);
-    std::size_t get_type_alignment(type_symbol type);
+    std::size_t get_type_alignment(type_symbol const& type);
     bytemath::fixed_int_options get_fixed_int_options(type_symbol const& type) const;
     bytemath::fixed_float_options get_fixed_float_options(type_symbol const& type) const;
     std::size_t get_bit_width_for_type(type_symbol const& type) const;
@@ -515,7 +514,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     /** Materializes a reference to a precomputed antestatal global object. */
     void do_get_antestatal_ref(type_symbol symbol, local_index target_ref);
     /** Checks whether the referenced storage can contain an object of the requested type. */
-    void expect_storage_accepts_type(local_index storage_ref, std::shared_ptr< local > const& storage_local, type_symbol object_type, std::string const& instruction_name);
+    void expect_storage_accepts_type(local_index storage_ref, std::shared_ptr< local > const& storage_local, type_symbol const& object_type, std::string const& instruction_name);
 
     void init_local_storage(std::size_t frame_idx, local_index index)
     {
@@ -523,9 +522,9 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
 
         if (stack.at(frame_idx).local_values[index] == nullptr)
         {
-            auto type = stack.at(frame_idx).ir3->local_types[index].type;
+            auto const& type = stack.at(frame_idx).ir3.local_types[index].type;
             stack.at(frame_idx).local_values[index] = create_object_skeleton(type);
-            stack.at(frame_idx).local_values[index]->storage_alignment = std::max(stack.at(frame_idx).local_values[index]->storage_alignment, stack.at(frame_idx).ir3->local_types[index].minimum_alignment);
+            stack.at(frame_idx).local_values[index]->storage_alignment = std::max(stack.at(frame_idx).local_values[index]->storage_alignment, stack.at(frame_idx).ir3.local_types[index].minimum_alignment);
         }
     }
 
@@ -747,7 +746,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     /** Creates a logical local at its owned allocation or a supplied physical address. */
     std::shared_ptr< local > create_local_value(vmir2::local_index local_idx, bool set_alive, std::optional< constexpr_address > address = std::nullopt);
     /** Allocates semantic object state while preserving a supplied allocation address. */
-    std::shared_ptr< local > create_object_skeleton(type_symbol type, std::optional< constexpr_address > address = std::nullopt);
+    std::shared_ptr< local > create_object_skeleton(type_symbol const& type, std::optional< constexpr_address > address = std::nullopt);
     /** Resolves target geometry or retains layout-independent interpreter operation. */
     std::optional< class_placement_info > physical_placement(type_symbol const& type) const;
     /** Forms a checked byte position relative to an existing allocation. */
@@ -760,7 +759,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     std::optional< constexpr_address > fusion_payload_address(local const& parent, type_symbol const& type) const;
 
 
-    void init_storage(std::shared_ptr< local > local_value, type_symbol type);
+    void init_storage(std::shared_ptr< local > const& local_value, type_symbol const& type);
     void begin_lifetime_tree(std::shared_ptr< local > const& object);
     /** Initializes fresh zero-initialized storage with typed scalar representations. */
     void initialize_zero_value_tree(std::shared_ptr< local > const& object);
@@ -838,7 +837,8 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
 
     slot_state get_current_slot_state(std::size_t frame_index, local_index slot_index);
     quxlang::vmir2::state_map get_expected_state_map_preexec(std::size_t frame_index, std::size_t block_index, std::size_t instruction_index);
-    quxlang::vmir2::state_map get_expected_state_map_preexec3(std::size_t frame_index, std::size_t block_index, std::size_t instruction_index);
+    /// The frame owns the cached state until execution advances to another instruction boundary.
+    state_map const& get_expected_state_map_preexec3(std::size_t frame_index, std::size_t block_index, std::size_t instruction_index);
     quxlang::vmir2::state_map get_current_state_map(std::size_t frame_index);
     quxlang::vmir2::state_map get_current_state_map3(std::size_t frame_index);
     slot_state get_expected_slot_state_postexec(std::size_t frame_index, std::size_t slot_index, std::size_t instruction_index);
@@ -846,43 +846,31 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     void require_valid_input_precondition(local_index slot);
     void require_valid_output_precondition(local_index slot);
 
-    type_symbol frame_slot_data_type(vmir2::local_index slot);
+    type_symbol const& frame_slot_data_type(vmir2::local_index slot);
 
     std::size_t type_size(type_symbol type);
 
     local_index get_index(std::size_t frame, std::shared_ptr< local > local_value);
 };
 
-void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::call_func(cow< type_symbol > functype, vmir2::invocation_args args, std::map< std::string, std::shared_ptr< local > > bound_arguments)
+void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::call_func(type_symbol const& functype, vmir2::invocation_args const& args, std::map< std::string, std::shared_ptr< local > > bound_arguments)
 {
-
-    // To call a function we push a stack frame onto the stack, copy any relevant arguments, then return.
-    // Actual execution will happen in subsequent calls to exec/exec_instr
-
-    if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
+    if (asm_procedure_symbols.contains(functype))
     {
-        std::string funcname_str = quxlang::to_string(functype.get());
-    }
-
-    if (asm_procedure_symbols.contains(functype.get()))
-    {
-        raise_fault("ASM_PROCEDURE_CONSTEXPR_INVOKE: " + quxlang::to_string(functype.get()));
+        raise_fault("ASM_PROCEDURE_CONSTEXPR_INVOKE: " + quxlang::to_string(functype));
     }
 
     auto routine_iter = functanoids3.find(functype);
     if (routine_iter == functanoids3.end())
     {
-        missing_invokables_val.insert(functype.get());
-        throw constexpr_logic_execution_error("missing constexpr invocable: " + quxlang::to_string(functype.get()));
+        missing_invokables_val.insert(functype);
+        throw constexpr_logic_execution_error("missing constexpr invocable: " + quxlang::to_string(functype));
     }
 
-    stack.emplace_back();
-    stack.back().type = functype;
+    // The registry key remains valid even when argument transfer consumes the original callable.
+    stack.emplace_back(routine_iter->first, routine_iter->second.get());
 
-    stack.back().ir3 = routine_iter->second;
-    stack.back().address = {functype, block_index(0), 0};
-
-    if (functype == void_type{})
+    if (functype.type_is< void_type >())
     {
         assert(args.size() == 0);
         // void_type is a special case when we are executing a top level expression
@@ -899,17 +887,11 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         return;
     }
 
-    // std::string funcname = quxlang::to_string(functype.get());
-
-    cow< vmir2::functanoid_routine3 > current_func_ir_v = stack.back().ir3;
-
     // Now there should be at minimum 2 frames, the caller frame and the callee frame.
     if (stack.size() < 2)
     {
         throw compiler_bug("Attempt to call function with arguments without a stack frame");
     }
-
-    auto previous_func_ir = stack[stack.size() - 2].ir3;
 
     std::size_t arg_count = 0;
     std::size_t positional_arg_id = 0;
@@ -918,23 +900,12 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto& current_frame = stack.back();
     auto& previous_frame = stack[stack.size() - 2];
     auto previous_frame_idx = stack.size() - 2;
-    auto current_frame_idx = stack.size() - 1;
+    auto const& current_func_ir = current_frame.ir3;
 
-    auto const& current_func_ir = current_func_ir_v.get();
-
-    auto handle_arg = [&](vmir2::local_index previous_arg_index, vmir2::local_index new_arg_index, rpnx::variant< std::size_t, std::string > param_index)
+    auto handle_arg = [&](vmir2::local_index previous_arg_index, routine_parameter const& parameter)
     {
-        type_symbol param_type;
-        if (param_index.template type_is< std::size_t >())
-        {
-            param_type = current_func_ir.parameters.positional.at(param_index.get_as< std::size_t >()).type;
-        }
-        else
-        {
-            param_type = current_func_ir.parameters.named.at(param_index.get_as< std::string >()).type;
-        }
-
-        std::string param_type_str = quxlang::to_string(param_type);
+        local_index new_arg_index = parameter.local_index;
+        type_symbol const& param_type = parameter.type;
 
         if (!typeis< nvalue_slot >(param_type))
         {
@@ -973,7 +944,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             std::shared_ptr< local > argument_local = previous_frame.local_values[previous_arg_index];
             if (typeis< dvalue_slot >(param_type))
             {
-                type_symbol const previous_arg_type = previous_func_ir->local_types.at(previous_arg_index).type;
+                type_symbol const& previous_arg_type = previous_frame.ir3.local_types.at(previous_arg_index).type;
                 if (previous_arg_type != param_type.get_as< dvalue_slot >().target && (is_ref(previous_arg_type) || is_ptr(previous_arg_type)))
                 {
                     std::shared_ptr< local > const reference = argument_local;
@@ -991,7 +962,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 }
             }
 
-            current_frame.local_values[new_arg_index] = argument_local;
+            current_frame.local_values[new_arg_index] = std::move(argument_local);
 
             if (typeis< dvalue_slot >(param_type))
             {
@@ -1025,8 +996,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             assert(!typeis< nvalue_slot >(param_type) && !typeis< dvalue_slot >(param_type));
             // In all other cases, the argument is consumed by the call,
 
-            current_frame.local_values[new_arg_index] = previous_frame.local_values[previous_arg_index];
-            previous_frame.local_values[previous_arg_index] = nullptr;
+            current_frame.local_values[new_arg_index] = std::move(previous_frame.local_values[previous_arg_index]);
 
             // TODO: If the type is trivially relocatable, invalidate all prior references to it now
             // We don't currently pass this information, so this is a TODO.
@@ -1035,12 +1005,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     };
 
     // Look through all slots in the new function for arguments
-    for (std::size_t param_index(0); param_index < current_func_ir.parameters.positional.size(); param_index++)
+    for (routine_parameter const& positional_param : current_func_ir.parameters.positional)
     {
-        auto const& positional_param = current_func_ir.parameters.positional[param_index];
-        local_index new_arg_index = positional_param.local_index;
-        auto const& slot = current_func_ir.local_types[new_arg_index];
-
         if (positional_arg_id >= args.positional.size())
         {
             throw compiler_bug("Missing positional argument");
@@ -1050,7 +1016,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
         positional_arg_id++;
 
-        handle_arg(previous_arg_index, new_arg_index, param_index);
+        handle_arg(previous_arg_index, positional_param);
     }
 
     for (auto const& [name, named_param] : current_func_ir.parameters.named)
@@ -1070,21 +1036,15 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             throw compiler_bug("Missing named argument: " + name);
         }
 
-        auto previous_arg_index = args.named.at(name);
-        auto new_arg_index = named_param.local_index;
-
-        handle_arg(previous_arg_index, new_arg_index, name);
+        handle_arg(args.named.at(name), named_param);
     }
 
     // We should have gone through all args at this point.
     assert(arg_count == args.size());
     if (!bound_arguments.empty()) throw compiler_bug("Unrecognized owned slot binding");
 
-    type_symbol callable = functype.get();
-    if (callable.type_is< instanciation_reference >())
-    {
-        callable = callable.get_as< instanciation_reference >().temploid.templexoid;
-    }
+    type_symbol const& callable = current_frame.type.type_is< instanciation_reference >()
+        ? current_frame.type.get_as< instanciation_reference >().temploid.templexoid : current_frame.type;
     if (callable.type_is< submember >())
     {
         submember const& member = callable.get_as< submember >();
@@ -1105,12 +1065,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             current_frame.phase_complete_object = complete;
             current_frame.previous_active_polymorphic_type = complete->active_polymorphic_type;
             current_frame.previous_active_polymorphic_subobject = complete->active_polymorphic_subobject;
-            type_symbol phase_type = member.of;
-            if (typeis< ptrref_type >(phase_type))
-            {
-                phase_type = as< ptrref_type >(phase_type).target;
-            }
-            complete->active_polymorphic_type = std::move(phase_type);
+            complete->active_polymorphic_type = typeis< ptrref_type >(member.of) ? as< ptrref_type >(member.of).target : member.of;
             complete->active_polymorphic_subobject = active_object->inheritance_subobject;
         }
     }
@@ -1128,7 +1083,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             quxlang::vmir2::assembler ir_printer(func.second.get());
             ir_printer.source_index = this->printer_source_index;
             std::ostringstream debug_message;
-            debug_message << "Functanoid: " << quxlang::to_string(*(func.first)) << '\n';
+            debug_message << "Functanoid: " << quxlang::to_string(func.first) << '\n';
             debug_message << ir_printer.to_string(func.second.get());
             if (debug_line_handler)
             {
@@ -1150,7 +1105,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 throw;
             }
             stack_frame const& frame = stack.back();
-            throw compiler_bug("Invalid constexpr operand variant in " + to_string(frame.type.get()) + " block " + std::to_string(frame.address.block) + " instruction " + std::to_string(frame.address.instruction_index));
+            throw compiler_bug("Invalid constexpr operand variant in " + to_string(frame.type) + " block " + std::to_string(frame.address.block) + " instruction " + std::to_string(frame.address.instruction_index));
         }
     }
 }
@@ -1162,22 +1117,19 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 quxlang::vmir2::state_diff quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_state_diff()
 {
     auto const& current_instr_address = stack.back().address;
-    state_map expected_state;
-
-    expected_state = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
-
-    state_map current_statemap;
-
-    current_statemap = get_current_state_map3(current_frame_index());
+    state_map const& expected_state = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
+    state_map current_statemap = get_current_state_map3(current_frame_index());
 
     state_diff result;
 
+    slot_state absent;
     for (auto const& [index, state] : current_statemap)
     {
-        if (expected_state[index] != state)
+        auto entry = expected_state.find(index);
+        slot_state const& expected = entry == expected_state.end() ? absent : entry->second;
+        if (expected != state)
         {
-            auto estate = expected_state[index];
-            result[index] = {state, expected_state[index]};
+            result[index] = {state, expected};
         }
     }
 
@@ -1189,12 +1141,12 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 }
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::complete_instruction()
 {
-    if (stack.empty() || !stack.back().pending_instruction.has_value())
+    if (stack.empty() || !stack.back().pending_instruction)
     {
         return;
     }
     stack_frame& frame = stack.back();
-    frame.pending_instruction.reset();
+    frame.pending_instruction = false;
     for (std::map< local_index, local_index >::iterator element = frame.pending_array_elements.begin(); element != frame.pending_array_elements.end();)
     {
         std::shared_ptr< local > value = frame.local_values[element->first];
@@ -1223,9 +1175,9 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     if (entry == state.end() || !entry->second.retained_storage || !entry->second.storage_valid) return;
     slot_state const& lifetime = entry->second;
     std::shared_ptr< local > object;
-    std::map< local_index, retained_storage_binding >::const_iterator const binding = frame.ir3->retained_bindings.find(slot);
+    std::map< local_index, retained_storage_binding >::const_iterator const binding = frame.ir3.retained_bindings.find(slot);
     bool const completed_element = lifetime.stage == slot_stage::full && !lifetime.owns_subobject_lifetime;
-    if (binding != frame.ir3->retained_bindings.end() &&
+    if (binding != frame.ir3.retained_bindings.end() &&
         (binding->second.kind == retained_storage_kind::object || binding->second.kind == retained_storage_kind::reference ||
          (binding->second.kind == retained_storage_kind::completed_array_reference && completed_element)))
     {
@@ -1287,7 +1239,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             object = object->stored_object;
         frame.storage_origins[slot] = origin;
     }
-    bool const retired_alias = lifetime.stage == slot_stage::dead && binding != frame.ir3->retained_bindings.end() &&
+    bool const retired_alias = lifetime.stage == slot_stage::dead && binding != frame.ir3.retained_bindings.end() &&
         binding->second.kind != retained_storage_kind::object;
     bool const rolled_back_construction = lifetime.stage == slot_stage::dead && lifetime.construction_pending;
     if ((!object && (retired_alias || rolled_back_construction)) || (lifetime.destruction_started && (!object || object->stage == slot_stage::dead)))
@@ -1300,7 +1252,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         throw constexpr_logic_execution_error("retained binding for slot " + std::to_string(slot) + " (" + to_string(get_local_type(slot)) +
             ") has stage " + (object ? std::to_string(static_cast<unsigned>(object->stage)) : "unallocated") +
-            " but expects " + std::to_string(static_cast<unsigned>(lifetime.stage)) + " in " + to_string(frame.type.get()) +
+            " but expects " + std::to_string(static_cast<unsigned>(lifetime.stage)) + " in " + to_string(frame.type) +
             " at block " + std::to_string(frame.address.block) + " instruction " + std::to_string(frame.address.instruction_index));
     }
     frame.local_values[slot] = object;
@@ -1334,7 +1286,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
     auto const& current_func = stack.back().type;
 
-    auto const& current_func_ir = stack.back().ir3.get();
+    auto const& current_func_ir = stack.back().ir3;
 
     auto const& current_block = current_func_ir.blocks.at(current_instr_address.block);
 
@@ -1350,14 +1302,14 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         vm_instruction const& instr = current_block.instructions.at(current_instr_address.instruction_index);
         if (!current_func_ir.retained_bindings.empty())
         {
-            state_map const expected = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
+            state_map const& expected = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
             visit_local_operands(instr, [&](local_index slot) { restore_retained_slot(slot, expected); });
         }
 
         if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
         {
             std::ostringstream debug_message;
-            debug_message << "Executing in constexpr " << quxlang::to_string(current_func.get()) << " block " << current_instr_address.block << " instruction " << current_instr_address.instruction_index << ": " << ir_printer->to_string(instr);
+            debug_message << "Executing in constexpr " << quxlang::to_string(current_func) << " block " << current_instr_address.block << " instruction " << current_instr_address.instruction_index << ": " << ir_printer->to_string(instr);
             if (debug_line_handler)
             {
                 debug_line_handler(debug_message.str());
@@ -1369,7 +1321,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
         if constexpr (QUXLANG_IN_DEBUG)
         {
-            auto expected_state = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
+            auto const& expected_state = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
             auto start_frame_id = current_frame_index();
             auto current_statemap = get_current_state_map3(current_frame_index());
 
@@ -1396,7 +1348,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         }
 
         std::size_t stack_size1 = stack.size();
-        stack.back().pending_instruction = current_instr_address;
+        stack.back().pending_instruction = true;
         rpnx::apply_visitor< void >(instr,
                                     [this](auto const& param)
                                     {
@@ -1412,10 +1364,10 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         return;
     }
 
-    auto const terminator_instruction = current_block.terminator;
+    auto const& terminator_instruction = current_block.terminator;
     if (!current_func_ir.retained_bindings.empty() && terminator_instruction.has_value())
     {
-        state_map const expected = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
+        state_map const& expected = get_expected_state_map_preexec3(current_frame_index(), current_instr_address.block, current_instr_address.instruction_index);
         visit_local_operands(*terminator_instruction, [&](local_index slot) { restore_retained_slot(slot, expected); });
     }
     if (!terminator_instruction)
@@ -1426,7 +1378,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     if constexpr (QUXLANG_DEBUG_MESSAGES_ENABLED)
     {
         std::ostringstream debug_message;
-        debug_message << "Executing in constexpr " << quxlang::to_string(current_func.get()) << " block " << current_instr_address.block << " terminator " << current_instr_address.instruction_index << ": " << ir_printer->to_string(terminator_instruction.value());
+        debug_message << "Executing in constexpr " << quxlang::to_string(current_func) << " block " << current_instr_address.block << " terminator " << current_instr_address.instruction_index << ": " << ir_printer->to_string(terminator_instruction.value());
         if (debug_line_handler)
         {
             debug_line_handler(debug_message.str());
@@ -1459,7 +1411,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         {
             throw constexpr_logic_execution_error("Exception escaped cleanup while another exception was propagating");
         }
-        std::optional< exception_catcher > catcher = frame.ir3->blocks.at(frame.address.block).catcher;
+        std::optional< exception_catcher > catcher = frame.ir3.blocks.at(frame.address.block).catcher;
         if (catcher.has_value())
         {
             stack.back().propagation = exception_propagation{
@@ -1467,9 +1419,9 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             };
             return;
         }
-        if (frame.ir3->is_noexcept)
+        if (frame.ir3.is_noexcept)
         {
-            throw constexpr_logic_execution_error("Exception escaped NOEXCEPT during constant evaluation: " + to_string(frame.type.get()));
+            throw constexpr_logic_execution_error("Exception escaped NOEXCEPT during constant evaluation: " + to_string(frame.type));
         }
     }
     throw constexpr_logic_execution_error("Uncaught exception during constant evaluation");
@@ -1482,7 +1434,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     if (frame_index == propagation.destination_frame)
     {
         exception_catcher catcher = propagation.catcher;
-        stack.back().pending_instruction.reset();
+        stack.back().pending_instruction = false;
         if (catcher.terminate_before_capture)
         {
             stack.back().pending_block.reset();
@@ -1493,7 +1445,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         }
         transition3(catcher.handler);
         if (stack.size() != frame_index + 1 || stack.back().address.block != catcher.handler) return;
-        restore_retained_slot(catcher.exception, stack.back().ir3->blocks.at(catcher.handler).entry_state);
+        restore_retained_slot(catcher.exception, stack.back().ir3.blocks.at(catcher.handler).entry_state);
         std::shared_ptr< local > exception = stack.back().local_values.at(catcher.exception);
         std::shared_ptr< local > destination = exception->struct_members.at("frame");
         if (destination->ref.has_value() && destination->ref->pointer_target.has_value())
@@ -1522,13 +1474,13 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     // Centalizing fault handling in one place in-case we extend the runtime to allow them during constexpr.
     throw constexpr_logic_execution_error("During constexpr execution: Runtime fault: " + fault_name);
 }
-quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_local_type(local_index slot)
+quxlang::type_symbol const& quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_local_type(local_index slot)
 {
-    return stack.back().ir3->local_types.at(slot).type;
+    return stack.back().ir3.local_types.at(slot).type;
 }
-quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_local_type(std::size_t frame, local_index slot)
+quxlang::type_symbol const& quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_local_type(std::size_t frame, local_index slot)
 {
-    return stack[frame].ir3->local_types.at(slot).type;
+    return stack[frame].ir3.local_types.at(slot).type;
 }
 
 std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_type_size(const type_symbol& type)
@@ -1541,8 +1493,6 @@ std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter
         }
         return parsers::str_to_int< std::uint64_t >(expr.get_as< expression_numeric_literal >().value);
     };
-
-    std::string type_str = quxlang::to_string(type);
 
     if (auto atomic_value_type = atomic_type_argument(type); atomic_value_type.has_value())
     {
@@ -1635,7 +1585,7 @@ std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter
     return 0;
 }
 
-std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_type_alignment(type_symbol type)
+std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_type_alignment(type_symbol const& type)
 {
     auto physical = type_placements.find(type);
     if (physical != type_placements.end()) return static_cast< std::size_t >(physical->second.alignment);
@@ -1736,7 +1686,8 @@ std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter
 quxlang::bytemath::fixed_int_options quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_fixed_int_options(type_symbol const& type) const
 {
     bytemath::fixed_int_options opts{};
-    type_symbol const storage_type = atomic_storage_type_or_self(type);
+    auto const atomic_type = atomic_type_argument(type);
+    type_symbol const& storage_type = atomic_type ? *atomic_type : type;
 
     if (storage_type.type_is< byte_type >() || storage_type.type_is< bool_type >())
     {
@@ -1746,16 +1697,16 @@ quxlang::bytemath::fixed_int_options quxlang::vmir2::ir2_constexpr_interpreter::
         return opts;
     }
 
-    if (nominal_integer_bits.contains(storage_type))
+    if (auto const nominal = nominal_integer_bits.find(storage_type); nominal != nominal_integer_bits.end())
     {
-        opts.bits = nominal_integer_bits.at(storage_type);
+        opts.bits = nominal->second;
         opts.has_sign = false;
         opts.overflow_undefined = false;
         return opts;
     }
-    if (enum_infos.contains(storage_type))
+    if (auto const info = enum_infos.find(storage_type); info != enum_infos.end())
     {
-        enum_integer_format const& format = enum_infos.at(storage_type).format;
+        enum_integer_format const& format = info->second.format;
         opts.bits = static_cast< std::size_t >(format.bit_width);
         opts.has_sign = format.encoding == enum_integer_encoding::signed_twos_complement_le;
         opts.overflow_undefined = false;
@@ -1842,9 +1793,9 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw quxlang::compiler_bug(std::string(instruction_name) + ": operands have different sizes");
     }
 
-    type_symbol a_type = get_local_type(a_slot);
-    type_symbol b_type = get_local_type(b_slot);
-    type_symbol result_type = get_local_type(result_slot);
+    type_symbol const& a_type = get_local_type(a_slot);
+    type_symbol const& b_type = get_local_type(b_slot);
+    type_symbol const& result_type = get_local_type(result_slot);
 
     if (a_type != b_type || a_type != result_type)
     {
@@ -1918,7 +1869,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     type_symbol target_type = atomic_storage_type_or_self(remove_ref(get_local_type(target_slot)));
-    type_symbol value_type = get_local_type(value_slot);
+    type_symbol const& value_type = get_local_type(value_slot);
     if (target_type != value_type)
     {
         throw quxlang::compiler_bug(std::string(instruction_name) + ": type mismatch among operands");
@@ -1981,9 +1932,9 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw quxlang::compiler_bug(std::string(instruction_name) + ": operands have different sizes");
     }
 
-    type_symbol a_type = get_local_type(a_slot);
-    type_symbol b_type = get_local_type(b_slot);
-    type_symbol result_type = get_local_type(result_slot);
+    type_symbol const& a_type = get_local_type(a_slot);
+    type_symbol const& b_type = get_local_type(b_slot);
+    type_symbol const& result_type = get_local_type(result_slot);
 
     if (a_type != b_type || a_type != result_type)
     {
@@ -2047,7 +1998,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     type_symbol target_type = remove_ref(get_local_type(target_slot));
-    type_symbol value_type = get_local_type(value_slot);
+    type_symbol const& value_type = get_local_type(value_slot);
     if (target_type != value_type)
     {
         throw quxlang::compiler_bug(std::string(instruction_name) + ": type mismatch among operands");
@@ -2079,8 +2030,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     require_valid_input_precondition(b_slot);
     require_valid_output_precondition(result_slot);
 
-    auto a_type = get_local_type(a_slot);
-    auto b_type = get_local_type(b_slot);
+    auto const& a_type = get_local_type(a_slot);
+    auto const& b_type = get_local_type(b_slot);
     if (a_type != b_type || !a_type.type_is< float_type >())
     {
         throw quxlang::compiler_bug(std::string(instruction_name) + ": operands must have the same floating point type");
@@ -2104,7 +2055,7 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
     {
         auto const& local_type = get_local_type(slot);
         frame.local_values[slot] = create_object_skeleton(local_type);
-        frame.local_values[slot]->storage_alignment = std::max(frame.local_values[slot]->storage_alignment, frame.ir3->local_types[slot].minimum_alignment);
+        frame.local_values[slot]->storage_alignment = std::max(frame.local_values[slot]->storage_alignment, frame.ir3.local_types[slot].minimum_alignment);
     }
 
     if (frame.local_values[slot]->alive())
@@ -2408,7 +2359,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto field = output_local(acf.store_index);
     auto& field_slot = ref_to_ptr->struct_members.at(acf.field_name);
 
-    type_symbol base_type = get_local_type(acf.base_index);
+    type_symbol const& base_type = get_local_type(acf.base_index);
     type_symbol base_object_type = quxlang::remove_ref(base_type);
     auto definition_it = struct_definitions.find(base_object_type);
     if (definition_it == struct_definitions.end())
@@ -2474,7 +2425,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     // These work the same on real machines, but because we treat pointers specially in constexpr, we
     // need to handle them differently.
 
-    auto typ = frame_slot_data_type(tb.from);
+    auto const& typ = frame_slot_data_type(tb.from);
 
     if (typ.type_is< ptrref_type >() && !(typ.get_as< ptrref_type >().ptr_class == pointer_class::ref))
     {
@@ -2522,7 +2473,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     // These work the same on real machines, but because we treat pointers specially in constexpr, we
     // need to handle them differently.
 
-    auto typ = frame_slot_data_type(tbn.from);
+    auto const& typ = frame_slot_data_type(tbn.from);
 
     if (typ.type_is< ptrref_type >() && !(typ.template as< ptrref_type >().ptr_class == pointer_class::ref))
     {
@@ -2615,7 +2566,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("access_pointer index overflow in constexpr execution");
     }
 
-    auto ref_type = get_local_type(acp.store_index);
+    auto const& ref_type = get_local_type(acp.store_index);
     if (!is_ref(ref_type))
     {
         throw compiler_bug("Attempt to index pointer into non-reference type");
@@ -2642,7 +2593,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw compiler_bug("INVOKE_VIRTUAL has no THIS argument");
     }
 
-    type_symbol const receiver_type = get_local_type(this_argument->second);
+    type_symbol const& receiver_type = get_local_type(this_argument->second);
     pointer_impl const receiver_pointer = is_ref(receiver_type) || is_ptr(receiver_type)
         ? load_as_pointer(this_argument->second, false)
         : get_pointer_to(current_frame_index(), this_argument->second);
@@ -2658,7 +2609,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     type_symbol const active_type = complete->active_polymorphic_type.value_or(*complete->actual_type);
-    std::unordered_map< cow< type_symbol >, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(active_type);
+    std::unordered_map< type_symbol, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(active_type);
     if (runtime == struct_runtime_infos.end())
     {
         throw constexpr_logic_execution_error("Constexpr virtual dispatch is missing runtime information for " + to_string(active_type));
@@ -2698,7 +2649,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     std::shared_ptr< local > const adjusted_receiver = inheritance_subobject(complete, embedded_phase_subobject(complete, target->target_subobject));
-    type_symbol const this_type = get_local_type(this_argument->second);
+    type_symbol const& this_type = get_local_type(this_argument->second);
     if (is_ref(this_type) || is_ptr(this_type))
     {
         std::shared_ptr< local >& this_local = get_current_frame().local_values[this_argument->second];
@@ -2728,7 +2679,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         if (instruction.direction == inheritance_cast_direction::unchecked_static_downcast)
         {
             complete = complete_inheritance_object(selected);
-            type_symbol result_type = get_local_type(instruction.result);
+            type_symbol const& result_type = get_local_type(instruction.result);
             type_symbol target_type = result_type.get_as< ptrref_type >().target;
             if (!complete->actual_type.has_value() || *complete->actual_type != target_type)
             {
@@ -2753,7 +2704,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 std::unordered_map< std::size_t, std::shared_ptr< local > >::const_iterator const direct_base = selected->direct_base_subobjects.find(step.direct_base_ordinal);
                 if (direct_base == selected->direct_base_subobjects.end())
                 {
-                    throw constexpr_logic_execution_error("inheritance cast names an unavailable direct base in " + to_string(stack.back().type.get()) + "; source type " + to_string(selected->actual_type.value_or(void_type{})));
+                    throw constexpr_logic_execution_error("inheritance cast names an unavailable direct base in " + to_string(stack.back().type) + "; source type " + to_string(selected->actual_type.value_or(void_type{})));
                 }
                 selected = direct_base->second;
             }
@@ -2798,7 +2749,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw compiler_bug("Constexpr polymorphic object has no dynamic type");
     }
     type_symbol const active_type = complete->active_polymorphic_type.value_or(*complete->actual_type);
-    std::unordered_map< cow< type_symbol >, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(active_type);
+    std::unordered_map< type_symbol, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(active_type);
     if (runtime == struct_runtime_infos.end())
     {
         throw constexpr_logic_execution_error("Constexpr dynamic struct cast is missing runtime information for " + to_string(active_type));
@@ -2886,7 +2837,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         throw compiler_bug("Constexpr polymorphic object has no dynamic type");
     }
-    std::unordered_map< cow< type_symbol >, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(*complete->actual_type);
+    std::unordered_map< type_symbol, struct_runtime_info, rpnx::serial4::hash >::const_iterator const runtime = struct_runtime_infos.find(*complete->actual_type);
     if (runtime == struct_runtime_infos.end())
     {
         throw constexpr_logic_execution_error("Constexpr polymorphic allocation recovery is missing runtime information for " + to_string(*complete->actual_type));
@@ -2941,7 +2892,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
         invocation_args default_args = inv.args;
         default_args.named["THIS"] = inv.interface_value;
-        call_func(*inv.default_function, std::move(default_args));
+        call_func(*inv.default_function, default_args);
         return;
     }
 
@@ -2967,7 +2918,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 }
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::storage_init const& sin)
 {
-    auto slot_type = get_local_type(sin.storage);
+    auto const& slot_type = get_local_type(sin.storage);
     if (!typeis< storage >(slot_type) && !typeis< aligned_storage >(slot_type))
     {
         throw compiler_bug("storage_init expects a storage-typed slot");
@@ -2998,7 +2949,7 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
     return storage_local;
 }
 
-void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::expect_storage_accepts_type(local_index storage_ref, std::shared_ptr< local > const& storage_local, type_symbol object_type, std::string const& instruction_name)
+void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::expect_storage_accepts_type(local_index storage_ref, std::shared_ptr< local > const& storage_local, type_symbol const& object_type, std::string const& instruction_name)
 {
     auto slot_storage_type = remove_ref(get_local_type(storage_ref));
     bool fits = false;
@@ -3030,7 +2981,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::storage_init_start const& sis)
 {
     auto storage_local = get_storage_local_from_reference(sis.on_storage, "storage init start");
-    auto object_type = get_local_type(sis.target_value);
+    auto const& object_type = get_local_type(sis.target_value);
 
     if (storage_local->storage_active_type.has_value() || storage_local->stored_object != nullptr)
     {
@@ -3261,13 +3212,13 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::storage_deinit_start const& sds)
 {
     auto storage_local = get_storage_local_from_reference(sds.on_storage, "storage deinit start");
-    auto object_type = get_local_type(sds.target_value);
+    auto const& object_type = get_local_type(sds.target_value);
 
     if (!storage_local->storage_active_type.has_value() || storage_local->storage_active_type.value() != object_type)
     {
         throw constexpr_logic_execution_error("storage deinit start requested " + to_string(object_type) + " but storage contains " +
             (storage_local->storage_active_type.has_value() ? to_string(*storage_local->storage_active_type) : std::string("no active object")) +
-            " in " + to_string(get_current_frame().type.get()) + " at block " + std::to_string(get_current_frame().address.block) +
+            " in " + to_string(get_current_frame().type) + " at block " + std::to_string(get_current_frame().address.block) +
             " instruction " + std::to_string(get_current_frame().address.instruction_index));
     }
     if (storage_local->stored_object == nullptr || storage_local->stored_object->stage != slot_stage::full)
@@ -3412,7 +3363,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("FUSION_STORAGE_REF cannot project a VOID alternative");
     }
 
-    type_symbol const subject_slot_type = get_local_type(instruction.subject);
+    type_symbol const& subject_slot_type = get_local_type(instruction.subject);
     bool const initializing_subject = !is_ref(subject_slot_type);
     std::shared_ptr< local > const subject = fusion_object(instruction.subject, initializing_subject);
     constexpr_fusion_definition const& definition = fusion_definitions.at(type);
@@ -3447,7 +3398,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     type_symbol const type = fusion_type(instruction.target);
     type_symbol const alternative_type = fusion_alternative_type(type, instruction.alternative);
     constexpr_fusion_definition const& definition = fusion_definitions.at(type);
-    type_symbol const target_slot_type = get_local_type(instruction.target);
+    type_symbol const& target_slot_type = get_local_type(instruction.target);
     bool const direct_target = !is_ref(target_slot_type);
     bool const initializing_target = direct_target;
     std::shared_ptr< local > const target = fusion_object(instruction.target, initializing_target);
@@ -3520,7 +3471,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("FUSION_SET_VALUELESS used with NEVER_VALUELESS fusion");
     }
 
-    type_symbol const target_slot_type = get_local_type(instruction.target);
+    type_symbol const& target_slot_type = get_local_type(instruction.target);
     bool const direct_target = !is_ref(target_slot_type);
     bool const initializing_target = direct_target;
     std::shared_ptr< local > const target = fusion_object(instruction.target, initializing_target);
@@ -3857,7 +3808,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::do_get_object_storage(type_symbol symbol, local_index target_ref)
 {
-    auto const target_type = get_local_type(target_ref);
+    auto const& target_type = get_local_type(target_ref);
     if (!is_ref(target_type))
     {
         throw compiler_bug("GET_OBJECT_REF STORAGE requires a reference-typed destination");
@@ -3876,7 +3827,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::do_get_object_ref(type_symbol symbol, local_index target_ref)
 {
-    type_symbol const target_type = get_local_type(target_ref);
+    type_symbol const& target_type = get_local_type(target_ref);
     if (!is_ref(target_type))
     {
         throw compiler_bug("GET_OBJECT_REF OBJECT requires a reference-typed destination");
@@ -3890,7 +3841,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::do_get_antestatal_ref(type_symbol symbol, local_index target_ref)
 {
-    auto const target_type = get_local_type(target_ref);
+    auto const& target_type = get_local_type(target_ref);
     if (!is_ref(target_type))
     {
         throw compiler_bug("GET_ANTESTATAL_REF requires a reference-typed destination");
@@ -3912,7 +3863,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto ptr = get_pointer_to(current_frame_index(), mrf.value_index);
     if (mrf.storage_only) ptr.storage_reservation = current_local(mrf.value_index);
 
-    auto ref_type = get_local_type(mrf.reference_index);
+    auto const& ref_type = get_local_type(mrf.reference_index);
     if (!is_ref(ref_type))
     {
         throw compiler_bug("Attempt to make reference by non-reference type");
@@ -4030,8 +3981,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("Error executing <cast_ptrref>: accessing dealived storage");
     }
 
-    type_symbol const source_type = get_local_type(cst.source_index);
-    type_symbol const target_type = get_local_type(cst.target_index);
+    type_symbol const& source_type = get_local_type(cst.source_index);
+    type_symbol const& target_type = get_local_type(cst.target_index);
     if (typeis< ptrref_type >(source_type) && typeis< ptrref_type >(target_type))
     {
         ptrref_type const& source_ptr_type = as< ptrref_type >(source_type);
@@ -4205,7 +4156,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::constexpr_set_result2 const& csr)
 {
     auto& local_ptr = get_current_frame().local_values.at(csr.target);
-    auto target_type = get_local_type(csr.target);
+    auto const& target_type = get_local_type(csr.target);
 
     std::shared_ptr< local > materialize_from = local_ptr;
     type_symbol materialize_type = target_type;
@@ -4257,7 +4208,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw constexpr_logic_execution_error("CE_OUTPUT_BYTE requires a single-byte value");
     }
 
-    auto proxy_type = get_local_type(cob.proxy);
+    auto const& proxy_type = get_local_type(cob.proxy);
     if (!is_ref(proxy_type))
     {
         throw constexpr_logic_execution_error("CE_OUTPUT_BYTE requires a constexpr proxy reference");
@@ -4280,7 +4231,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::load_const_value const& lcv)
 {
     auto& frame = get_current_frame();
-    auto target_type = get_local_type(lcv.target);
+    auto const& target_type = get_local_type(lcv.target);
     auto output_obj = output(lcv.target);
     if (!output_obj->struct_members.contains("__start") || !output_obj->struct_members.contains("__end"))
     {
@@ -4314,7 +4265,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::float_sqrt const& instruction)
 {
-    type_symbol source_type = get_local_type(instruction.source);
+    type_symbol const& source_type = get_local_type(instruction.source);
     if (source_type != get_local_type(instruction.result) || !source_type.type_is< float_type >())
     {
         throw constexpr_logic_execution_error("FSQRT requires matching floating point source and result types");
@@ -4326,8 +4277,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::canonicalize_float const& cpf)
 {
-    auto source_type = get_local_type(cpf.source);
-    auto result_type = get_local_type(cpf.result);
+    auto const& source_type = get_local_type(cpf.source);
+    auto const& result_type = get_local_type(cpf.result);
     if (source_type != result_type || !source_type.type_is< float_type >())
     {
         throw constexpr_logic_execution_error("FCANON requires matching floating point source and result types");
@@ -4340,7 +4291,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::get_value_byte const& gvb)
 {
-    auto reference_type = get_local_type(gvb.source_reference);
+    auto const& reference_type = get_local_type(gvb.source_reference);
     if (!is_ref(reference_type))
     {
         throw constexpr_logic_execution_error("GET_BYTE requires a reference source");
@@ -4368,8 +4319,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::set_value_byte const& svb)
 {
-    auto reference_type = get_local_type(svb.target_reference);
-    auto value_type = get_local_type(svb.value);
+    auto const& reference_type = get_local_type(svb.target_reference);
+    auto const& value_type = get_local_type(svb.value);
     if (!is_ref(reference_type) || !value_type.type_is< byte_type >())
     {
         throw constexpr_logic_execution_error("SET_BYTE requires a reference target and BYTE value");
@@ -4439,7 +4390,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 debug_line_handler(debug_message.str());
             }
         }
-        throw quxlang::compiler_bug("pointer missing value in " + to_string(frame.type.get()) + " slot " + std::to_string(drp.from_pointer));
+        throw quxlang::compiler_bug("pointer missing value in " + to_string(frame.type) + " slot " + std::to_string(drp.from_pointer));
     }
     if (pointer_invalidated(ptr->ref.value()) || !pointer_targets_object(ptr->ref.value()))
     {
@@ -4625,7 +4576,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
     type_symbol target_type = atomic_storage_type_or_self(remove_ref(get_local_type(op.target_reference)));
     type_symbol expected_type = remove_ref(get_local_type(op.expected_reference));
-    type_symbol desired_type = get_local_type(op.desired_value);
+    type_symbol const& desired_type = get_local_type(op.desired_value);
     if (target_type != expected_type || target_type != desired_type || !typeis< bool_type >(get_local_type(op.result)))
     {
         throw compiler_bug("CMPXCHG operand type mismatch");
@@ -4682,7 +4633,6 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     // or if no more destructors are needed, it will return true.
     // When it returns true, we are done running destructors and can pop the current stack frame.
 
-    std::string back_addr = quxlang::to_string(stack.back().address.func.get());
     auto exit_ok = transition_normal_exit(ret.retain_storage);
     if (exit_ok)
     {
@@ -4716,8 +4666,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto& from_data = from_local->data;
     auto& to_data = to_local->data;
 
-    type_symbol from_type = get_local_type(icv.from);
-    type_symbol to_type = get_local_type(icv.to);
+    type_symbol const& from_type = get_local_type(icv.from);
+    type_symbol const& to_type = get_local_type(icv.to);
 
     bytemath::fixed_int_options from_opt = get_fixed_int_options(from_type);
     bytemath::fixed_int_options to_opt = get_fixed_int_options(to_type);
@@ -4825,8 +4775,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     require_valid_input_precondition(op.source);
     require_valid_output_precondition(op.result);
 
-    auto source_type = get_local_type(op.source);
-    auto result_type = get_local_type(op.result);
+    auto const& source_type = get_local_type(op.source);
+    auto const& result_type = get_local_type(op.result);
     if (!result_type.type_is< float_type >() || (!source_type.type_is< int_type >() && !source_type.type_is< byte_type >()))
     {
         throw quxlang::compiler_bug("ITOF requires an integer source and floating point result");
@@ -4849,8 +4799,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::store_to_ref const& str)
 {
-    auto from_type = get_local_type(str.from_value);
-    auto to_type = get_local_type(str.to_reference);
+    auto const& from_type = get_local_type(str.from_value);
+    auto const& to_type = get_local_type(str.to_reference);
 
     auto from_local = consume_local(str.from_value);
     auto to_local = consume_local(str.to_reference);
@@ -4946,7 +4896,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
     type_symbol int_type_v;
 
-    int_type_v = get_current_frame().ir3->local_types.at(lci.target).type;
+    int_type_v = get_current_frame().ir3.local_types.at(lci.target).type;
 
     if (int_type_v.type_is< nvalue_slot >())
     {
@@ -5119,7 +5069,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto floatval = output_local(lcf.target);
 
-    type_symbol float_type_v = get_current_frame().ir3->local_types.at(lcf.target).type;
+    type_symbol float_type_v = get_current_frame().ir3.local_types.at(lcf.target).type;
     if (float_type_v.type_is< nvalue_slot >())
     {
         float_type_v = float_type_v.get_as< nvalue_slot >().target;
@@ -5148,8 +5098,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::int_cmp const& instruction)
 {
-    type_symbol const a_type = get_local_type(instruction.a);
-    type_symbol const b_type = get_local_type(instruction.b);
+    type_symbol const& a_type = get_local_type(instruction.a);
+    type_symbol const& b_type = get_local_type(instruction.b);
     if (a_type != b_type)
     {
         throw quxlang::compiler_bug("INT_CMP: type mismatch among operands");
@@ -5164,7 +5114,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::float_cmp const& instruction)
 {
-    type_symbol const a_type = get_local_type(instruction.a);
+    type_symbol const& a_type = get_local_type(instruction.a);
     if (a_type != get_local_type(instruction.b))
     {
         throw quxlang::compiler_bug("FLOAT_CMP: type mismatch among operands");
@@ -5238,7 +5188,8 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
 std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_bit_width_for_type(const quxlang::type_symbol& ty) const
 {
-    quxlang::type_symbol const storage_type = quxlang::atomic_storage_type_or_self(ty);
+    auto const atomic_type = atomic_type_argument(ty);
+    type_symbol const& storage_type = atomic_type ? *atomic_type : ty;
     if (typeis< quxlang::int_type >(storage_type))
     {
         return storage_type.get_as< quxlang::int_type >().bits;
@@ -5247,9 +5198,9 @@ std::size_t quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter
     {
         return 8;
     }
-    if (nominal_integer_bits.contains(storage_type))
+    if (auto const nominal = nominal_integer_bits.find(storage_type); nominal != nominal_integer_bits.end())
     {
-        return nominal_integer_bits.at(storage_type);
+        return nominal->second;
     }
     // Fallback: use full byte width of storage
     return 8 * ((typeis< quxlang::ptrref_type >(ty)) ? 0 : 0);
@@ -5317,7 +5268,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5334,7 +5285,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5351,7 +5302,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5368,7 +5319,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5386,7 +5337,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5404,7 +5355,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5422,7 +5373,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5439,7 +5390,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto a = consume_local_as_data(op.a);
     auto b = consume_local_as_data(op.b);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     std::vector< std::byte > out;
@@ -5462,7 +5413,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto target = load_from_reference(target_slot, true);
     auto value = consume_local_as_data(value_slot);
     auto target_type = atomic_storage_type_or_self(remove_ref(get_local_type(target_slot)));
-    auto value_type = get_local_type(value_slot);
+    auto const& value_type = get_local_type(value_slot);
     if (target_type != value_type)
     {
         throw compiler_bug("MUT_BITWISE: type mismatch among operands");
@@ -5582,7 +5533,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto value = consume_local_as_data(op.value);
     auto amount_bytes = consume_local_as_data(op.amount);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
 
     std::size_t bits = get_bit_width_for_type(result_type);
     if (bits == 0)
@@ -5613,7 +5564,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto value = consume_local_as_data(op.value);
     auto amount_bytes = consume_local_as_data(op.amount);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
 
     std::size_t bits = get_bit_width_for_type(result_type);
     if (bits == 0)
@@ -5659,7 +5610,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto value = consume_local_as_data(op.value);
     auto amount_bytes = consume_local_as_data(op.amount);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
 
     std::size_t bits = get_bit_width_for_type(result_type);
     if (bits == 0)
@@ -5702,7 +5653,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto value = consume_local_as_data(op.value);
     auto amount_bytes = consume_local_as_data(op.amount);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
 
     std::size_t bits = get_bit_width_for_type(result_type);
     if (bits == 0)
@@ -5744,7 +5695,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_instr_val(vmir2::bitwise_inverse const& op)
 {
     auto value = consume_local_as_data(op.value);
-    auto result_type = get_local_type(op.result);
+    auto const& result_type = get_local_type(op.result);
     std::size_t bits = get_bit_width_for_type(result_type);
 
     bitwise_not_inplace(value);
@@ -6131,6 +6082,13 @@ void quxlang::vmir2::ir2_constexpr_interpreter::add_functanoid3(type_symbol addr
 
 void quxlang::vmir2::ir2_constexpr_interpreter::add_functanoid3(type_symbol addr, functanoid_routine3 func, std::set< static_snapshot_ref > const& required_snapshots)
 {
+    auto const& routine = implementation->owned_routines.emplace_back(std::move(func));
+    add_functanoid3_view(std::move(addr), std::cref(routine), required_snapshots);
+}
+
+void quxlang::vmir2::ir2_constexpr_interpreter::add_functanoid3_view(type_symbol addr, std::reference_wrapper< functanoid_routine3 const > routine, std::set< static_snapshot_ref > const& required_snapshots)
+{
+    functanoid_routine3 const& func = routine.get();
     auto preload_localdata = [&]()
     {
         for (static_snapshot_ref const& symbol : required_snapshots)
@@ -6166,7 +6124,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::add_functanoid3(type_symbol addr
     preload_localdata();
     initialize_localdata();
 
-    this->implementation->functanoids3[addr] = std::move(func);
+    implementation->functanoids3.insert_or_assign(std::move(addr), routine);
 }
 
 void quxlang::vmir2::ir2_constexpr_interpreter::add_constexpr_asm_procedure(type_symbol symbol)
@@ -6203,8 +6161,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::exec(type_symbol func)
 void quxlang::vmir2::ir2_constexpr_interpreter::exec3(type_symbol func)
 {
     this->implementation->exec_mode = 2;
-    auto func_cow = cow< type_symbol >(func);
-    this->implementation->call_func(func_cow, {});
+    this->implementation->call_func(func, {});
     this->implementation->exec3();
 }
 bool quxlang::vmir2::ir2_constexpr_interpreter::get_cr_bool()
@@ -6539,7 +6496,7 @@ quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::inter
         local_ptr = frame_slot;
     }
 
-    type_symbol slot_type = get_local_type(slot);
+    type_symbol const& slot_type = get_local_type(slot);
     if (is_ref(slot_type))
     {
         if (!local_ptr->ref.has_value() || !local_ptr->ref->pointer_target.has_value())
@@ -6597,7 +6554,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto& frame = get_current_frame();
 
-    auto slot_type = frame_slot_data_type(slot_index);
+    auto const& slot_type = frame_slot_data_type(slot_index);
     if (slot_type != bool_type{})
     {
         throw invalid_instruction_error("Error in [output_bool]: slot is not a boolean");
@@ -6613,9 +6570,9 @@ quxlang::vmir2::slot_state quxlang::vmir2::ir2_constexpr_interpreter::ir2_conste
 
     auto& frame_object = this->stack.at(frame_index);
 
-    if (!frame_object.ir3->retained_bindings.empty())
+    if (!frame_object.ir3.retained_bindings.empty())
     {
-        state_map const expected = get_expected_state_map_preexec3(frame_index, frame_object.address.block, frame_object.address.instruction_index);
+        state_map const& expected = get_expected_state_map_preexec3(frame_index, frame_object.address.block, frame_object.address.instruction_index);
         state_map::const_iterator const entry = expected.find(slot_index);
         if (entry != expected.end() && entry->second.retained_storage)
         {
@@ -6652,7 +6609,7 @@ quxlang::vmir2::slot_state quxlang::vmir2::ir2_constexpr_interpreter::ir2_conste
     result.construction_pending = frame_object.pending_construction_slots.contains(slot_index);
     if (result.construction_pending)
     {
-        state_map const expected = get_expected_state_map_preexec3(frame_index, frame_object.address.block, frame_object.address.instruction_index);
+        state_map const& expected = get_expected_state_map_preexec3(frame_index, frame_object.address.block, frame_object.address.instruction_index);
         state_map::const_iterator entry = expected.find(slot_index);
         result.stage = entry == expected.end() ? slot_state{}.stage : entry->second.stage;
     }
@@ -6736,10 +6693,10 @@ quxlang::vmir2::state_map quxlang::vmir2::ir2_constexpr_interpreter::ir2_constex
     throw compiler_bug("removed");
 }
 
-quxlang::vmir2::state_map quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_expected_state_map_preexec3(std::size_t frame_index, std::size_t block_index, std::size_t instruction_index)
+quxlang::vmir2::state_map const& quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_expected_state_map_preexec3(std::size_t frame_index, std::size_t block_index, std::size_t instruction_index)
 {
     stack_frame& frame = stack.at(frame_index);
-    functanoid_routine3 const& routine = frame.ir3.read();
+    functanoid_routine3 const& routine = frame.ir3;
     executable_block const& block = routine.blocks.at(block_index);
     std::size_t boundary = std::min(instruction_index, block.instructions.size());
     if (frame.expected_block != block_index || boundary < frame.expected_instruction)
@@ -6765,7 +6722,7 @@ quxlang::vmir2::state_map quxlang::vmir2::ir2_constexpr_interpreter::ir2_constex
 quxlang::vmir2::state_map quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::get_current_state_map3(std::size_t frame_index)
 {
     auto const& current_frame = stack.at(frame_index);
-    auto const& func_ir = current_frame.ir3.read();
+    auto const& func_ir = current_frame.ir3;
 
     state_map result;
 
@@ -6791,7 +6748,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     assert(!get_current_frame().local_values.contains(slot) || get_current_frame().local_values[slot] == nullptr || !get_current_frame().local_values[slot]->alive());
 }
-quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::frame_slot_data_type(vmir2::local_index slot)
+quxlang::type_symbol const& quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::frame_slot_data_type(vmir2::local_index slot)
 {
     return get_local_type(slot);
 }
@@ -6851,7 +6808,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     std::shared_ptr< local > const complete_object = complete_inheritance_object(slot);
 
     // TODO: May need to implement SDN on arrays?
-    type_symbol const struct_type = frame_slot_data_type(sdn.on_value);
+    type_symbol const& struct_type = frame_slot_data_type(sdn.on_value);
     stack_frame& current_frame = get_current_frame();
     if (complete_object->active_phase_guards == 0 && current_frame.phase_complete_object.expired())
     {
@@ -6861,7 +6818,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
     complete_object->active_polymorphic_type = struct_type;
     complete_object->active_polymorphic_subobject = slot->inheritance_subobject;
-    std::unordered_map< cow< type_symbol >, constexpr_struct_definition, rpnx::serial4::hash >::const_iterator const definition = struct_definitions.find(struct_type);
+    std::unordered_map< type_symbol, constexpr_struct_definition, rpnx::serial4::hash >::const_iterator const definition = struct_definitions.find(struct_type);
     if (definition == struct_definitions.end())
     {
         throw compiler_bug("Constexpr STRUCT_INIT_START is missing a semantic struct definition for " + to_string(struct_type));
@@ -6978,7 +6935,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 {
     auto ptr = get_pointer_to(current_frame_index(), cpr.from_index);
 
-    auto ref_type = get_local_type(cpr.to_index);
+    auto const& ref_type = get_local_type(cpr.to_index);
     if (!is_ref(ref_type))
     {
         throw compiler_bug("Attempt to make reference by non-reference type");
@@ -7103,7 +7060,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::retire_construction_aliases(local_index root)
 {
     stack_frame& frame = get_current_frame();
-    state_map const state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
+    state_map const& state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
     std::vector< local_index > const bindings = codegen_state_engine::retained_storage_bindings(state, root);
     for (std::size_t index = 1; index < bindings.size(); ++index)
     {
@@ -7143,14 +7100,16 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
     if (local_ptr->dtor.has_value())
     {
-        call_func(local_ptr->dtor->func, local_ptr->dtor->args);
+        // Argument transfer may clear the caller's slot while the destructor arguments are in use.
+        auto object = local_ptr;
+        call_func(object->dtor->func, object->dtor->args);
         return;
     }
 
-    auto slot_type = get_local_type(dst.of);
-    if (frame.ir3->non_trivial_dtors.contains(slot_type))
+    auto const& slot_type = get_local_type(dst.of);
+    if (frame.ir3.non_trivial_dtors.contains(slot_type))
     {
-        auto dtor = frame.ir3->non_trivial_dtors.at(slot_type);
+        auto const& dtor = frame.ir3.non_trivial_dtors.at(slot_type);
         call_func(dtor, {.named = {{"THIS", dst.of}}});
         return;
     }
@@ -7164,17 +7123,17 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     std::vector< local_index > aliases{elt.of};
     if (frame.retained_storage_slots.contains(elt.of))
     {
-        state_map state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
+        state_map const& state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
         aliases = codegen_state_engine::retained_storage_bindings(state, elt.of);
     }
     std::shared_ptr< local > const object = frame.local_values[elt.of];
     if (object) end_lifetime(object);
     else
     {
-        state_map const state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
-        std::map< local_index, retained_storage_binding >::const_iterator const binding = frame.ir3->retained_bindings.find(elt.of);
+        state_map const& state = get_expected_state_map_preexec3(current_frame_index(), frame.address.block, frame.address.instruction_index);
+        std::map< local_index, retained_storage_binding >::const_iterator const binding = frame.ir3.retained_bindings.find(elt.of);
         bool const retired_alias = state.contains(elt.of) && state.at(elt.of).stage == slot_stage::dead &&
-            binding != frame.ir3->retained_bindings.end() && binding->second.kind != retained_storage_kind::object;
+            binding != frame.ir3.retained_bindings.end() && binding->second.kind != retained_storage_kind::object;
         bool const rolled_back_construction = state.contains(elt.of) && state.at(elt.of).stage == slot_stage::dead && state.at(elt.of).construction_pending;
         if (!state.contains(elt.of) || (!state.at(elt.of).destruction_started && !retired_alias && !rolled_back_construction))
             throw constexpr_logic_execution_error("ending a lifetime requires an existing object or accepted destruction");
@@ -7195,13 +7154,13 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
 {
     auto& frame = get_current_frame();
 
-    auto result_type = frame.ir3->local_types.at(local_idx).type;
+    auto const& result_type = frame.ir3.local_types.at(local_idx).type;
 
     if (frame.local_values[local_idx] == nullptr || address.has_value())
     {
         frame.owned_subobject_slots.erase(local_idx);
         frame.local_values[local_idx] = create_object_skeleton(result_type, address);
-        frame.local_values[local_idx]->storage_alignment = std::max(frame.local_values[local_idx]->storage_alignment, frame.ir3->local_types[local_idx].minimum_alignment);
+        frame.local_values[local_idx]->storage_alignment = std::max(frame.local_values[local_idx]->storage_alignment, frame.ir3.local_types[local_idx].minimum_alignment);
     }
 
     frame.local_values[local_idx]->storage_initiated = true;
@@ -7275,7 +7234,7 @@ std::optional< quxlang::vmir2::constexpr_address > quxlang::vmir2::ir2_constexpr
 }
 
 /** Creates semantic storage at an independent allocation or an existing byte position. */
-std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::create_object_skeleton(type_symbol type, std::optional< constexpr_address > address)
+std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::create_object_skeleton(type_symbol const& type, std::optional< constexpr_address > address)
 {
     std::shared_ptr< local > object = std::make_shared< local >();
     object->object_id = address.has_value() ? *address : constexpr_address{.allocation = alloc_object_id()};
@@ -7292,7 +7251,7 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
     return object;
 }
 
-void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::init_storage(std::shared_ptr< local > local_value, type_symbol type)
+void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::init_storage(std::shared_ptr< local > const& local_value, type_symbol const& type)
 {
     local_value->actual_type = type;
     local_value->storage_initiated = true;
@@ -7683,7 +7642,7 @@ quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_in
 
 quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::fusion_alternative_type(type_symbol const& type, std::uint64_t alternative)
 {
-    std::unordered_map< cow< type_symbol >, constexpr_fusion_definition, rpnx::serial4::hash >::const_iterator definition = fusion_definitions.find(type);
+    std::unordered_map< type_symbol, constexpr_fusion_definition, rpnx::serial4::hash >::const_iterator definition = fusion_definitions.find(type);
     if (definition == fusion_definitions.end())
     {
         throw constexpr_logic_execution_error("fusion instruction used with missing semantic definition: " + to_string(type));
@@ -7697,7 +7656,7 @@ quxlang::type_symbol quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_in
 
 std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::local > quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::fusion_object(local_index slot, bool allow_dead_direct)
 {
-    type_symbol const slot_type = get_local_type(slot);
+    type_symbol const& slot_type = get_local_type(slot);
     if (is_ref(slot_type))
     {
         std::shared_ptr< local > result = load_from_reference(slot, false);
@@ -7712,7 +7671,7 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
     if (result == nullptr)
     {
         result = create_object_skeleton(slot_type);
-        result->storage_alignment = std::max(result->storage_alignment, get_current_frame().ir3->local_types[slot].minimum_alignment);
+        result->storage_alignment = std::max(result->storage_alignment, get_current_frame().ir3.local_types[slot].minimum_alignment);
     }
     if (!result->storage_initiated)
     {
@@ -7747,7 +7706,7 @@ quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::point
     if (!ptr_ref.has_value())
     {
         throw constexpr_logic_execution_error("uninitialized dereference of slot " + std::to_string(slot) + " in " +
-            to_string(frame.type.get()) + " at block " + std::to_string(frame.address.block) + " instruction " +
+            to_string(frame.type) + " at block " + std::to_string(frame.address.block) + " instruction " +
             std::to_string(frame.address.instruction_index));
     }
 
@@ -8570,7 +8529,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     current_frame.pending_block = block;
     auto const& current_func_ir = current_frame.ir3;
 
-    auto const& target_block = current_func_ir->blocks.at(block);
+    auto const& target_block = current_func_ir.blocks.at(block);
     if (!execute_lifetime_transition(target_block.entry_state, lifetime_transition_kind::control_flow)) return;
 
     std::set< vmir2::local_index > current_values;
@@ -8587,11 +8546,11 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         if (target_block.entry_state.contains(idx) && target_block.entry_state.at(idx).alive() && (local == nullptr || local->alive() == false))
         {
             if (target_block.entry_state.at(idx).destruction_started) continue;
-            if (!local && target_block.entry_state.at(idx).retained_storage && !current_func_ir->retained_bindings.empty()) continue;
+            if (!local && target_block.entry_state.at(idx).retained_storage && !current_func_ir.retained_bindings.empty()) continue;
             auto idxvar = idx;
 
             std::string error_msg = "Error in [transition]: slot " + std::to_string(idxvar) + " is not alive, but should be in " +
-                quxlang::to_string(current_frame.type.read()) + " entering block " + std::to_string(block);
+                quxlang::to_string(current_frame.type) + " entering block " + std::to_string(block);
             throw compiler_bug(error_msg);
         }
     }
@@ -8609,51 +8568,63 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::execute_lifetime_transition(state_map const& target_state, lifetime_transition_kind kind)
 {
     stack_frame& frame = stack.back();
-    state_map current_state = get_expected_state_map_preexec3(stack.size() - 1, frame.address.block, frame.address.instruction_index);
+    state_map const& expected = get_expected_state_map_preexec3(stack.size() - 1, frame.address.block, frame.address.instruction_index);
+    // The working snapshot shares unchanged paths with the frame. Mutable access detaches a path.
+    state_map current_state = expected;
     std::set< local_index > parameter_objects;
-    for (routine_parameter const& parameter : frame.ir3->parameters.positional)
+    for (routine_parameter const& parameter : frame.ir3.parameters.positional)
     {
         parameter_objects.insert(parameter.local_index);
     }
-    for (std::pair< std::string const, routine_parameter > const& parameter : frame.ir3->parameters.named)
+    for (std::pair< std::string const, routine_parameter > const& parameter : frame.ir3.parameters.named)
     {
         parameter_objects.insert(parameter.second.local_index);
     }
-    for (std::pair< local_index const, slot_state > const& entry : current_state)
+    for (auto const& [index, slot] : expected)
     {
-        std::map< local_index, std::shared_ptr< local > >::const_iterator object = frame.local_values.find(entry.first);
+        auto object = frame.local_values.find(index);
         if (object == frame.local_values.end() || !object->second)
         {
-            if (frame.retained_storage_slots.contains(entry.first))
+            if (frame.retained_storage_slots.contains(index))
             {
                 // A materialized binding transferred to a callee no longer belongs to this activation.
-                current_state[entry.first] = slot_state{};
+                current_state[index] = slot_state{};
             }
-            else if (!entry.second.retained_storage || frame.ir3->retained_bindings.empty()) current_state[entry.first].stage = slot_stage::dead;
+            else if (slot.stage != slot_stage::dead && (!slot.retained_storage || frame.ir3.retained_bindings.empty()))
+            {
+                current_state[index].stage = slot_stage::dead;
+            }
             continue;
         }
-        current_state[entry.first].stage = object->second->stage;
-        // Parameter objects retain the call's ownership even when their storage belongs to the caller.
-        if (!parameter_objects.contains(entry.first) && !entry.second.retained_storage)
+        auto const& value = *object->second;
+        if (slot.stage != value.stage)
         {
-            current_state[entry.first].is_projection = entry.second.is_projection || object->second->member_of.has_value() || (object->second->storage_owner.has_value() && !entry.second.retained_storage) || object->second->initializer_of.has_value() || object->second->array_init_member_of.has_value();
+            current_state[index].stage = value.stage;
+        }
+        // Parameter objects retain the call's ownership even when their storage belongs to the caller.
+        if (!slot.is_projection && !slot.retained_storage && !parameter_objects.contains(index) &&
+            (value.member_of || value.storage_owner || value.initializer_of || value.array_init_member_of))
+        {
+            current_state[index].is_projection = true;
         }
     }
-    for (lifetime_action action : codegen_state_engine::plan_transition(frame.ir3.read(), current_state, target_state, kind))
+    for (lifetime_action action : codegen_state_engine::plan_transition(frame.ir3, current_state, target_state, kind))
     {
         restore_retained_slot(action.slot, current_state);
-        if (current_state.at(action.slot).nontrivial_dtor.has_value())
-            visit_local_operands(current_state.at(action.slot).nontrivial_dtor->args, [&](local_index slot) { restore_retained_slot(slot, current_state); });
+        auto const& destructor = std::as_const(current_state).at(action.slot).nontrivial_dtor;
+        if (destructor.has_value())
+        {
+            visit_local_operands(destructor->args, [&](local_index slot) { restore_retained_slot(slot, current_state); });
+        }
         std::shared_ptr< local > object = frame.local_values.at(action.slot);
         switch (action.kind)
         {
         case lifetime_action_kind::require_asynchronous_cleanup:
-            throw semantic_compilation_error("Synchronous cleanup cannot destroy completed async-only object " + to_string(frame.ir3->local_types.at(action.slot).type));
+            throw semantic_compilation_error("Synchronous cleanup cannot destroy completed async-only object " + to_string(frame.ir3.local_types.at(action.slot).type));
         case lifetime_action_kind::destroy_object:
         {
-            shared_lifetime_optional< dtor_spec > const& destructor = current_state.at(action.slot).nontrivial_dtor;
             if (destructor.has_value()) call_func(destructor->func, destructor->args);
-            else call_func(frame.ir3->non_trivial_dtors.at(frame.ir3->local_types.at(action.slot).type), {.named = {{"THIS", action.slot}}});
+            else call_func(frame.ir3.non_trivial_dtors.at(frame.ir3.local_types.at(action.slot).type), {.named = {{"THIS", action.slot}}});
             return false;
         }
         case lifetime_action_kind::destroy_array_prefix:
@@ -8663,7 +8634,7 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             {
                 break;
             }
-            array_initializer_type const& initializer_type = frame.ir3->local_types.at(action.slot).type.as< array_initializer_type >();
+            array_initializer_type const& initializer_type = frame.ir3.local_types.at(action.slot).type.as< array_initializer_type >();
             while (object->init_count != 0)
             {
                 std::shared_ptr< local > element = array->array_members.at(--object->init_count);
@@ -8675,8 +8646,8 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
                 {
                     continue;
                 }
-                std::map< type_symbol, type_symbol >::const_iterator destructor = frame.ir3->non_trivial_dtors.find(initializer_type.element_type);
-                if (destructor != frame.ir3->non_trivial_dtors.end())
+                std::map< type_symbol, type_symbol >::const_iterator destructor = frame.ir3.non_trivial_dtors.find(initializer_type.element_type);
+                if (destructor != frame.ir3.non_trivial_dtors.end())
                 {
                     call_func(destructor->second, {}, {{"THIS", std::move(element)}});
                     return false;
@@ -8689,7 +8660,7 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
             restore_struct_phase(action.slot, action.completed);
             break;
         case lifetime_action_kind::abort_initguard:
-            abort_initguard_lock_if_needed(frame.ir3->local_types.at(action.slot).type, object);
+            abort_initguard_lock_if_needed(frame.ir3.local_types.at(action.slot).type, object);
             break;
         case lifetime_action_kind::end_lifetime:
             if (object)
@@ -8713,7 +8684,7 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     auto const& current_func_ir = current_frame.ir3;
 
     state_map exit_state;
-    codegen_state_engine state_engine(exit_state, current_func_ir->local_types, current_func_ir->parameters);
+    codegen_state_engine state_engine(exit_state, current_func_ir.local_types, current_func_ir.parameters);
     if (exceptional) state_engine.apply_exception_exit();
     else state_engine.apply_normal_exit();
     lifetime_transition_kind exit_kind = exceptional ? lifetime_transition_kind::exceptional_exit : retain_storage ? lifetime_transition_kind::retained_exit : lifetime_transition_kind::normal_exit;
@@ -8747,12 +8718,12 @@ bool quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         }
     };
     // neeed to loop over parameters and check which ones are DESTROY[T] slots.
-    for (auto const& [_, param] : current_func_ir->parameters.named)
+    for (auto const& [_, param] : current_func_ir.parameters.named)
     {
         handle_routine_parameter(param);
     }
 
-    for (auto const& param : current_func_ir->parameters.positional)
+    for (auto const& param : current_func_ir.parameters.positional)
     {
         handle_routine_parameter(param);
     }
@@ -8884,7 +8855,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         throw constexpr_logic_execution_error("storage lifetime ended while containing " +
             (object.storage_active_type.has_value() ? to_string(*object.storage_active_type) : std::string("an active object")) +
-            " in " + to_string(get_current_frame().type.get()) + " at block " + std::to_string(get_current_frame().address.block) +
+            " in " + to_string(get_current_frame().type) + " at block " + std::to_string(get_current_frame().address.block) +
             " instruction " + std::to_string(get_current_frame().address.instruction_index));
     }
     for (const auto& [name, member] : object.struct_members)
@@ -8933,7 +8904,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     stack_frame& frame = get_current_frame();
-    state_map instruction_state = get_expected_state_map_preexec3(stack.size() - 1, frame.address.block, frame.address.instruction_index);
+    state_map const& instruction_state = get_expected_state_map_preexec3(stack.size() - 1, frame.address.block, frame.address.instruction_index);
     if (!instruction_state.contains(slot) || !instruction_state.at(slot).is_projection || instruction_state.at(slot).retained_storage)
     {
         return;
@@ -8953,7 +8924,7 @@ std::shared_ptr< quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interp
     if (slot_ptr == nullptr)
     {
         frame.owned_subobject_slots.erase(at);
-        auto type = frame.ir3->local_types.at(at).type;
+        auto const& type = frame.ir3.local_types.at(at).type;
         slot_ptr = create_object_skeleton(type);
     }
     assert(slot_ptr->stage == slot_stage::dead);
@@ -9210,7 +9181,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 }
 void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::exec_incdec_int(local_index input_slot, local_index output_slot, bool increment, bool postfix)
 {
-    type_symbol const reference_type = frame_slot_data_type(input_slot);
+    type_symbol const& reference_type = frame_slot_data_type(input_slot);
     type_symbol const& integer_type = reference_type.get_as< ptrref_type >().target;
     int_type const& integer_format = integer_type.get_as< int_type >();
     std::size_t const expected_size = (integer_format.bits + 7) / 8;
@@ -9437,7 +9408,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     }
 
     std::int64_t diff = static_cast< std::int64_t >(from_position.index) - static_cast< std::int64_t >(to_position.index);
-    auto result_type = get_local_type(pdf.result);
+    auto const& result_type = get_local_type(pdf.result);
     auto byte_result = bytemath::unlimited_to_fixed(get_fixed_int_options(result_type), bytemath::sle_int_unlimited{diff});
     if (byte_result.result_is_undefined)
     {
@@ -9586,7 +9557,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
     {
         throw constexpr_logic_execution_error("array deinitialization selected incomplete element " + std::to_string(initializer->init_count) +
             " from initializer %" + std::to_string(instruction.initializer) + " with stage " +
-            (element ? std::to_string(static_cast< unsigned >(element->stage)) : "unallocated") + " in " + to_string(frame.type.get()) +
+            (element ? std::to_string(static_cast< unsigned >(element->stage)) : "unallocated") + " in " + to_string(frame.type) +
             " at block " + std::to_string(frame.address.block));
     }
     frame.local_values[instruction.target] = element;
@@ -9605,7 +9576,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw invalid_instruction_transition_error("array_init_index: initializer not found");
     }
 
-    auto initializer_type = frame_slot_data_type(air.initializer);
+    auto const& initializer_type = frame_slot_data_type(air.initializer);
 
     if (!initializer_type.template type_is< array_initializer_type >()) [[unlikely]]
     {
@@ -9618,7 +9589,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
     auto& result = current_local(air.result);
 
-    auto result_type = frame_slot_data_type(air.result);
+    auto const& result_type = frame_slot_data_type(air.result);
 
     if (!result_type.template type_is< int_type >())
     {
@@ -9653,7 +9624,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw invalid_instruction_transition_error("array_init_index: initializer not found");
     }
 
-    auto initializer_type = frame_slot_data_type(aim.initializer);
+    auto const& initializer_type = frame_slot_data_type(aim.initializer);
 
     if (!initializer_type.template type_is< array_initializer_type >()) [[unlikely]]
     {
@@ -9666,7 +9637,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
 
     auto& result = current_local(aim.result);
 
-    auto result_type = frame_slot_data_type(aim.result);
+    auto const& result_type = frame_slot_data_type(aim.result);
 
     if (!result_type.template type_is< bool_type >()) [[unlikely]]
     {
@@ -9695,7 +9666,7 @@ void quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl::
         throw invalid_instruction_transition_error("array_init_finish: initializer not found");
     }
 
-    auto initializer_type = frame_slot_data_type(aif.initializer);
+    auto const& initializer_type = frame_slot_data_type(aif.initializer);
 
     if (!initializer_type.template type_is< array_initializer_type >()) [[unlikely]]
     {

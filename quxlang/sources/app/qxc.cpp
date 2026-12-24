@@ -6,7 +6,7 @@
 #include <quxlang/queries/llvm_post_codegen.hpp>
 #include <quxlang/queries/llvm_postoptimize.hpp>
 #include <quxlang/queries/llvm_preoptimize.hpp>
-#include <quxlang/queries/output_llvm_catalog.hpp>
+#include <quxlang/queries/llvm_component_entry.hpp>
 
 #include "quxlang/blake2b.hpp"
 #include "quxlang/compiler_querygraph.hpp"
@@ -135,13 +135,24 @@ class qxc_implementation
         std::future< quxlang::static_test_results > static_tests;
         std::exception_ptr submission_error;
 
+        /** Enables concurrent destruction of independent compiler caches when supported by QueryGraph. */
+        template < typename Options = rpnx::querygraph::graph::options >
+        static auto graph_options(bool debug_timing) -> Options
+        {
+            Options options{.enable_timing = debug_timing};
+            if constexpr (requires { options.parallel_cache_cleanup; })
+            {
+                options.parallel_cache_cleanup = true;
+            }
+            return options;
+        }
+
         target_requests(rpnx::querygraph::scheduler& scheduler, rpnx::cow< quxlang::source_bundle > const& bundle,
                         std::string const& name, quxlang::target_configuration const& config, bool check_only, bool debug_timing)
         {
             try
             {
-                graph.emplace(scheduler, bundle, name, config.target_output_config, std::nullopt,
-                              rpnx::querygraph::graph::options{.enable_timing = debug_timing});
+                graph.emplace(scheduler, bundle, name, config.target_output_config, std::nullopt, graph_options(debug_timing));
                 if (check_only)
                 {
                     check = graph->raw_graph().async_make_request< quxlang::output_binaries_check_query >(std::monostate{});
@@ -797,14 +808,14 @@ class qxc_implementation
                         print_static_test_results(requests.static_tests.get());
                     }
 
-                    for (std::pair< std::string const, std::vector<std::byte> > const& artifact_entry : artifacts)
+                    for (auto const& [name, artifact] : artifacts)
                     {
-                        std::filesystem::path const executable_path =
-                            write_final_output_file(output_dir, artifact_entry.first, target_config.target_output_config, artifact_entry.second);
-                        std::cout << "Output binary BLAKE2b-512 (" << artifact_entry.first << "): " << quxlang::blake2b::hex(artifact_entry.second) << std::endl;
+                        auto const& bytes = artifact.get();
+                        std::filesystem::path const executable_path = write_final_output_file(output_dir, name, target_config.target_output_config, bytes);
+                        std::cout << "Output binary BLAKE2b-512 (" << name << "): " << quxlang::blake2b::hex(bytes) << std::endl;
                         if (verbose)
                         {
-                            std::cout << "Wrote output executable: " << artifact_entry.first << " -> " << executable_path.string() << std::endl;
+                            std::cout << "Wrote output executable: " << name << " -> " << executable_path.string() << std::endl;
                         }
                     }
                 }
@@ -1214,13 +1225,14 @@ class qxc_implementation
                                 std::vector< quxlang::llvm_output_query_input > identities = graph.make_request< quxlang::llvm_compilation_unit_identities_query >(output_entry.output_name);
                                 for (quxlang::llvm_output_query_input const& identity : identities)
                                 {
-                                    quxlang::llvm_component_catalog catalog = graph.make_request< quxlang::output_llvm_catalog_query >({identity.output_name, identity.component});
-                                    quxlang::type_symbol symbol = identity.unit.type_is< quxlang::type_symbol >() ? identity.unit.get_as< quxlang::type_symbol >() : catalog.target_name;
-                                    quxlang::llvm_backend::llvm_preoptimized_unit preoptimized = graph.make_request< quxlang::llvm_preoptimize_query >(identity).get();
+                                    quxlang::type_symbol symbol = identity.unit.type_is< quxlang::type_symbol >()
+                                        ? identity.unit.get_as< quxlang::type_symbol >()
+                                        : graph.make_request< quxlang::llvm_component_entry_query >({identity.output_name, identity.component}).target_name;
+                                    auto const preoptimized = graph.make_request< quxlang::llvm_preoptimize_query >(identity);
                                     quxlang::llvm_backend::llvm_postoptimized_unit postoptimized = graph.make_request< quxlang::llvm_postoptimize_query >(identity);
                                     quxlang::llvm_backend::llvm_post_codegen_unit object = graph.make_request< quxlang::llvm_post_codegen_query >(identity);
                                     std::string component_output_name = output_entry.output_name + "." + quxlang::llvm_output_component_name(identity);
-                                    std::filesystem::path input_output_module_path = write_output_module_input_llvm_text_file(build_dir, component_output_name, symbol, quxlang::llvm_backend::bitcode_to_ir_text(preoptimized.bitcode));
+                                    std::filesystem::path input_output_module_path = write_output_module_input_llvm_text_file(build_dir, component_output_name, symbol, quxlang::llvm_backend::bitcode_to_ir_text(preoptimized.get().bitcode));
                                     std::filesystem::path final_output_module_path = write_output_module_final_llvm_text_file(build_dir, component_output_name, symbol, quxlang::llvm_backend::bitcode_to_ir_text(postoptimized.bitcode));
                                     std::filesystem::path final_output_module_object_path = write_output_module_final_object_file(build_dir, component_output_name, object.object_file);
                                     if (verbose)

@@ -18,7 +18,7 @@ rpnx::querygraph::coroutine< quxlang::builtin_template_instanciation_spec > quxl
         throw quxlang::compiler_bug("builtin_template_instanciation called on a non-template selection");
     }
 
-    auto temploid = as< temploid_reference >(input.initializee);
+    auto& temploid = as< temploid_reference >(input.initializee);
     auto const selected_kind = co_await rpnx::querygraph::request< symbol_type_query >(temploid);
     if (selected_kind != symbol_kind::template_)
     {
@@ -30,7 +30,7 @@ rpnx::querygraph::coroutine< quxlang::builtin_template_instanciation_spec > quxl
         throw quxlang::compiler_bug("builtin_template_instanciation received a non-builtin template selection");
     }
 
-    auto formal_ensig = co_await rpnx::querygraph::request< temploid_formal_ensig_query >(temploid);
+    auto const& formal_ensig = co_await rpnx::querygraph::request< temploid_formal_ensig_query >(temploid);
     if (!formal_ensig.has_value())
     {
         throw quxlang::compiler_bug("builtin_template_instanciation received an overload reference without a formal ensig");
@@ -46,7 +46,7 @@ rpnx::querygraph::coroutine< quxlang::builtin_template_instanciation_spec > quxl
         .ensig = *formal_ensig,
         .params = std::move(input.arguments),
         .adaptations = allowed_adaptations::none,
-        .type_of_this = type_of_this,
+        .type_of_this = std::move(type_of_this),
         .lookup_kind = input.lookup_kind,
     });
     if (!params.has_value())
@@ -55,7 +55,7 @@ rpnx::querygraph::coroutine< quxlang::builtin_template_instanciation_spec > quxl
     }
 
     co_return instanciation_reference{
-        .temploid = temploid,
+        .temploid = std::move(temploid),
         .params = std::move(*params),
     };
 }

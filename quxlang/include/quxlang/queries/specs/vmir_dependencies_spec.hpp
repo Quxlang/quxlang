@@ -29,7 +29,7 @@ namespace quxlang
         using dependencies = rpnx::typelist< antestatal_static_value_query, class_type_query, global_is_antestatal_static_query, instanciation_query, lookup_query, static_test_vmir_query, symboid_query, symbol_type_query, temploid_formal_ensig_query, unit_test_vmir_query, union_info_query, variable_type_query, variant_info_query, vm_procedure3_query >;
     };
 
-    rpnx::querygraph::coroutine< direct_dependencies_spec > direct_dependencies_impl(direct_dependencies_input input);
+    rpnx::querygraph::coroutine< direct_dependencies_spec > direct_dependencies_impl(direct_dependencies_input const& input);
 } // namespace quxlang
 
 #endif // QUXLANG_QUERIES_SPECS_VMIR_DEPENDENCIES_SPEC_HEADER_GUARD

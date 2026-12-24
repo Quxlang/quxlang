@@ -3,9 +3,9 @@
 #ifndef QUXLANG_QUERIES_CORTADO_OUTPUT_BINARY_ARTIFACT_HEADER_GUARD
 #define QUXLANG_QUERIES_CORTADO_OUTPUT_BINARY_ARTIFACT_HEADER_GUARD
 
-#include <cstddef>
+#include <quxlang/queries/output_binary_artifact.hpp>
+
 #include <string>
-#include <vector>
 
 namespace quxlang
 {
@@ -14,7 +14,7 @@ namespace quxlang
     {
         static constexpr auto query_id = "cortado_output_binary_artifact";
         using input_type = std::string;
-        using output_type = std::vector< std::byte >;
+        using output_type = output_binary_artifact_query::output_type;
     };
 } // namespace quxlang
 

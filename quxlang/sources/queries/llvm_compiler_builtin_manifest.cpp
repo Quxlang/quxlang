@@ -11,44 +11,46 @@
 rpnx::querygraph::coroutine< quxlang::llvm_compiler_builtin_manifest_spec > quxlang::llvm_compiler_builtin_manifest_impl(std::string input)
 {
     std::vector< llvm_output_query_input > const& component_identities =
-        co_await rpnx::querygraph::request< llvm_output_component_identities_query >(std::move(input));
-    std::vector< rpnx::querygraph::request< output_llvm_catalog_query > > packet_requests;
-    packet_requests.reserve(component_identities.size());
-    for (llvm_output_query_input const& identity : component_identities)
+        co_await rpnx::querygraph::request< llvm_output_component_identities_query >(input);
+    for (auto const& identity : component_identities)
     {
-        packet_requests.emplace_back(llvm_component_query_input{identity.output_name, identity.component});
-        co_yield rpnx::querygraph::dependency(packet_requests.back());
+        if (identity.stepping_index == 0)
+        {
+            co_yield rpnx::querygraph::dependency< llvm_component_objects_query >(llvm_component_query_input{identity.output_name, identity.component});
+        }
     }
 
     std::map< type_symbol, type_symbol > result;
-    for (rpnx::querygraph::request< output_llvm_catalog_query >& packet_request : packet_requests)
+    for (auto const& identity : component_identities)
     {
-        llvm_component_catalog const& packet = co_await packet_request;
-        for (std::pair< type_symbol const, type_symbol > const& object_type : packet.object_reference_types)
+        if (identity.stepping_index != 0)
         {
-            if (!object_type.first.type_is< builtin_symbol >())
+            continue;
+        }
+        auto const& objects = co_await rpnx::querygraph::request< llvm_component_objects_query >({identity.output_name, identity.component});
+        for (auto const& [symbol, object] : objects)
+        {
+            if (!symbol.type_is< builtin_symbol >())
             {
                 continue;
             }
-            initialization_type const& init_type =
-                co_await rpnx::querygraph::request< global_init_type_query >(object_type.first);
-            if (init_type != initialization_type::init_compiler_builtin)
+            if (co_await rpnx::querygraph::request< global_init_type_query >(symbol) != initialization_type::init_compiler_builtin)
             {
                 continue;
             }
-
-            std::map< type_symbol, type_symbol >::iterator existing = result.find(object_type.first);
-            if (existing == result.end())
+            auto [existing, inserted] = result.try_emplace(symbol, object.type);
+            if (!inserted && existing->second != object.type)
             {
-                result.emplace(object_type.first, object_type.second);
-                continue;
+                throw compiler_bug("Compiler-builtin object has inconsistent LLVM component types: " + to_string(symbol));
             }
-            if (existing->second != object_type.second)
-            {
-                throw compiler_bug(
-                    "Compiler-builtin object has inconsistent LLVM component types: " +
-                    to_string(object_type.first));
-            }
+        }
+    }
+    if (result.contains(builtin_symbol{.name = "POST_DETECT_FUNCTION_ARRAY"}))
+    {
+        auto const& entry = co_await rpnx::querygraph::request< llvm_component_entry_query >({input, llvm_output_component::early_init});
+        if (!entry.post_detect_functanoid)
+        {
+            throw semantic_compilation_error("POST_DETECT_FUNCTION_ARRAY requires a concrete MODULE(RUNTIME)::POST_DETECT functanoid");
         }
     }
     co_return result;
