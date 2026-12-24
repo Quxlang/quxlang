@@ -74,3 +74,15 @@ PRIVATE(MODULE)
     }
   }
 }
+
+DOC <$ Encodes a Windows API string as UTF-16 with one trailing zero.
+  Embedded zero bytes and invalid UTF-8 cannot represent a single argument. $>
+::terminated_utf16 INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:value CONST& std::string): std::dynarr#U16
+{
+  TRY {
+    RETURN terminated_windows_path(value);
+  }
+  CATCH failure CONST& I32 {
+    THROW invalid_unicode();
+  }
+}

@@ -1,0 +1,111 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT system;
+
+PRIVATE(MODULE) ::descriptor_tests INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ A notification can release the last owner and publish another
+    pending operation with the same descriptor number before it returns.
+    dup3 makes that reuse deterministic without depending on scheduling. $>
+  ::replacement STRUCT
+  {
+    .queue VAR MUT->io::epoll_processor;
+    .watched VAR io::io_descriptor_ref;
+    .next VAR io::io_descriptor_ref;
+    .notifications VAR SZ;
+    .failed VAR BOOL;
+
+    .descriptor FUNCTION() CONST NOEXCEPT: io::io_descriptor_ref
+    {
+      RETURN .watched;
+    }
+
+    .interest FUNCTION() CONST NOEXCEPT: io::epoll_events
+    {
+      RETURN io::epoll_events::readable;
+    }
+
+    .notify FUNCTION(@events io::epoll_events) MUT NOEXCEPT: io::operation_status
+    {
+      .notifications++;
+      IF (.notifications == 1) {
+        IF (system::linux::duplicate_descriptor(@source .next.native_handle(),
+          @destination .watched.native_handle(), @flags system::linux::descriptor_close_on_exec) < 0) {
+          .failed := TRUE;
+        } ELSE {
+          .queue->.add(THIS);
+        }
+      }
+      RETURN io::operation_status::finished;
+    }
+
+    .rearm_failed FUNCTION() MUT NOEXCEPT
+    {
+      .failed := TRUE;
+    }
+  }
+
+  ::reuse_during_notification UNIT_TEST
+  {
+    VAR original pipe;
+    VAR next pipe;
+    VAR request replacement;
+    VAR queue io::epoll_processor;
+    request.watched := original.reader.descriptor();
+    request.next := next.reader.descriptor();
+    request.queue := queue<-;
+    queue.add(request);
+    original.writer.close();
+    TEST_ASSERT(queue.process_events(@maximum 1) == 1);
+    next.writer.close();
+    TEST_ASSERT(queue.process_events(@maximum 1) == 1);
+    TEST_ASSERT(request.notifications == 2 && request.failed == FALSE);
+  }
+
+  DOC <$ A broken pipe may already have generated a blocked signal for the
+    calling thread. A second write must preserve that signal and the mask. $>
+  ::pending_signal UNIT_TEST
+  {
+    VAR channel pipe;
+    channel.reader.close();
+    VAR mask U64 := 4096;
+    VAR previous U64;
+    VAR signals := IBC_GETADDR(@PTR mask<-);
+    VAR original := IBC_GETADDR(@PTR previous<-);
+    TEST_ASSERT(system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 1, 0),
+      @requested signals, @previous original, @size 8) == 0);
+    DEFER {
+      system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 4, 2),
+        @requested original, @previous NULL, @size 8);
+    }
+    VAR pending U64;
+    VAR address := IBC_GETADDR(@PTR pending<-);
+    TEST_ASSERT(system::linux::pending_signals(@pending address, @size 8) == 0);
+    IF ((pending #&& mask) == 0) {
+      DEFER {
+        VAR timeout [2]I64;
+        system::linux::wait_for_signal(@signals signals, @information NULL,
+          @timeout IBC_GETADDR(@PTR timeout[&0]), @size 8);
+      }
+      VAR bytes io::buffer_const_ref := "x";
+      TEST_ASSERT(system::linux::write(@fd channel.writer.descriptor().native_handle(),
+        @buffer bytes.data, @count 1) == (0 AS SZ) - 32);
+      TEST_ASSERT(system::linux::pending_signals(@pending address, @size 8) == 0);
+      VAR before := pending #&& mask;
+      TRY {
+        channel.writer.write_bytes(@buffer_ref bytes);
+        TEST_ASSERT(FALSE);
+      }
+      CATCH failure CONST& io::transfer_failure {
+        TEST_ASSERT(failure.code == 32);
+      }
+      TEST_ASSERT(system::linux::pending_signals(@pending address, @size 8) == 0);
+      TEST_ASSERT((pending #&& mask) == before);
+      VAR current U64;
+      TEST_ASSERT(system::linux::signal_mask(@operation STATIC_CHOOSE(ARCH_IS_SPARC64, 1, 0),
+        @requested NULL, @previous IBC_GETADDR(@PTR current<-), @size 8) == 0);
+      TEST_ASSERT(current == (previous #|| mask));
+    }
+  }
+}

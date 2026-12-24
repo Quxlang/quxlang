@@ -1,0 +1,33 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT process;
+IMPORT std;
+
+::read_reply FUNCTION(@executable std::string) ASYNC: BOOL
+{
+  VAR program process::command :(@executable MOVE(executable));
+  program.argument("--reply");
+  VAR child := program.start(@standard_output process::stream::piped);
+  VAR storage [5]BYTE;
+  VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+  child.standard_output.read_bytes(@buffer_ref bytes);
+  VAR status := child.wait();
+  RETURN status.success() && bytes.content_equals("ready");
+}
+
+::main FUNCTION(): I32
+{
+  IF (std::args::count() == 2 && std::args::at(@index 1) == "--reply") {
+    std::print("ready");
+    RETURN 0;
+  }
+
+  VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+  VAR reply := ON(runtime) RUN read_reply(@executable std::args::at(@index 0));
+  IF (reply.get()) {
+    std::println("The child replied successfully.");
+    RETURN 0;
+  }
+  RETURN 1;
+}

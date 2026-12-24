@@ -64,6 +64,7 @@ processor.process_completions(@maximum 1, @timeout_milliseconds -1);
 | --- | --- |
 | `CONSTRUCTOR(@concurrency U32 DEFAULT(0))` | Creates the port. The concurrency value limits the number of active consumer threads. Zero selects the Windows default based on the system processor count. |
 | `associate(@descriptor CONST& io_descriptor_ref): overlapped_handle_ref` | Establishes the native association and returns a copyable reference to the handle and processor. |
+| `watch_handle(@packet ADDRESS, @target ADDRESS, @request MUT& overlapped_request)` | Associates an idle Windows wait completion packet with a waitable object and the port. A signaled object produces one notification. The packet, target, request and receiver remain valid through dispatch. |
 | `post(@request MUT& overlapped_request, @transferred U32 DEFAULT(0))` | Queues one successful notification with the specified byte count. A producer can wake a waiting consumer with this method. |
 | `process_completions(@maximum SZ, @timeout_milliseconds I32 DEFAULT(0)): SZ` | Dequeues and dispatches at most `maximum` packets on the calling thread. The result is the number of notifications delivered. |
 | `pending_count(): SZ` | Returns an advisory count that includes submissions in progress and all requests in batches whose notifications have yet to finish. |

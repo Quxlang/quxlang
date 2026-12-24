@@ -6,6 +6,8 @@ The `io` module provides paths, directory operations, file metadata, file owners
 
 Standalone Linux, FreeBSD, OpenBSD, macOS, and Windows processors expose native event dispatch to applications that supply their own scheduling.
 
+The [`process` module](../process/index.md) uses this runtime for subprocess launch, process exit notifications and pipe transfers.
+
 A source file gains access to the module with `IMPORT io;` and names its
 declarations with the prefix `io::`.
 

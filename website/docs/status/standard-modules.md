@@ -22,6 +22,7 @@ statements in the module sources.
 | --- | --- | --- | --- |
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
 | `io` | `io` | Paths, files, directories, descriptors and asynchronous I/O | Target-restricted |
+| [`process`](../standard-modules/process/index.md) | `process` | Subprocesses, pipes, pipelines and asynchronous waits | Linux, macOS, FreeBSD, OpenBSD and Windows |
 | [`compress`](../standard-modules/compress/index.md) | `compress` | gzip and zlib encoding, CRC-32 checksums | Fixed Huffman DEFLATE on all test bundle targets |
 | [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
 | [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
@@ -152,6 +153,40 @@ filesystem operations, including directory enumeration and whole-file transfers.
 is available on Windows. Each standalone processor
 has unit tests on its target. The `io::async_runtime` unit tests cover Linux,
 FreeBSD, OpenBSD, macOS and Windows.
+
+## Module `process`
+
+The [`process` module](../standard-modules/process/index.md) defines
+`process::supported` for every target. The constant is true for the systems
+below. Launch and asynchronous waits require the corresponding facilities.
+
+| Target | Launch, inheritance and notification |
+| --- | --- |
+| Linux, including static targets | The launcher uses `CLONE_PIDFD`, `dup3` and [`close_range`](https://man7.org/linux/man-pages/man2/close_range.2.html). Linux 5.9 or later supplies these facilities. The launcher fails if it cannot isolate the descriptors. Wait and signal operations use the process descriptor. The runtime selects epoll or io_uring. |
+| macOS | `posix_spawn` uses `POSIX_SPAWN_CLOEXEC_DEFAULT` and explicit duplication actions. A private kqueue receives the exit event. |
+| FreeBSD | `posix_spawn` requires the directory and close-from file actions available in FreeBSD 14. A private kqueue receives the exit event. |
+| OpenBSD | The child uses `fork`, `closefrom` and `execve` with an error-report pipe. The runtime uses kqueue. Parent-side writers use a one-way local socket pair to preserve notification when the last reader closes a full stream. |
+| Windows | `CreateProcessW` receives an [explicit handle list](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute). Parent endpoints use overlapped named pipes. Asynchronous waits require [wait completion packets](https://learn.microsoft.com/en-us/windows/win32/devnotes/ntassociatewaitcompletionpacket). |
+
+On Unix, the child changes directory before it resolves a relative executable
+path. Arguments are byte strings. Process-control errors carry positive error
+numbers. The `terminate` and `kill` calls send `SIGTERM` and `SIGKILL`,
+respectively. The module requires normal child collection semantics.
+Automatic reaping and competing wait calls prevent reliable collection.
+
+On Windows, `CreateProcessW` resolves the executable path in the launching
+process. The module converts UTF-8 to UTF-16, quotes arguments according to
+the C runtime grammar and sorts environment names in case-insensitive ordinal
+order. Programs with other command-line parsers can interpret quotes
+differently. Process-control errors carry Windows error codes.
+Both termination calls use `TerminateProcess`. The requested exit codes
+are 15 for `terminate` and 9 for `kill`. The status stores the signed
+32-bit representation of the exit code and a zero signal. Each asynchronous
+pipe endpoint remains associated with its first completion port.
+
+On macOS and Windows, external launchers that inherit all open resources
+can capture temporary descriptors or handles. Such launchers require
+inheritance restrictions or application-level synchronization.
 
 ## Module `net`
 

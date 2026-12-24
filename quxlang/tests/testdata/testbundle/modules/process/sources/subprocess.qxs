@@ -1,0 +1,217 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+DOC <$ A normal exit supplies an exit code. An abnormal exit supplies a signal number. $>
+::exit_status STRUCT
+{
+  .exit_code VAR I32;
+  .signal VAR I32;
+  .core_dumped VAR BOOL;
+
+  .success FUNCTION() CONST: BOOL
+  {
+    RETURN .signal == 0 && .exit_code == 0;
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ The 64-bit Linux SIGCHLD record starts its payload at offset 16. $>
+  ::child_information IBC_STRUCT
+  {
+    .signal VAR I32;
+    .error_number VAR I32;
+    .cause VAR I32;
+    .padding INCLUDE_IF(BITS(SZ) == 64) VAR I32;
+    .identifier VAR I32;
+    .user VAR U32;
+    .status VAR I32;
+    .remainder VAR [STATIC_CHOOSE(BITS(SZ) == 64, 25, 26)]U32;
+  }
+
+  DOC <$ A process descriptor pins the child's identity even after a concurrent
+    wait. Only the short nonblocking reap and status publication require the lock. $>
+  ::child_state STRUCT ROOTED
+  {
+    .identifier VAR I32;
+    .handle VAR io::file;
+    .mutex VAR std::unfair_mutex;
+    .outcome VAR std::optional#exit_status;
+
+    .send FUNCTION(@signal I32) CONST: BOOL
+    {
+      VAR result := system::linux::send_process_signal(@process_descriptor .handle.reference().descriptor.native_handle(),
+        @signal signal, @information NULL, @flags 0);
+      IF (result == -3) { // ESRCH
+        RETURN FALSE;
+      }
+      require_success(result);
+      RETURN TRUE;
+    }
+
+    .collect FUNCTION(@options I32) MUT: I32
+    {
+      VAR information child_information;
+      VAR result I32;
+      LOOP DO {
+        result := system::linux::wait_for_process(@kind 3, @identifier .handle.reference().descriptor.native_handle(),
+          @information IBC_GETADDR(@PTR information<-), @options options, @usage NULL);
+        IF (result != -4) {
+          BREAK;
+        }
+      }
+      IF (result == 0 && information.identifier != 0) {
+        VAR status exit_status;
+        IF (information.cause == 1) { // CLD_EXITED
+          status.exit_code := information.status;
+        } ELSE {
+          status.signal := information.status;
+          status.core_dumped := information.cause == 3;
+        }
+        .outcome.emplace(@OTHER status);
+      }
+      RETURN result;
+    }
+
+    .try_wait FUNCTION() MUT: std::optional#exit_status
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.outcome.has_value() == FALSE) {
+        require_success(.collect(@options 5)); // WEXITED | WNOHANG
+      }
+      RETURN .outcome;
+    }
+
+    .dispose FUNCTION() MUT
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.handle.is_open() && .outcome.has_value() == FALSE) {
+        system::linux::send_process_signal(@process_descriptor .handle.reference().descriptor.native_handle(),
+          @signal 9, @information NULL, @flags 0);
+        .collect(@options 4); // WEXITED
+      }
+    }
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
+{
+  DOC <$ The owner determines the child lifetime. Pending waits retain only the
+    state needed to receive the final status, including the process handle. $>
+  ::child_owner STRUCT MOVE_ONLY
+  {
+    .state VAR std::shared_ptr#child_state;
+
+    .CONSTRUCTOR FUNCTION()
+    {
+    }
+
+    .CONSTRUCTOR FUNCTION(@OTHER TEMP& child_owner)
+    {
+      VAR source MUT& child_owner := OTHER AS MUT& child_owner;
+      .state <-> source.state;
+    }
+
+    .OPERATOR:= FUNCTION(@OTHER TEMP& child_owner) MUT
+    {
+      VAR previous child_owner;
+      VAR source MUT& child_owner := OTHER AS MUT& child_owner;
+      IF (THIS<- != source<-) {
+        previous.state <-> .state;
+        .state <-> source.state;
+      }
+    }
+
+    .DESTRUCTOR FUNCTION()
+    {
+      IF (.state.has_value()) {
+        .state->.dispose();
+      }
+    }
+  }
+}
+
+DOC <$ A subprocess owns one child and the parent endpoints of its requested pipes.
+  Destruction kills and reaps an outstanding child. $>
+::subprocess INCLUDE_IF(supported) STRUCT MOVE_ONLY
+{
+  .standard_input VAR pipe_writer;
+  .standard_output VAR pipe_reader;
+  .standard_error VAR pipe_reader;
+
+  PRIVATE(MODULE)
+  {
+    .owner VAR native::child_owner;
+
+    .child FUNCTION() CONST: MUT& native::child_state
+    {
+      IF (.owner.state.has_value() == FALSE) {
+        THROW error(@code 10); // ECHILD
+      }
+      RETURN .owner.state->;
+    }
+  }
+
+  .id FUNCTION() CONST: I32
+  {
+    RETURN .child().identifier;
+  }
+
+  DOC <$ Concurrent waits share one cached exit status. A running process
+    returns an empty optional without occupying a worker. $>
+  .try_wait FUNCTION() CONST: std::optional#exit_status
+  {
+    RETURN .child().try_wait();
+  }
+
+  .wait FUNCTION() CONST: exit_status
+  {
+    LOOP DO {
+      VAR outcome := .try_wait();
+      IF (outcome??) {
+        RETURN outcome.value();
+      }
+      STATIC_IF(OS_IS_WINDOWS) {
+        .child().wait_ready();
+      } STATIC_ELSE {
+        native::wait_ready(@descriptor .child().handle.reference().descriptor.native_handle(), @writing FALSE);
+      }
+    }
+  }
+
+  .terminate FUNCTION() CONST: BOOL
+  {
+    RETURN .child().send(@signal 15);
+  }
+
+  .kill FUNCTION() CONST: BOOL
+  {
+    RETURN .child().send(@signal 9);
+  }
+
+  .io_operation FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
+  {
+    RETURN callee(@THIS THIS, @io_runtime runtime, ...FORWARD PACK(arguments));
+  }
+
+  .wait FUNCTION(@io_runtime:runtime MUT& io::async_runtime) SYNC CONST: AUTO
+  {
+    RETURN native::wait_operation(@runtime runtime, @state .owner.state);
+  }
+
+  DOC <$ The wait retains the process state through completion. Destroying
+    the owner still terminates the child and publishes its final status. $>
+  .submit_wait FUNCTION(@runtime MUT& io::async_runtime) CONST: std::future#exit_status
+  {
+    RETURN io::submit_operation#native::wait_operation(@runtime runtime, @state .owner.state);
+  }
+}

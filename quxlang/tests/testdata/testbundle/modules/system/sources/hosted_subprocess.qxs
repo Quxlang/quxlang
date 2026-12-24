@@ -1,0 +1,108 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::wait_child EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"waitpid"]
+    CALLABLE CALLCONV CCALL(@identifier I32, @status MUT->I32, @options I32; RETURN I32);
+
+  ::send_signal EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"kill"]
+    CALLABLE CALLCONV CCALL(@identifier I32, @signal I32; RETURN I32);
+
+  ::spawn EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawn"]
+    CALLABLE CALLCONV CCALL(@identifier MUT->I32, @path ADDRESS, @actions CONST->ADDRESS, @attributes CONST->ADDRESS,
+      @arguments ADDRESS, @environment ADDRESS; RETURN I32);
+
+  ::initialize_actions EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawn_file_actions_init"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS; RETURN I32);
+
+  ::destroy_actions EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawn_file_actions_destroy"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS; RETURN I32);
+
+  ::add_duplicate EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawn_file_actions_adddup2"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS, @source I32, @destination I32; RETURN I32);
+
+  ::add_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawn_file_actions_addchdir_np"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS, @path ADDRESS; RETURN I32);
+
+  ::initialize_attributes EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawnattr_init"]
+    CALLABLE CALLCONV CCALL(@attributes MUT->ADDRESS; RETURN I32);
+
+  ::destroy_attributes EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawnattr_destroy"]
+    CALLABLE CALLCONV CCALL(@attributes MUT->ADDRESS; RETURN I32);
+
+  ::set_flags EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"posix_spawnattr_setflags"]
+    CALLABLE CALLCONV CCALL(@attributes MUT->ADDRESS, @flags I16; RETURN I32);
+
+  ::environment EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"_NSGetEnviron"]
+    CALLABLE CALLCONV CCALL(; RETURN MUT->ADDRESS);
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::wait_child EXTERN_PROCEDURE["libc":"waitpid"]
+    CALLABLE CALLCONV CCALL(@identifier I32, @status MUT->I32, @options I32; RETURN I32);
+
+  ::send_signal EXTERN_PROCEDURE["libc":"kill"]
+    CALLABLE CALLCONV CCALL(@identifier I32, @signal I32; RETURN I32);
+
+  ::thread_mask EXTERN_PROCEDURE["libc":"pthread_sigmask"]
+    CALLABLE CALLCONV CCALL(@operation I32, @requested ADDRESS, @previous ADDRESS; RETURN I32);
+
+  ::pending_signals INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"sigpending"]
+    CALLABLE CALLCONV CCALL(@pending ADDRESS; RETURN I32);
+
+  ::wait_for_signal INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"sigtimedwait"]
+    CALLABLE CALLCONV CCALL(@signals ADDRESS, @information ADDRESS, @timeout CONST->timespec64; RETURN I32);
+
+  ::kqueue_with_flags INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"kqueue1" VERSION "FBSD_1.7"]
+    CALLABLE CALLCONV CCALL(@flags open_flags; RETURN I32);
+
+  ::kqueue_with_flags INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"kqueue1"]
+    CALLABLE CALLCONV CCALL(@flags open_flags; RETURN I32);
+
+  ::make_pipe INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"pipe2" VERSION "FBSD_1.3"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32, @flags I32; RETURN I32);
+
+  ::spawn INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn" VERSION "FBSD_1.1"]
+    CALLABLE CALLCONV CCALL(@identifier MUT->I32, @path ADDRESS, @actions CONST->ADDRESS, @attributes CONST->ADDRESS,
+      @arguments ADDRESS, @environment ADDRESS; RETURN I32);
+
+  ::initialize_actions INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn_file_actions_init" VERSION "FBSD_1.1"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS; RETURN I32);
+
+  ::destroy_actions INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn_file_actions_destroy" VERSION "FBSD_1.1"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS; RETURN I32);
+
+  ::add_duplicate INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn_file_actions_adddup2" VERSION "FBSD_1.1"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS, @source I32, @destination I32; RETURN I32);
+
+  ::add_directory INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn_file_actions_addchdir_np" VERSION "FBSD_1.7"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS, @path ADDRESS; RETURN I32);
+
+  ::add_close_from INCLUDE_IF(OS_IS_FREEBSD) EXTERN_PROCEDURE["libc":"posix_spawn_file_actions_addclosefrom_np" VERSION "FBSD_1.7"]
+    CALLABLE CALLCONV CCALL(@actions MUT->ADDRESS, @first I32; RETURN I32);
+
+  ::socket_pair INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"socketpair"]
+    CALLABLE CALLCONV CCALL(@family I32, @kind I32, @protocol I32, @descriptors MUT=>>I32; RETURN I32);
+
+  ::make_pipe INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"pipe2"]
+    CALLABLE CALLCONV CCALL(@descriptors MUT=>>I32, @flags I32; RETURN I32);
+
+  ::fork_process INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"fork"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::close_from INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"closefrom"]
+    CALLABLE CALLCONV CCALL(@first I32; RETURN I32);
+
+  ::change_directory INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"chdir"]
+    CALLABLE CALLCONV CCALL(@path ADDRESS; RETURN I32);
+
+  ::execute_program INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"execve"]
+    CALLABLE CALLCONV CCALL(@path ADDRESS, @arguments ADDRESS, @environment ADDRESS; RETURN I32);
+
+  ::signal_action INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"sigaction"]
+    CALLABLE CALLCONV CCALL(@number I32, @requested ADDRESS, @previous ADDRESS; RETURN I32);
+
+  ::signal_mask INCLUDE_IF(OS_IS_OPENBSD) EXTERN_PROCEDURE["libc":"sigprocmask"]
+    CALLABLE CALLCONV CCALL(@operation I32, @requested ADDRESS, @previous ADDRESS; RETURN I32);
+}

@@ -1,0 +1,216 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::wait_request STRUCT
+  {
+    ::value_type ALIAS exit_status;
+    .descriptor VAR io::io_descriptor_ref;
+    .state VAR std::shared_ptr#child_state;
+    .result VAR exit_status;
+
+    .CONSTRUCTOR FUNCTION(@state CONST& std::shared_ptr#child_state) :> .state:(@OTHER state)
+    {
+      IF (.state.has_value() == FALSE) {
+        THROW error(@code 10);
+      }
+      .descriptor := .state->.handle.reference().descriptor;
+    }
+
+    .attempt FUNCTION() MUT: BOOL
+    {
+      VAR outcome := .state->.try_wait();
+      IF (outcome??) {
+        .result := outcome.value();
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    }
+  }
+
+  DOC <$ Only readiness waits reach the kernel queue. Each retry uses a
+    nonblocking descriptor and runs on the notifying worker. $>
+  ::operation TEMPLATE(@request TYPE AUTO, @writing VALUE BOOL)
+    STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    ::value_type ALIAS request::value_type;
+
+    PRIVATE(CLASS)
+    {
+      .completion VAR io::operation_completion;
+      .request VAR request;
+      .failure VAR EXCEPTION_PTR;
+      .target INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) VAR io::kqueue_target;
+
+      .watch INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION() MUT
+      {
+        .target.context := THIS<- AS REINTERPRET MUT->VOID;
+        .target.deliver := ready<-;
+        STATIC_IF(writing) {
+          .completion.runtime().watch_writable(@descriptor .descriptor(), @target .target);
+        } STATIC_ELSE {
+          .completion.runtime().watch_readable(@descriptor .descriptor(), @target .target);
+        }
+      }
+
+      ::ready INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD)
+        FUNCTION(@context MUT->VOID, @event CONST->io::kqueue_event)
+      {
+        VAR source := context AS REINTERPRET MUT->operation#(@request request, @writing writing);
+        TRY {
+          VAR code := io::kqueue_readiness_error(@event event->);
+          IF (code != 0) {
+            THROW error(@code code AS ASSUME I32);
+          }
+          IF (source->.request.attempt() == FALSE) {
+            source->.watch();
+            RETURN;
+          }
+        }
+        CATCH DEFAULT {
+          source->.failure := CURRENT_EXCEPTION();
+        }
+        source->.completion.finish();
+      }
+    }
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& io::async_runtime, @KWARGS ...)
+      :> .completion:(@runtime runtime), .request:(...FORWARD PACK(KWARGS))
+    {
+    }
+
+    .descriptor FUNCTION() CONST NOEXCEPT: io::io_descriptor_ref
+    {
+      RETURN .request.descriptor;
+    }
+
+    .interest INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST NOEXCEPT: io::epoll_events
+    {
+      STATIC_IF(writing) {
+        RETURN io::epoll_events::writable;
+      } STATIC_ELSE {
+        RETURN io::epoll_events::readable;
+      }
+    }
+
+    .notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@events io::epoll_events) MUT NOEXCEPT: io::operation_status
+    {
+      TRY {
+        IF (.request.attempt() == FALSE) {
+          RETURN io::operation_status::pending;
+        }
+      }
+      CATCH DEFAULT {
+        .failure := CURRENT_EXCEPTION();
+      }
+      .completion.finish();
+      RETURN io::operation_status::finished;
+    }
+
+    .rearm_failed INCLUDE_IF(OS_IS_LINUX) FUNCTION() MUT NOEXCEPT
+    {
+      TRY {
+        THROW io::async_error::submission_failed;
+      }
+      CATCH DEFAULT {
+        .failure := CURRENT_EXCEPTION();
+      }
+      .completion.finish();
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io::io_uring_submission_entry) MUT
+    {
+      entry.opcode := 6; // IORING_OP_POLL_ADD
+      entry.descriptor := .descriptor().native_handle();
+      STATIC_IF(writing) {
+        entry.operation_flags := 4;
+      } STATIC_ELSE {
+        entry.operation_flags := 1;
+      }
+      STATIC_IF(ARCH_IS_BIG_ENDIAN) {
+        entry.operation_flags := entry.operation_flags #++ 16;
+      }
+    }
+
+    .on_notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
+    {
+      TRY {
+        IF (completion.result < 0) {
+          THROW error(@code 0 - completion.result);
+        }
+        IF (.request.attempt() == FALSE) {
+          .completion.runtime().submit_uring(@operation THIS);
+          RETURN;
+        }
+      }
+      CATCH DEFAULT {
+        .failure := CURRENT_EXCEPTION();
+      }
+      .completion.finish();
+    }
+
+    .start FUNCTION() MUT: BOOL
+    {
+      IF (.request.attempt()) {
+        RETURN TRUE;
+      }
+      .completion.begin();
+      TRY {
+        STATIC_IF(OS_IS_LINUX) {
+          IF (.completion.runtime().uses_io_uring()) {
+            .completion.runtime().submit_uring(@operation THIS);
+          } ELSE {
+            .completion.runtime().watch_epoll(THIS);
+          }
+        } STATIC_ELSE {
+          .watch();
+        }
+      }
+      CATCH DEFAULT {
+        .completion.abandon();
+        RETHROW;
+      }
+      RETURN FALSE;
+    }
+
+    .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL
+    {
+      RETURN .completion.suspend(@continuation continuation);
+    }
+
+    .result FUNCTION() MUT: value_type
+    {
+      IF (.failure??) {
+        THROW_EXCEPTION_PTR(.failure);
+      }
+      RETURN .request.result;
+    }
+
+    .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+    {
+      RETURN .start();
+    }
+
+    .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+    {
+      RETURN .suspend(@continuation CO_CONTROLLER.continuation());
+    }
+
+    .AWAIT_RESUME FUNCTION() SYNC MUT: value_type
+    {
+      RETURN .result();
+    }
+
+    .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+    {
+      RETURN FALSE;
+    }
+  }
+
+  ::wait_operation ALIAS operation#(@request wait_request, @writing FALSE);
+  ::read_operation ALIAS operation#(@request transfer#(@writing FALSE), @writing FALSE);
+  ::write_operation ALIAS operation#(@request transfer#(@writing TRUE), @writing TRUE);
+}

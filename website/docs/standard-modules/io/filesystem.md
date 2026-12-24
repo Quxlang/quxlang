@@ -242,6 +242,8 @@ The creation mode of `open_read_write`, `open_replace`, `open_create_new` and
 
 ## Windows targets
 
+The Windows-only function `io::terminated_utf16(@ARG:value CONST& std::string): std::dynarr#U16` encodes a UTF-8 string for native interfaces. The returned array includes one terminating zero. Invalid UTF-8 and embedded zero bytes throw `io::invalid_unicode`. The function takes linear time and space in the input size.
+
 The functions decode a UTF-8 path, convert it to a null-terminated UTF-16
 sequence and open a synchronous handle. The handle permits shared read, write
 and delete access. `open_read` requests read access. `open_read_write` and
