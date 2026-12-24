@@ -4,11 +4,11 @@
 
 rpnx::querygraph::coroutine< quxlang::output_list_spec > quxlang::output_list_impl(std::monostate)
 {
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
     std::string target = co_await rpnx::querygraph::request< configured_target_query >(std::monostate{});
     std::set< std::string > output;
 
-    for (std::pair< std::string const, output_config > const& entry : bundle.outputs)
+    for (std::pair< std::string const, output_config > const& entry : bundle->outputs)
     {
         if (entry.second.target == target)
         {

@@ -20,10 +20,10 @@ rpnx::querygraph::coroutine< quxlang::output_binary_information_spec > quxlang::
 
     target_configuration const& target_config = co_await rpnx::querygraph::request< target_configuration_query >(std::monostate{});
 
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
     std::string target = co_await rpnx::querygraph::request< configured_target_query >(std::monostate{});
-    std::map< std::string, output_config >::const_iterator output_iter = bundle.outputs.find(input);
-    if (output_iter == bundle.outputs.end() || output_iter->second.target != target)
+    std::map< std::string, output_config >::const_iterator output_iter = bundle->outputs.find(input);
+    if (output_iter == bundle->outputs.end() || output_iter->second.target != target)
     {
         throw semantic_compilation_error("Unknown output '" + input + "' for target '" + target + "'");
     }

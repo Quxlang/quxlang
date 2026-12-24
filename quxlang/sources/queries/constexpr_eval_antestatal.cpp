@@ -147,7 +147,7 @@ rpnx::querygraph::coroutine< quxlang::constexpr_eval_v3_spec > quxlang::constexp
                                           debug_lines.push_back(std::move(line));
                                       });
     }
-    vmir2::source_index const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
+    rpnx::cow< vmir2::source_index > const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
     interp.set_source_index(indexed_source_bundle);
     machine_target_info machine_info = co_await rpnx::querygraph::request< machine_info_query >(std::monostate{});
     bool layoutless_target = cpu_is_layoutless(machine_info.cpu_type);

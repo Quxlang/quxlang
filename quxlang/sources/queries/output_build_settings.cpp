@@ -4,8 +4,8 @@ rpnx::querygraph::coroutine< quxlang::output_build_settings_spec > quxlang::outp
 {
     co_await rpnx::querygraph::request< output_binary_information_query >(input);
     target_configuration const& target = co_await rpnx::querygraph::request< target_configuration_query >(std::monostate{});
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
-    output_config const& output = bundle.outputs.at(input);
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    output_config const& output = bundle->outputs.at(input);
     std::optional< quxlang::build_type > llvm_override;
     if (output.llvm_options.has_value())
     {

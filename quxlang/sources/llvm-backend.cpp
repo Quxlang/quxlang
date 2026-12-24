@@ -7699,15 +7699,13 @@ namespace quxlang::llvm_backend::detail
             llvm::IntegerType* integer_type = llvm::IntegerType::get(context, float_bits);
             llvm::Value* source_bits = builder.CreateBitCast(source_value, integer_type);
 
-            llvm::APInt const exponent_mask = llvm::APInt::getBitsSet(float_bits, significand_bits, significand_bits + exponent_bits);
-            llvm::APInt const significand_mask = llvm::APInt::getLowBitsSet(float_bits, significand_bits);
-            llvm::APInt const canonical_nan_bits = llvm::APInt::getOneBitSet(float_bits, significand_bits == 0 ? 0 : significand_bits - 1) | exponent_mask;
+            // Only NaN encodings have an unsigned magnitude greater than positive infinity.
+            llvm::APInt infinity_bits = llvm::APInt::getBitsSet(float_bits, significand_bits, float_bits - 1);
+            llvm::APInt magnitude_mask = llvm::APInt::getLowBitsSet(float_bits, float_bits - 1);
+            llvm::APInt canonical_nan_bits = llvm::APInt::getOneBitSet(float_bits, significand_bits == 0 ? 0 : significand_bits - 1) | infinity_bits;
 
-            llvm::Value* exponent_bits_value = builder.CreateAnd(source_bits, llvm::ConstantInt::get(integer_type, exponent_mask));
-            llvm::Value* significand_bits_value = builder.CreateAnd(source_bits, llvm::ConstantInt::get(integer_type, significand_mask));
-            llvm::Value* has_all_exponent_bits = builder.CreateICmpEQ(exponent_bits_value, llvm::ConstantInt::get(integer_type, exponent_mask));
-            llvm::Value* has_nonzero_significand = builder.CreateICmpNE(significand_bits_value, llvm::ConstantInt::get(integer_type, llvm::APInt(float_bits, 0)));
-            llvm::Value* is_nan = builder.CreateAnd(has_all_exponent_bits, has_nonzero_significand);
+            llvm::Value* magnitude = builder.CreateAnd(source_bits, llvm::ConstantInt::get(integer_type, magnitude_mask));
+            llvm::Value* is_nan = builder.CreateICmpUGT(magnitude, llvm::ConstantInt::get(integer_type, infinity_bits));
             llvm::Value* canonicalized_bits = builder.CreateSelect(is_nan, llvm::ConstantInt::get(integer_type, canonical_nan_bits), source_bits);
             llvm::Value* canonicalized = builder.CreateBitCast(canonicalized_bits, source_value->getType());
             store_slot_value(state, builder, inst.result, canonicalized);

@@ -116,7 +116,7 @@ class quxlang::vmir2::ir2_constexpr_interpreter::ir2_constexpr_interpreter_impl
     std::unordered_map< std::uint64_t, constexpr_serialoid > constexpr_result_serialoid_values;
     /// Callback that receives debug lines emitted by this interpreter instance.
     std::function< void(std::string) > debug_line_handler;
-    std::optional< source_index > printer_source_index;
+    rpnx::cow< source_index > printer_source_index = nullptr;
 
     std::set< type_symbol > missing_invokables_val;
     std::set< type_symbol > asm_procedure_symbols;
@@ -6185,7 +6185,7 @@ std::set< quxlang::type_symbol > const& quxlang::vmir2::ir2_constexpr_interprete
     return this->implementation->missing_antestatal_globals_val;
 }
 
-void quxlang::vmir2::ir2_constexpr_interpreter::set_source_index(source_index source_index)
+void quxlang::vmir2::ir2_constexpr_interpreter::set_source_index(rpnx::cow< source_index > source_index)
 {
     this->implementation->printer_source_index = std::move(source_index);
 }

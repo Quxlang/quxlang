@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 ::square_root_runtime_tests NAMESPACE
 {
-  ::binary64_rounding DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
+  ::binary64_rounding UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR input F64 := sqrt_keyword_tests::wide::decode(9218868437227405311);
     VAR result F64 := RUNTIME_MODULE::SQRT(input);
@@ -13,7 +13,7 @@ LANGUAGE QUXLANG EN 0.0;
       sqrt_keyword_tests::wide::decode(9223372036854775808))) == 9223372036854775808);
   }
 
-  ::binary32_rounding DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
+  ::binary32_rounding UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     TEST_ASSERT(sqrt_keyword_tests::single::encode(RUNTIME_MODULE::SQRT(
       sqrt_keyword_tests::single::decode(2139095039))) == 1602224127);
@@ -22,13 +22,13 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(sqrt_keyword_tests::single::encode(RUNTIME_MODULE::SQRT(-1 AS F32)) == 2143289344);
   }
 
-  ::additional_formats STATIC_TEST
+  ::additional_formats UNIT_TEST
   {
     TEST_ASSERT(RUNTIME_MODULE::SQRT(4 AS F16E5) == (2 AS F16E5));
     TEST_ASSERT(RUNTIME_MODULE::SQRT(4 AS F16E8) == (2 AS F16E8));
     TEST_ASSERT(RUNTIME_MODULE::SQRT(4 AS F128E15) == (2 AS F128E15));
   }
-  ::small_exponent_subnormals STATIC_TEST
+  ::small_exponent_subnormals UNIT_TEST
   {
     TEST_ASSERT(sqrt_keyword_tests::format#(@T F8E1, @integer_type U8, @bytes 1)::encode(
       RUNTIME_MODULE::SQRT(sqrt_keyword_tests::format#(@T F8E1, @integer_type U8, @bytes 1)::decode(1))) == 6);

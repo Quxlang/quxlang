@@ -60,7 +60,8 @@ namespace quxlang
             void add_functanoid3(type_symbol addr, functanoid_routine3 func, std::set< static_snapshot_ref > const& required_snapshots);
             /// Registers an ASM procedure invocable that may be formed but cannot be called during constexpr evaluation.
             void add_constexpr_asm_procedure(type_symbol symbol);
-            void set_source_index(source_index source_index);
+            /// Shares the source index for diagnostics and instruction traces.
+            void set_source_index(rpnx::cow< source_index > source_index);
             /// Sets a callback that receives constexpr interpreter debug lines when debug message emission is enabled.
             void set_debug_line_handler(std::function< void(std::string) > handler);
             void set_constexpr_result_global_symbol(std::optional< type_symbol > symbol);

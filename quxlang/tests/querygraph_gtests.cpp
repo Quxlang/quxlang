@@ -378,16 +378,19 @@ TEST(querygraph_queries, timing_diagnostics_follow_graph_options)
 TEST(querygraph_queries, source_bundle_returns_injected_bundle)
 {
     rpnx::querygraph::scheduler scheduler;
-    quxlang::source_bundle bundle = make_test_source_bundle();
-    quxlang::compiler_querygraph graph(scheduler, bundle, "x64", bundle.targets.at("x64").target_output_config,
+    rpnx::cow< quxlang::source_bundle > bundle(make_test_source_bundle());
+    quxlang::compiler_querygraph graph(scheduler, bundle, "x64", bundle->targets.at("x64").target_output_config,
                                        quxlang::tests::current_test_graph_dump_path());
 
-    auto resolved = graph.make_request< quxlang::source_bundle_query >(std::monostate{});
+    rpnx::cow< quxlang::source_bundle > resolved = graph.make_request< quxlang::source_bundle_query >(std::monostate{});
 
-    ASSERT_TRUE(resolved.targets.contains("x64"));
-    ASSERT_TRUE(resolved.targets.contains("arm64"));
-    ASSERT_TRUE(resolved.module_sources.contains("main_x64"));
-    ASSERT_EQ(resolved.module_sources.at("main_x64").files.at("main.qxs").get().contents, with_test_language_declaration("::main VAR I32;"));
+    ASSERT_EQ(&resolved.get(), &bundle.get());
+    ASSERT_TRUE(resolved->targets.contains("x64"));
+    ASSERT_TRUE(resolved->targets.contains("arm64"));
+    ASSERT_TRUE(resolved->module_sources.contains("main_x64"));
+    ASSERT_EQ(resolved->module_sources.at("main_x64").files.at("main.qxs").get().contents, with_test_language_declaration("::main VAR I32;"));
+    resolved.edit().targets.erase("arm64");
+    EXPECT_TRUE(graph.make_request< quxlang::source_bundle_query >(std::monostate{})->targets.contains("arm64"));
 }
 
 TEST(querygraph_queries, machine_info_returns_injected_output_info)
@@ -2157,14 +2160,18 @@ TEST(querygraph_queries, source_file_index_assigns_deterministic_global_ids)
                                        quxlang::tests::current_test_graph_dump_path());
 
     auto resolved = graph.make_request< quxlang::source_file_index_query >(std::monostate{});
-    auto const& indexed = graph.make_request< quxlang::indexed_source_bundle_query >(std::monostate{});
+    rpnx::cow< quxlang::vmir2::source_index > indexed = graph.make_request< quxlang::indexed_source_bundle_query >(std::monostate{});
+    rpnx::cow< quxlang::vmir2::source_index > shared = graph.make_request< quxlang::indexed_source_bundle_query >(std::monostate{});
 
     ASSERT_EQ(resolved.file_to_id.size(), 3);
     ASSERT_EQ(resolved.file_to_id.at(quxlang::source_file_name{.source_module = "main_arm64", .relative_path = "main.qxs"}), 0);
     ASSERT_EQ(resolved.file_to_id.at(quxlang::source_file_name{.source_module = "main_x64", .relative_path = "main.qxs"}), 1);
     ASSERT_EQ(resolved.file_to_id.at(quxlang::source_file_name{.source_module = "util_shared", .relative_path = "util.qxs"}), 2);
-    ASSERT_EQ(indexed.files.size(), 3);
-    ASSERT_EQ(&indexed.files.at(2).file.get(), &bundle.module_sources.at("util_shared").files.at("util.qxs").get());
+    ASSERT_EQ(&indexed.get(), &shared.get());
+    ASSERT_EQ(indexed->files.size(), 3);
+    ASSERT_EQ(&indexed->files.at(2).file.get(), &bundle.module_sources.at("util_shared").files.at("util.qxs").get());
+    indexed.edit().files.erase(2);
+    EXPECT_TRUE(shared->files.contains(2));
 }
 
 TEST(querygraph_queries, source_file_id_is_unique_across_modules)

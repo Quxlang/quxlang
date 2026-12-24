@@ -17,7 +17,7 @@ namespace quxlang::vmir2
       public:
         bool print_states = false;
         bool print_comments = true;
-        std::optional< vmir2::source_index > source_index;
+        rpnx::cow< vmir2::source_index > source_index = nullptr;
 
         std::string to_string(vmir2::functanoid_routine3 inst);
         std::string to_string(vmir2::vm_instruction inst);
@@ -30,7 +30,7 @@ namespace quxlang::vmir2
 
 
         assembler(vmir2::functanoid_routine3 what) : m_what(what) {}
-        assembler(vmir2::functanoid_routine3 what, vmir2::source_index source_index) : source_index(std::move(source_index)), m_what(what) {}
+        assembler(vmir2::functanoid_routine3 what, rpnx::cow< vmir2::source_index > source_index) : source_index(std::move(source_index)), m_what(what) {}
       private:
         vmir2::functanoid_routine3 m_what;
         vmir2::state_map state;

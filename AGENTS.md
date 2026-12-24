@@ -58,3 +58,4 @@ Over: `LOOP VALUE(cycle) FROM(0 AS SZ) UNTIL(cycles) DO`
 24. Avoid new Python. Go is the preffered language for script-like utilities. Exception: llvm printers and other scripts that require python.
 25. When adding new files, track them in git if they should be checked in, or add to .gitignore.
 26. Generally avoid queries that take large containers as inputs or outputs where possible. Instead, prefer narrow and specific queries where possible. Avoid adding large numbers of data fields to queries, prefer multiple distinct and specific queries instead. Queries are generally memoized, so large inputs and output objects should be avoided where possible. Narrow and specific queries also helps with query calculation re-use, so avoid adding unessecary fields or data to inputs in order to maximize reuse potential.
+27. STATIC_TEST/DUAL_TEST must not take over 100ms to execute. Anything that takes longer should be UNIT_TEST only.

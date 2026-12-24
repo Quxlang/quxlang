@@ -19,7 +19,7 @@ rpnx::querygraph::coroutine< quxlang::output_cortado_input_spec > quxlang::outpu
     output_query_output const& output_info = co_await rpnx::querygraph::request< output_binary_information_query >(input);
     target_configuration const& target = co_await rpnx::querygraph::request< target_configuration_query >(std::monostate{});
     backend_cortado_options const& options = co_await rpnx::querygraph::request< output_cortado_backend_options_query >(input);
-    vmir2::source_index const& source_index = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
+    rpnx::cow< vmir2::source_index > const& source_index = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
     type_symbol uintpointer_type = co_await rpnx::querygraph::request< uintpointer_type_query >(std::monostate{});
 
     if (target.backend != backend_kind::cortado || target.target_output_config.cpu_type != cpu::jvm)
@@ -44,7 +44,7 @@ rpnx::querygraph::coroutine< quxlang::output_cortado_input_spec > quxlang::outpu
         .options = options,
     };
     result.policies = (co_await rpnx::querygraph::request< output_build_settings_query >(input)).policies;
-    result.source_index = rpnx::cow< vmir2::source_index >(source_index);
+    result.source_index = source_index;
 
     auto valid_jvm_internal_name = [](std::string const& name) -> bool
     {

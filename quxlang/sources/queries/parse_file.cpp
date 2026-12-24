@@ -16,10 +16,10 @@
 
 rpnx::querygraph::coroutine< quxlang::parse_file_spec > quxlang::parse_file_impl(source_file_name input)
 {
-    auto const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
 
-    auto const module_iter = bundle.module_sources.find(input.source_module);
-    if (module_iter == bundle.module_sources.end())
+    auto const module_iter = bundle->module_sources.find(input.source_module);
+    if (module_iter == bundle->module_sources.end())
     {
         throw quxlang::compiler_bug(std::format("parse_file_query received an unknown source module '{}'", input.source_module));
     }

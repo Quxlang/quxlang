@@ -128,7 +128,7 @@ rpnx::querygraph::coroutine< quxlang::run_static_test_spec > quxlang::run_static
 
     try
     {
-        vmir2::source_index const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
+        rpnx::cow< vmir2::source_index > const& indexed_source_bundle = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
 
         vmir2::ir2_constexpr_interpreter interp;
         interp.set_source_index(indexed_source_bundle);

@@ -137,7 +137,7 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
       "{\"entries\":[{\"name\":\"one\",\"tags\":[]},{\"name\":\"two\",\"tags\":[\"one\"]}],\"counts\":[0,18446744073709551615]}"));
   }
 
-  ::array_permutations DUAL_TEST
+  ::array_permutations UNIT_TEST
   {
     VAR source document :(@input "{\"root\":[[1,2],null,{\"x\":[true,false]},[],\"last\"]}");
     source.reorder_arrays(@order -< (@positions MUT& std::dynarr#SZ) {
@@ -344,7 +344,7 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
   }
 
   DOC <$ Strings keep their decoded contents when reused in different objects and arrays. $>
-  ::validated_strings DUAL_TEST
+  ::validated_strings UNIT_TEST
   {
     VAR source document :(@input "[\"plain\",\"\\u0000\\\"\\\\\\n\",\"\",42]");
     VAR plain := source.string_view(1);

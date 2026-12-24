@@ -409,7 +409,8 @@ auto quxlang::lower_llvm_unit(llvm_output_query_input input, llvm_unit_action ac
             compilable.fusion_layouts.emplace(type, co_await rpnx::querygraph::request< fusion_layout_query >(type));
         }
     }
-    compilable.source_index = &(co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{}));
+    rpnx::cow< vmir2::source_index > const& source_index = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
+    compilable.source_index = &source_index.get();
     if (input.component == llvm_output_component::early_init && compilable.owns_support_data)
     {
         std::map< type_symbol, type_symbol > const& compiler_builtin_manifest =

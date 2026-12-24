@@ -135,7 +135,7 @@ class qxc_implementation
         std::future< quxlang::static_test_results > static_tests;
         std::exception_ptr submission_error;
 
-        target_requests(rpnx::querygraph::scheduler& scheduler, quxlang::source_bundle const& bundle,
+        target_requests(rpnx::querygraph::scheduler& scheduler, rpnx::cow< quxlang::source_bundle > const& bundle,
                         std::string const& name, quxlang::target_configuration const& config, bool check_only, bool debug_timing)
         {
             try
@@ -642,9 +642,7 @@ class qxc_implementation
     }
     int run(int argc, char** argv)
 {
-    std::optional< quxlang::source_bundle > input_srcs;
-    std::optional< quxlang::source_file_index > file_index;
-    std::optional< quxlang::vmir2::source_index > source_index;
+    rpnx::cow< quxlang::vmir2::source_index > source_index = nullptr;
     std::optional< std::string > active_target_name;
 
     try
@@ -741,10 +739,9 @@ class qxc_implementation
                 start = end + 1;
             }
         }
-        input_srcs.emplace(quxlang::load_bundle_sources_for_targets(input, configured_targets));
+        rpnx::cow< quxlang::source_bundle > input_srcs(quxlang::load_bundle_sources_for_targets(input, configured_targets));
         std::cout << "Source bundle BLAKE2b-512: " << source_bundle_hash(*input_srcs) << std::endl;
-        file_index.emplace(make_source_file_index(*input_srcs));
-        source_index.emplace(*file_index, *input_srcs);
+        source_index = rpnx::cow< quxlang::vmir2::source_index >(make_source_file_index(*input_srcs), *input_srcs);
 
         rpnx::querygraph::scheduler scheduler;
         bool any_failure = false;
@@ -754,7 +751,7 @@ class qxc_implementation
         {
             while (pending.size() < max_concurrent_compiler_graphs && next != input_srcs->targets.cend())
             {
-                pending.emplace_back(scheduler, *input_srcs, next->first, next->second, check_only, debug_timing);
+                pending.emplace_back(scheduler, input_srcs, next->first, next->second, check_only, debug_timing);
                 ++next;
             }
 
@@ -1091,7 +1088,7 @@ class qxc_implementation
                             continue;
                         }
 
-                        quxlang::vmir2::assembler assembler(routine, *source_index);
+                        quxlang::vmir2::assembler assembler(routine, source_index);
                         std::string const vmir_text = assembler.to_string(routine);
                         std::filesystem::path const vmir_path = write_vmir2_text_file(build_dir, routine_symbol, vmir_text);
                         if (verbose)

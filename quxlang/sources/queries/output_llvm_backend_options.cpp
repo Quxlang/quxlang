@@ -4,8 +4,8 @@ rpnx::querygraph::coroutine< quxlang::output_llvm_backend_options_spec > quxlang
 {
     output_build_settings settings = co_await rpnx::querygraph::request< output_build_settings_query >(input);
     backend_llvm_options options = co_await rpnx::querygraph::request< target_llvm_backend_options_query >(std::monostate{});
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
-    output_config const& output = bundle.outputs.at(input);
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    output_config const& output = bundle->outputs.at(input);
     if (output.llvm_options.has_value() && output.llvm_options->enable_strict_aliasing.has_value())
     {
         options.enable_strict_aliasing = output.llvm_options->enable_strict_aliasing;

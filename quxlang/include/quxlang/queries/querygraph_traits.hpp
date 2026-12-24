@@ -570,11 +570,11 @@ namespace rpnx::querygraph
     };
 
     template <>
-    struct binary_traits< quxlang::source_bundle >
+    struct binary_traits< rpnx::cow< quxlang::source_bundle > >
     {
-        static auto serialize_to_binary(quxlang::source_bundle const& value) -> std::vector< std::byte >
+        static auto serialize_to_binary(rpnx::cow< quxlang::source_bundle > const& value) -> std::vector< std::byte >
         {
-            return quxlang::querygraph_serialize(value);
+            return quxlang::querygraph_serialize(*value);
         }
     };
 
@@ -597,11 +597,11 @@ namespace rpnx::querygraph
     };
 
     template <>
-    struct binary_traits< quxlang::vmir2::source_index >
+    struct binary_traits< rpnx::cow< quxlang::vmir2::source_index > >
     {
-        static auto serialize_to_binary(quxlang::vmir2::source_index const& value) -> std::vector< std::byte >
+        static auto serialize_to_binary(rpnx::cow< quxlang::vmir2::source_index > const& value) -> std::vector< std::byte >
         {
-            return quxlang::querygraph_serialize(value);
+            return quxlang::querygraph_serialize(*value);
         }
     };
 
@@ -651,11 +651,11 @@ namespace rpnx::querygraph
     };
 
     template <>
-    struct debug_traits< quxlang::source_bundle >
+    struct debug_traits< rpnx::cow< quxlang::source_bundle > >
     {
-        static auto to_debug_string(quxlang::source_bundle const& value) -> std::string
+        static auto to_debug_string(rpnx::cow< quxlang::source_bundle > const& value) -> std::string
         {
-            return quxlang::detail::source_bundle_debug_string(value);
+            return quxlang::detail::source_bundle_debug_string(*value);
         }
     };
 
@@ -678,11 +678,11 @@ namespace rpnx::querygraph
     };
 
     template <>
-    struct debug_traits< quxlang::vmir2::source_index >
+    struct debug_traits< rpnx::cow< quxlang::vmir2::source_index > >
     {
-        static auto to_debug_string(quxlang::vmir2::source_index const& value) -> std::string
+        static auto to_debug_string(rpnx::cow< quxlang::vmir2::source_index > const& value) -> std::string
         {
-            return quxlang::detail::indexed_source_bundle_debug_string(value);
+            return quxlang::detail::indexed_source_bundle_debug_string(*value);
         }
     };
 } // namespace rpnx::querygraph

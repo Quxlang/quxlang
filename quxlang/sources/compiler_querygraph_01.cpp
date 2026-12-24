@@ -15,7 +15,7 @@
 #include <string>
 #include <utility>
 
-quxlang::compiler_querygraph::compiler_querygraph(rpnx::querygraph::scheduler& scheduler, source_bundle const& bundle, std::string configured_target, machine_target_info const& machine_info,
+quxlang::compiler_querygraph::compiler_querygraph(rpnx::querygraph::scheduler& scheduler, rpnx::cow< source_bundle > const& bundle, std::string configured_target, machine_target_info const& machine_info,
                                                   std::optional< std::filesystem::path > dump_output_path, rpnx::querygraph::graph::options options)
     : m_graph(scheduler, [&]()
               {
@@ -26,7 +26,7 @@ quxlang::compiler_querygraph::compiler_querygraph(rpnx::querygraph::scheduler& s
 {
     std::map< std::string, std::string > module_source_name_map;
     std::map< std::string, std::map< std::string, std::string > > module_option_strings_map;
-    auto const& target_config = bundle.targets.at(configured_target);
+    target_configuration const& target_config = bundle->targets.at(configured_target);
     for (auto const& [logical_name, module_config] : target_config.module_configurations)
     {
         module_source_name_map.emplace(logical_name, module_config.source);

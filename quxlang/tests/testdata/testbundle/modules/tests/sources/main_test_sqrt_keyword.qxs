@@ -34,7 +34,7 @@ LANGUAGE QUXLANG EN 0.0;
   ::single ALIAS format#(@T F32, @integer_type U32, @bytes 4);
   ::wide ALIAS format#(@T F64, @integer_type U64, @bytes 8);
 
-  ::single_precision DUAL_TEST
+  ::single_precision UNIT_TEST
   {
     single::check(@input 0, @expected 0);
     single::check(@input 2147483648, @expected 2147483648);
@@ -51,7 +51,7 @@ LANGUAGE QUXLANG EN 0.0;
     single::check(@input 2143289344, @expected 2143289344);
   }
 
-  ::double_precision DUAL_TEST
+  ::double_precision UNIT_TEST
   {
     wide::check(@input 0, @expected 0);
     wide::check(@input 9223372036854775808, @expected 9223372036854775808);
@@ -72,7 +72,7 @@ LANGUAGE QUXLANG EN 0.0;
     wide::check(@input 9221120237041090560, @expected 9221120237041090560);
   }
 
-  ::arguments DUAL_TEST
+  ::arguments UNIT_TEST
   {
     VAR calls SZ := 0;
     VAR input F64 := 16;
@@ -92,12 +92,12 @@ LANGUAGE QUXLANG EN 0.0;
     SQRT(4 AS I32);
   }
 
-  ::custom_format STATIC_TEST
+  ::custom_format UNIT_TEST
   {
     TEST_ASSERT(SQRT(4 AS F32E7) == (2 AS F32E7));
   }
 
-  ::quad_precision STATIC_TEST
+  ::quad_precision UNIT_TEST
   {
     TEST_ASSERT(SQRT(4 AS F128E15) == (2 AS F128E15));
   }

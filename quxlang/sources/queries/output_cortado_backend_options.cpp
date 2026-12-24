@@ -7,8 +7,8 @@ rpnx::querygraph::coroutine< quxlang::output_cortado_backend_options_spec > quxl
     co_await rpnx::querygraph::request< output_binary_information_query >(input);
 
     backend_cortado_options const target_options = co_await rpnx::querygraph::request< target_cortado_backend_options_query >(std::monostate{});
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
-    output_config const& config = bundle.outputs.at(input);
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    output_config const& config = bundle->outputs.at(input);
     if (config.cortado_options.has_value())
     {
         co_return *config.cortado_options;

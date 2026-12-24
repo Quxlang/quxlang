@@ -4,12 +4,12 @@
 
 rpnx::querygraph::coroutine< quxlang::source_file_index_spec > quxlang::source_file_index_impl(std::monostate)
 {
-    source_bundle const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
+    rpnx::cow< source_bundle > const& bundle = co_await rpnx::querygraph::request< source_bundle_query >(std::monostate{});
 
     source_file_index result;
     std::uint64_t next_id = 0;
 
-    for (auto const& [source_module, module] : bundle.module_sources)
+    for (auto const& [source_module, module] : bundle->module_sources)
     {
         for (auto const& [relative_path, file] : module.files)
         {

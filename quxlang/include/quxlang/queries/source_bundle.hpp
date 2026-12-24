@@ -9,11 +9,12 @@
 
 namespace quxlang
 {
+    /** Shares the input source bundle across queries and target graphs with copy-on-write ownership. */
     struct source_bundle_query
     {
         static constexpr auto query_id = "source_bundle";
         using input_type = std::monostate;
-        using output_type = source_bundle;
+        using output_type = rpnx::cow< source_bundle >;
     };
 } // namespace quxlang
 

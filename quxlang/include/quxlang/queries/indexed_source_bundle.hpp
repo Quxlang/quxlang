@@ -9,12 +9,12 @@
 
 namespace quxlang
 {
-    /** Provides the source bundle indexed by deterministic source file IDs. */
+    /** Shares the copy-on-write index of source files by deterministic file ID. */
     struct indexed_source_bundle_query
     {
         static constexpr auto query_id = "indexed_source_bundle";
         using input_type = std::monostate;
-        using output_type = vmir2::source_index;
+        using output_type = rpnx::cow< vmir2::source_index >;
     };
 } // namespace quxlang
 
