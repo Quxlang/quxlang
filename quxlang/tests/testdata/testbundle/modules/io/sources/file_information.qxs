@@ -1,0 +1,321 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+DOC <$ The code is a positive errno on POSIX and a Windows system error code on Windows. $>
+::filesystem_failure STRUCT
+{
+  .code VAR U32;
+
+  .CONSTRUCTOR FUNCTION(@code U32)
+  {
+    .code := code;
+  }
+}
+
+DOC <$ A missing path and an entry whose type the directory did not report are distinct. $>
+::file_type ENUM [missing, unknown, regular_file, directory, symbolic_link, named_pipe, socket, character_device, block_device, other];
+
+::file_permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FLAGSET BITS(32)
+[
+  read_user = 256,
+  write_user = 128,
+  execute_user = 64,
+  read_group = 32,
+  write_group = 16,
+  execute_group = 8,
+  read_other = 4,
+  write_other = 2,
+  execute_other = 1,
+  sticky = 512,
+  set_group_id = 1024,
+  set_user_id = 2048
+];
+
+DOC <$ A metadata snapshot records the size in bytes and the modification time in whole POSIX seconds. $>
+::file_information STRUCT
+{
+  .type VAR file_type;
+  .size VAR U64;
+  .link_count VAR U64;
+  .last_write_seconds VAR I64;
+  .permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) VAR file_permissions;
+
+  .CONSTRUCTOR FUNCTION() :> .type:(@OTHER file_type::missing)
+  {
+  }
+
+  .exists FUNCTION() CONST: BOOL
+  {
+    RETURN .type != file_type::missing;
+  }
+
+  .is_regular_file FUNCTION() CONST: BOOL
+  {
+    RETURN .type == file_type::regular_file;
+  }
+
+  .is_directory FUNCTION() CONST: BOOL
+  {
+    RETURN .type == file_type::directory;
+  }
+
+  .is_symbolic_link FUNCTION() CONST: BOOL
+  {
+    RETURN .type == file_type::symbolic_link;
+  }
+}
+
+PRIVATE(MODULE)
+{
+  ::posix_file_type INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@kind U32): file_type
+  {
+    IF (kind == 8) {
+      RETURN file_type::regular_file;
+    }
+    IF (kind == 4) {
+      RETURN file_type::directory;
+    }
+    IF (kind == 10) {
+      RETURN file_type::symbolic_link;
+    }
+    IF (kind == 1) {
+      RETURN file_type::named_pipe;
+    }
+    IF (kind == 2) {
+      RETURN file_type::character_device;
+    }
+    IF (kind == 6) {
+      RETURN file_type::block_device;
+    }
+    IF (kind == 12) {
+      RETURN file_type::socket;
+    }
+    IF (kind == 0) {
+      RETURN file_type::unknown;
+    }
+    RETURN file_type::other;
+  }
+
+  ::windows_file_type INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@attributes U32, @tag U32): file_type
+  {
+    IF ((attributes #&& 1024) != 0) { // FILE_ATTRIBUTE_REPARSE_POINT
+      IF (tag == 2684354572) { // IO_REPARSE_TAG_SYMLINK
+        RETURN file_type::symbolic_link;
+      }
+      RETURN file_type::other;
+    }
+    IF ((attributes #&& 16) != 0) {
+      RETURN file_type::directory;
+    }
+    RETURN file_type::regular_file;
+  }
+
+  ::windows_information INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@descriptor io_descriptor_ref): file_information
+  {
+    VAR result file_information;
+    VAR handle := descriptor.native_handle();
+    VAR kind := system::windows::get_file_type(@handle handle);
+    IF (kind == 2) {
+      result.type := file_type::character_device;
+      RETURN result;
+    }
+    IF (kind == 3) {
+      result.type := file_type::named_pipe;
+      RETURN result;
+    }
+    VAR record system::windows::file_information;
+    IF (system::windows::get_file_information(@handle handle, @output record<-) == 0) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    VAR tag system::windows::file_attribute_tag;
+    IF ((record.attributes #&& 1024) != 0) {
+      IF (system::windows::get_file_information_ex(@handle handle, @information_class 9,
+        @output IBC_GETADDR(@PTR tag<-), @size 8) == 0) { // FileAttributeTagInfo
+        THROW filesystem_failure(@code system::windows::get_last_error());
+      }
+    }
+    result.type := windows_file_type(@attributes record.attributes, @tag tag.reparse_tag);
+    result.size := ((record.size_high AS U64) #++ 32) #|| (record.size_low AS U64);
+    result.link_count := record.link_count;
+    VAR ticks U64 := ((record.modified.high AS U64) #++ 32) #|| (record.modified.low AS U64);
+    result.last_write_seconds := ((ticks / 10000000) AS ASSUME I64) - 11644473600;
+    RETURN result;
+  }
+
+  ::status_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT
+  {
+    ::value_type ALIAS file_information;
+
+    .path VAR path_storage;
+    .descriptor VAR io_descriptor_ref;
+    .by_descriptor VAR BOOL;
+    .follow VAR BOOL;
+    .allow_missing VAR BOOL;
+    .record INCLUDE_IF(OS_IS_LINUX) VAR system::linux::extended_file_status;
+    .empty_path INCLUDE_IF(OS_IS_LINUX) VAR BYTE;
+    .record INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) VAR system::hosted_file_status;
+
+    .CONSTRUCTOR FUNCTION(@path CONST& std::string, @follow BOOL, @allow_missing BOOL)
+      :> .path:(@OTHER encode_path(path))
+    {
+      .follow := follow;
+      .allow_missing := allow_missing;
+    }
+
+    .CONSTRUCTOR FUNCTION(@descriptor io_descriptor_ref)
+    {
+      // Linux reserves a negative descriptor for the working directory.
+      IF (descriptor.is_valid()) {
+        .descriptor := descriptor;
+      }
+      .by_descriptor := TRUE;
+    }
+
+    DOC <$ A descriptor query uses AT_EMPTY_PATH with a single zero byte in the request. $>
+    .name_address INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: ADDRESS
+    {
+      IF (.by_descriptor) {
+        RETURN IBC_GETADDR(@PTR .empty_path<-);
+      }
+      RETURN IBC_GETADDR(@PTR .path[&0]);
+    }
+
+    .directory INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: I32
+    {
+      IF (.by_descriptor) {
+        RETURN .descriptor.native_handle();
+      }
+      RETURN -100; // AT_FDCWD
+    }
+
+    .flags INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: I32
+    {
+      IF (.by_descriptor) {
+        RETURN 4096; // AT_EMPTY_PATH
+      }
+      IF (.follow == FALSE) {
+        RETURN 256; // AT_SYMLINK_NOFOLLOW
+      }
+      RETURN 0;
+    }
+
+    .complete INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32) CONST: file_information
+    {
+      VAR information file_information;
+      IF (result < 0) {
+        VAR code := posix_error_number(@result result);
+        IF (.allow_missing && (code == 2 || code == 20)) { // ENOENT or ENOTDIR
+          RETURN information;
+        }
+        THROW filesystem_failure(@code code AS ASSUME U32);
+      }
+      VAR mode U32 := .record.mode;
+      information.type := posix_file_type(@kind (mode #-- 12) #&& 15);
+      information.permissions := (mode #&& 4095) AS file_permissions;
+      information.link_count := .record.link_count;
+      STATIC_IF(OS_IS_LINUX) {
+        information.size := .record.size;
+        information.last_write_seconds := .record.modified.seconds;
+      } STATIC_ELSE {
+        IF (.record.size >= 0) {
+          information.size := .record.size AS ASSUME U64;
+        }
+        information.last_write_seconds := .record.modified[0];
+      }
+      RETURN information;
+    }
+
+    .execute INCLUDE_IF(OS_IS_LINUX) FUNCTION() MUT: file_information
+    {
+      VAR status := system::linux::extended_status_at(@directory .directory(), @path .name_address(),
+        @flags .flags(), @mask 2047, @output .record<-);
+      RETURN .complete(@result status);
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) MUT
+    {
+      entry.opcode := 21; // IORING_OP_STATX
+      entry.descriptor := .directory();
+      entry.address.value := .name_address();
+      entry.length := 2047; // STATX_BASIC_STATS
+      entry.operation_flags := .flags() AS ASSUME U32;
+      entry.offset := (IBC_GETADDR(@PTR .record<-) - NULL) AS U64;
+    }
+
+    .execute INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION() MUT: file_information
+    {
+      VAR status I32;
+      IF (.by_descriptor) {
+        status := native_posix_calls::descriptor_status(@descriptor .descriptor.native_handle(), @output .record<-);
+      } ELSE IF (.follow) {
+        status := native_posix_calls::path_status(@path .path[&0], @output .record<-);
+      } ELSE {
+        status := native_posix_calls::link_status(@path .path[&0], @output .record<-);
+      }
+      RETURN .complete(@result status);
+    }
+
+    .execute INCLUDE_IF(OS_IS_WINDOWS) FUNCTION() CONST: file_information
+    {
+      IF (.by_descriptor) {
+        RETURN windows_information(@descriptor .descriptor);
+      }
+      VAR flags U32 := 33554432; // FILE_FLAG_BACKUP_SEMANTICS
+      IF (.follow == FALSE) {
+        flags := flags #|| 2097152; // FILE_FLAG_OPEN_REPARSE_POINT
+      }
+      VAR handle := system::windows::create_file_w(@path .path[&0], @desired_access 0, @share_mode 7,
+        @security_attributes NULL, @creation_disposition 3, @flags flags, @template_file NULL);
+      VAR descriptor io_descriptor_ref :(@native_handle handle);
+      IF (descriptor.is_valid() == FALSE) {
+        VAR code := system::windows::get_last_error();
+        IF (.allow_missing && (code == 2 || code == 3 || code == 267)) {
+          RETURN file_information();
+        }
+        THROW filesystem_failure(@code code);
+      }
+      DEFER {
+        system::windows::close_handle(@handle handle);
+      }
+      RETURN windows_information(@descriptor descriptor);
+    }
+  }
+}
+
+DOC <$ The lookup follows the final symbolic link. An absent path only returns a missing result when allow_missing is true. $>
+::information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file_information
+{
+  VAR request status_request :(@path path, @follow TRUE, @allow_missing allow_missing);
+  RETURN request.execute();
+}
+
+DOC <$ The lookup describes the final directory entry, including a dangling symbolic link. $>
+::link_information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file_information
+{
+  VAR request status_request :(@path path, @follow FALSE, @allow_missing allow_missing);
+  RETURN request.execute();
+}
+
+::exists INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): BOOL
+{
+  RETURN information(@path path, @allow_missing TRUE).exists();
+}
+
+::is_regular_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): BOOL
+{
+  RETURN information(@path path, @allow_missing TRUE).is_regular_file();
+}
+
+::is_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): BOOL
+{
+  RETURN information(@path path, @allow_missing TRUE).is_directory();
+}
+
+::is_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string): BOOL
+{
+  RETURN link_information(@path path, @allow_missing TRUE).is_symbolic_link();
+}

@@ -19,6 +19,9 @@ Module `io` · source file `filesystem.qxs`
 | `CONSTRUCTOR()` | Creates an empty reference. |
 | `CONSTRUCTOR(@descriptor io_descriptor_ref)` | References a native descriptor. |
 | `is_valid() CONST: BOOL` | Reports whether the stored reference is nonempty. |
+| [`information() CONST: file_information`](filesystem-operations.md#descriptor-operations) | The member queries the referenced file on native targets. |
+| [`truncate(@size U64 DEFAULT(0)) CONST`](filesystem-operations.md#descriptor-operations) | The member changes the file length on native targets without moving the cursor. |
+| [`synchronize() CONST`](filesystem-operations.md#descriptor-operations) | The member requests synchronization of the referenced file on native targets. |
 | `read_bytes` | Completes the requested destination or reports EOF according to the output-count contract. |
 | `read_bytes_partial` | Reads one available prefix into caller-provided or newly allocated storage. |
 | `write_bytes` | Writes the complete source range from a view or an owned buffer. |

@@ -1,0 +1,362 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::directory_iterator_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  ::end_iterators DUAL_TEST
+  {
+    VAR flat io::directory_iterator;
+    VAR recursive io::recursive_directory_iterator;
+    TEST_ASSERT(flat.at_end() && flat.BEGIN() == flat.END());
+    TEST_ASSERT(recursive.at_end() && recursive.BEGIN() == recursive.END());
+    TEST_ASSERT(SAME_TYPES(io::directory_iterator, io::recursive_directory_iterator) == FALSE);
+  }
+
+  ::count FUNCTION(@path std::string) AUTOASYNC: SZ
+  {
+    VAR result SZ;
+    LOOP ITEM(entry) IN(io::directory_iterator(@path path)) DO {
+      TEST_ASSERT(entry.name == "child");
+      result++;
+    }
+    LOOP ITER(cursor) ITEM(entry) IN(io::recursive_directory_iterator(@path path)) DO {
+      TEST_ASSERT(cursor.path() == cursor.directory().join(entry.name));
+      IF (cursor.depth() == 0) {
+        TEST_ASSERT(entry.name == "child");
+      } ELSE {
+        TEST_ASSERT(cursor.depth() == 1 && entry.name == "leaf");
+      }
+      result++;
+    }
+    RETURN result;
+  }
+
+  ::ordinary_loops UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("child");
+    VAR leaf := child.join("leaf");
+    DEFER {
+      io::remove_directory(@path leaf.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    TEST_ASSERT(count(@path root.string()) == 0);
+    io::create_directories(@path leaf.string());
+    TEST_ASSERT(count(@path root.string()) == 3);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR pending := ON(runtime) RUN count(@path root.string());
+    TEST_ASSERT(pending.get() == 3);
+    runtime.drain();
+  }
+
+  ::is_leaf STRUCT
+  {
+    .OPERATOR() FUNCTION(@ARG:entry CONST& io::directory_entry) CONST: BOOL
+    {
+      RETURN entry.name == "leaf";
+    }
+  }
+
+  ::find_leaf FUNCTION(@path std::string) AUTOASYNC: BOOL
+  {
+    VAR cursor io::recursive_directory_iterator :(@path MOVE(path));
+    VAR predicate is_leaf;
+    VAR result := std::find_if(@range cursor, @predicate predicate);
+    RETURN result != cursor.END() && result == cursor && cursor.depth() == 1 && result->.name == "leaf";
+  }
+
+  ::manual_iteration UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("child");
+    VAR leaf := child.join("leaf");
+    DEFER {
+      io::remove_file(@path leaf.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directory(@path child.string());
+    VAR owner := io::open_create_new(@path leaf.string());
+    TEST_ASSERT(owner.close());
+
+    VAR flat io::directory_iterator :(@path root.string());
+    VAR other io::directory_iterator :(@path root.string());
+    TEST_ASSERT(flat != other && flat->.name == "child" && flat.path() == child);
+    VAR retained io::directory_entry := flat->;
+    VAR alias := flat.BEGIN();
+    TEST_ASSERT(alias == flat && alias.advance() == FALSE);
+    TEST_ASSERT(flat.at_end() && flat == flat.END() && flat.advance() == FALSE);
+    TEST_ASSERT(retained.name == "child" && other.at_end() == FALSE);
+    other++;
+    TEST_ASSERT(flat == other);
+
+    VAR recursive io::recursive_directory_iterator :(@path root.string());
+    TEST_ASSERT(recursive.depth() == 0 && recursive.path() == child && recursive.recursion_pending());
+    recursive++;
+    TEST_ASSERT(recursive.depth() == 1 && recursive.directory() == child && recursive.path() == leaf);
+    TEST_ASSERT(recursive.advance() == FALSE && recursive == io::recursive_directory_iterator());
+    TEST_ASSERT(find_leaf(@path root.string()));
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR found := ON(runtime) RUN find_leaf(@path root.string());
+    TEST_ASSERT(found.get());
+  }
+
+  ::advance_child FUNCTION(@cursor io::recursive_directory_iterator) ASYNC: BOOL
+  {
+    VAR step := GO cursor.advance();
+    RETURN AWAIT(step);
+  }
+
+  ::submitted_iteration UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("child");
+    VAR leaf := child.join("leaf");
+    DEFER {
+      io::remove_directory(@path leaf.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directories(@path leaf.string());
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR listing := runtime.submit_directory_iterator(@path root.string());
+    VAR traversal := runtime.submit_recursive_directory_iterator(@path root.string());
+    VAR flat := listing.get();
+    VAR recursive := traversal.get();
+    TEST_ASSERT(flat.path() == child && recursive.path() == child);
+    VAR exhausted := runtime.submit_advance(@iterator flat);
+    VAR descending := runtime.submit_advance(@iterator recursive);
+    TEST_ASSERT(exhausted.get() == FALSE && flat.at_end());
+    TEST_ASSERT(descending.get() && recursive.depth() == 1 && recursive.path() == leaf);
+    VAR repeated := runtime.submit_advance(@iterator flat);
+    TEST_ASSERT(repeated.is_ready() && repeated.get() == FALSE);
+    VAR launched io::recursive_directory_iterator :(@path root.string());
+    VAR stepping := ON(runtime) RUN advance_child(@cursor launched);
+    TEST_ASSERT(stepping.get() && launched.path() == leaf);
+    VAR ending := ON(runtime) RUN recursive.advance();
+    TEST_ASSERT(ending.get() == FALSE && recursive.at_end());
+    {
+      VAR discarded := runtime.submit_advance(@iterator io::recursive_directory_iterator(@path root.string()));
+    }
+    runtime.drain();
+  }
+
+  ::prune FUNCTION(@root io::native_path) AUTOASYNC: SZ
+  {
+    VAR count SZ;
+    VAR visited_parent BOOL;
+    LOOP ITER(cursor) ITEM(entry) IN(io::recursive_directory_iterator(@path root.string())) DO {
+      IF (entry.name == "skip") {
+        TEST_ASSERT(cursor.depth() == 0 && cursor.recursion_pending());
+        cursor.disable_recursion_pending();
+        TEST_ASSERT(cursor.recursion_pending() == FALSE);
+      } ELSE IF (entry.name == "keep") {
+        TEST_ASSERT(cursor.depth() == 0 && cursor.recursion_pending());
+        visited_parent := TRUE;
+      } ELSE {
+        TEST_ASSERT(visited_parent && cursor.depth() == 1 && entry.name == "visible");
+        TEST_ASSERT(cursor.directory() == root.join("keep"));
+      }
+      count++;
+    }
+    RETURN count;
+  }
+
+  ::leave_early FUNCTION(@path std::string) AUTOASYNC: BOOL
+  {
+    VAR flat io::directory_iterator :(@path path);
+    VAR alias := flat;
+    flat.close();
+    TEST_ASSERT(alias.at_end() && flat.at_end());
+    VAR cursor io::recursive_directory_iterator :(@path path);
+    VAR first := cursor.path();
+    TEST_ASSERT(cursor.advance() && cursor.depth() == 1 && cursor.directory() == first);
+    TEST_ASSERT(cursor.pop() && cursor.depth() == 0 && cursor.path() != first);
+    TEST_ASSERT(cursor.pop() == FALSE && cursor.at_end());
+    cursor.close();
+    RETURN cursor.at_end();
+  }
+
+  ::selective_recursion UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR keep := root.join("keep");
+    VAR skip := root.join("skip");
+    VAR visible := keep.join("visible");
+    VAR hidden := skip.join("hidden");
+    DEFER {
+      io::remove_directory(@path hidden.string(), @allow_missing TRUE);
+      io::remove_directory(@path visible.string(), @allow_missing TRUE);
+      io::remove_directory(@path skip.string(), @allow_missing TRUE);
+      io::remove_directory(@path keep.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directories(@path hidden.string());
+    io::create_directories(@path visible.string());
+    TEST_ASSERT(prune(@root root) == 3 && leave_early(@path root.string()));
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR pending := ON(runtime) RUN prune(@root root);
+    VAR leaving := ON(runtime) RUN leave_early(@path root.string());
+    TEST_ASSERT(pending.get() == 3 && leaving.get());
+  }
+
+  ::link_walk INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@root io::native_path) AUTOASYNC: SZ
+  {
+    VAR count SZ;
+    LOOP ITER(cursor) ITEM(entry) IN(io::recursive_directory_iterator(@path root.string())) DO {
+      IF (entry.name == "child") {
+        TEST_ASSERT(cursor.depth() == 0);
+      } ELSE {
+        TEST_ASSERT(entry.type == io::file_type::symbolic_link || entry.type == io::file_type::unknown);
+        IF (entry.name == "back") {
+          TEST_ASSERT(cursor.depth() == 1);
+        } ELSE {
+          TEST_ASSERT(cursor.depth() == 0 && entry.name == "alias");
+        }
+      }
+      count++;
+    }
+    RETURN count;
+  }
+
+  ::directory_links INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("child");
+    VAR back := child.join("back");
+    VAR alias := root.join("alias");
+    DEFER {
+      io::remove_file(@path alias.string(), @allow_missing TRUE);
+      io::remove_file(@path back.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directory(@path child.string());
+    io::create_symbolic_link(@target "..", @path back.string());
+    io::create_symbolic_link(@target "child", @path alias.string());
+    TEST_ASSERT(link_walk(@root root) == 3);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR pending := ON(runtime) RUN link_walk(@root root);
+    TEST_ASSERT(pending.get() == 3);
+  }
+
+  DOC <$ Only an increment that enters the vanished directory reports its failure.
+    Pruning the same entry requires no access to that directory. $>
+  ::vanished_child UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR child := root.join("child");
+    DEFER {
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directory(@path child.string());
+    VAR cursor io::recursive_directory_iterator :(@path root.string());
+    VAR alias := cursor;
+    VAR skipped io::recursive_directory_iterator :(@path root.string());
+    VAR pending io::recursive_directory_iterator :(@path root.string());
+    io::remove_directory(@path child.string());
+    skipped.disable_recursion_pending();
+    TEST_ASSERT(skipped.advance() == FALSE);
+    VAR caught BOOL;
+    TRY {
+      cursor++;
+    } CATCH error CONST& io::filesystem_failure {
+      caught := error.code != 0;
+    }
+    TEST_ASSERT(caught && cursor.at_end() && alias.at_end());
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR step := runtime.submit_advance(@iterator pending);
+    caught := FALSE;
+    TRY {
+      step.get();
+    } CATCH error CONST& io::filesystem_failure {
+      caught := error.code != 0;
+    }
+    TEST_ASSERT(caught && pending.at_end());
+    VAR missing := runtime.submit_directory_iterator(@path child.string());
+    caught := FALSE;
+    TRY {
+      VAR unexpected := missing.get();
+    } CATCH error CONST& io::filesystem_failure {
+      caught := error.code != 0;
+    }
+    TEST_ASSERT(caught);
+  }
+
+  ::relative_descent INCLUDE_IF(OS_IS_LINUX) UNIT_TEST
+  {
+    VAR root := io::create_temporary_directory();
+    VAR before := root.join("before");
+    VAR after := root.join("after");
+    VAR child := after.join("child");
+    VAR leaf := child.join("leaf");
+    DEFER {
+      io::remove_directory(@path leaf.string(), @allow_missing TRUE);
+      io::remove_directory(@path child.string(), @allow_missing TRUE);
+      io::remove_directory(@path after.string(), @allow_missing TRUE);
+      io::remove_directory(@path before.string(), @allow_missing TRUE);
+      io::remove_directory(@path root.string());
+    }
+    io::create_directories(@path before.join("child").join("leaf").string());
+    VAR cursor io::recursive_directory_iterator :(@path before.string());
+    io::rename(@source before.string(), @destination after.string());
+    TEST_ASSERT(cursor.advance() && cursor->.name == "leaf" && cursor.depth() == 1);
+    TEST_ASSERT(cursor.path() == before.join("child").join("leaf"));
+    TEST_ASSERT(cursor.advance() == FALSE);
+
+    VAR replaced io::recursive_directory_iterator :(@path after.string());
+    io::remove_directory(@path leaf.string());
+    io::remove_directory(@path child.string());
+    io::create_symbolic_link(@target ".", @path child.string());
+    DEFER {
+      io::remove_file(@path child.string());
+    }
+    VAR known_directory := replaced->.type == io::file_type::directory;
+    VAR rejected BOOL;
+    TRY {
+      rejected := replaced.advance() == FALSE && known_directory == FALSE;
+    } CATCH error CONST& io::filesystem_failure {
+      rejected := error.code != 0 && known_directory;
+    }
+    TEST_ASSERT(rejected && replaced.at_end());
+  }
+
+  ::verify_depth FUNCTION(@root io::native_path) AUTOASYNC: SZ
+  {
+    VAR parent := root;
+    VAR count SZ;
+    LOOP ITER(cursor) ITEM(entry)
+      START(io::recursive_directory_iterator(@path root.string())) END(io::recursive_directory_iterator()) DO {
+      TEST_ASSERT(entry.name == "level" && cursor.depth() == count);
+      TEST_ASSERT(cursor.directory() == parent);
+      parent := parent.join(entry.name);
+      TEST_ASSERT(cursor.path() == parent);
+      count++;
+    }
+    RETURN count;
+  }
+
+  ::nested_levels UNIT_TEST
+  {
+    VAR paths std::dynarr#io::native_path;
+    paths.push_back(io::create_temporary_directory());
+    DEFER {
+      LOOP WHILE (paths.empty() == FALSE) DO {
+        io::remove_directory(@path paths.back().string(), @allow_missing TRUE);
+        paths.pop_back();
+      }
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(12) DO {
+      paths.push_back(paths.back().join("level"));
+      io::create_directory(@path paths.back().string());
+    }
+    TEST_ASSERT(verify_depth(@root paths[0]) == 12);
+    VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+    VAR result := ON(runtime) RUN verify_depth(@root paths[0]);
+    TEST_ASSERT(result.get() == 12);
+  }
+}

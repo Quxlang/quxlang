@@ -1,0 +1,76 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ The structure follows the BY_HANDLE_FILE_INFORMATION ABI. $>
+  ::file_information IBC_STRUCT
+  {
+    .attributes VAR U32;
+    .created VAR file_time;
+    .accessed VAR file_time;
+    .modified VAR file_time;
+    .volume VAR U32;
+    .size_high VAR U32;
+    .size_low VAR U32;
+    .link_count VAR U32;
+    .index_high VAR U32;
+    .index_low VAR U32;
+  }
+
+  ::file_attribute_tag IBC_STRUCT
+  {
+    .attributes VAR U32;
+    .reparse_tag VAR U32;
+  }
+
+  DOC <$ The structure follows the WIN32_FIND_DATAW ABI. $>
+  ::directory_entry IBC_STRUCT
+  {
+    .attributes VAR U32;
+    .created VAR file_time;
+    .accessed VAR file_time;
+    .modified VAR file_time;
+    .size_high VAR U32;
+    .size_low VAR U32;
+    .reparse_tag VAR U32;
+    .reserved VAR U32;
+    .name VAR [260]U16;
+    .alternate_name VAR [14]U16;
+  }
+
+  ::filesystem_layout STATIC_TEST
+  {
+    TEST_ASSERT(SIZEOF(file_information) == 52);
+    TEST_ASSERT(SIZEOF(file_attribute_tag) == 8);
+    TEST_ASSERT(SIZEOF(directory_entry) == 592);
+  }
+
+  ::get_file_information EXTERN_PROCEDURE["kernel32":"GetFileInformationByHandle"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @output MUT->file_information; RETURN I32);
+  ::get_file_information_ex EXTERN_PROCEDURE["kernel32":"GetFileInformationByHandleEx"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @information_class I32, @output ADDRESS, @size U32; RETURN I32);
+  ::get_file_type EXTERN_PROCEDURE["kernel32":"GetFileType"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS; RETURN U32);
+  ::create_directory_w EXTERN_PROCEDURE["kernel32":"CreateDirectoryW"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>U16, @security_attributes ADDRESS; RETURN I32);
+  ::remove_directory_w EXTERN_PROCEDURE["kernel32":"RemoveDirectoryW"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>U16; RETURN I32);
+  ::delete_file_w EXTERN_PROCEDURE["kernel32":"DeleteFileW"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>U16; RETURN I32);
+  ::move_file_ex_w EXTERN_PROCEDURE["kernel32":"MoveFileExW"]
+    CALLABLE CALLCONV CCALL(@source CONST=>>U16, @destination CONST=>>U16, @flags U32; RETURN I32);
+  ::create_hard_link_w EXTERN_PROCEDURE["kernel32":"CreateHardLinkW"]
+    CALLABLE CALLCONV CCALL(@destination CONST=>>U16, @source CONST=>>U16, @security_attributes ADDRESS; RETURN I32);
+  ::set_file_information EXTERN_PROCEDURE["kernel32":"SetFileInformationByHandle"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @information_class I32, @input ADDRESS, @size U32; RETURN I32);
+  ::flush_file_buffers EXTERN_PROCEDURE["kernel32":"FlushFileBuffers"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS; RETURN I32);
+  ::current_directory_w EXTERN_PROCEDURE["kernel32":"GetCurrentDirectoryW"]
+    CALLABLE CALLCONV CCALL(@limit U32, @output MUT=>>U16; RETURN U32);
+  ::find_first_file_w EXTERN_PROCEDURE["kernel32":"FindFirstFileW"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>U16, @output MUT->directory_entry; RETURN ADDRESS);
+  ::find_next_file_w EXTERN_PROCEDURE["kernel32":"FindNextFileW"]
+    CALLABLE CALLCONV CCALL(@search ADDRESS, @output MUT->directory_entry; RETURN I32);
+  ::find_close EXTERN_PROCEDURE["kernel32":"FindClose"]
+    CALLABLE CALLCONV CCALL(@search ADDRESS; RETURN I32);
+}

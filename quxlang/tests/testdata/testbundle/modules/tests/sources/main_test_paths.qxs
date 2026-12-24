@@ -67,6 +67,39 @@ IMPORT std;
     TEST_ASSERT(drive.join("/obj").is_absolute());
   }
 
+  ::filename_parts DUAL_TEST
+  {
+    VAR archive io::posix_path := "/data/.cache.a.tar";
+    TEST_ASSERT(archive.stem() == ".cache.a");
+    TEST_ASSERT(archive.extension() == ".tar");
+    TEST_ASSERT(archive.replace_extension("cpio") == "/data/.cache.a.cpio");
+    TEST_ASSERT(archive.replace_extension(".zip") == "/data/.cache.a.zip");
+    TEST_ASSERT(archive.replace_extension("") == "/data/.cache.a");
+    TEST_ASSERT(io::posix_path(".profile").extension().empty());
+    TEST_ASSERT(io::posix_path(".").stem() == ".");
+    TEST_ASSERT(io::posix_path("..").extension().empty());
+    TEST_ASSERT(io::posix_path("name.").extension() == ".");
+    TEST_ASSERT(io::posix_path("a.b/").stem().empty());
+    TEST_ASSERT(io::windows_path("C:\\log\\a.txt").stem() == "a");
+  }
+
+  ::lexical_normalization DUAL_TEST
+  {
+    VAR source io::posix_path := "//data/./src//../lib/";
+    TEST_ASSERT(source.root_path() == "//");
+    TEST_ASSERT(source.relative_path() == "data/./src//../lib/");
+    TEST_ASSERT(source.lexically_normal() == "/data/lib");
+    TEST_ASSERT(io::posix_path().lexically_normal().empty());
+    TEST_ASSERT(io::posix_path("a/..").lexically_normal() == ".");
+    TEST_ASSERT(io::posix_path("a/../../b").lexically_normal() == "../b");
+    TEST_ASSERT(io::posix_path("../../x/..").lexically_normal() == "../..");
+    TEST_ASSERT(io::posix_path("/../../x/..").lexically_normal() == "/");
+    TEST_ASSERT(io::windows_path("D:a\\..\\b").lexically_normal() == "D:b");
+    TEST_ASSERT(io::windows_path("D:/../a/./b").lexically_normal() == "D:\\a\\b");
+    TEST_ASSERT(io::windows_path("\\\\host\\share\\..\\file").lexically_normal() == "\\\\host\\share\\file");
+    TEST_ASSERT(io::windows_path("\\rooted").is_relative());
+  }
+
   ::windows_shares DUAL_TEST
   {
     VAR share io::windows_path := "\\\\server\\share";

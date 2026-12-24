@@ -15,7 +15,7 @@ complexity and target restrictions.
 | --- | --- |
 | [`std`](std/index.md) | Containers, strings, ownership types, formatting, numerics, algorithms, threads, synchronization, futures, and coroutine support |
 | [`time`](time/index.md) | Gregorian calendars, Unix seconds, atomic time, native clocks and monotonic deadlines |
-| [`io`](io/index.md) | Native files, buffers, the asynchronous completion queue, and the asynchronous runtime |
+| [`io`](io/index.md) | Paths, files, directories, buffers, completion queues and the asynchronous runtime |
 | [`compress`](compress/index.md) | gzip and zlib encoding, CRC-32 checksums |
 | [`png`](png/index.md) | Encoding of RGB and RGBA pixel buffers to PNG files and byte streams |
 | [`dynamic`](dynamic/index.md) | ELF64 inspection, native mapping, relocation and versioned symbol resolution |

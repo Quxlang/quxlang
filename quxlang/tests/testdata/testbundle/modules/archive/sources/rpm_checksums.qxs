@@ -1,0 +1,134 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::hexadecimal FUNCTION(@ARG:bytes io::buffer_const_ref): std::string
+  {
+    VAR result std::string;
+    result.reserve(bytes.size *? 2);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      VAR value := bytes.data[index] AS U8;
+      result.push_back(digit(value #-- 4));
+      result.push_back(digit(value #&& 15));
+    }
+    RETURN MOVE(result);
+  }
+
+  ::rpm_sha256 FUNCTION(@ARG:bytes io::buffer_const_ref): std::string
+  {
+    VAR hash crypto::sha256;
+    hash.update(bytes);
+    VAR digest := hash.digest();
+    RETURN hexadecimal(io::buffer_const_ref(@data digest[&0], @size digest.SIZE()));
+  }
+
+  ::rpm_sha1 FUNCTION(@ARG:bytes io::buffer_const_ref): std::string
+  {
+    VAR hash crypto::sha1;
+    hash.update(bytes);
+    VAR digest := hash.digest();
+    RETURN hexadecimal(io::buffer_const_ref(@data digest[&0], @size digest.SIZE()));
+  }
+
+  DOC <$ RPM v4 carries an additional legacy MD5 checksum over the main header
+    and compressed payload. The checksum provides no authentication. The
+    constants are the integer parts of 2^32 times abs(sin(i)), i = 1..64. $>
+  ::md5_constants STATIC [64]U32 := [64]U32(% [
+    3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313,
+    1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329,
+    4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448,
+    568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562,
+    4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656,
+    681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645,
+    4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497,
+    1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745]);
+
+  ::rpm_legacy_checksum STRUCT
+  {
+    .state VAR [4]U32;
+    .words VAR [16]U32;
+    .length VAR U64;
+
+    .CONSTRUCTOR FUNCTION()
+    {
+      .state := [4]U32(% [1732584193, 4023233417, 2562383102, 271733878]);
+    }
+
+    .block FUNCTION() MUT
+    {
+      VAR shifts [16]SZ :[7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+      VAR a := .state[0];
+      VAR b := .state[1];
+      VAR c := .state[2];
+      VAR d := .state[3];
+      LOOP VALUE(index SZ) FROM(0) UNTIL(64) DO {
+        VAR mix U32;
+        VAR word SZ;
+        IF (index < 16) {
+          mix := d #^^ (b #&& (c #^^ d));
+          word := index;
+        } ELSE IF (index < 32) {
+          mix := c #^^ (d #&& (b #^^ c));
+          word := (5 * index + 1) % 16;
+        } ELSE IF (index < 48) {
+          mix := b #^^ c #^^ d;
+          word := (3 * index + 5) % 16;
+        } ELSE {
+          mix := c #^^ (b #|| (d #!!));
+          word := (7 * index) % 16;
+        }
+        VAR shift := shifts[(index / 16) * 4 + (index % 4)];
+        VAR next := b + ((a + mix + md5_constants[index] + .words[word]) #+% shift);
+        a := d;
+        d := c;
+        c := b;
+        b := next;
+      }
+      .state[0] += a;
+      .state[1] += b;
+      .state[2] += c;
+      .state[3] += d;
+    }
+
+    .append FUNCTION(@ARG:value U32) MUT
+    {
+      VAR offset := (.length #&& 63) AS CHECKED SZ;
+      VAR word := offset / 4;
+      IF (offset % 4 == 0) {
+        .words[word] := value;
+      } ELSE {
+        .words[word] #||= value #++ ((offset % 4) * 8);
+      }
+      .length++;
+      IF (offset == 63) {
+        .block();
+      }
+    }
+
+    .update FUNCTION(@ARG:bytes io::buffer_const_ref) MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+        .append(bytes.data[index] AS U8 AS U32);
+      }
+    }
+
+    .finish FUNCTION(@output MUT& io::byte_writer) MUT
+    {
+      VAR bits := .length * 8;
+      .append(128);
+      LOOP WHILE (.length % 64 != 56) DO {
+        .append(0);
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+        .append((bits #-- (index * 8)) AS PARTIAL U8 AS U32);
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+        write_little(@output output, @value .state[index], @width 4);
+      }
+    }
+  }
+}

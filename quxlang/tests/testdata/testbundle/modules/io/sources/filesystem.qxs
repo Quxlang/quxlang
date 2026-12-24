@@ -297,6 +297,51 @@ DOC <$ References an open native file descriptor or Windows file handle. The cal
   DOC <$ Reports whether the stored descriptor is valid. $>
   .is_valid FUNCTION() CONST: BOOL { RETURN .descriptor.is_valid(); }
 
+  DOC <$ The descriptor identifies the file even if its directory entry has changed. $>
+  .information FUNCTION() CONST: file_information
+  {
+    VAR request status_request :(@descriptor .descriptor);
+    RETURN request.execute();
+  }
+
+  .information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: file_information
+  {
+    VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .descriptor);
+    RETURN AWAIT(operation);
+  }
+
+  DOC <$ Sets the file length in bytes without moving the file cursor. $>
+  .truncate INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@size U64 DEFAULT(0)) CONST
+  {
+    VAR request truncate_request :(@descriptor .descriptor, @size size);
+    request.execute();
+  }
+
+  .truncate INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@size U64 DEFAULT(0)) ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: VOID
+  {
+    VAR operation filesystem_operation#truncate_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .descriptor, @size size);
+    AWAIT(operation);
+  }
+
+  DOC <$ The call requests synchronization of file data and metadata through the native file handle. $>
+  .synchronize INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION() CONST
+  {
+    VAR request synchronize_request :(@descriptor .descriptor);
+    request.execute();
+  }
+
+  .synchronize INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: VOID
+  {
+    VAR operation filesystem_operation#synchronize_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .descriptor);
+    AWAIT(operation);
+  }
+
   DOC <$ Reads at most buffer.size bytes into buffer and returns the native outcome. $>
   PRIVATE(MODULE) .native_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@buffer CONST& buffer_ref) CONST: transfer_result
   {
@@ -757,6 +802,49 @@ DOC <$
     RETURN .native_ref.is_valid();
   }
 
+  .information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION() CONST: file_information
+  {
+    RETURN .native_ref.information();
+  }
+
+  .information INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: file_information
+  {
+    VAR operation filesystem_operation#status_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .native_ref.descriptor);
+    RETURN AWAIT(operation);
+  }
+
+  DOC <$ Sets the file length in bytes without moving the file cursor. $>
+  .truncate INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@size U64 DEFAULT(0)) CONST
+  {
+    VAR request truncate_request :(@descriptor .native_ref.descriptor, @size size);
+    request.execute();
+  }
+
+  .truncate INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@size U64 DEFAULT(0)) ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: VOID
+  {
+    VAR operation filesystem_operation#truncate_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .native_ref.descriptor, @size size);
+    AWAIT(operation);
+  }
+
+  DOC <$ The call requests synchronization of file data and metadata through the native file handle. $>
+  .synchronize INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION() CONST
+  {
+    VAR request synchronize_request :(@descriptor .native_ref.descriptor);
+    request.execute();
+  }
+
+  .synchronize INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION() ASYNC(AUTO& async_controller#AUTO(result_type)) CONST: VOID
+  {
+    VAR operation filesystem_operation#synchronize_request :(@runtime CONTROLLER.io_runtime(),
+      @descriptor .native_ref.descriptor);
+    AWAIT(operation);
+  }
+
   DOC <$ Transfers responsibility for closing the reference to the caller and leaves this owner closed. $>
   .release FUNCTION() MUT: file_ref
   {
@@ -891,6 +979,8 @@ PRIVATE(MODULE)
   ::native_posix_calls INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
   ::native_posix_calls INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
 
+  ::file_access ENUM [read_only, read_write, replace, create_new, temporary, append, directory];
+
   ::open_read_only_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::rdonly;
   ::open_read_only_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::read_only;
   ::open_read_write_flag INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::rdwr;
@@ -901,12 +991,12 @@ PRIVATE(MODULE)
   ::open_truncate_flag INCLUDE_IF(OS_IS_BSD) STATIC native_posix_calls::open_flags := native_posix_calls::open_flags::truncate;
 
   DOC <$ Linux returns the negated errno from open. The C library records errno on the calling thread. $>
-  ::posix_open_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@result I32): I32
+  ::posix_error_number INCLUDE_IF(OS_IS_LINUX) FUNCTION(@result I32): I32
   {
     RETURN 0 - result;
   }
 
-  ::posix_open_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32): I32
+  ::posix_error_number INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@result I32): I32
   {
     RETURN native_posix_calls::errno_location()->;
   }
@@ -918,85 +1008,142 @@ PRIVATE(MODULE)
     native_path.reserve(path.size() +? 1);
     LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
       VAR character BYTE := path[index];
-      IF (character == 0) { THROW (-1 AS I32); }
+      IF (character == 0) {
+        THROW (-1 AS I32);
+      }
       native_path.push_back(character);
     }
     native_path.push_back(0);
     RETURN native_path;
   }
 
-  DOC <$
-    Opens a null-terminated copy of path with flags and transfers the descriptor
-    to an owning file. The caller can opt into a closed result for ENOENT.
-    Embedded null bytes and other open failures throw an I32 value.
-    Creation permissions are read/write for all users, restricted by the process umask.
-    $>
-  ::open_posix INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
-    FUNCTION(@path CONST& std::string, @flags native_posix_calls::open_flags, @allow_missing BOOL DEFAULT(FALSE)): file
+  ::open_request INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+    TEMPLATE(@access VALUE file_access) STRUCT
   {
-    VAR native_path := terminated_posix_path(path);
-    VAR descriptor I32;
-    STATIC_IF(OS_IS_BSD) {
-      descriptor := native_posix_calls::open(
-        @path native_path[&0],
-        @flags flags #|| native_posix_calls::close_on_exec,
-        @mode native_posix_calls::file_mode::read_user #|| native_posix_calls::file_mode::write_user
-          #|| native_posix_calls::file_mode::read_group #|| native_posix_calls::file_mode::write_group
-          #|| native_posix_calls::file_mode::read_other #|| native_posix_calls::file_mode::write_other
-      );
-    } STATIC_ELSE {
-      descriptor := native_posix_calls::open(
-        @path native_path[&0],
-        @flags flags #|| native_posix_calls::open_flags::cloexec,
-        @mode native_posix_calls::file_mode::rusr #|| native_posix_calls::file_mode::wusr
-          #|| native_posix_calls::file_mode::rgrp #|| native_posix_calls::file_mode::wgrp
-          #|| native_posix_calls::file_mode::roth #|| native_posix_calls::file_mode::woth
-      );
+    ::value_type ALIAS file;
+    .path VAR std::dynarr#BYTE;
+    .allow_missing VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE))
+      :> .path:(@OTHER terminated_posix_path(path))
+    {
+      .allow_missing := allow_missing;
     }
-    IF (descriptor < 0) {
-      IF (allow_missing && posix_open_error(@result descriptor) == 2) { // ENOENT
-        RETURN file();
+
+    ::flags FUNCTION(): native_posix_calls::open_flags
+    {
+      VAR result := open_read_only_flag;
+      STATIC_IF(OS_IS_LINUX && BITS(SZ) == 32) {
+        result := result #|| (system::linux::large_file_flag AS native_posix_calls::open_flags);
       }
-      THROW descriptor;
+      STATIC_IF(OS_IS_BSD) {
+        result := result #|| native_posix_calls::close_on_exec;
+      } STATIC_ELSE {
+        result := result #|| native_posix_calls::open_flags::cloexec;
+      }
+      STATIC_IF(access == file_access::read_only) {
+        RETURN result;
+      } STATIC_ELSE STATIC_IF(access == file_access::directory) {
+        RETURN result #|| native_posix_calls::open_flags::directory;
+      } STATIC_ELSE STATIC_IF(access == file_access::append) {
+        STATIC_IF(OS_IS_BSD) {
+          RETURN result #|| open_create_flag #|| native_posix_calls::open_flags::write_only #|| native_posix_calls::open_flags::append;
+        } STATIC_ELSE {
+          RETURN result #|| open_create_flag #|| native_posix_calls::open_flags::wronly #|| native_posix_calls::open_flags::append;
+        }
+      } STATIC_ELSE {
+        result := result #|| open_read_write_flag #|| open_create_flag;
+        STATIC_IF(access == file_access::replace) {
+          result := result #|| open_truncate_flag;
+        } STATIC_ELSE STATIC_IF(access == file_access::create_new || access == file_access::temporary) {
+          STATIC_IF(OS_IS_BSD) {
+            result := result #|| native_posix_calls::open_flags::exclusive;
+          } STATIC_ELSE {
+            result := result #|| native_posix_calls::open_flags::excl;
+          }
+        }
+        RETURN result;
+      }
     }
-    RETURN file(@native_ref file_ref(@descriptor io_descriptor_ref(@native_handle descriptor)));
+
+    DOC <$ Creation permits reading and writing for all users subject to the process umask. $>
+    ::creation_mode FUNCTION(): U32
+    {
+      STATIC_IF(access == file_access::read_only || access == file_access::directory) {
+        RETURN 0;
+      } STATIC_ELSE STATIC_IF(access == file_access::temporary) {
+        RETURN 384; // 0600
+      } STATIC_ELSE {
+        RETURN 438; // 0666
+      }
+    }
+
+    .complete FUNCTION(@result I32) CONST: file
+    {
+      IF (result < 0) {
+        IF (.allow_missing && posix_error_number(@result result) == 2) {
+          RETURN file();
+        }
+        THROW result;
+      }
+      RETURN file(@native_ref file_ref(@descriptor io_descriptor_ref(@native_handle result)));
+    }
+
+    .execute FUNCTION() CONST: file
+    {
+      RETURN .complete(@result native_posix_calls::open(@path .path[&0], @flags flags(),
+        @mode creation_mode() AS native_posix_calls::file_mode));
+    }
+
+    .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry) CONST
+    {
+      entry.opcode := 18; // IORING_OP_OPENAT
+      entry.descriptor := -100; // AT_FDCWD
+      entry.address.value := IBC_GETADDR(@PTR .path[&0]);
+      entry.operation_flags := flags() AS U32;
+      entry.length := creation_mode();
+    }
   }
 }
 
-DOC <$
-  Opens an existing path for reading and returns its owner. When allow_missing
-  is true, an absent path produces a closed file. Embedded null bytes and
-  other open failures throw an I32 value. The file is closed during unwinding.
-  $>
-::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+DOC <$ Opens an existing file for reading. With allow_missing, an absent file produces a closed owner. $>
+::open_read INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)): file
 {
-  RETURN open_posix(@path path, @flags open_read_only_flag, @allow_missing allow_missing);
+  VAR request open_request#(@access file_access::read_only) :(@path path, @allow_missing allow_missing);
+  RETURN request.execute();
 }
 
-DOC <$
-  Opens path for reading and writing, creating it when absent, and returns its
-  owner. Existing contents are preserved. Embedded null bytes and open failures
-  throw an I32 value. Creation permissions are restricted by the process umask.
-  $>
-::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+DOC <$ Opens a file for reading and writing and creates an absent file. $>
+::open_read_write INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string): file
 {
-  RETURN open_posix(@path path,
-    @flags open_read_write_flag #|| open_create_flag);
+  VAR request open_request#(@access file_access::read_write) :(@path path);
+  RETURN request.execute();
 }
 
-DOC <$
-  Opens path for reading and writing, creating it when absent and truncating
-  existing contents, and returns its owner. Embedded null bytes and open failures
-  throw an I32 value. Creation permissions are restricted by the process umask.
-  $>
-::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+DOC <$ Opens a file for reading and writing and discards existing contents. $>
+::open_replace INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
   FUNCTION(@path CONST& std::string): file
 {
-  RETURN open_posix(@path path,
-    @flags open_read_write_flag #|| open_create_flag
-      #|| open_truncate_flag);
+  VAR request open_request#(@access file_access::replace) :(@path path);
+  RETURN request.execute();
+}
+
+DOC <$ Creates a file for reading and writing and fails if a directory entry already exists. $>
+::open_create_new INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string): file
+{
+  VAR request open_request#(@access file_access::create_new) :(@path path);
+  RETURN request.execute();
+}
+
+DOC <$ Opens a file for appending, creating it when absent. Each native write appends at the current end. $>
+::open_append INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string): file
+{
+  VAR request open_request#(@access file_access::append) :(@path path);
+  RETURN request.execute();
 }
 
 DOC <$

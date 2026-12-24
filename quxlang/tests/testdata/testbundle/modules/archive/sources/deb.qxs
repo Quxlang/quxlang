@@ -1,0 +1,128 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+
+DOC <$ The control archive includes the control file and any auxiliary files.
+  The data archive contains the package payload. $>
+::deb_package STRUCT
+{
+  .control VAR entries;
+  .files VAR entries;
+}
+
+PRIVATE(MODULE)
+{
+  ::deb_control_name FUNCTION(@ARG:path CONST& std::string): BOOL
+  {
+    RETURN path == "control" || path == "./control";
+  }
+
+  ::deb_member FUNCTION(@output MUT& io::byte_writer, @files CONST& entries,
+    @control io::buffer_const_ref, @gzip BOOL)
+  {
+    VAR tar io::byte_writer;
+    VAR name std::string := "data.tar";
+    IF (control.size != 0) {
+      name := "control.tar";
+      VAR metadata entry :(@path "./control", @data control);
+      tar_record(@output tar, @start 0, @item metadata);
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      VAR item CONST& entry := files[index];
+      IF (control.size != 0 && deb_control_name(item.path)) {
+        THROW invalid_archive();
+      }
+      package_path(item.path);
+      tar_record(@output tar, @start 0, @item item);
+    }
+    tar.extend(1024);
+    IF (gzip) {
+      VAR compressed io::byte_writer;
+      compress::write_gzip(@input tar.bytes(), @output compressed);
+      ar_member(@output output, @name name + std::string(".gz"), @data compressed.bytes());
+    } ELSE {
+      ar_member(@output output, @name name, @data tar.bytes());
+    }
+  }
+
+  ::deb_contents FUNCTION(@item CONST& entry, @name CONST& std::string, @limits MUT& read_limits,
+    @remaining MUT& SZ): entries
+  {
+    VAR expanded io::byte_writer;
+    VAR tar := item.data.bytes();
+    IF (item.path == name + std::string(".gz")) {
+      compress::read_gzip(@input tar, @output expanded, @max_bytes remaining);
+      tar := expanded.bytes();
+    } ELSE IF (item.path != name) {
+      THROW unsupported_archive();
+    }
+    IF (tar.size > remaining) {
+      THROW archive_limit_exceeded();
+    }
+    remaining -= tar.size;
+    VAR files := read_tar(@input tar, @limits limits);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      limits.consume(files[index].data.size());
+    }
+    RETURN MOVE(files);
+  }
+}
+
+DOC <$ The caller supplies the Debian control paragraph, including the final newline.
+  Auxiliary control files may include conffiles and maintainer scripts. $>
+::write_deb FUNCTION(@control io::buffer_const_ref, @files CONST& entries, @output MUT& io::byte_writer,
+  @control_files CONST& entries DEFAULT(entries()), @gzip BOOL DEFAULT(TRUE))
+{
+  VAR start := output.size();
+  TRY {
+    IF (control.size == 0 || control.data[control.size - 1] != 10) {
+      THROW invalid_archive();
+    }
+    output.write("!<arch>\n");
+    ar_member(@output output, @name "debian-binary", @data "2.0\n");
+    deb_member(@output output, @files control_files, @control control, @gzip gzip);
+    deb_member(@output output, @files files, @control io::buffer_const_ref(), @gzip gzip);
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+::read_deb FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits()),
+  @max_tar_bytes SZ DEFAULT((0 AS SZ) #!!)): deb_package
+{
+  VAR members := read_ar(@input input);
+  IF (members.size() < 3 || members[0].path != "debian-binary" ||
+      members[0].data.bytes().content_equals("2.0\n") == FALSE) {
+    THROW invalid_archive();
+  }
+  VAR result deb_package;
+  VAR index SZ := 1;
+  LOOP WHILE (index < members.size() && members[index].path[0] == 95) DO {
+    index++;
+  }
+  IF (index == members.size()) {
+    THROW invalid_archive();
+  }
+  result.control := deb_contents(@item members[index], @name "control.tar", @limits limits, @remaining max_tar_bytes);
+  VAR found BOOL;
+  LOOP VALUE(file SZ) FROM(0) UNTIL(result.control.size()) DO {
+    IF (deb_control_name(result.control[file].path)) {
+      IF (found || result.control[file].kind != entry_kind::regular_file || result.control[file].data.size() == 0) {
+        THROW invalid_archive();
+      }
+      found := TRUE;
+    }
+  }
+  index++;
+  LOOP WHILE (index < members.size() && members[index].path[0] == 95) DO {
+    index++;
+  }
+  IF (found == FALSE || index == members.size()) {
+    THROW invalid_archive();
+  }
+  result.files := deb_contents(@item members[index], @name "data.tar", @limits limits, @remaining max_tar_bytes);
+  RETURN MOVE(result);
+}

@@ -1,0 +1,200 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::padding FUNCTION(@size SZ, @alignment SZ): SZ
+  {
+    RETURN (alignment - (size % alignment)) % alignment;
+  }
+
+  ::align_output FUNCTION(@output MUT& io::byte_writer, @start SZ, @alignment SZ)
+  {
+    output.extend(padding(@size output.size() - start, @alignment alignment));
+  }
+
+  ::require_zeros FUNCTION(@ARG:bytes io::buffer_const_ref)
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      IF (bytes.data[index] != 0) {
+        THROW invalid_archive();
+      }
+    }
+  }
+
+  ::text FUNCTION(@ARG:bytes io::buffer_const_ref): std::string
+  {
+    VAR result std::string;
+    result.reserve(bytes.size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      result.push_back(bytes.data[index]);
+    }
+    RETURN MOVE(result);
+  }
+
+  ::write_text FUNCTION(@output MUT& io::byte_writer, @value CONST& std::string)
+  {
+    VAR destination := output.extend_for_overwrite(value.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+      destination.data[index] := value[index];
+    }
+  }
+
+  ::until_zero FUNCTION(@ARG:bytes io::buffer_const_ref): io::buffer_const_ref
+  {
+    VAR length SZ;
+    LOOP WHILE (length < bytes.size && bytes.data[length] != 0) DO {
+      length++;
+    }
+    RETURN bytes.subrange(@offset 0, @size length);
+  }
+
+  DOC <$ All offsets and lengths are checked before creation of a range view. $>
+  ::cursor STRUCT
+  {
+    .bytes VAR io::buffer_const_ref;
+    .position VAR SZ;
+
+    .CONSTRUCTOR FUNCTION(@ARG:input io::buffer_const_ref)
+    {
+      .bytes := input;
+    }
+
+    .remaining FUNCTION() CONST: SZ
+    {
+      RETURN .bytes.size - .position;
+    }
+
+    .take FUNCTION(@ARG:count SZ) MUT: io::buffer_const_ref
+    {
+      IF (count > .remaining()) {
+        THROW invalid_archive();
+      }
+      VAR result := .bytes.subrange(@offset .position, @size count);
+      .position += count;
+      RETURN result;
+    }
+
+    .align FUNCTION(@ARG:alignment SZ) MUT
+    {
+      .take(padding(@size .position, @alignment alignment));
+    }
+
+    .little FUNCTION(@ARG:width SZ) MUT: U32
+    {
+      VAR value U32;
+      VAR field := .take(width);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        value #||= (field.data[index] AS U8 AS U32) #++ (index * 8);
+      }
+      RETURN value;
+    }
+
+    .big FUNCTION(@ARG:width SZ) MUT: U32
+    {
+      VAR value U32;
+      VAR field := .take(width);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        value := (value #++ 8) #|| (field.data[index] AS U8 AS U32);
+      }
+      RETURN value;
+    }
+  }
+
+  ::write_little FUNCTION(@output MUT& io::byte_writer, @value U32, @width SZ)
+  {
+    VAR destination := output.extend_for_overwrite(width);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      destination.data[index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+  }
+
+  ::digit FUNCTION(@ARG:value U8): BYTE
+  {
+    IF (value < 10) {
+      RETURN (value + 48) AS BYTE;
+    }
+    RETURN (value + 87) AS BYTE;
+  }
+
+  ::write_digits FUNCTION(@output MUT& io::byte_writer, @value U64, @width SZ,
+    @base U64, @left BOOL DEFAULT(FALSE))
+  {
+    VAR field := output.extend_for_overwrite(width);
+    VAR first := width;
+    LOOP WHILE (TRUE) DO {
+      IF (first == 0) {
+        THROW invalid_archive();
+      }
+      first--;
+      field.data[first] := digit((value % base) AS CHECKED U8);
+      value /= base;
+      IF (value == 0) {
+        BREAK;
+      }
+    }
+    IF (left) {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width - first) DO {
+        field.data[index] := field.data[index + first];
+      }
+      LOOP VALUE(index SZ) FROM(width - first) UNTIL(width) DO {
+        field.data[index] := 32;
+      }
+    } ELSE {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(first) DO {
+        field.data[index] := 48;
+      }
+    }
+  }
+
+  ::read_digits FUNCTION(@field io::buffer_const_ref, @base U64, @padded BOOL DEFAULT(FALSE)): U64
+  {
+    VAR first SZ;
+    VAR end := field.size;
+    IF (padded) {
+      LOOP WHILE (first < end && field.data[first] == 32) DO {
+        first++;
+      }
+      LOOP WHILE (end > first && (field.data[end - 1] == 0 || field.data[end - 1] == 32)) DO {
+        end--;
+      }
+    }
+    VAR value U64;
+    LOOP VALUE(index SZ) FROM(first) UNTIL(end) DO {
+      VAR character := field.data[index] AS U8;
+      VAR number U64;
+      IF (character >= 48 && character <= 57) {
+        number := (character - 48) AS U64;
+      } ELSE IF (character >= 97 && character <= 102) {
+        number := (character - 87) AS U64;
+      } ELSE IF (character >= 65 && character <= 70) {
+        number := (character - 55) AS U64;
+      } ELSE {
+        THROW invalid_archive();
+      }
+      IF (number >= base || value > ((((0 AS U64) #!!) - number) / base)) {
+        THROW invalid_archive();
+      }
+      value := value * base + number;
+    }
+    RETURN value;
+  }
+
+  ::field32 FUNCTION(@ARG:value U64): U32
+  {
+    IF (value > 4294967295) {
+      THROW invalid_archive();
+    }
+    RETURN value AS CHECKED U32;
+  }
+
+  ::field_size FUNCTION(@ARG:value U64): SZ
+  {
+    IF (value > (((0 AS SZ) #!!) AS U64)) {
+      THROW invalid_archive();
+    }
+    RETURN value AS CHECKED SZ;
+  }
+}

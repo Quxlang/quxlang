@@ -82,6 +82,22 @@ PRIVATE(MODULE)
         RETURN position;
       }
 
+      .extension_start FUNCTION(@filename SZ) CONST: SZ
+      {
+        VAR length := .text.size();
+        IF (length - filename <= 1 || (length - filename == 2 && .text[filename] == '.' && .text[filename + 1] == '.')) {
+          RETURN length;
+        }
+        VAR position := length;
+        LOOP WHILE (position > filename + 1) DO {
+          position--;
+          IF (.text[position] == '.') {
+            RETURN position;
+          }
+        }
+        RETURN length;
+      }
+
       .slice FUNCTION(@begin SZ, @end SZ) CONST: lexical_path#(@windows windows)
       {
         VAR result lexical_path#(@windows windows);
@@ -90,6 +106,38 @@ PRIVATE(MODULE)
           result.text.push_back(.text[index]);
         }
         RETURN result;
+      }
+    }
+
+    PRIVATE(MODULE)
+    {
+      DOC <$ Directory enumeration reuses the filename allocation between increments. $>
+      .assign_bytes FUNCTION(@data CONST=>>BYTE, @size SZ) MUT
+      {
+        .truncate_spelling(@size 0);
+        .text.reserve(size);
+        LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+          .text.push_back(data[index]);
+        }
+      }
+
+      DOC <$ A native directory record supplies a single relative filename. $>
+      .append_filename FUNCTION(@name CONST& lexical_path#(@windows windows)) MUT
+      {
+        VAR length := .text.size();
+        IF (length != 0 && is_separator(.text[length - 1]) == FALSE && (length != 2 || .volume_size() != 2)) {
+          .text.push_back(preferred_separator);
+        }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(name.text.size()) DO {
+          .text.push_back(name.text[index]);
+        }
+      }
+
+      .truncate_spelling FUNCTION(@size SZ) MUT
+      {
+        LOOP WHILE (.text.size() > size) DO {
+          .text.pop_back();
+        }
       }
     }
 
@@ -125,10 +173,68 @@ PRIVATE(MODULE)
       }
     }
 
+    .empty FUNCTION() CONST: BOOL
+    {
+      RETURN .text.size() == 0;
+    }
+
+    .is_relative FUNCTION() CONST: BOOL
+    {
+      RETURN .is_absolute() == FALSE;
+    }
+
+    .root_path FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      RETURN .slice(@begin 0, @end .root_size());
+    }
+
+    .relative_path FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      RETURN .slice(@begin .root_size(), @end .text.size());
+    }
+
     DOC <$ The final component is empty for roots and paths ending in a separator. $>
     .filename FUNCTION() CONST: lexical_path#(@windows windows)
     {
       RETURN .slice(@begin .filename_start(@root_size .root_size()), @end .text.size());
+    }
+
+    DOC <$ The stem excludes the last extension. An initial dot belongs to the stem. $>
+    .stem FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      VAR begin := .filename_start(@root_size .root_size());
+      RETURN .slice(@begin begin, @end .extension_start(@filename begin));
+    }
+
+    DOC <$ A nonempty extension includes its leading dot. The special names . and .. have no extension. $>
+    .extension FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      VAR begin := .filename_start(@root_size .root_size());
+      RETURN .slice(@begin .extension_start(@filename begin), @end .text.size());
+    }
+
+    DOC <$ The result replaces the last extension, inserting a dot before a nonempty suffix when needed. $>
+    .replace_extension FUNCTION(@ARG:suffix STRING_CONSTANT) CONST: lexical_path#(@windows windows)
+    {
+      RETURN .replace_extension(lexical_path#(@windows windows)(suffix));
+    }
+
+    .replace_extension FUNCTION(@ARG:suffix CONST& std::string) CONST: lexical_path#(@windows windows)
+    {
+      RETURN .replace_extension(lexical_path#(@windows windows)(suffix));
+    }
+
+    .replace_extension FUNCTION(@ARG:suffix CONST& lexical_path#(@windows windows)) CONST: lexical_path#(@windows windows)
+    {
+      VAR begin := .filename_start(@root_size .root_size());
+      VAR result := .slice(@begin 0, @end .extension_start(@filename begin));
+      IF (suffix.empty() == FALSE && suffix.text[0] != '.') {
+        result.text.push_back('.');
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(suffix.text.size()) DO {
+        result.text.push_back(suffix.text[index]);
+      }
+      RETURN result;
     }
 
     DOC <$ Removes the final component and its preceding separators up to the root. $>
@@ -142,8 +248,77 @@ PRIVATE(MODULE)
       RETURN .slice(@begin 0, @end position);
     }
 
+    DOC <$ The result folds separators and dot components without resolving symbolic links.
+      A parent component never removes a root or a preceding unresolved parent. $>
+    .lexically_normal FUNCTION() CONST: lexical_path#(@windows windows)
+    {
+      VAR volume := .volume_size();
+      VAR position := .root_size();
+      VAR anchored := position > volume || volume > 2;
+      VAR result lexical_path#(@windows windows);
+      result.text.reserve(.text.size());
+      LOOP VALUE(index SZ) FROM(0) UNTIL(volume) DO {
+        IF (is_separator(.text[index])) {
+          result.text.push_back(preferred_separator);
+        } ELSE {
+          result.text.push_back(.text[index]);
+        }
+      }
+      IF (position > volume) {
+        result.text.push_back(preferred_separator);
+      }
+      VAR root := result.text.size();
+      VAR components std::dynarr#SZ;
+      LOOP WHILE (position < .text.size()) DO {
+        IF (is_separator(.text[position])) {
+          position++;
+          CONTINUE;
+        }
+        VAR begin := position;
+        position := .component_end(@begin begin);
+        IF (position - begin == 1 && .text[begin] == '.') {
+          CONTINUE;
+        }
+        VAR parent := position - begin == 2 && .text[begin] == '.' && .text[begin + 1] == '.';
+        IF (parent && components.empty() == FALSE) {
+          VAR previous SZ := components.back();
+          components.pop_back();
+          LOOP WHILE (result.text.size() > previous) DO {
+            result.text.pop_back();
+          }
+          CONTINUE;
+        }
+        IF (parent && anchored) {
+          CONTINUE;
+        }
+        IF (parent == FALSE) {
+          components.push_back(result.text.size());
+        }
+        IF (result.text.size() > root || (root == volume && volume > 2)) {
+          result.text.push_back(preferred_separator);
+        }
+        LOOP VALUE(index SZ) FROM(begin) UNTIL(position) DO {
+          result.text.push_back(.text[index]);
+        }
+      }
+      IF (anchored == FALSE && result.text.size() == root && .text.size() > volume) {
+        result.text.push_back('.');
+      }
+      RETURN result;
+    }
+
     DOC <$ A volume replaces the base. A leading separator retains only the base volume.
       Relative components use the preferred separator when a separator is needed. $>
+    .join FUNCTION(@ARG:other STRING_CONSTANT) CONST: lexical_path#(@windows windows)
+    {
+      RETURN .join(lexical_path#(@windows windows)(other));
+    }
+
+    .join FUNCTION(@ARG:other CONST& std::string) CONST: lexical_path#(@windows windows)
+    {
+      RETURN .join(lexical_path#(@windows windows)(other));
+    }
+
     .join FUNCTION(@ARG:other CONST& lexical_path#(@windows windows)) CONST: lexical_path#(@windows windows)
     {
       IF (.text.size() == 0 || other.volume_size() != 0) {

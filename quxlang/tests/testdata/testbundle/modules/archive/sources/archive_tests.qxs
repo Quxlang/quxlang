@@ -1,0 +1,201 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::archive_tests NAMESPACE
+{
+  ::sample FUNCTION(): entries
+  {
+    VAR files entries;
+    files.push_back(entry(@path "bin", @kind entry_kind::directory, @permissions 493));
+    files.push_back(entry(@path "bin/program", @data "abc\0def", @permissions 493, @user_id 123,
+      @group_id 456, @modified 1700000000));
+    files.push_back(entry(@path "bin/link", @kind entry_kind::symbolic_link, @data "program", @permissions 511));
+    files.push_back(entry(@path "empty"));
+    RETURN MOVE(files);
+  }
+
+  ::same_entries FUNCTION(@expected CONST& entries, @actual CONST& entries): BOOL
+  {
+    IF (actual.size() != expected.size()) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(expected.size()) DO {
+      VAR left CONST& entry := expected[index];
+      VAR right CONST& entry := actual[index];
+      IF (left.path != right.path || left.kind != right.kind || left.permissions != right.permissions ||
+          left.user_id != right.user_id || left.group_id != right.group_id || left.modified != right.modified ||
+          left.data.bytes().content_equals(right.data.bytes()) == FALSE) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  ::cpio_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    VAR formats [3]cpio_format :[cpio_format::newc, cpio_format::crc, cpio_format::odc];
+    LOOP VALUE(format) IN(formats) DO {
+      VAR encoded io::byte_writer;
+      encoded.write("prefix");
+      write_cpio(@files files, @output encoded, @format format);
+      VAR decoded := read_cpio(@input encoded.bytes().subrange(@offset 6));
+      TEST_ASSERT(same_entries(@expected files, @actual decoded));
+    }
+  }
+
+  ::ar_names_and_padding UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "first", @data "123", @permissions 493));
+    files.push_back(entry(@path "long name with spaces", @data "two"));
+    files.push_back(entry(@path "last"));
+    VAR encoded io::byte_writer;
+    write_ar(@files files, @output encoded);
+    VAR decoded := read_ar(@input encoded.bytes());
+    TEST_ASSERT(same_entries(@expected files, @actual decoded));
+  }
+
+  ::tar_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    VAR name std::string;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(120) DO {
+      name.push_back(97);
+    }
+    files.push_back(entry(@path name, @data "long", @user_id 4000000));
+    files.push_back(entry(@path name + std::string("file"), @data "link", @kind entry_kind::hard_link));
+    files.push_back(entry(@path name + std::string("/file"), @data "split"));
+    VAR encoded io::byte_writer;
+    encoded.write("prefix");
+    write_tar_gzip(@files files, @output encoded);
+    VAR decoded := read_tar_gzip(@input encoded.bytes().subrange(@offset 6));
+    TEST_ASSERT(same_entries(@expected files, @actual decoded));
+  }
+
+  ::pax_header FUNCTION(@output MUT& io::byte_writer, @type BYTE, @data io::buffer_const_ref)
+  {
+    VAR metadata entry;
+    tar_header(@output output, @name "PaxHeader", @prefix io::buffer_const_ref(), @link io::buffer_const_ref(),
+      @type type, @size data.size, @item metadata);
+    output.write(data);
+    align_output(@output output, @start 0, @alignment 512);
+  }
+
+  ::tar_global_headers UNIT_TEST
+  {
+    VAR encoded io::byte_writer;
+    pax_header(@output encoded, @type 103, @data "9 uid=42\n9 gid=73\n");
+    pax_header(@output encoded, @type 120, @data "8 uid=7\n14 mtime=9.25\n");
+    tar_record(@output encoded, @start 0, @item entry(@path "one"));
+    tar_record(@output encoded, @start 0, @item entry(@path "two"));
+    pax_header(@output encoded, @type 103, @data "7 uid=\n");
+    tar_record(@output encoded, @start 0, @item entry(@path "three", @user_id 5));
+    encoded.extend(1024);
+    VAR files := read_tar(@input encoded.bytes(), @limits read_limits(@max_entries 3));
+    TEST_ASSERT(files.size() == 3 && files[0].user_id == 7 && files[0].modified == 9);
+    TEST_ASSERT(files[1].user_id == 42 && files[1].modified == 0);
+    TEST_ASSERT(files[2].user_id == 5 && files[2].group_id == 73);
+  }
+
+  ::zip_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    VAR methods [3]zip_method :[zip_method::stored, zip_method::deflate, zip_method::automatic];
+    LOOP VALUE(method) IN(methods) DO {
+      VAR encoded io::byte_writer;
+      encoded.write("prefix");
+      write_zip(@files files, @output encoded, @method method);
+      VAR decoded := read_zip(@input encoded.bytes().subrange(@offset 6));
+      TEST_ASSERT(same_entries(@expected files, @actual decoded));
+    }
+  }
+
+  ::deb_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    VAR control io::buffer_const_ref := "Package: qux-example\nVersion: 1.0-1\nArchitecture: all\nMaintainer: Example <example@example.org>\nDescription: Test package\n";
+    VAR auxiliary entries;
+    auxiliary.push_back(entry(@path "conffiles", @data "/empty\n"));
+    VAR modes [2]BOOL :[TRUE, FALSE];
+    LOOP VALUE(gzip) IN(modes) DO {
+      VAR encoded io::byte_writer;
+      write_deb(@control control, @files files, @control_files auxiliary, @output encoded, @gzip gzip);
+      VAR decoded := read_deb(@input encoded.bytes());
+      TEST_ASSERT(decoded.control.size() == 2 && decoded.control[0].data.bytes().content_equals(control));
+      TEST_ASSERT(decoded.control[1].path == "conffiles");
+      TEST_ASSERT(decoded.files.size() == files.size());
+      TEST_ASSERT(decoded.files[1].data.bytes().content_equals(files[1].data.bytes()));
+    }
+  }
+
+  ::rpm_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    files[1].user_id := 0;
+    files[1].group_id := 0;
+    VAR metadata rpm_metadata :(@name "qux-example", @version "1.2", @license "MIT", @summary "Example package");
+    VAR modes [2]BOOL :[TRUE, FALSE];
+    LOOP VALUE(gzip) IN(modes) DO {
+      VAR encoded io::byte_writer;
+      encoded.write("prefix");
+      write_rpm(@metadata metadata, @files files, @output encoded, @gzip gzip);
+      VAR package := encoded.bytes().subrange(@offset 6);
+      VAR decoded := read_rpm(@input package);
+      TEST_ASSERT(decoded.metadata.name == "qux-example" && decoded.metadata.version == "1.2");
+      TEST_ASSERT(decoded.metadata.summary == metadata.summary && decoded.metadata.architecture == "noarch");
+      TEST_ASSERT(decoded.files.size() == files.size() && decoded.files[2].path == "./bin/program");
+      TEST_ASSERT(decoded.files[2].data.bytes().content_equals(files[1].data.bytes()));
+      encoded.writable().data[encoded.size() - 1] := 1;
+      TRY {
+        read_rpm(@input package);
+        TEST_ASSERT(FALSE);
+      } CATCH reason CONST& invalid_archive {}
+    }
+  }
+
+  DOC <$ DOS timestamps have two-second resolution. The samples cover the
+    first year, leap days in 1980 and 2000, the signed 32-bit boundary,
+    the non-leap year 2100 and the last representable even Unix second. $>
+  ::zip_timestamps UNIT_TEST
+  {
+    VAR seconds [7]U32 :[315532800, 320667010, 951868798, 2147483648, 4107542398, 4107542400, 4294967294];
+    VAR stamps [7]U32 :[2162688, 6115653, 677232509, 1949505988, 4032610173, 4032888832, 4232524679];
+    LOOP VALUE(index SZ) FROM(0) UNTIL(seconds.SIZE()) DO {
+      TEST_ASSERT(zip_time(seconds[index]) == stamps[index]);
+      TEST_ASSERT(zip_time(seconds[index] + 1) == stamps[index]);
+      TEST_ASSERT(zip_seconds(stamps[index]) == seconds[index]);
+    }
+    TEST_ASSERT(zip_time(0) == stamps[0]);
+    TEST_ASSERT(zip_seconds(0) == 0);
+  }
+
+  ::zip64_round_trip UNIT_TEST
+  {
+    VAR files := sample();
+    VAR encoded io::byte_writer;
+    write_zip(@files files, @output encoded, @zip64 TRUE, @method zip_method::deflate);
+    VAR decoded := read_zip(@input encoded.bytes());
+    TEST_ASSERT(decoded.size() == files.size());
+    TEST_ASSERT(decoded[1].path == files[1].path);
+    TEST_ASSERT(decoded[1].data.bytes().content_equals(files[1].data.bytes()));
+  }
+
+  ::cpio_hard_links UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "original", @data "abc"));
+    files.push_back(entry(@path "link", @kind entry_kind::hard_link, @data "original"));
+    files.push_back(entry(@path "other", @data "unrelated"));
+    files.push_back(entry(@path "link2", @kind entry_kind::hard_link, @data "original"));
+    VAR formats [3]cpio_format :[cpio_format::newc, cpio_format::crc, cpio_format::odc];
+    LOOP VALUE(format) IN(formats) DO {
+      VAR encoded io::byte_writer;
+      write_cpio(@files files, @format format, @output encoded);
+      VAR decoded := read_cpio(@input encoded.bytes());
+      TEST_ASSERT(same_entries(@expected files, @actual decoded));
+    }
+  }
+}

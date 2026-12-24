@@ -144,65 +144,67 @@ PRIVATE(MODULE)
   {
     RETURN size +? (size / 8) +? 6;
   }
+}
 
-  DOC <$ A slot stores the low sixteen bits of one position. Every candidate within the
-    32 KiB window requires a byte comparison, including positions that wrap or collide. $>
-  ::deflate_block FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
-  {
-    VAR bits deflate_bits;
-    VAR start := output.size();
-    bits.output := output.extend_for_overwrite(deflate_capacity(input.size)).data;
-    bits.put(@bits 3, @count 3);
-    VAR positions [4096]U16;
-    VAR position SZ;
-    LOOP WHILE (input.size - position >= 4) DO {
-      VAR word U32;
-      LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
-        word #||= (input.data[position + index] AS U8 AS U32) #++ (index * 8);
+DOC <$ Appends a raw RFC 1951 stream without a wrapper or checksum. A slot
+  stores the low sixteen bits of one position. Each candidate within the
+  32 KiB window requires a byte comparison, including positions that wrap
+  or collide. $>
+::write_deflate FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+{
+  VAR bits deflate_bits;
+  VAR start := output.size();
+  bits.output := output.extend_for_overwrite(deflate_capacity(input.size)).data;
+  bits.put(@bits 3, @count 3);
+  VAR positions [4096]U16;
+  VAR position SZ;
+  LOOP WHILE (input.size - position >= 4) DO {
+    VAR word U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      word #||= (input.data[position + index] AS U8 AS U32) #++ (index * 8);
+    }
+    VAR slot := ((word * 2654435761) #-- 20) AS SZ;
+    VAR current := position AS PARTIAL U16;
+    VAR distance := (current - positions[slot]) AS SZ;
+    positions[slot] := current;
+    IF (distance != 0 && distance <= 32768 && distance <= position) {
+      VAR available := input.size - position;
+      IF (available > 258) {
+        available := 258;
       }
-      VAR slot := ((word * 2654435761) #-- 20) AS SZ;
-      VAR current := position AS PARTIAL U16;
-      VAR distance := (current - positions[slot]) AS SZ;
-      positions[slot] := current;
-      IF (distance != 0 && distance <= 32768 && distance <= position) {
-        VAR available := input.size - position;
-        IF (available > 258) {
-          available := 258;
+      VAR length SZ;
+      LOOP WHILE (available - length >= 4) DO {
+        VAR difference U32;
+        LOOP VALUE(delta SZ) FROM(0) UNTIL(4) DO {
+          VAR left := input.data[position + length + delta] AS U8;
+          VAR right := input.data[position - distance + length + delta] AS U8;
+          difference #||= ((left #^^ right) AS U32) #++ (delta * 8);
         }
-        VAR length SZ;
-        LOOP WHILE (available - length >= 4) DO {
-          VAR difference U32;
-          LOOP VALUE(delta SZ) FROM(0) UNTIL(4) DO {
-            VAR left := input.data[position + length + delta] AS U8;
-            VAR right := input.data[position - distance + length + delta] AS U8;
-            difference #||= ((left #^^ right) AS U32) #++ (delta * 8);
-          }
-          IF (difference != 0) {
-            BREAK;
-          }
-          length += 4;
+        IF (difference != 0) {
+          BREAK;
         }
-        LOOP WHILE (length < available && input.data[position + length] == input.data[position - distance + length]) DO {
-          length++;
-        }
-        IF (length >= 4) {
-          bits.length(length);
-          bits.distance(distance);
-          position += length;
-          CONTINUE;
-        }
+        length += 4;
       }
-      bits.literal(input.data[position]);
-      position++;
+      LOOP WHILE (length < available && input.data[position + length] == input.data[position - distance + length]) DO {
+        length++;
+      }
+      IF (length >= 4) {
+        bits.length(length);
+        bits.distance(distance);
+        position += length;
+        CONTINUE;
+      }
     }
-    LOOP WHILE (position < input.size) DO {
-      bits.literal(input.data[position]);
-      position++;
-    }
-    bits.put(@bits 0, @count 7);
-    output.truncate(start + bits.written);
-    IF (bits.used != 0) {
-      output.write_byte(bits.pending AS CHECKED U8 AS BYTE);
-    }
+    bits.literal(input.data[position]);
+    position++;
+  }
+  LOOP WHILE (position < input.size) DO {
+    bits.literal(input.data[position]);
+    position++;
+  }
+  bits.put(@bits 0, @count 7);
+  output.truncate(start + bits.written);
+  IF (bits.used != 0) {
+    output.write_byte(bits.pending AS CHECKED U8 AS BYTE);
   }
 }

@@ -79,9 +79,10 @@ DOC <$
   DOC <$
     Starts workers that run coroutines and service the selected kernel processor.
     The entries argument selects the Linux ring capacity. The file_workers argument
-    sets the capacity for worker-backed cursor transfers and macOS positioned
-    transfer fallbacks. The io_uring backend performs both cursor and positioned
-    transfers on its rings and ignores file_workers.
+    limits the shared pool for blocking filesystem calls and worker-backed cursor
+    transfers. A separate macOS or BSD positioned transfer pool uses the same
+    limit. The io_uring backend permits zero file_workers and then starts at most
+    one fallback worker for requests that cannot use a ring.
     Cooperative scheduling permits io_uring to defer task work until the submitting thread enters
     the kernel. Each submitting thread must regularly enter the kernel in this mode.
     Linux epoll positioned transfers use one worker slot per online physical core.
@@ -305,6 +306,227 @@ DOC <$
   {
     RETURN submit_operation#(file_byte_operation#(@writing TRUE, @storage_type buffer, @return_count TRUE))(
       @runtime THIS, @descriptor descriptor, @request file_write_transfer(@complete FALSE, ...FORWARD PACK(options)), @storage MOVE(bytes));
+  }
+
+  DOC <$ The open submissions own their native path storage until completion. $>
+  .submit_open_read FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)) SYNC MUT: std::future#file
+  {
+    RETURN submit_operation#(filesystem_operation#(open_request#(@access file_access::read_only)))(
+      @runtime THIS, @path path, @allow_missing allow_missing);
+  }
+
+  .submit_open_read_write FUNCTION(@path CONST& std::string) SYNC MUT: std::future#file
+  {
+    RETURN submit_operation#(filesystem_operation#(open_request#(@access file_access::read_write)))(
+      @runtime THIS, @path path);
+  }
+
+  .submit_open_replace FUNCTION(@path CONST& std::string) SYNC MUT: std::future#file
+  {
+    RETURN submit_operation#(filesystem_operation#(open_request#(@access file_access::replace)))(
+      @runtime THIS, @path path);
+  }
+
+  .submit_open_create_new FUNCTION(@path CONST& std::string) SYNC MUT: std::future#file
+  {
+    RETURN submit_operation#(filesystem_operation#(open_request#(@access file_access::create_new)))(
+      @runtime THIS, @path path);
+  }
+
+  .submit_open_append FUNCTION(@path CONST& std::string) SYNC MUT: std::future#file
+  {
+    RETURN submit_operation#(filesystem_operation#(open_request#(@access file_access::append)))(
+      @runtime THIS, @path path);
+  }
+
+  .submit_information FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)) SYNC MUT: std::future#file_information
+  {
+    RETURN submit_operation#(filesystem_operation#status_request)(@runtime THIS,
+      @path path, @follow TRUE, @allow_missing allow_missing);
+  }
+
+  .submit_link_information FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)) SYNC MUT: std::future#file_information
+  {
+    RETURN submit_operation#(filesystem_operation#status_request)(@runtime THIS,
+      @path path, @follow FALSE, @allow_missing allow_missing);
+  }
+
+  .submit_information FUNCTION(@descriptor io_descriptor_ref) SYNC MUT: std::future#file_information
+  {
+    RETURN submit_operation#(filesystem_operation#status_request)(@runtime THIS,
+      @descriptor descriptor);
+  }
+
+  .submit_exists FUNCTION(@path std::string) SYNC MUT: std::future#BOOL
+  {
+    RETURN ON(THIS) RUN exists(@path MOVE(path));
+  }
+
+  .submit_is_regular_file FUNCTION(@path std::string) SYNC MUT: std::future#BOOL
+  {
+    RETURN ON(THIS) RUN is_regular_file(@path MOVE(path));
+  }
+
+  .submit_is_directory FUNCTION(@path std::string) SYNC MUT: std::future#BOOL
+  {
+    RETURN ON(THIS) RUN is_directory(@path MOVE(path));
+  }
+
+  .submit_is_symbolic_link FUNCTION(@path std::string) SYNC MUT: std::future#BOOL
+  {
+    RETURN ON(THIS) RUN is_symbolic_link(@path MOVE(path));
+  }
+
+  .submit_create_directory FUNCTION(@path CONST& std::string) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::create_directory)))(
+      @runtime THIS, @path path);
+  }
+
+  .submit_remove_file FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::remove_file)))(
+      @runtime THIS, @path path, @allow_missing allow_missing);
+  }
+
+  .submit_remove_directory FUNCTION(@path CONST& std::string, @allow_missing BOOL DEFAULT(FALSE)) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::remove_directory)))(
+      @runtime THIS, @path path, @allow_missing allow_missing);
+  }
+
+  .submit_rename FUNCTION(@source CONST& std::string, @destination CONST& std::string) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::rename)))(
+      @runtime THIS, @source source, @destination destination);
+  }
+
+  .submit_create_hard_link FUNCTION(@source CONST& std::string, @destination CONST& std::string) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::hard_link)))(
+      @runtime THIS, @source source, @destination destination);
+  }
+
+  .submit_create_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@target CONST& std::string, @path CONST& std::string) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#(change_request#(@change path_change::symbolic_link)))(
+      @runtime THIS, @source target, @destination path);
+  }
+
+  .submit_read_directory FUNCTION(@path std::string) SYNC MUT: std::future#directory_entries
+  {
+    RETURN ON(THIS) RUN read_directory(@path MOVE(path));
+  }
+
+  DOC <$ The future yields the first position or the end of an empty directory. $>
+  .submit_directory_iterator FUNCTION(@path std::string) SYNC MUT: std::future#directory_iterator
+  {
+    RETURN ON(THIS) RUN start_directory_iterator#directory_iterator(@path MOVE(path));
+  }
+
+  .submit_recursive_directory_iterator FUNCTION(@path std::string) SYNC MUT: std::future#recursive_directory_iterator
+  {
+    RETURN ON(THIS) RUN start_directory_iterator#recursive_directory_iterator(@path MOVE(path));
+  }
+
+  DOC <$ The operation retains the traversal until completion. No other access
+    to the shared position may overlap a pending increment. $>
+  .submit_advance FUNCTION(@iterator CONST& AUTO(iterator_type)) SYNC MUT
+    ENABLE_IF(SAME_TYPES(iterator_type, directory_iterator) || SAME_TYPES(iterator_type, recursive_directory_iterator)): std::future#BOOL
+  {
+    RETURN submit_operation#(filesystem_operation#(directory_advance_request#(@T iterator_type::walk_type, @retain TRUE)))(
+      @runtime THIS, @owner iterator.state);
+  }
+
+  .submit_current_directory FUNCTION() SYNC MUT: std::future#native_path
+  {
+    RETURN ON(THIS) RUN current_directory();
+  }
+
+  .submit_create_directories FUNCTION(@path std::string) SYNC MUT: std::future#VOID
+  {
+    RETURN ON(THIS) RUN create_directories(@path MOVE(path));
+  }
+
+  .submit_read_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@path std::string) SYNC MUT: std::future#native_path
+  {
+    RETURN ON(THIS) RUN read_symbolic_link(@path MOVE(path));
+  }
+
+  .submit_set_permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@path std::string, @permissions file_permissions) SYNC MUT: std::future#VOID
+  {
+    RETURN ON(THIS) RUN set_permissions(@path MOVE(path), @permissions permissions);
+  }
+
+  DOC <$ Submission transfers ownership of the file. A file worker closes it once
+    and reports the same result as an explicit close. $>
+  .submit_close FUNCTION(@file:owner file) SYNC MUT: std::future#BOOL
+  {
+    RETURN submit_operation#(filesystem_operation#close_request)(@runtime THIS, @owner MOVE(owner));
+  }
+
+  DOC <$ The caller keeps the descriptor open until the size change completes. $>
+  .submit_truncate FUNCTION(@descriptor io_descriptor_ref, @size U64 DEFAULT(0)) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#truncate_request)(@runtime THIS,
+      @descriptor descriptor, @size size);
+  }
+
+  DOC <$ The caller keeps the descriptor open until synchronization completes. $>
+  .submit_synchronize FUNCTION(@descriptor io_descriptor_ref) SYNC MUT: std::future#VOID
+  {
+    RETURN submit_operation#(filesystem_operation#synchronize_request)(@runtime THIS,
+      @descriptor descriptor);
+  }
+
+  .submit_create_temporary_path FUNCTION(@directory std::string DEFAULT(".")) SYNC MUT: std::future#std::string
+  {
+    RETURN ON(THIS) RUN create_temporary_path(@directory MOVE(directory));
+  }
+
+  .submit_create_temporary_directory FUNCTION(@directory std::string DEFAULT(".")) SYNC MUT: std::future#native_path
+  {
+    RETURN ON(THIS) RUN create_temporary_directory(@directory MOVE(directory));
+  }
+
+  .submit_read_file FUNCTION(@path std::string, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) SYNC MUT: std::future#buffer
+  {
+    RETURN ON(THIS) RUN read_file(@path MOVE(path), @max_bytes max_bytes);
+  }
+
+  .submit_copy_file FUNCTION(@source std::string, @destination std::string) SYNC MUT: std::future#U64
+  {
+    RETURN ON(THIS) RUN copy_file(@source MOVE(source), @destination MOVE(destination));
+  }
+
+  .submit_write_file FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN write_file(@path MOVE(path), @buffer_ref bytes);
+  }
+
+  .submit_write_file FUNCTION(@path std::string, @buffer:bytes buffer) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN write_file(@path MOVE(path), @buffer MOVE(bytes));
+  }
+
+  .submit_append_file FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN append_file(@path MOVE(path), @buffer_ref bytes);
+  }
+
+  .submit_append_file FUNCTION(@path std::string, @buffer:bytes buffer) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN append_file(@path MOVE(path), @buffer MOVE(bytes));
+  }
+
+  .submit_write_file_atomic FUNCTION(@path std::string, @buffer_ref:bytes buffer_const_ref) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN write_file_atomic(@path MOVE(path), @buffer_ref bytes);
+  }
+
+  .submit_write_file_atomic FUNCTION(@path std::string, @buffer:bytes buffer) SYNC MUT: std::future#SZ
+  {
+    RETURN ON(THIS) RUN write_file_atomic(@path MOVE(path), @buffer MOVE(bytes));
   }
 
   DOC <$ Selects the coroutine with the runtime's I/O controller and schedules it on the runtime's worker pool. $>

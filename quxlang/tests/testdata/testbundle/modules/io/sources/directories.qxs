@@ -1,0 +1,464 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+DOC <$ A directory entry owns a single filename. A filesystem may report an unknown
+  type. The name remains valid after enumeration and closing the directory. $>
+::directory_entry STRUCT
+{
+  .name VAR native_path;
+  .type VAR file_type;
+
+  .CONSTRUCTOR FUNCTION() :> .type:(@OTHER file_type::unknown)
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@name std::string, @type file_type)
+    :> .name:(@OTHER MOVE(name)), .type:(@OTHER type)
+  {
+  }
+}
+
+::directory_entries ALIAS std::dynarr#directory_entry;
+
+PRIVATE(MODULE)
+{
+  ::path_bytes INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@data CONST=>>BYTE, @size SZ): std::string
+  {
+    VAR result std::string;
+    result.reserve(size);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(size) DO {
+      result.push_back(data[index]);
+    }
+    RETURN MOVE(result);
+  }
+
+  ::convert_windows_spelling INCLUDE_IF(OS_IS_WINDOWS)
+    FUNCTION(@data CONST=>>U16, @size SZ, @output MUT=>>BYTE, @capacity SZ): SZ
+  {
+    VAR length := system::windows::wide_char_to_multi_byte(@code_page 65001, @flags 128, @input data,
+      @input_size size AS CHECKED I32, @output output, @output_size capacity AS CHECKED I32,
+      @replacement NULL, @used_replacement NULL);
+    IF (length == 0) {
+      VAR code := system::windows::get_last_error();
+      IF (code == 1113) { // ERROR_NO_UNICODE_TRANSLATION
+        THROW invalid_unicode();
+      }
+      THROW filesystem_failure(@code code);
+    }
+    RETURN length AS ASSUME SZ;
+  }
+
+  ::windows_spelling INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@data CONST=>>U16, @size SZ): std::string
+  {
+    IF (size == 0) {
+      RETURN std::string();
+    }
+    VAR bytes buffer;
+    bytes.resize(size *? 3);
+    VAR length := convert_windows_spelling(@data data, @size size, @output bytes[&0], @capacity bytes.size());
+    RETURN path_bytes(@data bytes[&0], @size length);
+  }
+
+  ::set_directory_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+    FUNCTION(@entry MUT& directory_entry, @data CONST=>>BYTE, @size SZ, @type file_type): BOOL
+  {
+    IF ((size == 1 && data[0] == '.') || (size == 2 && data[0] == '.' && data[1] == '.')) {
+      RETURN FALSE;
+    }
+    entry.name.assign_bytes(@data data, @size size);
+    entry.type := type;
+    RETURN TRUE;
+  }
+
+  DOC <$ A stream owns one native search. The first read opens the directory.
+    The owner closes the stream on exhaustion, early exit, or failure. $>
+  ::directory_stream INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT ROOTED
+  {
+    .directory INCLUDE_IF(OS_IS_LINUX) VAR file;
+    .data INCLUDE_IF(OS_IS_LINUX) VAR [16384]BYTE ALIGN(8);
+    .name_start INCLUDE_IF(OS_IS_LINUX) VAR SZ;
+    .position VAR SZ;
+    .limit VAR SZ;
+    .pending INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) VAR [32]directory_entry;
+    .eof INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) VAR BOOL;
+    .read_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) VAR EXCEPTION_PTR;
+    .handle INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) VAR ADDRESS;
+
+    .close FUNCTION() MUT
+    {
+      STATIC_IF(OS_IS_LINUX) {
+        .directory.close();
+      } STATIC_ELSE {
+        IF (.handle != NULL) {
+          STATIC_IF(OS_IS_WINDOWS) {
+            system::windows::find_close(@search .handle);
+          } STATIC_ELSE {
+            native_posix_calls::close_directory(@directory .handle);
+          }
+          .handle := NULL;
+        }
+      }
+    }
+
+    .DESTRUCTOR INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION()
+    {
+      .close();
+    }
+
+    DOC <$ Each Linux getdents64 record has a native U16 length at offset 16,
+      a type byte at offset 18 and a terminated name beginning at offset 19. $>
+    .buffered INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& directory_entry) MUT: BOOL
+    {
+      VAR start := IBC_GETADDR(@PTR .data[&0]);
+      LOOP WHILE (.position < .limit) DO {
+        VAR length := IBC_LOAD#U16(@ADDR start + .position + (16 AS SZ)) AS SZ;
+        VAR kind := .data[.position + 18] AS U8 AS U32;
+        VAR begin := .position + 19;
+        VAR end := begin;
+        LOOP WHILE (.data[end] != 0) DO {
+          end++;
+        }
+        .position += length;
+        IF (set_directory_entry(@entry entry, @data .data[&begin], @size end - begin,
+          @type posix_file_type(@kind kind))) {
+          .name_start := begin;
+          RETURN TRUE;
+        }
+      }
+      RETURN FALSE;
+    }
+
+    DOC <$ The current record supplies a terminated name until the next refill.
+      Both the type lookup and the open use the parent descriptor. O_NOFOLLOW
+      prevents descent if a symbolic link has replaced the directory. $>
+    .open_child INCLUDE_IF(OS_IS_LINUX) FUNCTION(@type file_type) CONST: file
+    {
+      VAR parent := .directory.reference().descriptor.native_handle();
+      VAR offset := .name_start;
+      VAR name := .data[&offset];
+      IF (type == file_type::unknown) {
+        VAR status system::linux::extended_file_status;
+        VAR result := system::linux::extended_status_at(@directory parent, @path IBC_GETADDR(@PTR name),
+          @flags 256, @mask 1, @output status<-); // AT_SYMLINK_NOFOLLOW, STATX_TYPE
+        IF (result < 0) {
+          THROW filesystem_failure(@code (0 - result) AS ASSUME U32);
+        }
+        IF (posix_file_type(@kind (status.mode AS U32) #-- 12) != file_type::directory) {
+          RETURN file();
+        }
+      }
+      VAR flags := open_request#(@access file_access::directory)::flags() #|| system::linux::open_flags::no_follow;
+      VAR descriptor := system::linux::open_at(@directory parent, @path name, @flags flags,
+        @mode (0 AS U32) AS system::linux::file_mode);
+      IF (descriptor < 0) {
+        THROW filesystem_failure(@code (0 - descriptor) AS ASSUME U32);
+      }
+      RETURN file(@native_ref file_ref(@descriptor io_descriptor_ref(@native_handle descriptor)));
+    }
+
+    .read INCLUDE_IF(OS_IS_LINUX) FUNCTION(@path CONST& std::string, @entry MUT& directory_entry) MUT: BOOL
+    {
+      IF (.directory.is_open() == FALSE) {
+        VAR request open_request#(@access file_access::directory) :(@path path);
+        TRY {
+          .directory := request.execute();
+        } CATCH error CONST& I32 {
+          THROW filesystem_failure(@code posix_error_number(@result error) AS ASSUME U32);
+        }
+      }
+      LOOP WHILE (.buffered(@entry entry) == FALSE) DO {
+        VAR count := system::linux::directory_entries(@descriptor .directory.reference().descriptor.native_handle(),
+          @output IBC_GETADDR(@PTR .data[&0]), @size .data.SIZE() AS CHECKED U32);
+        IF (count == -4) { // EINTR
+          CONTINUE;
+        }
+        IF (count < 0) {
+          THROW filesystem_failure(@code (0 - count) AS ASSUME U32);
+        }
+        IF (count == 0) {
+          RETURN FALSE;
+        }
+        .position := 0;
+        .limit := count AS ASSUME SZ;
+      }
+      RETURN TRUE;
+    }
+
+    .buffered INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+      FUNCTION(@entry MUT& directory_entry) MUT: BOOL
+    {
+      IF (.position == .limit) {
+        RETURN FALSE;
+      }
+      entry <-> .pending[.position];
+      .position++;
+      RETURN TRUE;
+    }
+
+    .read INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+      FUNCTION(@path CONST& std::string, @entry MUT& directory_entry) MUT: BOOL
+    {
+      IF (.buffered(@entry entry)) {
+        RETURN TRUE;
+      }
+      IF (.read_error??) {
+        THROW_EXCEPTION_PTR(.read_error);
+      }
+      RETURN .eof == FALSE && .read_one(@path path, @entry entry);
+    }
+
+    DOC <$ Hosted enumeration APIs return one record per call. A file worker
+      fills a bounded batch and defers an error until the preceding entries
+      have been consumed. Synchronous reads do not initiate read-ahead. $>
+    .prefetch INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string) MUT
+    {
+      IF (.position != .limit || .eof || .read_error??) {
+        RETURN;
+      }
+      .position := 0;
+      .limit := 0;
+      TRY {
+        LOOP WHILE (.limit < .pending.SIZE()) DO {
+          IF (.read_one(@path path, @entry .pending[.limit]) == FALSE) {
+            .eof := TRUE;
+            RETURN;
+          }
+          .limit++;
+        }
+      } CATCH DEFAULT {
+        .read_error := CURRENT_EXCEPTION();
+      }
+    }
+
+    .read_one INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@path CONST& std::string, @entry MUT& directory_entry) MUT: BOOL
+    {
+      IF (.handle == NULL) {
+        VAR name := terminated_posix_path(path);
+        .handle := native_posix_calls::open_directory(@path name[&0]);
+        IF (.handle == NULL) {
+          THROW filesystem_failure(@code native_posix_calls::errno_location()-> AS ASSUME U32);
+        }
+      }
+      LOOP DO {
+        native_posix_calls::errno_location()-> := 0;
+        VAR record := native_posix_calls::read_directory(@directory .handle);
+        IF (record!?) {
+          VAR code I32 := native_posix_calls::errno_location()->;
+          IF (code != 0) {
+            THROW filesystem_failure(@code code AS ASSUME U32);
+          }
+          RETURN FALSE;
+        }
+        IF (set_directory_entry(@entry entry,
+          @data IBC_PUN#(CONST=>>BYTE)(@ADDR IBC_GETADDR(@PTR record->.name[&0])), @size record->.name_size AS SZ,
+          @type posix_file_type(@kind record->.type AS U32))) {
+          RETURN TRUE;
+        }
+      }
+    }
+
+    .read_one INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@path CONST& std::string, @entry MUT& directory_entry) MUT: BOOL
+    {
+      VAR record system::windows::directory_entry;
+      LOOP DO {
+        IF (.handle == NULL) {
+          IF (path.size() == 0) {
+            THROW filesystem_failure(@code 3);
+          }
+          VAR pattern := native_path(path).join("*");
+          VAR name := terminated_windows_path(pattern.string());
+          VAR handle := system::windows::find_first_file_w(@path name[&0], @output record<-);
+          VAR search io_descriptor_ref :(@native_handle handle);
+          IF (search.is_valid() == FALSE) {
+            VAR code := system::windows::get_last_error();
+            IF (code == 2 && is_directory(@path path)) {
+              RETURN FALSE;
+            }
+            THROW filesystem_failure(@code code);
+          }
+          .handle := handle;
+        } ELSE IF (system::windows::find_next_file_w(@search .handle, @output record<-) == 0) {
+          VAR code := system::windows::get_last_error();
+          IF (code == 18) { // ERROR_NO_MORE_FILES
+            RETURN FALSE;
+          }
+          THROW filesystem_failure(@code code);
+        }
+        VAR length SZ;
+        LOOP WHILE (length < record.name.SIZE() && record.name[length] != 0) DO {
+          length++;
+        }
+        VAR bytes [780]BYTE;
+        VAR size := convert_windows_spelling(
+          @data IBC_PUN#(CONST=>>U16)(@ADDR IBC_GETADDR(@PTR record.name[&0])), @size length,
+          @output bytes[&0], @capacity bytes.SIZE());
+        IF (set_directory_entry(@entry entry, @data bytes[&0], @size size,
+          @type windows_file_type(@attributes record.attributes, @tag record.reparse_tag))) {
+          RETURN TRUE;
+        }
+      }
+    }
+  }
+}
+
+DOC <$ Enumeration skips the two special dot entries and preserves native enumeration order. $>
+::read_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@path CONST& std::string): directory_entries
+{
+  VAR stream directory_stream;
+  VAR entries directory_entries;
+  VAR entry directory_entry;
+  LOOP WHILE (stream.read(@path path, @entry entry)) DO {
+    entries.push_back(MOVE(entry));
+  }
+  RETURN MOVE(entries);
+}
+
+DOC <$ The returned path names the process working directory at the time of the native call. $>
+::current_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): native_path
+{
+  VAR bytes buffer;
+  bytes.resize(256);
+  LOOP DO {
+    VAR code I32;
+    STATIC_IF(OS_IS_LINUX) {
+      VAR count := system::linux::current_directory(@output IBC_GETADDR(@PTR bytes[&0]), @limit bytes.size());
+      IF (count > 0) {
+        RETURN native_path(path_bytes(@data bytes[&0], @size (count AS CHECKED SZ) - 1));
+      }
+      code := (0 - count) AS CHECKED I32;
+    } STATIC_ELSE {
+      VAR result := native_posix_calls::current_directory(@output bytes[&0], @limit bytes.size());
+      IF (result != NULL) {
+        VAR length SZ;
+        LOOP WHILE (bytes[length] != 0) DO {
+          length++;
+        }
+        RETURN native_path(path_bytes(@data bytes[&0], @size length));
+      }
+      code := native_posix_calls::errno_location()->;
+    }
+    IF (code != 34) { // ERANGE
+      THROW filesystem_failure(@code code AS ASSUME U32);
+    }
+    bytes.resize(bytes.size() *? 2);
+  }
+}
+
+::current_directory INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): native_path
+{
+  VAR units std::dynarr#U16;
+  units.resize(256);
+  LOOP DO {
+    VAR length := system::windows::current_directory_w(@limit units.size() AS CHECKED U32, @output units[&0]);
+    IF (length == 0) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    IF ((length AS SZ) < units.size()) {
+      RETURN native_path(windows_spelling(@data units[&0], @size length AS SZ));
+    }
+    units.resize(length AS SZ);
+  }
+}
+
+PRIVATE(MODULE)
+{
+  ::ensure_directory INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string)
+  {
+    TRY {
+      create_directory(@path path);
+    } CATCH error CONST& filesystem_failure {
+      STATIC_IF(OS_IS_WINDOWS) {
+        IF (error.code != 183 && error.code != 80) {
+          RETHROW;
+        }
+      } STATIC_ELSE {
+        IF (error.code != 17) { // EEXIST
+          RETHROW;
+        }
+      }
+      IF (is_directory(@path path) == FALSE) {
+        RETHROW;
+      }
+    }
+  }
+}
+
+DOC <$ Creation succeeds for an existing directory. A failure can leave earlier
+  components in place. All components retain their native path semantics. $>
+::create_directories INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(@path CONST& std::string)
+{
+  VAR current native_path := path;
+  VAR pending std::dynarr#native_path;
+  LOOP DO {
+    TRY {
+      ensure_directory(@path current.string());
+      BREAK;
+    } CATCH error CONST& filesystem_failure {
+      STATIC_IF(OS_IS_WINDOWS) {
+        IF (error.code != 3) { // ERROR_PATH_NOT_FOUND
+          RETHROW;
+        }
+      } STATIC_ELSE {
+        IF (error.code != 2) { // ENOENT
+          RETHROW;
+        }
+      }
+      VAR parent := current.parent_path();
+      IF (parent.string().size() == 0 || parent == current) {
+        RETHROW;
+      }
+      pending.push_back(MOVE(current));
+      current := MOVE(parent);
+    }
+  }
+  VAR count SZ := pending.size();
+  LOOP WHILE (count != 0) DO {
+    count--;
+    ensure_directory(@path pending[count].string());
+  }
+}
+
+DOC <$ The result contains the stored link text. A relative target stays relative. $>
+::read_symbolic_link INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(@path CONST& std::string): native_path
+{
+  VAR name := terminated_posix_path(path);
+  VAR bytes buffer;
+  bytes.resize(256);
+  LOOP DO {
+    VAR count I64;
+    STATIC_IF(OS_IS_LINUX) {
+      count := system::linux::read_link_at(@directory -100, @name IBC_GETADDR(@PTR name[&0]),
+        @output IBC_GETADDR(@PTR bytes[&0]), @limit bytes.size());
+    } STATIC_ELSE {
+      count := native_posix_calls::read_link(@path name[&0], @output bytes[&0], @limit bytes.size());
+    }
+    IF (count < 0) {
+      THROW filesystem_failure(@code posix_error_number(@result count AS ASSUME I32) AS ASSUME U32);
+    }
+    IF ((count AS CHECKED SZ) < bytes.size()) {
+      RETURN native_path(path_bytes(@data bytes[&0], @size count AS CHECKED SZ));
+    }
+    bytes.resize(bytes.size() *? 2);
+  }
+}
+
+DOC <$ The permission change follows a final symbolic link. $>
+::set_permissions INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@path CONST& std::string, @permissions file_permissions)
+{
+  VAR name := terminated_posix_path(path);
+  VAR result I32;
+  STATIC_IF(OS_IS_LINUX) {
+    result := system::linux::set_permissions_at(@directory -100, @name IBC_GETADDR(@PTR name[&0]),
+      @mode permissions AS U32);
+  } STATIC_ELSE {
+    result := native_posix_calls::set_permissions(@path name[&0], @mode permissions AS U32);
+  }
+  IF (result < 0) {
+    THROW filesystem_failure(@code posix_error_number(@result result) AS ASSUME U32);
+  }
+}

@@ -1,0 +1,136 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ These fields follow the native stat record of each hosted POSIX target. $>
+::hosted_file_status INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .mode INCLUDE_IF(OS_IS_OPENBSD) VAR U32;
+  .device INCLUDE_IF(OS_IS_OPENBSD || OS_IS_MACOS) VAR I32;
+  .device INCLUDE_IF(OS_IS_FREEBSD) VAR U64;
+  .mode INCLUDE_IF(OS_IS_MACOS) VAR U16;
+  .link_count INCLUDE_IF(OS_IS_MACOS) VAR U16;
+  .inode VAR U64;
+  .link_count INCLUDE_IF(OS_IS_OPENBSD) VAR U32;
+  .link_count INCLUDE_IF(OS_IS_FREEBSD) VAR U64;
+  .mode INCLUDE_IF(OS_IS_FREEBSD) VAR U16;
+  .mode_padding INCLUDE_IF(OS_IS_FREEBSD) VAR U16;
+  .user VAR U32;
+  .group VAR U32;
+  .special_device INCLUDE_IF(OS_IS_FREEBSD) VAR U64;
+  .special_device INCLUDE_IF(OS_IS_MACOS || OS_IS_OPENBSD) VAR I32;
+  .accessed VAR [2]I64;
+  .modified VAR [2]I64;
+  .changed VAR [2]I64;
+  .created INCLUDE_IF(OS_IS_MACOS || OS_IS_FREEBSD) VAR [2]I64;
+  .size VAR I64;
+  .blocks VAR I64;
+  .block_size VAR I32;
+  .flags VAR U32;
+  .generation INCLUDE_IF(OS_IS_FREEBSD) VAR U64;
+  .generation INCLUDE_IF(OS_IS_MACOS || OS_IS_OPENBSD) VAR U32;
+  .reserved INCLUDE_IF(OS_IS_FREEBSD) VAR [10]U64;
+  .reserved INCLUDE_IF(OS_IS_MACOS || OS_IS_OPENBSD) VAR [2]I64;
+}
+
+DOC <$ The readdir result remains valid up to the next read or close of the directory stream. $>
+::hosted_directory_entry INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .inode VAR U64;
+  .offset VAR U64;
+  .record_size VAR U16;
+  .name_size INCLUDE_IF(OS_IS_MACOS) VAR U16;
+  .type VAR U8;
+  .type_padding INCLUDE_IF(OS_IS_FREEBSD) VAR U8;
+  .name_size INCLUDE_IF(OS_IS_OPENBSD) VAR U8;
+  .name_size INCLUDE_IF(OS_IS_FREEBSD) VAR U16;
+  .padding INCLUDE_IF(OS_IS_OPENBSD) VAR U32;
+  .padding INCLUDE_IF(OS_IS_FREEBSD) VAR U16;
+  .name INCLUDE_IF(OS_IS_MACOS) VAR [1024]BYTE;
+  .name INCLUDE_IF(OS_IS_BSD) VAR [256]BYTE;
+}
+
+::hosted_filesystem_layout INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STATIC_TEST
+{
+  STATIC_IF(OS_IS_MACOS) {
+    TEST_ASSERT(SIZEOF(hosted_file_status) == 144);
+    TEST_ASSERT(SIZEOF(hosted_directory_entry) == 1048);
+  } STATIC_ELSE {
+    STATIC_IF(OS_IS_FREEBSD) {
+      TEST_ASSERT(SIZEOF(hosted_file_status) == 224);
+    } STATIC_ELSE {
+      TEST_ASSERT(SIZEOF(hosted_file_status) == 128);
+    }
+    TEST_ASSERT(SIZEOF(hosted_directory_entry) == 280);
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::path_status EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"stat"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT->hosted_file_status; RETURN I32);
+  ::link_status EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"lstat"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT->hosted_file_status; RETURN I32);
+  ::descriptor_status EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"fstat"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @output MUT->hosted_file_status; RETURN I32);
+  ::create_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"mkdir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @mode U32; RETURN I32);
+  ::remove_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"rmdir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
+  ::rename EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"rename"]
+    CALLABLE CALLCONV CCALL(@source CONST=>>BYTE, @destination CONST=>>BYTE; RETURN I32);
+  ::create_hard_link EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"link"]
+    CALLABLE CALLCONV CCALL(@source CONST=>>BYTE, @destination CONST=>>BYTE; RETURN I32);
+  ::create_symbolic_link EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"symlink"]
+    CALLABLE CALLCONV CCALL(@target CONST=>>BYTE, @path CONST=>>BYTE; RETURN I32);
+  ::read_link EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"readlink"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT=>>BYTE, @limit SZ; RETURN I64);
+  ::set_permissions EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"chmod"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @mode U32; RETURN I32);
+  ::truncate_file EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"ftruncate"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @length I64; RETURN I32);
+  ::synchronize_file EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"fsync"]
+    CALLABLE CALLCONV CCALL(@descriptor I32; RETURN I32);
+  ::current_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getcwd"]
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @limit SZ; RETURN ADDRESS);
+  ::open_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"opendir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN ADDRESS);
+  ::read_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"readdir"]
+    CALLABLE CALLCONV CCALL(@directory ADDRESS; RETURN CONST->hosted_directory_entry);
+  ::close_directory EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"closedir"]
+    CALLABLE CALLCONV CCALL(@directory ADDRESS; RETURN I32);
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::path_status EXTERN_PROCEDURE["libc":"stat"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT->hosted_file_status; RETURN I32);
+  ::link_status EXTERN_PROCEDURE["libc":"lstat"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT->hosted_file_status; RETURN I32);
+  ::descriptor_status EXTERN_PROCEDURE["libc":"fstat"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @output MUT->hosted_file_status; RETURN I32);
+  ::create_directory EXTERN_PROCEDURE["libc":"mkdir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @mode U32; RETURN I32);
+  ::remove_directory EXTERN_PROCEDURE["libc":"rmdir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN I32);
+  ::rename EXTERN_PROCEDURE["libc":"rename"]
+    CALLABLE CALLCONV CCALL(@source CONST=>>BYTE, @destination CONST=>>BYTE; RETURN I32);
+  ::create_hard_link EXTERN_PROCEDURE["libc":"link"]
+    CALLABLE CALLCONV CCALL(@source CONST=>>BYTE, @destination CONST=>>BYTE; RETURN I32);
+  ::create_symbolic_link EXTERN_PROCEDURE["libc":"symlink"]
+    CALLABLE CALLCONV CCALL(@target CONST=>>BYTE, @path CONST=>>BYTE; RETURN I32);
+  ::read_link EXTERN_PROCEDURE["libc":"readlink"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @output MUT=>>BYTE, @limit SZ; RETURN I64);
+  ::set_permissions EXTERN_PROCEDURE["libc":"chmod"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE, @mode U32; RETURN I32);
+  ::truncate_file EXTERN_PROCEDURE["libc":"ftruncate"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @length I64; RETURN I32);
+  ::synchronize_file EXTERN_PROCEDURE["libc":"fsync"]
+    CALLABLE CALLCONV CCALL(@descriptor I32; RETURN I32);
+  ::current_directory EXTERN_PROCEDURE["libc":"getcwd"]
+    CALLABLE CALLCONV CCALL(@output MUT=>>BYTE, @limit SZ; RETURN ADDRESS);
+  ::open_directory EXTERN_PROCEDURE["libc":"opendir"]
+    CALLABLE CALLCONV CCALL(@path CONST=>>BYTE; RETURN ADDRESS);
+  ::read_directory EXTERN_PROCEDURE["libc":"readdir"]
+    CALLABLE CALLCONV CCALL(@directory ADDRESS; RETURN CONST->hosted_directory_entry);
+  ::close_directory EXTERN_PROCEDURE["libc":"closedir"]
+    CALLABLE CALLCONV CCALL(@directory ADDRESS; RETURN I32);
+}

@@ -1,0 +1,162 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::inflate_tests NAMESPACE
+{
+  ::round_trip UNIT_TEST
+  {
+    VAR input io::byte_writer;
+    VAR encoded io::byte_writer;
+    VAR output io::byte_writer;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4096) DO {
+      input.write("0123456789abcdefgh");
+      input.write_byte(index AS PARTIAL U8 AS BYTE);
+    }
+    write_deflate(@input input.bytes(), @output encoded);
+    read_deflate(@input encoded.bytes(), @output output, @max_bytes input.size());
+    TEST_ASSERT(output.bytes().content_equals(input.bytes()));
+    encoded.clear();
+    output.clear();
+    write_zlib(@input input.bytes(), @output encoded);
+    read_zlib(@input encoded.bytes(), @output output);
+    TEST_ASSERT(output.bytes().content_equals(input.bytes()));
+    encoded.clear();
+    output.clear();
+    output.write("prefix");
+    write_gzip(@input "", @output encoded);
+    write_gzip(@input input.bytes(), @output encoded);
+    write_gzip(@input "last", @output encoded);
+    read_gzip(@input encoded.bytes(), @output output, @max_bytes input.size() + 4);
+    TEST_ASSERT(output.bytes().subrange(@offset 0, @size 6).content_equals("prefix"));
+    TEST_ASSERT(output.bytes().subrange(@offset 6, @size input.size()).content_equals(input.bytes()));
+    TEST_ASSERT(output.bytes().subrange(@offset 6 + input.size()).content_equals("last"));
+  }
+
+  DOC <$ GNU gzip produced this dynamic Huffman block from one hundred repetitions. $>
+  ::dynamic_codes UNIT_TEST
+  {
+    VAR encoded [91]BYTE :[31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 237, 202, 71, 1, 128, 48,
+      16, 69, 65, 43, 95, 1, 106, 98, 128, 146, 208, 217, 16, 8, 77, 61, 136, 224, 248, 206,
+      51, 174, 243, 90, 115, 95, 143, 170, 146, 157, 139, 130, 93, 26, 242, 28, 55, 217, 225,
+      147, 246, 143, 167, 242, 185, 213, 88, 91, 200, 145, 201, 100, 50, 153, 76, 38, 147, 201,
+      100, 50, 153, 76, 38, 147, 255, 200, 47, 56, 57, 139, 155, 148, 17, 0, 0];
+    VAR output io::byte_writer;
+    read_gzip(@input io::buffer_const_ref(@data encoded[&0], @size encoded.SIZE()), @output output);
+    TEST_ASSERT(output.size() == 4500);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(100) DO {
+      TEST_ASSERT(output.bytes().subrange(@offset index * 45, @size 45).content_equals("The quick brown fox jumps over the lazy dog. "));
+    }
+  }
+
+  ::stored_and_fixed_blocks UNIT_TEST
+  {
+    VAR encoded [10]BYTE :[0, 3, 0, 252, 255, 97, 98, 99, 3, 0];
+    VAR output io::byte_writer;
+    VAR bytes := io::buffer_const_ref(@data encoded[&0], @size encoded.SIZE());
+    read_deflate(@input bytes, @output output);
+    TEST_ASSERT(output.bytes().content_equals("abc"));
+    encoded[3] := 0;
+    TRY {
+      read_deflate(@input bytes, @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    TEST_ASSERT(output.bytes().content_equals("abc"));
+  }
+
+  ::rejects_corruption UNIT_TEST
+  {
+    VAR encoded io::byte_writer;
+    VAR output io::byte_writer;
+    output.write("prefix");
+    write_gzip(@input "hello", @output encoded);
+    VAR first_size := encoded.size();
+    write_gzip(@input "world", @output encoded);
+    TRY {
+      read_gzip(@input encoded.bytes(), @output output, @max_bytes 9);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& output_limit_exceeded {}
+    LOOP VALUE(size SZ) FROM(0) UNTIL(encoded.size()) DO {
+      IF (size == first_size) {
+        CONTINUE;
+      }
+      TRY {
+        read_gzip(@input encoded.bytes().subrange(@offset 0, @size size), @output output);
+        TEST_ASSERT(FALSE);
+      } CATCH reason CONST& invalid_stream {}
+    }
+    encoded.writable().data[encoded.size() - 8] := 0;
+    TRY {
+      read_gzip(@input encoded.bytes(), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    encoded.clear();
+    write_zlib(@input "abc", @output encoded);
+    encoded.write_byte(0);
+    TRY {
+      read_zlib(@input encoded.bytes(), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    encoded.truncate(encoded.size() - 1);
+    encoded.writable().data[encoded.size() - 1] := 0;
+    TRY {
+      read_zlib(@input encoded.bytes(), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    TEST_ASSERT(output.bytes().content_equals("prefix"));
+  }
+
+  ::optional_gzip_header UNIT_TEST
+  {
+    VAR encoded [34]BYTE :[31, 139, 8, 30, 0, 0, 0, 0, 2, 3, 3, 0, 1, 2, 3, 65, 0, 66, 0,
+      88, 138, 75, 76, 74, 6, 0, 194, 65, 36, 53, 3, 0, 0, 0];
+    VAR bytes := io::buffer_const_ref(@data encoded[&0], @size encoded.SIZE());
+    VAR output io::byte_writer;
+    read_gzip(@input bytes, @output output);
+    TEST_ASSERT(output.bytes().content_equals("abc"));
+    encoded[15] := 66;
+    TRY {
+      read_gzip(@input bytes, @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    TEST_ASSERT(output.bytes().content_equals("abc"));
+  }
+
+  DOC <$ A single one-bit end symbol and an empty distance alphabet encode
+    an empty block. Adding only one two-bit literal leaves a gap in the tree. $>
+  ::incomplete_alphabets UNIT_TEST
+  {
+    VAR single [12]BYTE :[5, 192, 1, 9, 0, 0, 0, 128, 160, 255, 175, 5];
+    VAR incomplete [12]BYTE :[5, 192, 1, 9, 0, 0, 0, 128, 160, 254, 175, 22];
+    VAR output io::byte_writer;
+    read_deflate(@input io::buffer_const_ref(@data single[&0], @size single.SIZE()), @output output);
+    TEST_ASSERT(output.size() == 0);
+    TRY {
+      read_deflate(@input io::buffer_const_ref(@data incomplete[&0], @size incomplete.SIZE()), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+  }
+
+  ::invalid_deflate_codes UNIT_TEST
+  {
+    VAR output io::byte_writer;
+    output.write("prefix");
+    // The first match cannot refer to a byte in the writer's previous contents.
+    VAR distance [3]BYTE :[3, 2, 0];
+    TRY {
+      read_deflate(@input io::buffer_const_ref(@data distance[&0], @size 3), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    VAR reserved [1]BYTE :[7];
+    TRY {
+      read_deflate(@input io::buffer_const_ref(@data reserved[&0], @size 1), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    VAR invalid_tree [5]BYTE :[5, 0, 0, 36, 0];
+    TRY {
+      read_deflate(@input io::buffer_const_ref(@data invalid_tree[&0], @size 5), @output output);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_stream {}
+    TEST_ASSERT(output.bytes().content_equals("prefix"));
+  }
+}

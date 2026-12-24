@@ -1,0 +1,563 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+IMPORT time;
+
+::zip_method ENUM [stored, deflate, automatic DEFAULT];
+
+PRIVATE(MODULE)
+{
+  ::write_zip64 FUNCTION(@output MUT& io::byte_writer, @value U64)
+  {
+    write_little(@output output, @value value AS PARTIAL U32, @width 4);
+    write_little(@output output, @value (value #-- 32) AS CHECKED U32, @width 4);
+  }
+
+  ::read_zip64 FUNCTION(@ARG:source MUT& cursor): SZ
+  {
+    VAR low := source.little(4) AS U64;
+    VAR high := source.little(4) AS U64;
+    RETURN field_size(low #|| (high #++ 32));
+  }
+
+  ::zip_utf8 FUNCTION(@ARG:name io::buffer_const_ref)
+  {
+    VAR position SZ;
+    TRY {
+      LOOP WHILE (position < name.size) DO {
+        io::read_utf8(@input name, @position position);
+      }
+    } CATCH reason CONST& io::invalid_unicode {
+      THROW invalid_archive();
+    }
+  }
+
+  DOC <$ The DOS date field spans 1980 through 2107. The first year is a leap
+    year. Within this interval only 2100 skips the four-year leap day.
+    Narrow arithmetic avoids a 128-bit division for every ZIP entry. $>
+  ::zip_year_start FUNCTION(@ARG:years U32): U32
+  {
+    VAR days := years * 365 + ((years + 3) / 4);
+    IF (years > 120) {
+      days--;
+    }
+    RETURN days;
+  }
+
+  ::zip_time FUNCTION(@ARG:seconds U32): U32
+  {
+    IF (seconds < 315532800) {
+      RETURN 2162688; // 1980-01-01 00:00:00
+    }
+    VAR days := (seconds - 315532800) / 86400;
+    VAR years := days / 365;
+    IF (zip_year_start(years) > days) {
+      years--;
+    }
+    days -= zip_year_start(years);
+    VAR month U8 := 1;
+    LOOP WHILE (month < 12) DO {
+      VAR length := time::calendar::days_in_month(@year 1980 + (years AS I64), @month month) AS U32;
+      IF (days < length) {
+        BREAK;
+      }
+      days -= length;
+      month++;
+    }
+    VAR date := (years #++ 9) #|| ((month AS U32) #++ 5) #|| (days + 1);
+    VAR hour := (seconds / 3600) % 24;
+    VAR minute := (seconds / 60) % 60;
+    RETURN (date #++ 16) #|| (hour #++ 11) #|| (minute #++ 5) #|| ((seconds % 60) / 2);
+  }
+
+  ::zip_seconds FUNCTION(@ARG:stamp U32): U32
+  {
+    VAR years := stamp #-- 25;
+    VAR civil time::calendar::date_time;
+    civil.date.year := 1980 + (years AS I64);
+    civil.date.month := ((stamp #-- 21) #&& 15) AS CHECKED U8;
+    civil.date.day := ((stamp #-- 16) #&& 31) AS CHECKED U8;
+    civil.time.hour := ((stamp #-- 11) #&& 31) AS CHECKED U8;
+    civil.time.minute := ((stamp #-- 5) #&& 63) AS CHECKED U8;
+    civil.time.second := ((stamp #&& 31) * 2) AS CHECKED U8;
+    IF (civil.valid() == FALSE) {
+      RETURN 0;
+    }
+    VAR days := zip_year_start(years) + (civil.date.day AS U32) - 1;
+    LOOP VALUE(month U8) FROM(1) UNTIL(civil.date.month) DO {
+      days += time::calendar::days_in_month(@year civil.date.year, @month month) AS U32;
+    }
+    VAR seconds := 315532800 + (days AS U64) * 86400 + (civil.time.hour AS U64) * 3600
+      + (civil.time.minute AS U64) * 60 + (civil.time.second AS U64);
+    IF (seconds > 4294967295) {
+      RETURN 4294967295;
+    }
+    RETURN seconds AS CHECKED U32;
+  }
+
+  DOC <$ Local and central headers share the version, flags, method, timestamp,
+    checksum, sizes and two variable field lengths. $>
+  ::zip_record FUNCTION(@output MUT& io::byte_writer, @directory MUT& io::byte_writer,
+    @start SZ, @item CONST& entry, @method zip_method, @zip64 BOOL)
+  {
+    validate_entry(item);
+    VAR offset := output.size() - start;
+    VAR mode := unix_mode(item);
+    VAR name io::byte_writer;
+    write_text(@output name, @value item.path);
+    VAR attributes := mode #++ 16;
+    IF (item.kind == entry_kind::directory) {
+      attributes #||= 16;
+      IF (item.path[item.path.size() - 1] != 47) {
+        name.write_byte(47);
+      }
+    } ELSE IF (item.path[item.path.size() - 1] == 47) {
+      THROW invalid_archive();
+    }
+    IF (name.size() > 65535) {
+      THROW invalid_archive();
+    }
+
+    VAR data := item.data.bytes();
+    zip_utf8(name.bytes());
+    VAR size := data.size;
+    VAR checksum := compress::crc32(data);
+    VAR compressed io::byte_writer;
+    VAR encoding U32;
+    IF (method != zip_method::stored && item.kind != entry_kind::directory) {
+      compress::write_deflate(@input data, @output compressed);
+      IF (method == zip_method::deflate || compressed.size() < data.size) {
+        data := compressed.bytes();
+        encoding := 8;
+      }
+    }
+
+    VAR extended := zip64 || (size AS U64) >= 4294967295 || (data.size AS U64) >= 4294967295 ||
+      (offset AS U64) >= 4294967295;
+    VAR version U32 := 20;
+    VAR local_extra U32 := 24;
+    VAR central_extra U32 := 24;
+    IF (extended) {
+      version := 45;
+      local_extra += 20;
+      central_extra += 28;
+    }
+    write_little(@output output, @value 67324752, @width 4);
+    VAR shared := output.size();
+    write_little(@output output, @value version, @width 2);
+    write_little(@output output, @value 2048, @width 2);
+    write_little(@output output, @value encoding, @width 2);
+    write_little(@output output, @value zip_time(item.modified), @width 4);
+    write_little(@output output, @value checksum, @width 4);
+    IF (extended) {
+      write_little(@output output, @value 4294967295, @width 4);
+      write_little(@output output, @value 4294967295, @width 4);
+    } ELSE {
+      write_little(@output output, @value data.size AS CHECKED U32, @width 4);
+      write_little(@output output, @value size AS CHECKED U32, @width 4);
+    }
+    write_little(@output output, @value name.size() AS CHECKED U32, @width 2);
+    write_little(@output output, @value local_extra, @width 2);
+    output.write(name.bytes());
+    // Extended timestamp (0x5455) and Unix owner identifiers (0x7875).
+    write_little(@output output, @value 21589, @width 2);
+    write_little(@output output, @value 5, @width 2);
+    output.write_byte(1);
+    write_little(@output output, @value item.modified, @width 4);
+    write_little(@output output, @value 30837, @width 2);
+    write_little(@output output, @value 11, @width 2);
+    output.write_byte(1);
+    output.write_byte(4);
+    write_little(@output output, @value item.user_id, @width 4);
+    output.write_byte(4);
+    write_little(@output output, @value item.group_id, @width 4);
+
+    IF (extended) {
+      write_little(@output output, @value 1, @width 2);
+      write_little(@output output, @value 16, @width 2);
+      write_zip64(@output output, @value size AS U64);
+      write_zip64(@output output, @value data.size AS U64);
+    }
+
+    write_little(@output directory, @value 33639248, @width 4);
+    write_little(@output directory, @value 768 + version, @width 2);
+    directory.write(output.bytes().subrange(@offset shared, @size 24));
+    write_little(@output directory, @value central_extra, @width 2);
+    directory.extend(6);
+    write_little(@output directory, @value attributes, @width 4);
+    IF (extended) {
+      write_little(@output directory, @value 4294967295, @width 4);
+    } ELSE {
+      write_little(@output directory, @value offset AS CHECKED U32, @width 4);
+    }
+    directory.write(output.bytes().subrange(@offset shared + 26, @size name.size() + 24));
+    IF (extended) {
+      write_little(@output directory, @value 1, @width 2);
+      write_little(@output directory, @value 24, @width 2);
+      write_zip64(@output directory, @value size AS U64);
+      write_zip64(@output directory, @value data.size AS U64);
+      write_zip64(@output directory, @value offset AS U64);
+    }
+    output.write(data);
+  }
+
+  ::zip_directory STRUCT
+  {
+    .count VAR SZ;
+    .offset VAR SZ;
+    .size VAR SZ;
+  }
+
+  ::zip64_directory FUNCTION(@input io::buffer_const_ref, @position SZ, @classic zip_directory): zip_directory
+  {
+    IF (position < 76) {
+      THROW invalid_archive();
+    }
+    VAR locator cursor :(input.subrange(@offset position - 20, @size 20));
+    IF (locator.little(4) != 117853008 || locator.little(4) != 0) {
+      THROW invalid_archive();
+    }
+    VAR offset := read_zip64(locator);
+    IF (locator.little(4) != 1 || offset > position - 76) {
+      THROW invalid_archive();
+    }
+    VAR record cursor :(input.subrange(@offset offset, @size position - 20 - offset));
+    IF (record.little(4) != 101075792) {
+      THROW invalid_archive();
+    }
+    VAR length := read_zip64(record);
+    IF (length != record.remaining()) {
+      THROW invalid_archive();
+    }
+    record.take(4);
+    IF (record.little(4) != 0 || record.little(4) != 0) {
+      THROW unsupported_archive();
+    }
+    VAR local_count := read_zip64(record);
+    VAR result zip_directory;
+    result.count := read_zip64(record);
+    result.size := read_zip64(record);
+    result.offset := read_zip64(record);
+    IF (result.count != local_count || result.offset > offset || result.size != offset - result.offset ||
+        result.count > (result.size / 46) || (classic.count != 65535 && result.count != classic.count) ||
+        (classic.offset != 4294967295 && result.offset != classic.offset) ||
+        (classic.size != 4294967295 && result.size != classic.size)) {
+      THROW invalid_archive();
+    }
+    RETURN result;
+  }
+
+  ::find_zip_directory FUNCTION(@ARG:input io::buffer_const_ref): zip_directory
+  {
+    IF (input.size < 22) {
+      THROW invalid_archive();
+    }
+    VAR position := input.size - 22;
+    LOOP WHILE (input.size - position <= 65557) DO {
+      IF (input.data[position] == 80) {
+        VAR record cursor :(input.subrange(@offset position));
+        IF (record.little(4) == 101010256) {
+          VAR disks := record.little(4);
+          VAR local_count := record.little(2);
+          VAR directory zip_directory;
+          directory.count := record.little(2) AS SZ;
+          directory.size := record.little(4) AS SZ;
+          directory.offset := record.little(4) AS SZ;
+          VAR comment := record.little(2) AS SZ;
+          IF (comment <= record.remaining()) {
+            record.take(comment);
+            require_zeros(record.take(record.remaining()));
+            IF (disks != 0 || (local_count AS SZ) != directory.count) {
+              THROW unsupported_archive();
+            }
+            // A classic directory can contain exactly 65535 entries. The
+            // ZIP64 trailer, when present, separates that directory from this record.
+            IF (directory.offset > position || directory.size != position - directory.offset) {
+              RETURN zip64_directory(@input input, @position position, @classic directory);
+            }
+            IF (directory.count > (directory.size / 46)) {
+              THROW invalid_archive();
+            }
+            RETURN directory;
+          }
+        }
+      }
+      IF (position == 0) {
+        BREAK;
+      }
+      position--;
+    }
+    THROW invalid_archive();
+  }
+
+  ::zip_member STRUCT
+  {
+    .index VAR SZ;
+    .offset VAR SZ;
+    .flags VAR U32;
+    .method VAR U32;
+    .checksum VAR U32;
+    .compressed VAR SZ;
+    .size VAR SZ;
+    .name VAR io::buffer_const_ref;
+  }
+
+  ::zip_owner FUNCTION(@ARG:field MUT& cursor): U32
+  {
+    VAR width := field.little(1) AS SZ;
+    IF (width == 0 || width > 4) {
+      THROW unsupported_archive();
+    }
+    RETURN field.little(width);
+  }
+
+  ::zip_extra FUNCTION(@input io::buffer_const_ref, @item MUT& entry, @record MUT& zip_member, @central BOOL)
+  {
+    VAR extra cursor :(input);
+    VAR needs_sizes := record.size == 4294967295 || record.compressed == 4294967295 ||
+      (central && record.offset == 4294967295);
+    VAR found BOOL;
+    LOOP WHILE (extra.remaining() != 0) DO {
+      VAR tag := extra.little(2);
+      VAR length := extra.little(2) AS SZ;
+      VAR field cursor :(extra.take(length));
+      IF (tag == 1 && needs_sizes) {
+        IF (found) {
+          THROW invalid_archive();
+        }
+        found := TRUE;
+        IF (record.size == 4294967295) {
+          record.size := read_zip64(field);
+        }
+        IF (record.compressed == 4294967295) {
+          record.compressed := read_zip64(field);
+        }
+        IF (central && record.offset == 4294967295) {
+          record.offset := read_zip64(field);
+        }
+      } ELSE IF (central && tag == 21589) {
+        IF ((field.little(1) #&& 1) != 0) {
+          item.modified := field.little(4);
+        }
+      } ELSE IF (central && tag == 30837 && length != 0 && field.little(1) == 1) {
+        item.user_id := zip_owner(field);
+        item.group_id := zip_owner(field);
+      }
+    }
+    IF (needs_sizes && found == FALSE) {
+      THROW invalid_archive();
+    }
+  }
+
+  ::zip_central FUNCTION(@source MUT& cursor, @item MUT& entry, @index SZ): zip_member
+  {
+    IF (source.little(4) != 33639248) {
+      THROW invalid_archive();
+    }
+    VAR creator := source.little(2) #-- 8;
+    source.take(2);
+    VAR record zip_member;
+    record.index := index;
+    record.flags := source.little(2);
+    record.method := source.little(2);
+    IF ((record.flags #&& ((2062 AS U32) #!!)) != 0 || (record.method != 0 && record.method != 8)) {
+      THROW unsupported_archive();
+    }
+    item.modified := zip_seconds(source.little(4));
+    record.checksum := source.little(4);
+    record.compressed := source.little(4) AS SZ;
+    record.size := source.little(4) AS SZ;
+    VAR name_size := source.little(2) AS SZ;
+    VAR extra_size := source.little(2) AS SZ;
+    VAR comment_size := source.little(2) AS SZ;
+    IF (source.little(2) != 0) {
+      THROW unsupported_archive();
+    }
+    source.take(2);
+    VAR attributes := source.little(4);
+    record.offset := source.little(4) AS SZ;
+    record.name := source.take(name_size);
+    IF (name_size == 0) {
+      THROW invalid_archive();
+    }
+    IF ((record.flags #&& 2048) != 0) {
+      zip_utf8(record.name);
+    }
+    VAR slash := record.name.data[name_size - 1] == 47;
+    VAR mode := attributes #-- 16;
+    // Info-ZIP records the mode of the input pipe for a stream named "-".
+    IF (creator == 3 && (mode #&& 61440) == 4096 && record.name.content_equals("-")) {
+      item.permissions := mode #&& 4095;
+    } ELSE IF (creator == 3 && (mode #&& 61440) != 0) {
+      set_unix_mode(@item item, @mode mode);
+    } ELSE IF (slash || (attributes #&& 16) != 0) {
+      item.kind := entry_kind::directory;
+      item.permissions := 493;
+    }
+    IF (slash) {
+      IF (item.kind != entry_kind::directory) {
+        THROW invalid_archive();
+      }
+      name_size--;
+    }
+    item.path := text(record.name.subrange(@offset 0, @size name_size));
+    zip_extra(@input source.take(extra_size), @item item, @record record, @central TRUE);
+    source.take(comment_size);
+    RETURN record;
+  }
+
+  ::zip_local FUNCTION(@input io::buffer_const_ref, @record CONST& zip_member, @item MUT& entry)
+  {
+    VAR local cursor :(input);
+    IF (local.little(4) != 67324752) {
+      THROW invalid_archive();
+    }
+    VAR version := local.little(2);
+    IF (local.little(2) != record.flags || local.little(2) != record.method) {
+      THROW invalid_archive();
+    }
+    local.take(4);
+    VAR fields zip_member;
+    fields.checksum := local.little(4);
+    fields.compressed := local.little(4) AS SZ;
+    fields.size := local.little(4) AS SZ;
+    VAR name_size := local.little(2) AS SZ;
+    VAR extra_size := local.little(2) AS SZ;
+    IF (local.take(name_size).content_equals(record.name) == FALSE) {
+      THROW invalid_archive();
+    }
+    VAR extended := fields.compressed == 4294967295 || fields.size == 4294967295;
+    zip_extra(@input local.take(extra_size), @item item, @record fields, @central FALSE);
+    VAR data := local.take(record.compressed);
+    IF ((record.flags #&& 8) != 0) {
+      // Streaming writers can emit a 64-bit descriptor with zero local sizes.
+      IF (version >= 45 && (local.remaining() == 20 || local.remaining() == 24)) {
+        extended := TRUE;
+      }
+      fields.checksum := local.little(4);
+      VAR signed_size SZ := 12;
+      IF (extended) {
+        signed_size := 20;
+      }
+      IF (fields.checksum == 134695760 && (fields.checksum != record.checksum || local.remaining() == signed_size)) {
+        fields.checksum := local.little(4);
+      }
+      IF (extended) {
+        fields.compressed := read_zip64(local);
+        fields.size := read_zip64(local);
+      } ELSE {
+        fields.compressed := local.little(4) AS SZ;
+        fields.size := local.little(4) AS SZ;
+      }
+    }
+    IF (fields.checksum != record.checksum || fields.compressed != record.compressed || fields.size != record.size) {
+      THROW invalid_archive();
+    }
+    IF (record.method == 0) {
+      IF (record.compressed != record.size) {
+        THROW invalid_archive();
+      }
+      item.data.write(data);
+    } ELSE {
+      TRY {
+        compress::read_deflate(@input data, @output item.data, @max_bytes record.size);
+      } CATCH reason CONST& compress::invalid_stream {
+        THROW invalid_archive();
+      } CATCH reason CONST& compress::output_limit_exceeded {
+        THROW invalid_archive();
+      }
+    }
+    IF (item.data.size() != record.size || compress::crc32(item.data.bytes()) != record.checksum) {
+      THROW invalid_archive();
+    }
+    validate_entry(item);
+  }
+}
+
+DOC <$ Automatic compression stores a file unchanged when DEFLATE would not reduce its size. $>
+::write_zip FUNCTION(@files CONST& entries, @output MUT& io::byte_writer,
+  @method zip_method DEFAULT(zip_method::automatic), @zip64 BOOL DEFAULT(FALSE))
+{
+  VAR start := output.size();
+  TRY {
+    VAR directory io::byte_writer;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      zip_record(@output output, @directory directory, @start start, @item files[index], @method method, @zip64 zip64);
+    }
+    VAR offset := output.size() - start;
+    VAR size := directory.size();
+    output.write(directory.bytes());
+    VAR count U32 := 65535;
+    VAR classic_size U32 := 4294967295;
+    VAR classic_offset U32 := 4294967295;
+    IF (zip64 || files.size() >= 65535 || (size AS U64) >= 4294967295 || (offset AS U64) >= 4294967295) {
+      VAR position := output.size() - start;
+      write_little(@output output, @value 101075792, @width 4);
+      write_zip64(@output output, @value 44);
+      write_little(@output output, @value 813, @width 2);
+      write_little(@output output, @value 45, @width 2);
+      output.extend(8);
+      write_zip64(@output output, @value files.size() AS U64);
+      write_zip64(@output output, @value files.size() AS U64);
+      write_zip64(@output output, @value size AS U64);
+      write_zip64(@output output, @value offset AS U64);
+      write_little(@output output, @value 117853008, @width 4);
+      output.extend(4);
+      write_zip64(@output output, @value position AS U64);
+      write_little(@output output, @value 1, @width 4);
+    } ELSE {
+      count := files.size() AS CHECKED U32;
+      classic_size := size AS CHECKED U32;
+      classic_offset := offset AS CHECKED U32;
+    }
+    write_little(@output output, @value 101010256, @width 4);
+    output.extend(4);
+    write_little(@output output, @value count, @width 2);
+    write_little(@output output, @value count, @width 2);
+    write_little(@output output, @value classic_size, @width 4);
+    write_little(@output output, @value classic_offset, @width 4);
+    output.extend(2);
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+DOC <$ The central directory determines the result order. Sorting the local offsets
+  bounds each record by the next header and prevents overlapping data ranges. $>
+::read_zip FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits())): entries
+{
+  VAR directory := find_zip_directory(input);
+  IF (directory.count > limits.max_entries) {
+    THROW archive_limit_exceeded();
+  }
+  VAR source cursor :(input.subrange(@offset directory.offset, @size directory.size));
+  VAR records std::dynarr#zip_member;
+  VAR result entries;
+  result.resize(directory.count);
+  LOOP VALUE(index SZ) FROM(0) UNTIL(directory.count) DO {
+    VAR record := zip_central(@source source, @item result[index], @index index);
+    limits.consume(record.size);
+    records.push_back(record);
+  }
+  IF (source.remaining() != 0) {
+    THROW invalid_archive();
+  }
+  AUTO position := -< (@ARG:record CONST& zip_member): CONST& SZ = record.offset;
+  std::sort(@range records, @projection position);
+  VAR end := directory.offset;
+  VAR index := records.size();
+  LOOP WHILE (index > 0) DO {
+    index--;
+    VAR record CONST& zip_member := records[index];
+    IF (record.offset >= end) {
+      THROW invalid_archive();
+    }
+    zip_local(@input input.subrange(@offset record.offset, @size end - record.offset),
+      @record record, @item result[record.index]);
+    end := record.offset;
+  }
+  RETURN MOVE(result);
+}

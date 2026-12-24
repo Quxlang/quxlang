@@ -1,0 +1,301 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+DOC <$ The encoded stream is truncated, malformed or unsupported. $>
+::invalid_stream STRUCT {}
+
+DOC <$ The decoded byte count would exceed the caller's limit. $>
+::output_limit_exceeded STRUCT {}
+
+PRIVATE(MODULE)
+{
+  DOC <$ The decoder loads only bytes needed for the current field. The next
+    unread byte therefore starts the wrapper trailer after alignment. $>
+  ::inflate_input STRUCT
+  {
+    .input VAR io::buffer_const_ref;
+    .offset VAR SZ;
+    .pending VAR U32;
+    .available VAR SZ;
+
+    .take FUNCTION(@ARG:count SZ) MUT: io::buffer_const_ref
+    {
+      IF (count > .input.size - .offset) {
+        THROW invalid_stream();
+      }
+      VAR result := .input.subrange(@offset .offset, @size count);
+      .offset += count;
+      RETURN result;
+    }
+
+    .octet FUNCTION() MUT: U32
+    {
+      IF (.offset == .input.size) {
+        THROW invalid_stream();
+      }
+      VAR value := .input.data[.offset] AS U8 AS U32;
+      .offset++;
+      RETURN value;
+    }
+
+    .little_endian FUNCTION(@ARG:width SZ) MUT: U32
+    {
+      VAR result U32;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        result #||= .octet() #++ (index * 8);
+      }
+      RETURN result;
+    }
+
+    .bits FUNCTION(@ARG:width SZ) MUT: SZ
+    {
+      LOOP WHILE (.available < width) DO {
+        .pending #||= .octet() #++ .available;
+        .available += 8;
+      }
+      VAR result := .pending #&& (((1 AS U32) #++ width) - 1);
+      .pending #--= width;
+      .available -= width;
+      RETURN result AS SZ;
+    }
+
+    .align FUNCTION() MUT
+    {
+      .pending := 0;
+      .available := 0;
+    }
+  }
+
+  DOC <$ Symbols are ordered by code length, then by symbol number. Each
+    length occupies one contiguous interval of the canonical code space. $>
+  ::inflate_tree STRUCT
+  {
+    .counts VAR [16]SZ;
+    .symbols VAR [288]SZ;
+
+    .build FUNCTION(@lengths CONST& [320]SZ, @start SZ, @count SZ,
+      @allow_single BOOL DEFAULT(TRUE), @allow_empty BOOL DEFAULT(FALSE)) MUT
+    {
+      LOOP VALUE(index SZ) FROM(start) UNTIL(start + count) DO {
+        .counts[lengths[index]]++;
+      }
+      VAR free_codes SZ := 1;
+      VAR offsets [16]SZ;
+      VAR used SZ;
+      LOOP VALUE(width SZ) FROM(1) UNTIL(16) DO {
+        free_codes *= 2;
+        IF (.counts[width] > free_codes) {
+          THROW invalid_stream();
+        }
+        free_codes -= .counts[width];
+        offsets[width] := used;
+        used += .counts[width];
+      }
+      IF (free_codes != 0) {
+        VAR single := allow_single && used == 1 && .counts[1] == 1;
+        VAR empty := allow_empty && used == 0;
+        IF (single == FALSE && empty == FALSE) {
+          THROW invalid_stream();
+        }
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        VAR width := lengths[start + index];
+        IF (width != 0) {
+          .symbols[offsets[width]] := index;
+          offsets[width]++;
+        }
+      }
+    }
+
+    .decode FUNCTION(@ARG:source MUT& inflate_input) CONST: SZ
+    {
+      VAR code SZ;
+      VAR offset SZ;
+      LOOP VALUE(width SZ) FROM(1) UNTIL(16) DO {
+        code := code * 2 + source.bits(1);
+        IF (code < .counts[width]) {
+          RETURN .symbols[offset + code];
+        }
+        code -= .counts[width];
+        offset += .counts[width];
+      }
+      THROW invalid_stream();
+    }
+  }
+
+  ::fixed_trees FUNCTION(@literals MUT& inflate_tree, @distances MUT& inflate_tree)
+  {
+    VAR lengths [320]SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(144) DO {
+      lengths[index] := 8;
+    }
+    LOOP VALUE(index SZ) FROM(144) UNTIL(256) DO {
+      lengths[index] := 9;
+    }
+    LOOP VALUE(index SZ) FROM(256) UNTIL(280) DO {
+      lengths[index] := 7;
+    }
+    LOOP VALUE(index SZ) FROM(280) UNTIL(288) DO {
+      lengths[index] := 8;
+    }
+    LOOP VALUE(index SZ) FROM(288) UNTIL(320) DO {
+      lengths[index] := 5;
+    }
+    literals.build(@lengths lengths, @start 0, @count 288);
+    distances.build(@lengths lengths, @start 288, @count 32);
+  }
+
+  ::dynamic_trees FUNCTION(@source MUT& inflate_input, @literals MUT& inflate_tree, @distances MUT& inflate_tree)
+  {
+    VAR literal_count := source.bits(5) + 257;
+    VAR distance_count := source.bits(5) + 1;
+    VAR code_count := source.bits(4) + 4;
+    IF (literal_count > 286) {
+      THROW invalid_stream();
+    }
+    VAR order [19]SZ :[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+    VAR lengths [320]SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(code_count) DO {
+      lengths[order[index]] := source.bits(3);
+    }
+    VAR codes inflate_tree;
+    codes.build(@lengths lengths, @start 0, @count 19, @allow_single FALSE);
+
+    // A repeat may cross the boundary between the two alphabets.
+    VAR total := literal_count + distance_count;
+    VAR index SZ;
+    LOOP WHILE (index < total) DO {
+      VAR length := codes.decode(source);
+      VAR count SZ := 1;
+      IF (length == 16) {
+        IF (index == 0) {
+          THROW invalid_stream();
+        }
+        length := lengths[index - 1];
+        count := source.bits(2) + 3;
+      } ELSE IF (length == 17) {
+        length := 0;
+        count := source.bits(3) + 3;
+      } ELSE IF (length == 18) {
+        length := 0;
+        count := source.bits(7) + 11;
+      }
+      IF (count > total - index) {
+        THROW invalid_stream();
+      }
+      LOOP VALUE(position SZ) FROM(index) UNTIL(index + count) DO {
+        lengths[position] := length;
+      }
+      index += count;
+    }
+    IF (lengths[256] == 0) {
+      THROW invalid_stream();
+    }
+    literals.build(@lengths lengths, @start 0, @count literal_count);
+    distances.build(@lengths lengths, @start literal_count, @count distance_count, @allow_empty TRUE);
+  }
+
+  ::inflate_codes FUNCTION(@source MUT& inflate_input, @output MUT& io::byte_writer,
+    @start SZ, @max_bytes SZ, @window SZ, @fixed BOOL)
+  {
+    VAR literals inflate_tree;
+    VAR distances inflate_tree;
+    IF (fixed) {
+      fixed_trees(@literals literals, @distances distances);
+    } ELSE {
+      dynamic_trees(@source source, @literals literals, @distances distances);
+    }
+    VAR lengths [29]SZ :[3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27,
+      31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+    LOOP WHILE (TRUE) DO {
+      VAR symbol := literals.decode(source);
+      VAR produced := output.size() - start;
+      IF (symbol == 256) {
+        RETURN;
+      }
+      IF (symbol < 256) {
+        IF (produced == max_bytes) {
+          THROW output_limit_exceeded();
+        }
+        output.write_byte(symbol AS CHECKED U8 AS BYTE);
+        CONTINUE;
+      }
+      IF (symbol > 285) {
+        THROW invalid_stream();
+      }
+      VAR length := lengths[symbol - 257];
+      IF (symbol >= 265 && symbol < 285) {
+        length += source.bits((symbol - 261) / 4);
+      }
+      VAR code := distances.decode(source);
+      IF (code >= 30) {
+        THROW invalid_stream();
+      }
+      VAR distance := code + 1;
+      IF (code >= 4) {
+        VAR extra := (code / 2) - 1;
+        distance := ((2 + (code % 2)) #++ extra) + 1 + source.bits(extra);
+      }
+      IF (distance > produced || distance > window) {
+        THROW invalid_stream();
+      }
+      IF (length > max_bytes - produced) {
+        THROW output_limit_exceeded();
+      }
+      // A match can refer to bytes produced earlier by the same match.
+      VAR offset := output.size() - distance;
+      VAR destination := output.extend_for_overwrite(length);
+      VAR history := output.bytes();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+        destination.data[index] := history.data[offset + index];
+      }
+    }
+  }
+
+  ::inflate FUNCTION(@source MUT& inflate_input, @output MUT& io::byte_writer,
+    @max_bytes SZ, @window SZ DEFAULT(32768))
+  {
+    VAR start := output.size();
+    VAR final BOOL;
+    LOOP WHILE (final == FALSE) DO {
+      final := source.bits(1) != 0;
+      VAR encoding := source.bits(2);
+      IF (encoding == 0) {
+        source.align();
+        VAR size := source.little_endian(2);
+        IF ((size #^^ source.little_endian(2)) != 65535) {
+          THROW invalid_stream();
+        }
+        IF ((size AS SZ) > max_bytes - (output.size() - start)) {
+          THROW output_limit_exceeded();
+        }
+        output.write(source.take(size AS SZ));
+      } ELSE IF (encoding == 3) {
+        THROW invalid_stream();
+      } ELSE {
+        inflate_codes(@source source, @output output, @start start, @max_bytes max_bytes,
+          @window window, @fixed encoding == 1);
+      }
+    }
+    source.align();
+  }
+}
+
+DOC <$ Appends one complete raw DEFLATE stream. A failure restores the original output. $>
+::read_deflate FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+{
+  VAR start := output.size();
+  TRY {
+    VAR source inflate_input;
+    source.input := input;
+    inflate(@source source, @output output, @max_bytes max_bytes);
+    IF (source.offset != input.size) {
+      THROW invalid_stream();
+    }
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}

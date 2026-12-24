@@ -1,0 +1,141 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::ar_member FUNCTION(@output MUT& io::byte_writer, @name CONST& std::string, @data io::buffer_const_ref,
+    @modified U32 DEFAULT(0), @user_id U32 DEFAULT(0), @group_id U32 DEFAULT(0), @permissions U32 DEFAULT(420))
+  {
+    VAR extended := name.size() > 15;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size()) DO {
+      IF (name[index] == 32 || name[index] == 47) {
+        extended := TRUE;
+      }
+    }
+    VAR size := data.size;
+    IF (extended) {
+      output.write("#1/");
+      write_digits(@output output, @value name.size() AS U64, @width 13, @base 10, @left TRUE);
+      size := size +? name.size();
+    } ELSE {
+      write_text(@output output, @value name);
+      output.write_byte(47);
+      LOOP VALUE(index SZ) FROM(name.size() + 1) UNTIL(16) DO {
+        output.write_byte(32);
+      }
+    }
+    write_digits(@output output, @value modified AS U64, @width 12, @base 10, @left TRUE);
+    write_digits(@output output, @value user_id AS U64, @width 6, @base 10, @left TRUE);
+    write_digits(@output output, @value group_id AS U64, @width 6, @base 10, @left TRUE);
+    write_digits(@output output, @value (32768 + permissions) AS U64, @width 8, @base 8, @left TRUE);
+    write_digits(@output output, @value size AS U64, @width 10, @base 10, @left TRUE);
+    output.write("`\n");
+    IF (extended) {
+      write_text(@output output, @value name);
+    }
+    output.write(data);
+    IF (size % 2 != 0) {
+      output.write_byte(10);
+    }
+  }
+
+  ::ar_table_name FUNCTION(@table io::buffer_const_ref, @offset SZ): std::string
+  {
+    IF (offset >= table.size || (offset != 0 && table.data[offset - 1] != 10)) {
+      THROW invalid_archive();
+    }
+    VAR end := offset;
+    LOOP WHILE (end < table.size && table.data[end] != 10) DO {
+      end++;
+    }
+    IF (end == table.size || end == offset || table.data[end - 1] != 47) {
+      THROW invalid_archive();
+    }
+    RETURN text(table.subrange(@offset offset, @size end - offset - 1));
+  }
+}
+
+DOC <$ The writer uses a common ar name with a terminating slash when possible.
+  Other names use the BSD extended name representation. $>
+::write_ar FUNCTION(@files CONST& entries, @output MUT& io::byte_writer)
+{
+  VAR start := output.size();
+  TRY {
+    output.write("!<arch>\n");
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      VAR item CONST& entry := files[index];
+      validate_entry(item);
+      IF (item.kind != entry_kind::regular_file) {
+        THROW unsupported_archive();
+      }
+      ar_member(@output output, @name item.path, @data item.data.bytes(), @modified item.modified,
+        @user_id item.user_id, @group_id item.group_id, @permissions item.permissions);
+    }
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+DOC <$ The reader accepts common, BSD and GNU names. GNU symbol and name tables
+  do not contribute entries. $>
+::read_ar FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits())): entries
+{
+  VAR source cursor :(input);
+  IF (source.take(8).content_equals("!<arch>\n") == FALSE) {
+    THROW invalid_archive();
+  }
+  VAR result entries;
+  VAR table io::buffer_const_ref;
+  LOOP WHILE (source.remaining() != 0) DO {
+    VAR item entry;
+    VAR field := source.take(16);
+    VAR end := field.size;
+    LOOP WHILE (end > 0 && field.data[end - 1] == 32) DO {
+      end--;
+    }
+    VAR name := field.subrange(@offset 0, @size end);
+    item.modified := field32(read_digits(@field source.take(12), @base 10, @padded TRUE));
+    item.user_id := field32(read_digits(@field source.take(6), @base 10, @padded TRUE));
+    item.group_id := field32(read_digits(@field source.take(6), @base 10, @padded TRUE));
+    item.permissions := field32(read_digits(@field source.take(8), @base 8, @padded TRUE)) #&& 4095;
+    VAR size := field_size(read_digits(@field source.take(10), @base 10, @padded TRUE));
+    IF (end == 0 || source.take(2).content_equals("`\n") == FALSE) {
+      THROW invalid_archive();
+    }
+    VAR data := source.take(size);
+    IF (size % 2 != 0 && source.take(1).data[0] != 10) {
+      THROW invalid_archive();
+    }
+    IF (name.content_equals("/") || name.content_equals("/SYM64/")) {
+      CONTINUE;
+    }
+    IF (name.content_equals("//")) {
+      table := data;
+      CONTINUE;
+    }
+    IF (end > 3 && name.subrange(@offset 0, @size 3).content_equals("#1/")) {
+      VAR length := field_size(read_digits(@field name.subrange(@offset 3), @base 10));
+      IF (length > size) {
+        THROW invalid_archive();
+      }
+      item.path := text(until_zero(data.subrange(@offset 0, @size length)));
+      data := data.subrange(@offset length);
+    } ELSE IF (name.data[0] == 47) {
+      VAR offset := field_size(read_digits(@field name.subrange(@offset 1), @base 10));
+      item.path := ar_table_name(@table table, @offset offset);
+    } ELSE {
+      IF (name.data[end - 1] == 47) {
+        end--;
+      }
+      item.path := text(name.subrange(@offset 0, @size end));
+    }
+    limits.consume(data.size);
+    item.data.write(data);
+    validate_entry(item);
+    result.push_back(MOVE(item));
+  }
+  RETURN MOVE(result);
+}

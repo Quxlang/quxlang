@@ -1,0 +1,152 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ The archive is malformed or a field cannot represent the supplied value. $>
+::invalid_archive STRUCT {}
+
+DOC <$ The input requests an encoding or entry type that the format implementation does not support. $>
+::unsupported_archive STRUCT {}
+
+DOC <$ The archive exceeds a caller-specified entry or data limit. $>
+::archive_limit_exceeded STRUCT {}
+
+::entry_kind ENUM [regular_file DEFAULT, directory, symbolic_link, hard_link];
+
+DOC <$ Each entry owns its path and data. A link stores the target in its data.
+  The permissions occupy the low twelve POSIX mode bits. The modification time
+  counts whole seconds since the Unix epoch. $>
+::entry STRUCT
+{
+  .path VAR std::string;
+  .data VAR io::byte_writer;
+  .kind VAR entry_kind;
+  .permissions VAR U32;
+  .user_id VAR U32;
+  .group_id VAR U32;
+  .modified VAR U32;
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    .permissions := 420;
+  }
+
+  .CONSTRUCTOR FUNCTION(@path std::string, @data io::buffer_const_ref DEFAULT(io::buffer_const_ref()),
+    @kind entry_kind DEFAULT(entry_kind::regular_file), @permissions U32 DEFAULT(420),
+    @user_id U32 DEFAULT(0), @group_id U32 DEFAULT(0), @modified U32 DEFAULT(0))
+  {
+    .path <-> path;
+    .data.write(data);
+    .kind := kind;
+    .permissions := permissions;
+    .user_id := user_id;
+    .group_id := group_id;
+    .modified := modified;
+  }
+}
+
+::entries ALIAS std::dynarr#entry;
+
+DOC <$ The limits apply to the entry count and the sum of the decoded data sizes.
+  Link targets contribute to the data size. $>
+::read_limits STRUCT
+{
+  .max_bytes VAR SZ;
+  .max_entries VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@max_bytes SZ DEFAULT((0 AS SZ) #!!), @max_entries SZ DEFAULT((0 AS SZ) #!!))
+  {
+    .max_bytes := max_bytes;
+    .max_entries := max_entries;
+  }
+
+  PRIVATE(MODULE) .consume FUNCTION(@ARG:size SZ) MUT
+  {
+    IF (.max_entries == 0 || size > .max_bytes) {
+      THROW archive_limit_exceeded();
+    }
+    .max_entries--;
+    .max_bytes -= size;
+  }
+}
+
+PRIVATE(MODULE)
+{
+  ::validate_entry FUNCTION(@ARG:item CONST& entry)
+  {
+    IF (item.path.size() == 0 || item.permissions > 4095) {
+      THROW invalid_archive();
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(item.path.size()) DO {
+      IF (item.path[index] == 0) {
+        THROW invalid_archive();
+      }
+    }
+    IF (item.kind == entry_kind::directory) {
+      IF (item.data.size() != 0) {
+        THROW invalid_archive();
+      }
+    } ELSE IF (item.kind != entry_kind::regular_file) {
+      IF (item.data.size() == 0) {
+        THROW invalid_archive();
+      }
+      VAR target := item.data.bytes();
+      LOOP VALUE(index SZ) FROM(0) UNTIL(target.size) DO {
+        IF (target.data[index] == 0) {
+          THROW invalid_archive();
+        }
+      }
+    }
+  }
+
+  ::unix_mode FUNCTION(@ARG:item CONST& entry): U32
+  {
+    IF (item.kind == entry_kind::directory) {
+      RETURN 16384 + item.permissions;
+    }
+    IF (item.kind == entry_kind::symbolic_link) {
+      RETURN 40960 + item.permissions;
+    }
+    IF (item.kind != entry_kind::regular_file) {
+      THROW unsupported_archive();
+    }
+    RETURN 32768 + item.permissions;
+  }
+
+  ::set_unix_mode FUNCTION(@item MUT& entry, @mode U32)
+  {
+    item.permissions := mode #&& 4095;
+    VAR type := mode #&& 61440;
+    IF (type == 16384) {
+      item.kind := entry_kind::directory;
+    } ELSE IF (type == 40960) {
+      item.kind := entry_kind::symbolic_link;
+    } ELSE IF (type != 32768) {
+      THROW unsupported_archive();
+    }
+  }
+}
+
+DOC <$ Package paths are relative to the installation root. A leading ./ is optional.
+  The return value is the offset of the first path component. $>
+PRIVATE(MODULE) ::package_path FUNCTION(@ARG:path CONST& std::string): SZ
+{
+  VAR first SZ;
+  IF (path.size() >= 2 && path[0] == 46 && path[1] == 47) {
+    first := 2;
+  }
+  VAR start := first;
+  LOOP WHILE (start < path.size()) DO {
+    VAR end := start;
+    LOOP WHILE (end < path.size() && path[end] != 47) DO {
+      end++;
+    }
+    IF (end == start || (end - start == 1 && path[start] == 46) ||
+        (end - start == 2 && path[start] == 46 && path[start + 1] == 46)) {
+      THROW invalid_archive();
+    }
+    start := end + 1;
+  }
+  RETURN first;
+}

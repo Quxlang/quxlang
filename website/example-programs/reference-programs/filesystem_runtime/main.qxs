@@ -1,0 +1,28 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::publish FUNCTION(@directory io::native_path) ASYNC: U64
+{
+  VAR path := directory.join("report.txt");
+  io::write_file_atomic(@path path.string(), @buffer_ref "ready");
+  VAR metadata := io::information(@path path.string());
+  io::remove_file(@path path.string());
+  RETURN metadata.size;
+}
+
+::main FUNCTION(): I32
+{
+  VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+  VAR created := runtime.submit_create_temporary_directory();
+  VAR directory := created.get();
+  VAR result := ON(runtime) RUN publish(@directory directory);
+  std::printf#("The file contains {size} bytes.\n")(@size result.get());
+  VAR listing := runtime.submit_read_directory(@path directory.string());
+  VAR entries := listing.get();
+  std::printf#("The directory contains {count} entries.\n")(@count entries.size());
+  VAR removed := runtime.submit_remove_directory(@path directory.string());
+  removed.get();
+  RETURN 0;
+}

@@ -55,11 +55,29 @@ DOC <$ Extends the thread-pool controller with submission to the invocation's as
     {
       STATIC_IF(IS_FUNCTUM_CALLABLE_WITH(file_read_functum, @receiver PACK_FIELD_TYPE(arguments, "RECEIVER")))
       {
+        VAR truncate := file_truncate_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        VAR synchronize := file_synchronize_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
+        VAR information := file_information_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
         VAR read := file_read_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
         VAR partial_read := file_partial_read_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
         VAR write := file_write_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
         VAR partial_write := file_write_partial_functum#(@receiver PACK_FIELD_TYPE(arguments, "RECEIVER"))::RETURN_TYPE;
-        STATIC_IF(SAME_TYPES(child::FUNCTUM, read::FUNCTUM))
+        STATIC_IF(SAME_TYPES(child::FUNCTUM, information::FUNCTUM)) {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN filesystem_operation#status_request(@runtime .runtime->,
+            @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, truncate::FUNCTUM)) {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN filesystem_operation#truncate_request(@runtime .runtime->,
+            @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, synchronize::FUNCTUM)) {
+          VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
+          RETURN filesystem_operation#synchronize_request(@runtime .runtime->,
+            @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));
+        }
+        STATIC_ELSE STATIC_IF(SAME_TYPES(child::FUNCTUM, read::FUNCTUM))
         {
           VAR receiver EMIT FIELD("RECEIVER") FROM (arguments);
           RETURN make_file_read_operation(@runtime .runtime->, @descriptor file_descriptor(@receiver receiver), ...FORWARD PACK(arguments));

@@ -42,6 +42,14 @@ stored reference is empty).
 | [`release`](#release) | Transfers the closing responsibility to the caller. |
 | [`close`](#close) | Closes the owned file and reports the outcome. |
 
+**Native filesystem operations**
+
+| Member | Description |
+| --- | --- |
+| [`information()`](filesystem-operations.md#descriptor-operations) | The member returns an `io::file_information` snapshot of the open file. |
+| [`truncate(@size U64 DEFAULT(0))`](filesystem-operations.md#descriptor-operations) | The member sets the file length in bytes and preserves the cursor. |
+| [`synchronize()`](filesystem-operations.md#descriptor-operations) | The member requests synchronization of file data and metadata. |
+
 **Transfers**
 
 | Member | Description |

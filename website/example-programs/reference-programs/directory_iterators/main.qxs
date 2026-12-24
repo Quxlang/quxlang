@@ -1,0 +1,49 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::count_nested FUNCTION(@root io::native_path) ASYNC: SZ
+{
+  VAR count SZ;
+  LOOP ITER(cursor) ITEM(entry) IN(io::recursive_directory_iterator(@path root.string())) DO {
+    IF (entry.name == "cache") {
+      cursor.disable_recursion_pending();
+      CONTINUE;
+    }
+    IF (cursor.depth() != 0) {
+      count++;
+    }
+  }
+  RETURN count;
+}
+
+::main FUNCTION(): I32
+{
+  VAR root := io::create_temporary_directory();
+  VAR source := root.join("source");
+  VAR cache := root.join("cache");
+  VAR visible := source.join("main.qxs");
+  VAR ignored := cache.join("temporary");
+  DEFER {
+    io::remove_file(@path visible.string(), @allow_missing TRUE);
+    io::remove_file(@path ignored.string(), @allow_missing TRUE);
+    io::remove_directory(@path source.string(), @allow_missing TRUE);
+    io::remove_directory(@path cache.string(), @allow_missing TRUE);
+    io::remove_directory(@path root.string());
+  }
+  io::create_directory(@path source.string());
+  io::create_directory(@path cache.string());
+  io::write_file(@path visible.string(), @buffer_ref "source");
+  io::write_file(@path ignored.string(), @buffer_ref "cached");
+
+  VAR direct SZ;
+  LOOP ITEM(entry) IN(io::directory_iterator(@path root.string())) DO {
+    direct++;
+  }
+  VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
+  VAR nested := ON(runtime) RUN count_nested(@root root);
+  std::printf#("The root has {direct} entries.\n")(@direct direct);
+  std::printf#("The traversal found {count} nested entry outside cache.\n")(@count nested.get());
+  RETURN 0;
+}
