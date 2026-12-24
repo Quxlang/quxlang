@@ -410,46 +410,75 @@ auto quxlang::lower_llvm_unit(llvm_output_query_input input, llvm_unit_action ac
         }
     }
     compilable.source_index = &(co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{}));
-    llvm_backend::llvm_backend backend;
-    if (input.component != llvm_output_component::early_init || !compilable.owns_support_data)
+    if (input.component == llvm_output_component::early_init && compilable.owns_support_data)
     {
-        if (action == llvm_unit_action::check)
+        std::map< type_symbol, type_symbol > const& compiler_builtin_manifest =
+            co_await rpnx::querygraph::request< llvm_compiler_builtin_manifest_query >(input.output_name);
+        bool references_unit_test_object = false;
+        for (std::pair< type_symbol const, type_symbol > const& object_type : compiler_builtin_manifest)
         {
-            co_return std::nullopt;
+            compilable.object_reference_types.insert_or_assign(object_type.first, object_type.second);
+            compilable.global_init_types.insert_or_assign(
+                object_type.first,
+                initialization_type::init_compiler_builtin);
+            references_unit_test_object =
+                references_unit_test_object || llvm_backend::is_unit_test_object_symbol(object_type.first);
         }
-        co_return rpnx::cow< llvm_backend::llvm_preoptimized_unit >(backend.preoptimize(compilable));
-    }
 
-    std::map< type_symbol, type_symbol > const& compiler_builtin_manifest =
-        co_await rpnx::querygraph::request< llvm_compiler_builtin_manifest_query >(input.output_name);
-    llvm_backend::llvm_compilable_unit early_init_compilable = std::move(compilable);
-    bool references_unit_test_object = false;
-    for (std::pair< type_symbol const, type_symbol > const& object_type : compiler_builtin_manifest)
-    {
-        early_init_compilable.object_reference_types.insert_or_assign(object_type.first, object_type.second);
-        early_init_compilable.global_init_types.insert_or_assign(
-            object_type.first,
-            initialization_type::init_compiler_builtin);
-        references_unit_test_object =
-            references_unit_test_object || llvm_backend::is_unit_test_object_symbol(object_type.first);
-    }
-
-    type_symbol post_detect_function_array = builtin_symbol{.name = "POST_DETECT_FUNCTION_ARRAY"};
-    if (compiler_builtin_manifest.contains(post_detect_function_array) &&
-        !early_init_compilable.post_detect_functanoid.has_value())
-    {
-        throw quxlang::semantic_compilation_error(
-            "POST_DETECT_FUNCTION_ARRAY requires a concrete MODULE(RUNTIME)::POST_DETECT functanoid");
-    }
-    if (references_unit_test_object)
-    {
-        early_init_compilable.unit_test_objects = llvm_backend::unit_test_object_emission::definitions;
+        type_symbol post_detect_function_array = builtin_symbol{.name = "POST_DETECT_FUNCTION_ARRAY"};
+        if (compiler_builtin_manifest.contains(post_detect_function_array) &&
+            !compilable.post_detect_functanoid.has_value())
+        {
+            throw quxlang::semantic_compilation_error(
+                "POST_DETECT_FUNCTION_ARRAY requires a concrete MODULE(RUNTIME)::POST_DETECT functanoid");
+        }
+        if (references_unit_test_object)
+        {
+            compilable.unit_test_objects = llvm_backend::unit_test_object_emission::definitions;
+        }
     }
     if (action == llvm_unit_action::check)
     {
         co_return std::nullopt;
     }
-    co_return rpnx::cow< llvm_backend::llvm_preoptimized_unit >(backend.preoptimize(early_init_compilable));
+    llvm_backend::llvm_backend backend;
+    if (build_type_compiles_procedures(*options.build_type))
+    {
+        co_return rpnx::cow< llvm_backend::llvm_preoptimized_unit >(backend.preoptimize(compilable, {}));
+    }
+    llvm_component_query_input component_key{input.output_name, input.component};
+    std::set< type_symbol > local_symbols;
+    if (compilable.owns_support_data)
+    {
+        for (std::pair< type_symbol const, type_symbol > const& object : catalog.object_reference_types)
+        {
+            if (co_await rpnx::querygraph::request< llvm_global_is_local_to_component_query >({component_key, object.first}))
+            {
+                local_symbols.insert(object.first);
+            }
+        }
+        // Module assembly needs a linkable name even when it is the only user of the object.
+        for (type_symbol const& assembly : catalog.asm_functions)
+        {
+            dependencies const& direct = co_await rpnx::querygraph::request< direct_dependencies_query >({.symbol = assembly, .set = dependency_set::native});
+            for (type_symbol const& object : direct.global_roots)
+            {
+                local_symbols.erase(object);
+            }
+        }
+    }
+    if (compilable.root_is_component_local && (co_await rpnx::querygraph::request< llvm_procedure_is_local_to_component_query >({component_key, compilable.target_name})))
+    {
+        local_symbols.insert(compilable.target_name);
+    }
+    for (type_symbol const& procedure : imported)
+    {
+        if (co_await rpnx::querygraph::request< llvm_procedure_is_local_to_component_query >({component_key, procedure}))
+        {
+            local_symbols.insert(procedure);
+        }
+    }
+    co_return rpnx::cow< llvm_backend::llvm_preoptimized_unit >(backend.preoptimize(compilable, local_symbols));
 }
 
 rpnx::querygraph::coroutine< quxlang::llvm_unit_check_spec > quxlang::llvm_unit_check_impl(llvm_output_query_input input)

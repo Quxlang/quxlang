@@ -6,6 +6,7 @@
 #include <quxlang/llvm-backend-types.hpp>
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,9 +33,9 @@ namespace quxlang::llvm_backend
     class llvm_backend
     {
     public:
-        /** Lowers one VMIR2 packet to verified LLVM and applies the build type's procedure optimization policy. */
+        /** Lowers a VMIR2 packet with the symbols whose addresses belong to its component. */
         auto preoptimize(
-            quxlang::llvm_backend::llvm_compilable_unit const& input) const -> quxlang::llvm_backend::llvm_preoptimized_unit;
+            quxlang::llvm_backend::llvm_compilable_unit const& input, std::set< type_symbol > const& component_local_symbols) const -> quxlang::llvm_backend::llvm_preoptimized_unit;
 
         /** Runs the configured optimization stage without performing machine code generation. */
         auto postoptimize(

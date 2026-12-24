@@ -286,7 +286,7 @@ namespace quxlang::detail
             co_return builtin_symbol{fb.name};
         }
 
-        if (fb.name == "MAIN_FUNCTION_ARRAY")
+        if (fb.name == "MAIN_FUNCTION_ARRAY" && get_root_module(input.context) == type_symbol(absolute_module_reference{.module_name = "RUNTIME"}))
         {
             co_return builtin_symbol{.name = "MAIN_FUNCTION_ARRAY"};
         }

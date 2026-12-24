@@ -198,6 +198,19 @@ namespace
         return bundle;
     }
 
+    /** Supplies native runtime dependencies for LLVM tests with an application entry point. */
+    auto make_main_source_bundle_with_runtime(std::string contents) -> quxlang::source_bundle
+    {
+        quxlang::source_bundle bundle = make_single_main_source_bundle(std::move(contents));
+        std::filesystem::path testdata = QUXLANG_TESTS_TESTDDATA_PATH;
+        quxlang::source_bundle runtime = quxlang::load_bundle_sources_for_targets(testdata / "testbundle", std::set< std::string >{"linux-x64"});
+        quxlang::target_configuration target = runtime.targets.at("linux-x64");
+        target.module_configurations["main"].source = "main_x64";
+        bundle.targets.at("x64") = std::move(target);
+        bundle.module_sources.insert(runtime.module_sources.begin(), runtime.module_sources.end());
+        return bundle;
+    }
+
     /** Assembles temporary IR text for assertions without caching another copy in QueryGraph. */
     template < typename Stage >
     auto collect_output_llvm_ir(quxlang::compiler_querygraph& graph, std::string const& output) -> std::string
@@ -1346,13 +1359,58 @@ TEST(querygraph_queries, output_llvm_input_preserves_multiple_runtime_asm_object
 
     EXPECT_TRUE(unit.object_reference_types.contains(first));
     EXPECT_TRUE(unit.object_reference_types.contains(second));
+    std::string optimized = collect_output_llvm_ir< quxlang::llvm_postoptimize_query >(graph, "default");
+    EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::first\" = common global"), std::string::npos);
+    EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::second\" = common global"), std::string::npos);
     EXPECT_EQ(direct_dependencies.global_roots, (std::set< quxlang::type_symbol >{first, second}));
+}
+
+TEST(querygraph_queries, llvm_main_and_post_detect_share_callback_storage_and_address)
+{
+    rpnx::querygraph::scheduler scheduler;
+    quxlang::source_bundle bundle = make_main_source_bundle_with_runtime(R"QX(
+::main FUNCTION(): I32
+{
+  IF (RUNTIME_MODULE::observed_callback != RUNTIME_MODULE::phase_callback<-) {
+    RETURN 1;
+  }
+  RETURN 0;
+}
+)QX");
+    bundle.targets.at("x64").llvm_options.build_type = quxlang::build_type::release;
+    bundle.module_sources.at("runtime").files.at("modules/runtime/sources/runtime.qxs") = quxlang::source_file{.contents = with_test_language_declaration(R"QX(
+::stdout STATIC I32 := 1;
+::observed_callback VAR CONST->PROCEDURE(: I32);
+
+::phase_callback FUNCTION(): I32
+{
+  RETURN 42;
+}
+
+::POST_DETECT FUNCTION()
+{
+  observed_callback := phase_callback<-;
+}
+)QX")};
+
+    quxlang::compiler_querygraph graph = make_x64_graph(scheduler, bundle);
+    for (quxlang::llvm_output_component phase : {quxlang::llvm_output_component::post_detect, quxlang::llvm_output_component::main_program})
+    {
+        quxlang::llvm_output_query_input input{.output_name = "default", .component = phase};
+        std::string optimized = quxlang::llvm_backend::bitcode_to_ir_text(graph.make_request< quxlang::llvm_postoptimize_query >(input).bitcode);
+        EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::observed_callback\" = common global"), std::string::npos);
+        EXPECT_NE(optimized.find("define linkonce_odr i32 @\"MODULE(RUNTIME)::phase_callback#{}_X0\""), std::string::npos);
+    }
 }
 
 TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_stepping)
 {
     rpnx::querygraph::scheduler scheduler;
     std::string source = R"QX(
+::write_only VAR I32;
+::initial_value STATIC I32 := 8;
+::local_callback STATIC CONST->PROCEDURE(@ARG I32: I32) := increment_value<-;
+
 ::increment_value FUNCTION(@ARG:value I32): I32
 {
   RETURN value + 1;
@@ -1360,9 +1418,9 @@ TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_st
 
 ::main FUNCTION(): I32
 {
-  IF (ACTIVE_STEPPING == 0)
-  {
-    RETURN increment_value(8);
+  write_only := initial_value;
+  IF (ACTIVE_STEPPING == 0) {
+    RETURN local_callback(initial_value);
   }
   RETURN increment_value(8);
 }
@@ -1373,14 +1431,7 @@ TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_st
         .component = quxlang::llvm_output_component::main_program,
     };
 
-    quxlang::source_bundle optimized_bundle = make_single_main_source_bundle(source);
-    // Function calls require the runtime's native exception dependencies.
-    std::filesystem::path testdata = QUXLANG_TESTS_TESTDDATA_PATH;
-    quxlang::source_bundle runtime = quxlang::load_bundle_sources_for_targets(testdata / "testbundle", std::set< std::string >{"linux-x64"});
-    quxlang::target_configuration target = runtime.targets.at("linux-x64");
-    target.module_configurations["main"].source = "main_x64";
-    optimized_bundle.targets.at("x64") = std::move(target);
-    optimized_bundle.module_sources.insert(runtime.module_sources.begin(), runtime.module_sources.end());
+    quxlang::source_bundle optimized_bundle = make_main_source_bundle_with_runtime(std::move(source));
     optimized_bundle.targets.at("x64").steppings = std::vector< quxlang::cpu_stepping_configuration >{
         quxlang::cpu_stepping_configuration{},
         quxlang::cpu_stepping_configuration{
@@ -1418,6 +1469,12 @@ TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_st
         std::string preoptimized_ir = quxlang::llvm_backend::bitcode_to_ir_text(preoptimized.bitcode);
         EXPECT_NE(postoptimized_ir, preoptimized_ir);
         EXPECT_NE(postoptimized_ir.find("ret i32 9"), std::string::npos);
+        EXPECT_NE(preoptimized_ir.find("@\"MODULE(main)::write_only\" = internal global"), std::string::npos);
+        EXPECT_NE(preoptimized_ir.find("@\"MODULE(main)::initial_value\" = internal constant"), std::string::npos);
+        EXPECT_NE(preoptimized_ir.find("define internal i32 @\"MODULE(main)::increment_value"), std::string::npos);
+        EXPECT_EQ(postoptimized_ir.find("@\"MODULE(main)::write_only\""), std::string::npos);
+        EXPECT_EQ(postoptimized_ir.find("@\"MODULE(main)::initial_value\""), std::string::npos);
+        EXPECT_EQ(postoptimized_ir.find("@\"MODULE(main)::local_callback\""), std::string::npos);
         EXPECT_EQ(preoptimized_ir.find("quxlang-component-local"), std::string::npos);
         EXPECT_FALSE(codegen.object_file.empty());
         EXPECT_NE(preoptimized_ir.find("section \".text_s1\""), std::string::npos);

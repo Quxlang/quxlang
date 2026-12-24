@@ -334,10 +334,10 @@ namespace quxlang::llvm_backend::detail
             }
         }
 
-        auto preoptimize() -> quxlang::llvm_backend::llvm_preoptimized_unit
+        auto preoptimize(std::set< quxlang::type_symbol > const& local_symbols) -> quxlang::llvm_backend::llvm_preoptimized_unit
         {
             target_lowering_scope const scope(*target_machine, *module, input.machine_target);
-            generate_module();
+            generate_module(local_symbols);
             verify_generated_module();
 
             if (quxlang::build_type_preoptimizes_procedures(input.machine_target.build_type) && input.partitioned && !input.owns_support_data)
@@ -345,7 +345,7 @@ namespace quxlang::llvm_backend::detail
                 if (input.root_is_component_local && !is_registered_suite_procedure(input.target_name))
                 {
                     // Definitions retain linkable names until every procedure has been aggregated.
-                    functions.at(input.target_name)->addFnAttr("quxlang-component-local");
+                    functions.at(input.target_name)->addFnAttr(local_symbols.contains(input.target_name) ? "quxlang-component-local" : "quxlang-shared-address");
                 }
                 module = optimize_module(*module, target_machine.get(), input.machine_target.build_type, llvm::ThinOrFullLTOPhase::ThinLTOPreLink);
             }
@@ -358,8 +358,41 @@ namespace quxlang::llvm_backend::detail
         }
 
     private:
+        /** Keeps support definitions linkable until all procedures have joined the component. */
+        void apply_component_storage_linkage(std::set< quxlang::type_symbol > const& local_symbols)
+        {
+            for (std::map< quxlang::type_symbol, llvm::GlobalVariable* > const* globals : {&mutable_globals, &constant_globals, &initguard_globals})
+            {
+                for (std::pair< quxlang::type_symbol const, llvm::GlobalVariable* > const& entry : *globals)
+                {
+                    llvm::GlobalVariable& global = *entry.second;
+                    if (global.isDeclaration())
+                    {
+                        continue;
+                    }
+                    quxlang::type_symbol const* owner = &entry.first;
+                    if (entry.first.type_is< quxlang::subsymbol >() && entry.first.get_as< quxlang::subsymbol >().name == "THREAD_DESTRUCTOR_NODE")
+                    {
+                        owner = &entry.first.get_as< quxlang::subsymbol >().of;
+                    }
+                    if (!local_symbols.contains(*owner))
+                    {
+                        continue;
+                    }
+                    if (input.partitioned)
+                    {
+                        global.setMetadata("quxlang-component-local", llvm::MDNode::get(context, {}));
+                    }
+                    else
+                    {
+                        global.setLinkage(llvm::GlobalValue::InternalLinkage);
+                    }
+                }
+            }
+        }
+
         /** Populates the LLVM module with every declaration, definition, global, and entrypoint in the input packet. */
-        void generate_module()
+        void generate_module(std::set< quxlang::type_symbol > const& local_symbols)
         {
             for (std::pair< quxlang::type_symbol const, std::reference_wrapper< quxlang::asm_callable const > > const& callable_entry : input.asm_callable_interfaces)
             {
@@ -461,12 +494,17 @@ namespace quxlang::llvm_backend::detail
                 emit_windows_start();
             }
 
+            if (input.owns_support_data && !local_symbols.empty())
+            {
+                apply_component_storage_linkage(local_symbols);
+            }
             if (input.whole_module && !input.partitioned && input.machine_target.build_type != quxlang::build_type::debug)
             {
                 for (std::pair< quxlang::type_symbol const, llvm::Function* > const& entry : functions)
                 {
                     llvm::Function* function = entry.second;
-                    if (!function->isDeclaration() && entry.first != input.target_name && !function->hasAddressTaken() && !input.assembly_referenced_procedures.contains(entry.first) && !is_registered_suite_procedure(entry.first))
+                    if (!function->isDeclaration() && entry.first != input.target_name && !input.assembly_referenced_procedures.contains(entry.first) &&
+                        !is_registered_suite_procedure(entry.first) && (!function->hasAddressTaken() || local_symbols.contains(entry.first)))
                     {
                         function->setLinkage(llvm::GlobalValue::InternalLinkage);
                         function->setComdat(nullptr);
@@ -587,22 +625,22 @@ namespace quxlang::llvm_backend::detail
         static auto optimize_module(llvm::Module const& source_module, llvm::TargetMachine* target_machine, quxlang::build_type build_type, llvm::ThinOrFullLTOPhase phase) -> std::unique_ptr< llvm::Module >
         {
             std::unique_ptr< llvm::Module > optimized_module = llvm::CloneModule(source_module);
-            std::vector< llvm::GlobalValue* > preserved_functions;
+            std::vector< llvm::GlobalValue* > preserved_definitions;
             for (llvm::Function& function : optimized_module->functions())
             {
                 if (!function.isDeclaration() && !function.hasAvailableExternallyLinkage() && !function.hasLocalLinkage())
                 {
-                    preserved_functions.push_back(&function);
+                    preserved_definitions.push_back(&function);
                 }
             }
             for (llvm::GlobalVariable& global : optimized_module->globals())
             {
                 if (!global.isDeclaration() && !global.hasLocalLinkage())
                 {
-                    preserved_functions.push_back(&global);
+                    preserved_definitions.push_back(&global);
                 }
             }
-            llvm::appendToUsed(*optimized_module, preserved_functions);
+            llvm::appendToUsed(*optimized_module, preserved_definitions);
 
             llvm::PipelineTuningOptions tuning;
             llvm::OptimizationLevel level = llvm::OptimizationLevel::O3;
@@ -4182,6 +4220,15 @@ namespace quxlang::llvm_backend::detail
             return global;
         }
 
+        /** Gives the destructor registration node the storage duration and linkage of its thread-local object. */
+        auto get_or_create_thread_destructor_node(quxlang::type_symbol const& symbol) -> llvm::GlobalVariable*
+        {
+            quxlang::subsymbol node{.of = symbol, .name = "THREAD_DESTRUCTOR_NODE"};
+            llvm::GlobalVariable* global = get_or_create_coalesced_zero_initialized_global(node, value_storage_type(quxlang::llvm_backend::runtime_thread_destructor_node_type()));
+            apply_access_class(global, quxlang::vmir2::access_class::thread);
+            return global;
+        }
+
         /**
          * Returns the LLVM global symbol name used for the initguard protecting one global.
          */
@@ -4875,10 +4922,8 @@ namespace quxlang::llvm_backend::detail
                         }
                         else if (instruction.type_is< quxlang::vmir2::thread_destructor_register >())
                         {
-                            quxlang::type_symbol symbol = instruction.get_as< quxlang::vmir2::thread_destructor_register >().symbol;
-                            quxlang::type_symbol node = quxlang::subsymbol{.of = symbol, .name = "THREAD_DESTRUCTOR_NODE"};
-                            llvm::GlobalVariable* global = get_or_create_coalesced_zero_initialized_global(node, value_storage_type(quxlang::llvm_backend::runtime_thread_destructor_node_type()));
-                            apply_access_class(global, quxlang::vmir2::access_class::thread);
+                            quxlang::type_symbol const& symbol = instruction.get_as< quxlang::vmir2::thread_destructor_register >().symbol;
+                            get_or_create_thread_destructor_node(symbol);
                             get_or_create_initguard_global(symbol, quxlang::vmir2::access_class::thread);
                         }
                     }
@@ -8121,14 +8166,7 @@ namespace quxlang::llvm_backend::detail
         {
             (void)state;
             (void)current_block;
-            quxlang::type_symbol const node_symbol = quxlang::subsymbol{
-                .of = instruction.symbol,
-                .name = "THREAD_DESTRUCTOR_NODE",
-            };
-            llvm::GlobalVariable* const node = get_or_create_coalesced_zero_initialized_global(
-                node_symbol,
-                value_storage_type(quxlang::llvm_backend::runtime_thread_destructor_node_type()));
-            apply_access_class(node, quxlang::vmir2::access_class::thread);
+            llvm::GlobalVariable* const node = get_or_create_thread_destructor_node(instruction.symbol);
             llvm::GlobalVariable* const guard = get_or_create_initguard_global(instruction.symbol, quxlang::vmir2::access_class::thread);
 
             if (!instruction.deinitializer.type_is< quxlang::instanciation_reference >())
@@ -11121,12 +11159,22 @@ auto quxlang::llvm_backend::aggregate_function_modules(llvm_preoptimized_unit co
             throw semantic_compilation_error("Failed to aggregate LLVM procedure module");
         }
     }
+    for (llvm::GlobalVariable& global : module->globals())
+    {
+        if (global.getMetadata("quxlang-component-local"))
+        {
+            global.setMetadata("quxlang-component-local", nullptr);
+            global.setLinkage(llvm::GlobalValue::InternalLinkage);
+            global.setComdat(nullptr);
+        }
+    }
     for (llvm::Function& function : *module)
     {
-        if (function.hasFnAttribute("quxlang-component-local"))
+        bool const shared_address = function.hasFnAttribute("quxlang-shared-address");
+        if (shared_address || function.hasFnAttribute("quxlang-component-local"))
         {
-            function.removeFnAttr("quxlang-component-local");
-            if (!function.hasAddressTaken())
+            function.removeFnAttr(shared_address ? "quxlang-shared-address" : "quxlang-component-local");
+            if (!shared_address || !function.hasAddressTaken())
             {
                 function.setLinkage(llvm::GlobalValue::InternalLinkage);
                 function.setComdat(nullptr);
@@ -11140,10 +11188,10 @@ auto quxlang::llvm_backend::aggregate_function_modules(llvm_preoptimized_unit co
     };
 }
 
-auto quxlang::llvm_backend::llvm_backend::preoptimize(quxlang::llvm_backend::llvm_compilable_unit const& input) const -> quxlang::llvm_backend::llvm_preoptimized_unit
+auto quxlang::llvm_backend::llvm_backend::preoptimize(quxlang::llvm_backend::llvm_compilable_unit const& input, std::set< type_symbol > const& component_local_symbols) const -> quxlang::llvm_backend::llvm_preoptimized_unit
 {
     detail::llvm_module_codegen codegen(input);
-    return codegen.preoptimize();
+    return codegen.preoptimize(component_local_symbols);
 }
 
 auto quxlang::llvm_backend::llvm_backend::postoptimize(quxlang::llvm_backend::llvm_preoptimized_unit const& input) const -> quxlang::llvm_backend::llvm_postoptimized_unit

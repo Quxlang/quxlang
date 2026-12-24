@@ -128,6 +128,10 @@ namespace quxlang::parsers
         }
         else if (skip_keyword_if_is(pos, end, "MAIN_FUNCTION_ARRAY"))
         {
+            if (!ctx.parsing_runtime_module)
+            {
+                throw syntax_compilation_error("MAIN_FUNCTION_ARRAY can only be named by the runtime module");
+            }
             output = builtin_symbol{.name = "MAIN_FUNCTION_ARRAY"};
         }
         else if (skip_keyword_if_is(pos, end, "POST_DETECT_FUNCTION_ARRAY"))

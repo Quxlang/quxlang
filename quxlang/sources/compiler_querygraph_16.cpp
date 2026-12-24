@@ -6,6 +6,7 @@
 #include <quxlang/queries/specs/cortado_output_binary_artifact_spec.hpp>
 #include <quxlang/queries/specs/llvm_compilation_unit_identities_spec.hpp>
 #include <quxlang/queries/specs/llvm_compiler_builtin_manifest_spec.hpp>
+#include <quxlang/queries/specs/llvm_component_local_symbols_spec.hpp>
 #include <quxlang/queries/specs/llvm_function_module_spec.hpp>
 #include <quxlang/queries/specs/llvm_output_binary_artifact_spec.hpp>
 #include <quxlang/queries/specs/llvm_output_component_identities_spec.hpp>
@@ -47,6 +48,8 @@ auto quxlang::detail::register_compiler_querygraph_handlers_14(compiler_querygra
     graph.register_memoized_handler< class_type_spec >(class_type_impl);
     graph.register_memoized_handler< cortado_output_binary_artifact_spec >(cortado_output_binary_artifact_impl);
     graph.register_memoized_handler< llvm_compiler_builtin_manifest_spec >(llvm_compiler_builtin_manifest_impl);
+    graph.register_memoized_handler< llvm_global_is_local_to_component_spec >(llvm_global_is_local_to_component_impl);
+    graph.register_memoized_handler< llvm_procedure_is_local_to_component_spec >(llvm_procedure_is_local_to_component_impl);
     graph.register_memoized_handler< llvm_output_component_identities_spec >(llvm_output_component_identities_impl);
     graph.register_memoized_handler< llvm_post_codegen_spec >(llvm_post_codegen_impl);
     graph.register_memoized_handler< llvm_postoptimize_spec >(llvm_postoptimize_impl);

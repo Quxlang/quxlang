@@ -144,7 +144,7 @@ namespace
      */
     auto compile_llvm_packet_for_test(quxlang::llvm_backend::llvm_backend const& backend, quxlang::llvm_backend::llvm_compilable_unit const& packet) -> llvm_compilation_inspection
     {
-        quxlang::llvm_backend::llvm_preoptimized_unit preoptimized = backend.preoptimize(packet);
+        quxlang::llvm_backend::llvm_preoptimized_unit preoptimized = backend.preoptimize(packet, {});
         quxlang::llvm_backend::llvm_postoptimized_unit postoptimized = backend.postoptimize(preoptimized);
         quxlang::llvm_backend::llvm_post_codegen_unit post_codegen = backend.post_codegen(postoptimized);
 
@@ -1398,6 +1398,13 @@ TEST(vmir2_parser, parse_get_underyling_storage)
 
 TEST(parsing, parse_asm_object_ref_main_function_array_operand)
 {
+    EXPECT_THROW(parse_file_text(R"QX(
+::main FUNCTION(): I32
+{
+  RETURN MAIN_FUNCTION_ARRAY[0]();
+}
+)QX"), quxlang::compilation_error);
+
     quxlang::ast2_file_declaration const file = parse_runtime_file_text(R"QX(
 ::PROGRAM_START ASM_PROCEDURE X64
 {
@@ -6551,7 +6558,7 @@ TEST(llvm_backend, fixed_integer_subtraction_rejects_different_operand_widths)
     quxlang::llvm_backend::llvm_backend backend;
     try
     {
-        (void)backend.preoptimize(packet);
+        (void)backend.preoptimize(packet, {});
         FAIL() << "LLVM lowering accepted fixed-integer subtraction with different operand widths";
     }
     catch (quxlang::compiler_bug const& error)
