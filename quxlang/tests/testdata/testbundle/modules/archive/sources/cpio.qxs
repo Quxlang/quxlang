@@ -1,0 +1,254 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::cpio_format ENUM [newc DEFAULT, crc, odc];
+
+PRIVATE(MODULE)
+{
+  DOC <$ The CPIO crc format specifies an unsigned byte sum modulo 2^32. $>
+  ::cpio_sum FUNCTION(@ARG:bytes io::buffer_const_ref): U32
+  {
+    VAR result U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(bytes.size) DO {
+      result += bytes.data[index] AS U8 AS U32;
+    }
+    RETURN result;
+  }
+
+  ::cpio_record FUNCTION(@output MUT& io::byte_writer, @start SZ, @format cpio_format,
+    @item CONST& entry, @path CONST& std::string, @inode SZ, @mode U32,
+    @links U64 DEFAULT(1), @omit_data BOOL DEFAULT(FALSE))
+  {
+    VAR data := item.data.bytes();
+    IF (omit_data) {
+      data := io::buffer_const_ref();
+    }
+    IF (item.kind == entry_kind::directory) {
+      links := 2;
+    }
+    VAR name_size := (path.size() AS U64) +? 1;
+    IF (format == cpio_format::odc) {
+      output.write("070707000000");
+      write_digits(@output output, @value inode AS U64, @base 8, @width 6);
+      write_digits(@output output, @value mode AS U64, @base 8, @width 6);
+      write_digits(@output output, @value item.user_id AS U64, @base 8, @width 6);
+      write_digits(@output output, @value item.group_id AS U64, @base 8, @width 6);
+      write_digits(@output output, @value links, @base 8, @width 6);
+      output.write("000000");
+      write_digits(@output output, @value item.modified AS U64, @base 8, @width 11);
+      write_digits(@output output, @value name_size, @base 8, @width 6);
+      write_digits(@output output, @value data.size AS U64, @base 8, @width 11);
+    } ELSE {
+      VAR checksum U32;
+      IF (format == cpio_format::crc) {
+        output.write("070702");
+        IF (item.kind == entry_kind::regular_file) {
+          checksum := cpio_sum(data);
+        }
+      } ELSE {
+        output.write("070701");
+      }
+      write_digits(@output output, @value inode AS U64, @base 16, @width 8);
+      write_digits(@output output, @value mode AS U64, @base 16, @width 8);
+      write_digits(@output output, @value item.user_id AS U64, @base 16, @width 8);
+      write_digits(@output output, @value item.group_id AS U64, @base 16, @width 8);
+      write_digits(@output output, @value links, @base 16, @width 8);
+      write_digits(@output output, @value item.modified AS U64, @base 16, @width 8);
+      write_digits(@output output, @value data.size AS U64, @base 16, @width 8);
+      // Device and special device major and minor numbers.
+      output.write("00000000000000000000000000000000");
+      write_digits(@output output, @value name_size, @base 16, @width 8);
+      write_digits(@output output, @value checksum AS U64, @base 16, @width 8);
+    }
+    write_text(@output output, @value path);
+    output.write_byte(0);
+    IF (format != cpio_format::odc) {
+      align_output(@output output, @start start, @alignment 4);
+    }
+    output.write(data);
+    IF (format != cpio_format::odc) {
+      align_output(@output output, @start start, @alignment 4);
+    }
+  }
+
+  ::cpio_link STRUCT
+  {
+    .owner VAR SZ;
+    .last VAR SZ;
+    .count VAR U64;
+  }
+
+  DOC <$ The first path owns the file data. Each following hard link refers to
+    that earlier path. Newc stores the data on the last record of the group. $>
+  ::cpio_links FUNCTION(@ARG:files CONST& entries): std::dynarr#cpio_link
+  {
+    VAR result std::dynarr#cpio_link;
+    VAR paths std::map#(@INDEX std::string, @VALUE SZ);
+    result.resize(files.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      VAR item CONST& entry := files[index];
+      result[index].owner := index;
+      result[index].last := index;
+      result[index].count := 1;
+      IF (item.kind == entry_kind::regular_file) {
+        IF (paths.insert(@key item.path, @value index) == FALSE) {
+          THROW invalid_archive();
+        }
+      } ELSE IF (item.kind == entry_kind::hard_link) {
+        VAR target := text(item.data.bytes());
+        IF (paths.contains(@key target) == FALSE || target == item.path) {
+          THROW invalid_archive();
+        }
+        VAR owner := paths.at(@key target);
+        result[index].owner := owner;
+        result[owner].last := index;
+        result[owner].count++;
+      }
+    }
+    RETURN MOVE(result);
+  }
+
+  ::cpio_number FUNCTION(@source MUT& cursor, @octal BOOL, @width SZ DEFAULT(6)): U64
+  {
+    IF (octal) {
+      RETURN read_digits(@field source.take(width), @base 8);
+    }
+    RETURN read_digits(@field source.take(8), @base 16);
+  }
+}
+
+DOC <$ The writer assigns consecutive inode numbers in input order. $>
+::write_cpio FUNCTION(@files CONST& entries, @output MUT& io::byte_writer,
+  @format cpio_format DEFAULT(cpio_format::newc))
+{
+  VAR start := output.size();
+  TRY {
+    VAR links std::dynarr#cpio_link;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      IF (files[index].kind == entry_kind::hard_link) {
+        links := cpio_links(files);
+        BREAK;
+      }
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      VAR item CONST& entry := files[index];
+      validate_entry(item);
+      IF (item.path == "TRAILER!!!") {
+        THROW invalid_archive();
+      }
+      IF (links.size() == 0) {
+        cpio_record(@output output, @start start, @format format, @item item, @path item.path,
+          @inode index + 1, @mode unix_mode(item));
+      } ELSE {
+        VAR owner := links[index].owner;
+        VAR group := links[owner];
+        cpio_record(@output output, @start start, @format format, @item files[owner], @path item.path,
+          @inode owner + 1, @mode unix_mode(files[owner]), @links group.count,
+          @omit_data format != cpio_format::odc && group.last != index);
+      }
+    }
+    VAR trailer entry :(@path "TRAILER!!!", @permissions 0);
+    cpio_record(@output output, @start start, @format format, @item trailer, @path trailer.path, @inode 0, @mode 0);
+    align_output(@output output, @start start, @alignment 512);
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+::read_cpio FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits())): entries
+{
+  VAR source cursor :(input);
+  VAR result entries;
+  VAR owners std::map#(@INDEX U128, @VALUE SZ);
+  LOOP WHILE (source.remaining() != 0) DO {
+    VAR magic := source.take(6);
+    VAR octal := magic.content_equals("070707");
+    VAR checksum_present := magic.content_equals("070702");
+    IF (octal == FALSE && checksum_present == FALSE && magic.content_equals("070701") == FALSE) {
+      THROW invalid_archive();
+    }
+    VAR item entry;
+    VAR device U64;
+    IF (octal) {
+      device := cpio_number(@source source, @octal TRUE);
+    }
+    VAR inode := cpio_number(@source source, @octal octal);
+    VAR mode := field32(cpio_number(@source source, @octal octal));
+    item.user_id := field32(cpio_number(@source source, @octal octal));
+    item.group_id := field32(cpio_number(@source source, @octal octal));
+    VAR links := cpio_number(@source source, @octal octal);
+    IF (octal) {
+      cpio_number(@source source, @octal TRUE);
+    }
+    item.modified := field32(cpio_number(@source source, @octal octal, @width 11));
+    VAR size SZ;
+    VAR name_size SZ;
+    VAR checksum U32;
+    IF (octal) {
+      name_size := field_size(cpio_number(@source source, @octal TRUE));
+      size := field_size(cpio_number(@source source, @octal TRUE, @width 11));
+    } ELSE {
+      size := field_size(cpio_number(@source source, @octal FALSE));
+      device := cpio_number(@source source, @octal FALSE) #++ 32;
+      device #||= cpio_number(@source source, @octal FALSE);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+        cpio_number(@source source, @octal FALSE);
+      }
+      name_size := field_size(cpio_number(@source source, @octal FALSE));
+      checksum := field32(cpio_number(@source source, @octal FALSE));
+    }
+    VAR name := source.take(name_size);
+    IF (name_size < 2 || name.data[name_size - 1] != 0) {
+      THROW invalid_archive();
+    }
+    item.path := text(name.subrange(@offset 0, @size name_size - 1));
+    IF (octal == FALSE) {
+      source.align(4);
+    }
+    IF (item.path == "TRAILER!!!") {
+      IF (size != 0 || checksum != 0) {
+        THROW invalid_archive();
+      }
+      require_zeros(source.take(source.remaining()));
+      RETURN MOVE(result);
+    }
+    set_unix_mode(@item item, @mode mode);
+    VAR data := source.take(size);
+    IF (checksum_present && (item.kind == entry_kind::regular_file || checksum != 0)) {
+      IF (cpio_sum(data) != checksum) {
+        THROW invalid_archive();
+      }
+    }
+    VAR identity := ((device AS U128) #++ 32) #|| (inode AS U128);
+    IF (links > 1 && item.kind == entry_kind::regular_file &&
+        owners.insert(@key identity, @value result.size()) == FALSE) {
+      VAR owner MUT& entry := result[owners.at(@key identity)];
+      limits.consume(owner.path.size());
+      IF (data.size != 0) {
+        IF (owner.data.size() == 0) {
+          IF (data.size > limits.max_bytes) {
+            THROW archive_limit_exceeded();
+          }
+          limits.max_bytes -= data.size;
+          owner.data.write(data);
+        } ELSE IF (owner.data.bytes().content_equals(data) == FALSE) {
+          THROW invalid_archive();
+        }
+      }
+      item.kind := entry_kind::hard_link;
+      write_text(@output item.data, @value owner.path);
+    } ELSE {
+      limits.consume(size);
+      item.data.write(data);
+    }
+    validate_entry(item);
+    result.push_back(MOVE(item));
+    IF (octal == FALSE) {
+      source.align(4);
+    }
+  }
+  THROW invalid_archive();
+}

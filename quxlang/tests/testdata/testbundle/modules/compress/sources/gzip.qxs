@@ -11,12 +11,69 @@ DOC <$ Appends one gzip member with a fixed Huffman DEFLATE block. Input storage
     output.reserve(header.SIZE() +? deflate_capacity(input.size) +? 8);
   }
   output.write(io::buffer_const_ref(@data header[&0], @size 10));
-  deflate_block(@input input, @output output);
+  write_deflate(@input input, @output output);
   VAR crc := crc32(input);
   LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
     output.write_byte((crc #-- (index * 8)) AS PARTIAL U8 AS BYTE);
   }
   LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
     output.write_byte((input.size #-- (index * 8)) AS PARTIAL U8 AS BYTE);
+  }
+}
+
+PRIVATE(MODULE) ::gzip_header FUNCTION(@source MUT& inflate_input)
+{
+  VAR start := source.offset;
+  IF (source.octet() != 31 || source.octet() != 139 || source.octet() != 8) {
+    THROW invalid_stream();
+  }
+  VAR flags := source.octet();
+  IF ((flags #&& 224) != 0) {
+    THROW invalid_stream();
+  }
+  source.take(6);
+  IF ((flags #&& 4) != 0) {
+    VAR size := source.little_endian(2);
+    source.take(size AS SZ);
+  }
+  // The original name and comment are independent zero-terminated fields.
+  IF ((flags #&& 8) != 0) {
+    LOOP WHILE (source.octet() != 0) DO {}
+  }
+  IF ((flags #&& 16) != 0) {
+    LOOP WHILE (source.octet() != 0) DO {}
+  }
+  IF ((flags #&& 2) != 0) {
+    VAR checksum := crc32(source.input.subrange(@offset start, @size source.offset - start));
+    IF (source.little_endian(2) != (checksum #&& 65535)) {
+      THROW invalid_stream();
+    }
+  }
+}
+
+DOC <$ Appends the concatenated contents of one or more complete gzip members.
+  Each member has an independent history. The output limit applies to their sum. $>
+::read_gzip FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+{
+  VAR start := output.size();
+  TRY {
+    VAR source inflate_input;
+    source.input := input;
+    LOOP WHILE (TRUE) DO {
+      gzip_header(@source source);
+      VAR member := output.size();
+      inflate(@source source, @output output, @max_bytes max_bytes - (member - start));
+      VAR bytes := output.bytes().subrange(@offset member);
+      IF (source.little_endian(4) != crc32(bytes) || source.little_endian(4) != (bytes.size AS PARTIAL U32)) {
+        THROW invalid_stream();
+      }
+      IF (source.offset == input.size) {
+        RETURN;
+      }
+    }
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
   }
 }

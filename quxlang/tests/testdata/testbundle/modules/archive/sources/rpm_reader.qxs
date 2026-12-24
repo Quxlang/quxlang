@@ -1,0 +1,213 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The immutable region includes the entire index. The trailer occupies
+    the last sixteen bytes of the store and is excluded from the tag values. $>
+  ::rpm_header_view STRUCT
+  {
+    .bytes VAR io::buffer_const_ref;
+    .index VAR io::buffer_const_ref;
+    .store VAR io::buffer_const_ref;
+
+    .CONSTRUCTOR FUNCTION(@source MUT& cursor, @region U32)
+    {
+      VAR start := source.position;
+      IF (source.big(4) != 2393761793 || source.big(4) != 0) {
+        THROW invalid_archive();
+      }
+      VAR count := source.big(4) AS SZ;
+      VAR size := source.big(4) AS SZ;
+      IF (count == 0 || count > (source.remaining() / 16) || count > 134217727 || size < 16) {
+        THROW invalid_archive();
+      }
+      VAR fields cursor :(source.take(count * 16));
+      .store := source.take(size - 16);
+      VAR trailer cursor :(source.take(16));
+      IF (fields.big(4) != region || fields.big(4) != 7 || (fields.big(4) AS SZ) != .store.size ||
+          fields.big(4) != 16 || trailer.big(4) != region || trailer.big(4) != 7 ||
+          trailer.big(4) != (0 AS U32) - (count * 16 AS CHECKED U32) || trailer.big(4) != 16) {
+        THROW invalid_archive();
+      }
+      .bytes := source.bytes.subrange(@offset start, @size source.position - start);
+      .index := fields.take(fields.remaining());
+      .validate_index();
+    }
+
+    .validate_index FUNCTION() CONST
+    {
+      VAR fields cursor :(.index);
+      VAR previous U32;
+      VAR end SZ;
+      LOOP WHILE (fields.remaining() != 0) DO {
+        VAR id := fields.big(4);
+        VAR type := fields.big(4);
+        VAR offset := fields.big(4) AS SZ;
+        VAR count := fields.big(4) AS SZ;
+        IF (id <= previous || offset < end || offset >= .store.size || count == 0 || type < 1 || type > 9) {
+          THROW invalid_archive();
+        }
+        previous := id;
+        IF (type == 6 || type == 8 || type == 9) {
+          IF (type == 6 && count != 1) {
+            THROW invalid_archive();
+          }
+          end := offset;
+          LOOP WHILE (count != 0) DO {
+            IF (end == .store.size) {
+              THROW invalid_archive();
+            }
+            IF (.store.data[end] == 0) {
+              count--;
+            }
+            end++;
+          }
+        } ELSE {
+          VAR width SZ := 1;
+          IF (type >= 3 && type <= 5) {
+            width := (1 AS SZ) #++ ((type - 2) AS SZ);
+          }
+          IF (offset % width != 0 || count > ((.store.size - offset) / width)) {
+            THROW invalid_archive();
+          }
+          end := offset + count * width;
+        }
+      }
+    }
+
+    .field FUNCTION(@id U32, @type U32, @count SZ DEFAULT(0)) CONST: io::buffer_const_ref
+    {
+      VAR fields cursor :(.index);
+      LOOP WHILE (fields.remaining() != 0) DO {
+        VAR tag := fields.big(4);
+        VAR encoding := fields.big(4);
+        VAR offset := fields.big(4) AS SZ;
+        VAR length := fields.big(4) AS SZ;
+        IF (tag == id) {
+          IF (encoding != type || (count != 0 && count != length)) {
+            THROW invalid_archive();
+          }
+          VAR end := .store.size;
+          IF (fields.remaining() != 0) {
+            fields.take(8);
+            end := fields.big(4) AS SZ;
+          }
+          RETURN .store.subrange(@offset offset, @size end - offset);
+        }
+      }
+      RETURN io::buffer_const_ref();
+    }
+
+    .string FUNCTION(@id U32, @type U32 DEFAULT(6), @optional BOOL DEFAULT(FALSE)) CONST: std::string
+    {
+      VAR field := .field(@id id, @type type);
+      IF (field.size == 0 && optional == FALSE) {
+        THROW invalid_archive();
+      }
+      RETURN text(until_zero(field));
+    }
+
+    .integer FUNCTION(@id U32, @fallback U32) CONST: U32
+    {
+      VAR field cursor :(.field(@id id, @type 4, @count 1));
+      IF (field.remaining() == 0) {
+        RETURN fallback;
+      }
+      RETURN field.big(4);
+    }
+  }
+
+  ::verify_rpm_digests FUNCTION(@signature CONST& rpm_header_view, @header CONST& rpm_header_view,
+    @payload io::buffer_const_ref)
+  {
+    VAR header_digest := signature.string(@id 273, @optional TRUE);
+    IF (header_digest.size() != 0 && header_digest != rpm_sha256(header.bytes)) {
+      THROW invalid_archive();
+    }
+    VAR legacy_header := signature.string(@id 269, @optional TRUE);
+    IF (legacy_header.size() != 0 && legacy_header != rpm_sha1(header.bytes)) {
+      THROW invalid_archive();
+    }
+    VAR legacy := signature.field(@id 1004, @type 7, @count 16);
+    IF (legacy.size != 0) {
+      VAR hash rpm_legacy_checksum;
+      hash.update(header.bytes);
+      hash.update(payload);
+      VAR digest io::byte_writer;
+      hash.finish(@output digest);
+      IF (legacy.subrange(@offset 0, @size 16).content_equals(digest.bytes()) == FALSE) {
+        THROW invalid_archive();
+      }
+    }
+    VAR payload_digest := header.string(@id 5092, @type 8, @optional TRUE);
+    IF (payload_digest.size() != 0) {
+      IF (header.integer(@id 5093, @fallback 8) != 8) {
+        THROW unsupported_archive();
+      }
+      IF (payload_digest != rpm_sha256(payload)) {
+        THROW invalid_archive();
+      }
+    }
+  }
+}
+
+DOC <$ This function reads the metadata and CPIO contents of a binary RPM.
+  It checks the stored digests but does not authenticate package signatures. $>
+::read_rpm FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits()),
+  @max_cpio_bytes SZ DEFAULT((0 AS SZ) #!!)): rpm_package
+{
+  VAR source cursor :(input);
+  IF (source.big(4) != 3987467995) {
+    THROW invalid_archive();
+  }
+  IF (source.big(1) != 3 || source.big(1) != 0 || source.big(2) != 0) {
+    THROW unsupported_archive();
+  }
+  source.take(88);
+  VAR signature rpm_header_view :(@source source, @region 62);
+  source.align(8);
+  VAR header rpm_header_view :(@source source, @region 63);
+  VAR payload := source.take(source.remaining());
+  VAR signed_size := signature.integer(@id 1000, @fallback 0);
+  IF (signed_size != 0 && (signed_size AS U64) != (header.bytes.size AS U64) + (payload.size AS U64)) {
+    THROW invalid_archive();
+  }
+  verify_rpm_digests(@signature signature, @header header, @payload payload);
+  IF (header.string(@id 1124) != "cpio") {
+    THROW unsupported_archive();
+  }
+  VAR result rpm_package;
+  result.metadata.name := header.string(@id 1000);
+  result.metadata.version := header.string(@id 1001);
+  result.metadata.release := header.string(@id 1002);
+  result.metadata.architecture := header.string(@id 1022);
+  result.metadata.license := header.string(@id 1014);
+  result.metadata.summary := header.string(@id 1004, @type 9);
+  result.metadata.description := header.string(@id 1005, @type 9);
+  result.metadata.build_time := header.integer(@id 1006, @fallback 0);
+  VAR method := header.string(@id 1125, @optional TRUE);
+  VAR expanded io::byte_writer;
+  IF (method == "gzip") {
+    compress::read_gzip(@input payload, @output expanded, @max_bytes max_cpio_bytes);
+    payload := expanded.bytes();
+  } ELSE IF (method.size() != 0 && method != "none") {
+    THROW unsupported_archive();
+  }
+  IF (payload.size > max_cpio_bytes) {
+    THROW archive_limit_exceeded();
+  }
+  VAR archive_size := signature.integer(@id 1007, @fallback 0);
+  IF (archive_size != 0 && (archive_size AS SZ) != payload.size) {
+    THROW invalid_archive();
+  }
+  VAR digest := header.string(@id 5097, @type 8, @optional TRUE);
+  IF (digest.size() != 0 && digest != rpm_sha256(payload)) {
+    THROW invalid_archive();
+  }
+  result.files := read_cpio(@input payload, @limits limits);
+  RETURN MOVE(result);
+}

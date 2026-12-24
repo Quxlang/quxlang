@@ -8,7 +8,12 @@ DOC <$ Appends an RFC 1950 stream with a 32 KiB window and no preset dictionary.
 {
   output.write_byte(120);
   output.write_byte(1);
-  deflate_block(@input input, @output output);
+  write_deflate(@input input, @output output);
+  output.number(@value adler32(input) AS U64, @width 4);
+}
+
+PRIVATE(MODULE) ::adler32 FUNCTION(@ARG:input io::buffer_const_ref): U32
+{
   VAR first U32 := 1;
   VAR second U32;
   VAR position SZ;
@@ -26,6 +31,35 @@ DOC <$ Appends an RFC 1950 stream with a 32 KiB window and no preset dictionary.
     second %= 65521;
     position += count;
   }
-  output.number(@value second AS U64, @width 2);
-  output.number(@value first AS U64, @width 2);
+  RETURN (second #++ 16) #|| first;
+}
+
+DOC <$ Appends one zlib stream without a preset dictionary. The decoder observes
+  the window size in the stream header and verifies the Adler-32 trailer. $>
+::read_zlib FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+{
+  VAR start := output.size();
+  TRY {
+    VAR source inflate_input;
+    source.input := input;
+    VAR method := source.octet();
+    VAR flags := source.octet();
+    IF ((method #&& 15) != 8 || method > 120 || (flags #&& 32) != 0 ||
+        (method * 256 + flags) % 31 != 0) {
+      THROW invalid_stream();
+    }
+    VAR window := (256 AS SZ) #++ ((method #-- 4) AS SZ);
+    inflate(@source source, @output output, @max_bytes max_bytes, @window window);
+    VAR checksum U32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      checksum := (checksum #++ 8) #|| source.octet();
+    }
+    IF (source.offset != input.size || checksum != adler32(output.bytes().subrange(@offset start))) {
+      THROW invalid_stream();
+    }
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
 }

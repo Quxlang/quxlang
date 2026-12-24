@@ -1,0 +1,414 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+
+DOC <$ The metadata describes a binary RPM package. The architecture defaults
+  to noarch. The build time is an explicit Unix timestamp. $>
+::rpm_metadata STRUCT
+{
+  .name VAR std::string;
+  .version VAR std::string;
+  .release VAR std::string;
+  .architecture VAR std::string;
+  .license VAR std::string;
+  .summary VAR std::string;
+  .description VAR std::string;
+  .build_time VAR U32;
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@name std::string, @version std::string, @summary std::string, @license std::string,
+    @release std::string DEFAULT("1"), @architecture std::string DEFAULT("noarch"),
+    @description std::string DEFAULT(""), @build_time U32 DEFAULT(0))
+  {
+    .name <-> name;
+    .version <-> version;
+    .release <-> release;
+    .architecture <-> architecture;
+    .license <-> license;
+    .summary <-> summary;
+    .description <-> description;
+    IF (.description.size() == 0) {
+      .description := .summary;
+    }
+    .build_time := build_time;
+  }
+}
+
+::rpm_package STRUCT
+{
+  .metadata VAR rpm_metadata;
+  .files VAR entries;
+}
+
+PRIVATE(MODULE)
+{
+  ::rpm_index_entry FUNCTION(@output MUT& io::byte_writer, @tag U32, @type U32, @offset U32, @count U32)
+  {
+    output.number(@value tag AS U64, @width 4);
+    output.number(@value type AS U64, @width 4);
+    output.number(@value offset AS U64, @width 4);
+    output.number(@value count AS U64, @width 4);
+  }
+
+  DOC <$ Each header contains a sorted index and a separate data store.
+    Offsets are relative to the store. The leading region tag points to a
+    trailer whose signed offset is the negative size of the entire index. $>
+  ::rpm_header STRUCT
+  {
+    .index VAR io::byte_writer;
+    .store VAR io::byte_writer;
+
+    .tag FUNCTION(@id U32, @type U32, @count SZ DEFAULT(1)) MUT
+    {
+      IF (type == 3) {
+        align_output(@output .store, @start 0, @alignment 2);
+      } ELSE IF (type == 4) {
+        align_output(@output .store, @start 0, @alignment 4);
+      }
+      rpm_index_entry(@output .index, @tag id, @type type, @offset field32(.store.size() AS U64),
+        @count field32(count AS U64));
+    }
+
+    .integer FUNCTION(@id U32, @value U64) MUT
+    {
+      .tag(@id id, @type 4);
+      .store.number(@value field32(value) AS U64, @width 4);
+    }
+
+    .append_string FUNCTION(@ARG:value CONST& std::string) MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+        IF (value[index] == 0) {
+          THROW invalid_archive();
+        }
+        .store.write_byte(value[index]);
+      }
+      .store.write_byte(0);
+    }
+
+    .string FUNCTION(@id U32, @value CONST& std::string, @type U32 DEFAULT(6)) MUT
+    {
+      .tag(@id id, @type type);
+      .append_string(value);
+    }
+
+    .write FUNCTION(@output MUT& io::byte_writer, @region U32) CONST
+    {
+      VAR index_size := field32((.index.size() AS U64) + 16);
+      VAR store_size := field32(.store.size() AS U64);
+      output.number(@value 2393761793, @width 4);
+      output.extend(4);
+      output.number(@value (index_size / 16) AS U64, @width 4);
+      output.number(@value (store_size AS U64) + 16, @width 4);
+      rpm_index_entry(@output output, @tag region, @type 7, @offset store_size, @count 16);
+      output.write(.index.bytes());
+      output.write(.store.bytes());
+      rpm_index_entry(@output output, @tag region, @type 7, @offset (0 AS U32) - index_size, @count 16);
+    }
+  }
+
+  ::rpm_file STRUCT
+  {
+    .source VAR SZ;
+    .path VAR std::string;
+    .base_name VAR std::string;
+    .directory VAR SZ;
+  }
+
+  DOC <$ RPM uses absolute header paths, split into a directory index and a
+    basename. The CPIO payload uses the same sorted paths with a leading dot. $>
+  ::rpm_manifest STRUCT
+  {
+    .records VAR std::dynarr#rpm_file;
+    .directories VAR std::dynarr#std::string;
+    .size VAR U64;
+
+    .build FUNCTION(@files CONST& entries) MUT
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+        VAR item CONST& entry := files[index];
+        validate_entry(item);
+        IF (item.user_id != 0 || item.group_id != 0 || item.kind == entry_kind::hard_link) {
+          THROW unsupported_archive();
+        }
+        VAR first := package_path(item.path);
+        VAR end := item.path.size();
+        IF (item.kind == entry_kind::directory && item.path[end - 1] == 47) {
+          end--;
+        }
+        IF (first >= end || item.path[end - 1] == 47) {
+          THROW invalid_archive();
+        }
+        VAR record rpm_file;
+        record.source := index;
+        record.path.push_back(47);
+        LOOP VALUE(position SZ) FROM(first) UNTIL(end) DO {
+          record.path.push_back(item.path[position]);
+        }
+        .records.push_back(MOVE(record));
+        .size := .size +? (item.data.size() AS U64);
+      }
+      AUTO path := -< (@ARG:record CONST& rpm_file): CONST& std::string = record.path;
+      std::sort(@range .records, @projection path);
+      VAR indexes std::map#(@INDEX std::string, @VALUE SZ);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.records.size()) DO {
+        VAR record MUT& rpm_file := .records[index];
+        IF (index != 0 && record.path == .records[index - 1].path) {
+          THROW invalid_archive();
+        }
+        VAR split := record.path.size();
+        LOOP WHILE (record.path[split - 1] != 47) DO {
+          split--;
+        }
+        VAR directory std::string;
+        LOOP VALUE(position SZ) FROM(0) UNTIL(split) DO {
+          directory.push_back(record.path[position]);
+        }
+        LOOP VALUE(position SZ) FROM(split) UNTIL(record.path.size()) DO {
+          record.base_name.push_back(record.path[position]);
+        }
+        IF (indexes.insert(@key directory, @value .directories.size())) {
+          record.directory := .directories.size();
+          .directories.push_back(MOVE(directory));
+        } ELSE {
+          record.directory := indexes.at(@key directory);
+        }
+      }
+    }
+
+    .payload FUNCTION(@files CONST& entries, @output MUT& io::byte_writer) CONST
+    {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.records.size()) DO {
+        VAR record CONST& rpm_file := .records[index];
+        VAR item CONST& entry := files[record.source];
+        cpio_record(@output output, @start 0, @format cpio_format::newc, @item item,
+          @path std::string(".") + record.path, @inode index + 1, @mode unix_mode(item));
+      }
+      VAR trailer entry :(@path "TRAILER!!!", @permissions 0);
+      cpio_record(@output output, @start 0, @format cpio_format::newc, @item trailer,
+        @path trailer.path, @inode 0, @mode 0);
+    }
+
+    .file_tags FUNCTION(@files CONST& entries, @header MUT& rpm_header) CONST
+    {
+      VAR count := .records.size();
+      IF (count == 0) {
+        RETURN;
+      }
+      header.tag(@id 1028, @type 4, @count count); // File sizes
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value files[.records[index].source].data.size() AS U64, @width 4);
+      }
+      header.tag(@id 1030, @type 3, @count count); // Modes
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value unix_mode(files[.records[index].source]) AS U64, @width 2);
+      }
+      header.tag(@id 1033, @type 3, @count count); // Special device numbers
+      header.store.extend(count *? 2);
+      header.tag(@id 1034, @type 4, @count count); // Modification times
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value files[.records[index].source].modified AS U64, @width 4);
+      }
+      header.tag(@id 1035, @type 8, @count count); // File digests
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        VAR item CONST& entry := files[.records[index].source];
+        IF (item.kind == entry_kind::regular_file) {
+          header.append_string(rpm_sha256(item.data.bytes()));
+        } ELSE {
+          header.store.write_byte(0);
+        }
+      }
+      header.tag(@id 1036, @type 8, @count count); // Link targets
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        VAR item CONST& entry := files[.records[index].source];
+        IF (item.kind == entry_kind::symbolic_link) {
+          header.store.write(item.data.bytes());
+        }
+        header.store.write_byte(0);
+      }
+      header.tag(@id 1037, @type 4, @count count); // File flags
+      header.store.extend(count *? 4);
+      header.tag(@id 1039, @type 8, @count count); // Owner names
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.write("root\0");
+      }
+      header.tag(@id 1040, @type 8, @count count); // Group names
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.write("root\0");
+      }
+    }
+
+    .path_tags FUNCTION(@header MUT& rpm_header) CONST
+    {
+      VAR count := .records.size();
+      IF (count == 0) {
+        RETURN;
+      }
+      header.tag(@id 1116, @type 4, @count count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value .records[index].directory AS U64, @width 4);
+      }
+      header.tag(@id 1117, @type 8, @count count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.append_string(.records[index].base_name);
+      }
+      header.tag(@id 1118, @type 8, @count .directories.size());
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.directories.size()) DO {
+        header.append_string(.directories[index]);
+      }
+    }
+  }
+
+  ::rpm_lead FUNCTION(@output MUT& io::byte_writer, @name CONST& std::string)
+  {
+    output.number(@value 3987467995, @width 4);
+    output.write_byte(3);
+    output.extend(5);
+    VAR field := output.extend(66);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(65) DO {
+      IF (index == name.size()) {
+        BREAK;
+      }
+      field.data[index] := name[index];
+    }
+    output.number(@value 1, @width 2);
+    output.number(@value 5, @width 2);
+    output.extend(16);
+  }
+
+  ::rpm_main_header FUNCTION(@output MUT& io::byte_writer, @metadata CONST& rpm_metadata,
+    @files CONST& entries, @manifest CONST& rpm_manifest, @name CONST& std::string,
+    @payload io::buffer_const_ref, @uncompressed_digest CONST& std::string, @gzip BOOL)
+  {
+    VAR header rpm_header;
+    header.string(@id 100, @value "C", @type 8);
+    header.string(@id 1000, @value metadata.name);
+    header.string(@id 1001, @value metadata.version);
+    header.string(@id 1002, @value metadata.release);
+    header.string(@id 1004, @value metadata.summary, @type 9);
+    header.string(@id 1005, @value metadata.description, @type 9);
+    header.integer(@id 1006, @value metadata.build_time AS U64);
+    header.string(@id 1007, @value "localhost");
+    header.integer(@id 1009, @value manifest.size);
+    header.string(@id 1014, @value metadata.license);
+    header.string(@id 1016, @value "Unspecified", @type 9);
+    header.string(@id 1021, @value "linux");
+    header.string(@id 1022, @value metadata.architecture);
+    manifest.file_tags(@files files, @header header);
+    header.string(@id 1044, @value name + std::string(".src.rpm"));
+    VAR count := files.size();
+    IF (count != 0) {
+      header.tag(@id 1045, @type 4, @count count); // Verify all file attributes
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value 4294967295, @width 4);
+      }
+    }
+    header.string(@id 1047, @value metadata.name, @type 8);
+    header.tag(@id 1048, @type 4, @count 3);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
+      header.store.number(@value 16777226, @width 4); // RPMLIB | LESS | EQUAL
+    }
+    header.tag(@id 1049, @type 8, @count 3);
+    header.append_string("rpmlib(CompressedFileNames)");
+    header.append_string("rpmlib(FileDigests)");
+    header.append_string("rpmlib(PayloadFilesHavePrefix)");
+    header.tag(@id 1050, @type 8, @count 3);
+    header.append_string("3.0.4-1");
+    header.append_string("4.6.0-1");
+    header.append_string("4.0-1");
+    IF (count != 0) {
+      header.tag(@id 1095, @type 4, @count count); // Device numbers
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value 1, @width 4);
+      }
+      header.tag(@id 1096, @type 4, @count count); // Inode numbers
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        header.store.number(@value (index + 1) AS U64, @width 4);
+      }
+      header.tag(@id 1097, @type 8, @count count); // File languages
+      header.store.extend(count);
+    }
+    header.integer(@id 1112, @value 8); // Exact self-provide
+    header.string(@id 1113, @value metadata.version + std::string("-") + metadata.release, @type 8);
+    manifest.path_tags(@header header);
+    header.string(@id 1124, @value "cpio");
+    IF (gzip) {
+      header.string(@id 1125, @value "gzip");
+      header.string(@id 1126, @value "1");
+    } ELSE {
+      header.string(@id 1126, @value "");
+    }
+    header.integer(@id 5011, @value 8); // SHA-256 file digests
+    IF (gzip) {
+      header.string(@id 5092, @value rpm_sha256(payload), @type 8);
+    } ELSE {
+      header.string(@id 5092, @value uncompressed_digest, @type 8);
+    }
+    header.integer(@id 5093, @value 8);
+    header.string(@id 5097, @value uncompressed_digest, @type 8);
+    header.write(@output output, @region 63);
+  }
+
+  ::rpm_signature_header FUNCTION(@output MUT& io::byte_writer, @header io::buffer_const_ref,
+    @payload io::buffer_const_ref, @archive_size SZ)
+  {
+    VAR signature rpm_header;
+    signature.string(@id 269, @value rpm_sha1(header));
+    signature.string(@id 273, @value rpm_sha256(header));
+    signature.integer(@id 1000, @value (header.size AS U64) +? (payload.size AS U64));
+    signature.tag(@id 1004, @type 7, @count 16);
+    VAR checksum rpm_legacy_checksum;
+    checksum.update(header);
+    checksum.update(payload);
+    checksum.finish(@output signature.store);
+    signature.integer(@id 1007, @value archive_size AS U64);
+    signature.write(@output output, @region 62);
+  }
+}
+
+DOC <$ The writer appends an unsigned RPM v4 binary package with a newc payload.
+  All entries belong to root. The default encoding uses gzip compression. $>
+::write_rpm FUNCTION(@metadata CONST& rpm_metadata, @files CONST& entries, @output MUT& io::byte_writer,
+  @gzip BOOL DEFAULT(TRUE))
+{
+  IF (metadata.name.size() == 0 || metadata.version.size() == 0 || metadata.release.size() == 0 ||
+      metadata.architecture.size() == 0 || metadata.license.size() == 0 || metadata.summary.size() == 0) {
+    THROW invalid_archive();
+  }
+  VAR manifest rpm_manifest;
+  manifest.build(@files files);
+  VAR payload io::byte_writer;
+  VAR digest std::string;
+  VAR size SZ;
+  {
+    VAR cpio io::byte_writer;
+    manifest.payload(@files files, @output cpio);
+    size := cpio.size();
+    digest := rpm_sha256(cpio.bytes());
+    IF (gzip) {
+      compress::write_gzip(@input cpio.bytes(), @output payload);
+    } ELSE {
+      payload <-> cpio;
+    }
+  }
+  VAR name := metadata.name + std::string("-") + metadata.version + std::string("-") + metadata.release;
+  VAR header io::byte_writer;
+  rpm_main_header(@output header, @metadata metadata, @files files, @manifest manifest, @name name,
+    @payload payload.bytes(), @uncompressed_digest digest, @gzip gzip);
+  VAR start := output.size();
+  TRY {
+    rpm_lead(@output output, @name name);
+    rpm_signature_header(@output output, @header header.bytes(), @payload payload.bytes(), @archive_size size);
+    align_output(@output output, @start start, @alignment 8);
+    output.write(header.bytes());
+    output.write(payload.bytes());
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}

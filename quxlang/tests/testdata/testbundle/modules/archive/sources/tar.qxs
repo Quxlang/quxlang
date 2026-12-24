@@ -1,0 +1,335 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT compress;
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::tar_checksum FUNCTION(@ARG:header io::buffer_const_ref): U32
+  {
+    VAR sum U32 := 8 * 32;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(512) DO {
+      IF (index < 148 || index >= 156) {
+        sum += header.data[index] AS U8 AS U32;
+      }
+    }
+    RETURN sum;
+  }
+
+  ::tar_string FUNCTION(@output MUT& io::byte_writer, @value io::buffer_const_ref, @width SZ)
+  {
+    output.write(value);
+    output.extend(width - value.size);
+  }
+
+  ::tar_number FUNCTION(@output MUT& io::byte_writer, @value U64, @width SZ)
+  {
+    IF (value >= ((1 AS U64) #++ ((width - 1) * 3))) {
+      // GNU base-256 encoding extends the range of an octal field.
+      VAR field := output.extend(width);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+        field.data[width - 1 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+      }
+      field.data[0] := 128;
+    } ELSE {
+      write_digits(@output output, @value value, @width width - 1, @base 8);
+      output.write_byte(0);
+    }
+  }
+
+  ::tar_header FUNCTION(@output MUT& io::byte_writer, @name io::buffer_const_ref,
+    @prefix io::buffer_const_ref, @link io::buffer_const_ref, @type BYTE, @size SZ, @item CONST& entry)
+  {
+    VAR start := output.size();
+    tar_string(@output output, @value name, @width 100);
+    tar_number(@output output, @value item.permissions AS U64, @width 8);
+    tar_number(@output output, @value item.user_id AS U64, @width 8);
+    tar_number(@output output, @value item.group_id AS U64, @width 8);
+    tar_number(@output output, @value size AS U64, @width 12);
+    tar_number(@output output, @value item.modified AS U64, @width 12);
+    output.extend(8);
+    output.write_byte(type);
+    tar_string(@output output, @value link, @width 100);
+    output.write("ustar\0");
+    output.write("00");
+    output.extend(64);
+    tar_number(@output output, @value 0, @width 8);
+    tar_number(@output output, @value 0, @width 8);
+    tar_string(@output output, @value prefix, @width 155);
+    output.extend(12);
+    VAR sum := tar_checksum(output.bytes().subrange(@offset start));
+    VAR header := output.writable().subrange(@offset start);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+      header.data[153 - index] := ((sum % 8) + 48) AS CHECKED U8 AS BYTE;
+      sum /= 8;
+    }
+    header.data[155] := 32;
+  }
+
+  ::tar_long_field FUNCTION(@output MUT& io::byte_writer, @start SZ, @type BYTE, @value io::buffer_const_ref)
+  {
+    VAR metadata entry;
+    tar_header(@output output, @name "././@LongLink", @prefix io::buffer_const_ref(), @link io::buffer_const_ref(),
+      @type type, @size value.size +? 1, @item metadata);
+    output.write(value);
+    output.write_byte(0);
+    align_output(@output output, @start start, @alignment 512);
+  }
+
+  ::tar_record FUNCTION(@output MUT& io::byte_writer, @start SZ, @item CONST& entry)
+  {
+    validate_entry(item);
+    VAR path io::byte_writer;
+    write_text(@output path, @value item.path);
+    VAR name := path.bytes();
+    VAR prefix io::buffer_const_ref;
+    IF (name.size > 100) {
+      VAR split := name.size - 1;
+      LOOP WHILE (split > 0) DO {
+        split--;
+        IF (split <= 155 && name.data[split] == 47 && name.size - split - 1 <= 100) {
+          BREAK;
+        }
+      }
+      IF (split != 0) {
+        prefix := name.subrange(@offset 0, @size split);
+        name := name.subrange(@offset split + 1);
+      } ELSE {
+        tar_long_field(@output output, @start start, @type 76, @value name);
+        name := name.subrange(@offset 0, @size 100);
+      }
+    }
+    VAR type BYTE := 48;
+    VAR link io::buffer_const_ref;
+    VAR size := item.data.size();
+    IF (item.kind == entry_kind::directory) {
+      type := 53;
+    } ELSE IF (item.kind == entry_kind::symbolic_link || item.kind == entry_kind::hard_link) {
+      type := 50;
+      IF (item.kind == entry_kind::hard_link) {
+        type := 49;
+      }
+      size := 0;
+      link := item.data.bytes();
+      IF (link.size > 100) {
+        tar_long_field(@output output, @start start, @type 75, @value link);
+        link := link.subrange(@offset 0, @size 100);
+      }
+    }
+    tar_header(@output output, @name name, @prefix prefix, @link link, @type type, @size size, @item item);
+    IF (size != 0) {
+      output.write(item.data.bytes());
+      align_output(@output output, @start start, @alignment 512);
+    }
+  }
+
+  ::tar_value FUNCTION(@ARG:field io::buffer_const_ref): U64
+  {
+    IF (field.data[0] == 128) {
+      VAR result U64;
+      LOOP VALUE(index SZ) FROM(1) UNTIL(field.size) DO {
+        IF ((result #-- 56) != 0) {
+          THROW invalid_archive();
+        }
+        result := (result #++ 8) #|| (field.data[index] AS U8 AS U64);
+      }
+      RETURN result;
+    }
+    RETURN read_digits(@field field, @base 8, @padded TRUE);
+  }
+
+  DOC <$ The views refer to the extension records in the original archive.
+    The following ordinary header consumes the overrides. $>
+  ::tar_extensions STRUCT
+  {
+    .path VAR io::buffer_const_ref;
+    .link VAR io::buffer_const_ref;
+    .size VAR io::buffer_const_ref;
+    .user_id VAR io::buffer_const_ref;
+    .group_id VAR io::buffer_const_ref;
+    .modified VAR io::buffer_const_ref;
+
+    .pax FUNCTION(@ARG:data io::buffer_const_ref) MUT
+    {
+      VAR position SZ;
+      LOOP WHILE (position < data.size) DO {
+        VAR space := position;
+        LOOP WHILE (space < data.size && data.data[space] != 32) DO {
+          space++;
+        }
+        VAR length := field_size(read_digits(@field data.subrange(@offset position, @size space - position), @base 10));
+        IF (length > data.size - position || length < 5 || space >= position + length - 3) {
+          THROW invalid_archive();
+        }
+        VAR end := position + length - 1;
+        VAR separator := space + 1;
+        LOOP WHILE (separator < end && data.data[separator] != 61) DO {
+          separator++;
+        }
+        IF (separator == space + 1 || separator == end || data.data[end] != 10) {
+          THROW invalid_archive();
+        }
+        VAR key := data.subrange(@offset space + 1, @size separator - space - 1);
+        VAR value := data.subrange(@offset separator + 1, @size end - separator - 1);
+        IF (key.content_equals("path")) {
+          .path := value;
+        } ELSE IF (key.content_equals("linkpath")) {
+          .link := value;
+        } ELSE IF (key.content_equals("size")) {
+          .size := value;
+        } ELSE IF (key.content_equals("uid")) {
+          .user_id := value;
+        } ELSE IF (key.content_equals("gid")) {
+          .group_id := value;
+        } ELSE IF (key.content_equals("mtime")) {
+          VAR seconds SZ;
+          LOOP WHILE (seconds < value.size && value.data[seconds] != 46) DO {
+            seconds++;
+          }
+          .modified := value.subrange(@offset 0, @size seconds);
+        } ELSE IF (key.size >= 10 && key.subrange(@offset 0, @size 10).content_equals("GNU.sparse")) {
+          THROW unsupported_archive();
+        }
+        position += length;
+      }
+    }
+  }
+
+  ::tar_field FUNCTION(@field io::buffer_const_ref, @override io::buffer_const_ref): U64
+  {
+    IF (override.size != 0) {
+      RETURN read_digits(@field override, @base 10);
+    }
+    RETURN tar_value(field);
+  }
+
+  ::read_tar_header FUNCTION(@ARG:source MUT& cursor): io::buffer_const_ref
+  {
+    VAR header := source.take(512);
+    VAR checksum := read_digits(@field header.subrange(@offset 148, @size 8), @base 8, @padded TRUE);
+    IF (checksum != (tar_checksum(header) AS U64)) {
+      THROW invalid_archive();
+    }
+    RETURN header;
+  }
+
+  ::tar_read_entry FUNCTION(@source MUT& cursor, @limits MUT& read_limits, @extra tar_extensions): entry
+  {
+    VAR item entry;
+    LOOP WHILE (TRUE) DO {
+      VAR header := read_tar_header(source);
+      VAR type := header.data[156];
+      VAR size_field := header.subrange(@offset 124, @size 12);
+      IF (type == 76 || type == 75 || type == 120) {
+        VAR metadata := source.take(field_size(tar_value(size_field)));
+        IF (type == 120) {
+          extra.pax(metadata);
+        } ELSE IF (type == 76) {
+          extra.path := until_zero(metadata);
+        } ELSE {
+          extra.link := until_zero(metadata);
+        }
+        source.align(512);
+        CONTINUE;
+      }
+      IF (extra.path.size != 0) {
+        item.path := text(extra.path);
+      } ELSE {
+        VAR name := until_zero(header.subrange(@offset 0, @size 100));
+        IF (header.subrange(@offset 257, @size 6).content_equals("ustar\0") && header.data[345] != 0) {
+          item.path := text(until_zero(header.subrange(@offset 345, @size 155)));
+          item.path.push_back(47);
+        }
+        item.path := item.path + text(name);
+      }
+      item.permissions := field32(tar_value(header.subrange(@offset 100, @size 8))) #&& 4095;
+      item.user_id := field32(tar_field(@field header.subrange(@offset 108, @size 8), @override extra.user_id));
+      item.group_id := field32(tar_field(@field header.subrange(@offset 116, @size 8), @override extra.group_id));
+      item.modified := field32(tar_field(@field header.subrange(@offset 136, @size 12), @override extra.modified));
+      VAR size := field_size(tar_field(@field size_field, @override extra.size));
+      VAR data := source.take(size);
+      IF (type == 53) {
+        item.kind := entry_kind::directory;
+      } ELSE IF (type == 49 || type == 50) {
+        IF (size != 0) {
+          THROW invalid_archive();
+        }
+        item.kind := entry_kind::symbolic_link;
+        IF (type == 49) {
+          item.kind := entry_kind::hard_link;
+        }
+        data := extra.link;
+        IF (data.size == 0) {
+          data := until_zero(header.subrange(@offset 157, @size 100));
+        }
+      } ELSE IF (type != 0 && type != 48 && type != 55) {
+        THROW unsupported_archive();
+      }
+      limits.consume(data.size);
+      item.data.write(data);
+      validate_entry(item);
+      source.align(512);
+      BREAK;
+    }
+    RETURN MOVE(item);
+  }
+}
+
+DOC <$ The writer emits ustar headers and GNU extensions for long names and large numeric fields. $>
+::write_tar FUNCTION(@files CONST& entries, @output MUT& io::byte_writer)
+{
+  VAR start := output.size();
+  TRY {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(files.size()) DO {
+      tar_record(@output output, @start start, @item files[index]);
+    }
+    output.extend(1024);
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+::read_tar FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits())): entries
+{
+  VAR source cursor :(input);
+  VAR result entries;
+  VAR defaults tar_extensions;
+  LOOP WHILE (source.remaining() >= 512 && input.data[source.position] != 0) DO {
+    IF (input.data[source.position + 156] == 103) {
+      VAR header := read_tar_header(source);
+      VAR size := field_size(tar_value(header.subrange(@offset 124, @size 12)));
+      defaults.pax(source.take(size));
+      source.align(512);
+    } ELSE {
+      result.push_back(tar_read_entry(@source source, @limits limits, @extra defaults));
+    }
+  }
+  IF (source.remaining() < 1024 || source.remaining() % 512 != 0) {
+    THROW invalid_archive();
+  }
+  require_zeros(source.take(source.remaining()));
+  RETURN MOVE(result);
+}
+
+::write_tar_gzip FUNCTION(@files CONST& entries, @output MUT& io::byte_writer)
+{
+  VAR start := output.size();
+  TRY {
+    VAR tar io::byte_writer;
+    write_tar(@files files, @output tar);
+    compress::write_gzip(@input tar.bytes(), @output output);
+  } CATCH DEFAULT {
+    output.truncate(start);
+    RETHROW;
+  }
+}
+
+::read_tar_gzip FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits()),
+  @max_tar_bytes SZ DEFAULT((0 AS SZ) #!!)): entries
+{
+  VAR tar io::byte_writer;
+  compress::read_gzip(@input input, @output tar, @max_bytes max_tar_bytes);
+  RETURN read_tar(@input tar.bytes(), @limits limits);
+}

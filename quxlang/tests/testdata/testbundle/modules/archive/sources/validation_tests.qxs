@@ -1,0 +1,173 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::archive_validation_tests NAMESPACE
+{
+  ::empty_archives UNIT_TEST
+  {
+    VAR files entries;
+    VAR output io::byte_writer;
+    write_tar(@files files, @output output);
+    TEST_ASSERT(output.size() == 1024 && read_tar(@input output.bytes()).size() == 0);
+    output.clear();
+    write_cpio(@files files, @output output);
+    TEST_ASSERT(output.size() == 512 && read_cpio(@input output.bytes()).size() == 0);
+    output.clear();
+    write_zip(@files files, @output output);
+    TEST_ASSERT(output.size() == 22 && read_zip(@input output.bytes()).size() == 0);
+    output.clear();
+    write_ar(@files files, @output output);
+    TEST_ASSERT(output.size() == 8 && read_ar(@input output.bytes()).size() == 0);
+  }
+
+  ::cpio_validation UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "a", @data "abc"));
+    VAR encoded io::byte_writer;
+    write_cpio(@files files, @output encoded, @format cpio_format::crc);
+    TEST_ASSERT(encoded.bytes().subrange(@offset 0, @size 6).content_equals("070702"));
+    TEST_ASSERT(encoded.bytes().subrange(@offset 102, @size 8).content_equals("00000126"));
+    TRY {
+      read_cpio(@input encoded.bytes().subrange(@offset 0, @size 116));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    encoded.writable().data[112] := 0;
+    TRY {
+      read_cpio(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    encoded.clear();
+    files[0].path := "TRAILER!!!";
+    TRY {
+      write_cpio(@files files, @output encoded);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+  }
+
+  ::tar_validation UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "a", @data "abc"));
+    VAR encoded io::byte_writer;
+    write_tar(@files files, @output encoded);
+    TEST_ASSERT(encoded.size() == 2048);
+    TEST_ASSERT(encoded.bytes().subrange(@offset 257, @size 6).content_equals("ustar\0"));
+    TRY {
+      read_tar(@input encoded.bytes().subrange(@offset 0, @size 1536));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    encoded.writable().data[0] := 98;
+    TRY {
+      read_tar(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+  }
+
+  ::zip_validation UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "a", @data "abc"));
+    VAR encoded io::byte_writer;
+    write_zip(@files files, @output encoded, @method zip_method::stored);
+    TRY {
+      read_zip(@input encoded.bytes().subrange(@offset 0, @size encoded.size() - 1));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    // The local filename must match the central directory.
+    encoded.writable().data[30] := 98;
+    TRY {
+      read_zip(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    encoded.writable().data[30] := 97;
+    // The data begins after the 30-byte header, one name byte and 24 extra bytes.
+    encoded.writable().data[55] := 0;
+    TRY {
+      read_zip(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    VAR directory := find_zip_directory(encoded.bytes());
+    encoded.writable().data[directory.offset + 8] := 1;
+    TRY {
+      read_zip(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& unsupported_archive {}
+  }
+
+  ::ar_validation UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "member", @data "abc"));
+    VAR encoded io::byte_writer;
+    write_ar(@files files, @output encoded);
+    TRY {
+      read_ar(@input encoded.bytes().subrange(@offset 0, @size encoded.size() - 1));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    encoded.writable().data[56] := 57;
+    TRY {
+      read_ar(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+  }
+
+  ::cumulative_limits UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "first", @data "abc"));
+    files.push_back(entry(@path "second", @data "abc"));
+    VAR encoded io::byte_writer;
+    write_zip(@files files, @output encoded, @method zip_method::deflate);
+    TRY {
+      read_zip(@input encoded.bytes(), @limits read_limits(@max_bytes 5));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& archive_limit_exceeded {}
+    TEST_ASSERT(read_zip(@input encoded.bytes(), @limits read_limits(@max_bytes 6, @max_entries 2)).size() == 2);
+    encoded.clear();
+    write_tar(@files files, @output encoded);
+    TRY {
+      read_tar(@input encoded.bytes(), @limits read_limits(@max_entries 1));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& archive_limit_exceeded {}
+    encoded.clear();
+    write_cpio(@files files, @output encoded);
+    TRY {
+      read_cpio(@input encoded.bytes(), @limits read_limits(@max_bytes 5));
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& archive_limit_exceeded {}
+  }
+
+  ::package_validation UNIT_TEST
+  {
+    VAR files entries;
+    files.push_back(entry(@path "../outside", @data "abc"));
+    VAR encoded io::byte_writer;
+    encoded.write("prefix");
+    TRY {
+      write_deb(@control "Package: example\n", @files files, @output encoded);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    TEST_ASSERT(encoded.bytes().content_equals("prefix"));
+    files[0].path := "same";
+    files.push_back(entry(@path "./same", @data "other"));
+    VAR metadata rpm_metadata :(@name "example", @version "1", @summary "Summary", @license "MIT");
+    TRY {
+      write_rpm(@metadata metadata, @files files, @output encoded);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {}
+    TEST_ASSERT(encoded.bytes().content_equals("prefix"));
+  }
+
+  ::rpm_legacy_checksum_vector UNIT_TEST
+  {
+    VAR hash rpm_legacy_checksum;
+    hash.update("a");
+    hash.update("bc");
+    VAR digest io::byte_writer;
+    hash.finish(@output digest);
+    TEST_ASSERT(hexadecimal(digest.bytes()) == "900150983cd24fb0d6963f7d28e17f72");
+  }
+}
