@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
@@ -9,7 +10,7 @@ IMPORT std;
   head += MOVE(tail);
   VAR prefix std::cord#BYTE := "one ";
   VAR text std::cord#BYTE := MOVE(prefix) + MOVE(head);
-  std::printf#("{count} bytes, tail empty: {empty}\n")(
+  io::printf#("{count} bytes, tail empty: {empty}\n")(
     @count text.size(), @empty tail.empty());
   VAR bytes std::dynarr#BYTE := MOVE(text).flatten();
   VAR line std::string;
@@ -18,6 +19,6 @@ IMPORT std;
     line.push_back(byte);
   };
   line.push_back(10);
-  std::print(line);
+  io::print(line);
   RETURN 0;
 }

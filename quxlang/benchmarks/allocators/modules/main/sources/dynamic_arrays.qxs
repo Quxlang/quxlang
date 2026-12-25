@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 DOC <$
   The benchmark measures arrays whose element count is known only at run time. Every
@@ -162,7 +162,7 @@ DOC <$
     IF (pattern == 2) { checksum := growth(@n n, @elements elements); }
     ELSE { checksum := rolling(@n n, @batch batch, @elements elements, @random pattern == 1, @slots slots); }
     VAR elapsed U64 := benchmark_barrier::ticks() - start;
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(elapsed); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);
     output.write_unsigned(checksum); output.write_byte(10);

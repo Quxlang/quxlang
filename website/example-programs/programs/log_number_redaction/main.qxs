@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::bytes_of FUNCTION(@ARG:text STRING_CONSTANT): std::dynarr#BYTE
@@ -21,7 +22,7 @@ IMPORT std;
     line.push_back(value);
   }
   line.push_back('\n');
-  std::print(line);
+  io::print(line);
 }
 
 ::main FUNCTION(): I32
@@ -31,18 +32,18 @@ IMPORT std;
   VAR log_line std::dynarr#BYTE := bytes_of("user 4821 paid 99 credits on day 7");
 
   print_line(log_line);
-  std::printf#("numbers found: {count}\n")(@count numbers.count(log_line));
+  io::printf#("numbers found: {count}\n")(@count numbers.count(log_line));
   print_line(numbers.replace(@input log_line, @replacement "#"));
 
   VAR grouped_pattern std::string := "(user|admin) [0-9]+";
   TRY
   {
     VAR grouped std::byte_regex :(@EXPLICIT grouped_pattern);
-    std::print("grouping accepted\n");
+    io::print("grouping accepted\n");
   }
   CATCH error CONST& std::byte_regex::error
   {
-    std::print("grouping is rejected as an invalid pattern\n");
+    io::print("grouping is rejected as an invalid pattern\n");
   }
   RETURN 0;
 }

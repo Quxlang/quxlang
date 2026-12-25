@@ -32,7 +32,7 @@ IMPORT std;
   .probabilities VAR [15]F32;
   .letters VAR [15]BYTE;
   .choices VAR SZ;
-  .output VAR MUT->std::buffered_writer;
+  .output VAR MUT->io::buffered_writer;
 
   ::worker STRUCT
   {
@@ -104,7 +104,7 @@ IMPORT std;
 ::fasta_fast_mt BENCHMARK(@n SZ, @threads SZ) ONESHOT
 {
   IF (n < 1000 || threads == 0 || threads > 128) { THROW (1 AS I32); }
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write(">ONE Homo sapiens alu\n");
   fasta_lookup::repeat_sequence(@length n *? 2, @output output);
   VAR state fasta_parallel;

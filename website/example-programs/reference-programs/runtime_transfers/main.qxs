@@ -25,18 +25,18 @@ IMPORT std;
   VAR transfer SZ;
   VAR pending := runtime.submit_read_bytes(@descriptor source.reference().descriptor, @buffer_ref buffer, @read_count transfer);
   pending.get();
-  std::printf#("cursor future: size {size}\n")(
+  io::printf#("cursor future: size {size}\n")(
     @size transfer);
 
   // The overload with an offset submits a positioned transfer to the native completion queue.
   VAR positioned := runtime.submit_read_bytes(@descriptor source.reference().descriptor, @buffer_ref buffer, @offset 128, @read_count transfer);
   positioned.get();
-  std::printf#("positioned future: size {size}\n")(
+  io::printf#("positioned future: size {size}\n")(
     @size transfer);
 
   // A coroutine launched on the runtime intercepts the file byte-transfer calls.
   VAR total := ON(runtime) RUN read_twice(@source source.reference(), @buffer buffer);
-  std::printf#("coroutine: total size {total}\n")(@total total.get());
+  io::printf#("coroutine: total size {total}\n")(@total total.get());
 
   runtime.drain();
   RETURN 0;

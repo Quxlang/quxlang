@@ -1,11 +1,12 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::fasta_record STRUCT
 {
   ::write_complement FUNCTION(@header CONST& std::dynarr#BYTE, @sequence CONST& std::dynarr#BYTE,
-    @complements CONST& [256]BYTE, @output MUT& std::buffered_writer)
+    @complements CONST& [256]BYTE, @output MUT& io::buffered_writer)
   {
     output.write(header);
     output.write_byte(10);
@@ -20,8 +21,8 @@ IMPORT std;
 
 ::reverse_complement BENCHMARK() ONESHOT
 {
-  VAR input std::buffered_reader :(@EXPLICIT std::standard_input());
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR input io::buffered_reader :(@EXPLICIT io::standard_input());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   VAR complements [256]BYTE;
   VAR letters std::string := "ACGTUMRWSYKVHDBN";
   VAR paired std::string := "TGCAAKYWSRMBDHVN";

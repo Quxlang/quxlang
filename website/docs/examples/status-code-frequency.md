@@ -36,6 +36,6 @@ in that order although the array `responses` is unsorted.
 functions receive the key as the named argument `@key`.
 
 `at` throws `std::container_error::missing_key` when the key is absent and leaves the map unchanged.
-The exception leaves the `TRY` block before `std::printf` writes any output, and the [`CATCH`
+The exception leaves the `TRY` block before `io::printf` writes any output, and the [`CATCH`
 clause](../reference/exceptions.md#typed-matching) for `std::container_error` prints the replacement
 line.

@@ -26,7 +26,7 @@ which exceeds the range of `U64`, is stored exactly.
 rounds the exact quotient toward negative infinity, and returns a new `std::big_integer`.
 [`to_string`](../standard-modules/std/big-integer.md#to_string) returns a
 [`std::string`](../standard-modules/std/string.md) that contains every decimal digit of the result,
-and [`std::printf`](../standard-modules/std/format.md#printf) substitutes that string for the
+and [`io::printf`](../standard-modules/io/print.md#printf) substitutes that string for the
 `{rate}` field.
 
 A zero divisor causes `quotient` to throw `std::big_integer_error::division_by_zero`. The [`TRY`

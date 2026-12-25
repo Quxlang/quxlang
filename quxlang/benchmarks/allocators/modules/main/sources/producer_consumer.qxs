@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 DOC <$ The process uses one pass count for all producer-consumer pairs. $>
@@ -87,7 +88,7 @@ DOC <$ Holds a stable queue and parameters shared by one thread pair. $>
     }
     IF (.queue.pop() != NULL) { PANIC "Producer exceeded the declared batch count."; }
     .io_mutex->.lock();
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(.identity); output.write_byte(32);
     output.write_unsigned(first); output.write_byte(32);
     output.write_unsigned(second); output.write_byte(10); output.flush();
@@ -126,7 +127,7 @@ DOC <$ Times producer and consumer creation through all joins, including remote 
   LOOP VALUE(identity) FROM(0 AS SZ) UNTIL(pairs) DO
   { DESTROY AT(states[identity]) producer_consumer_pair; }
   RUNTIME_MODULE::DEFAULT_ALLOCATOR#(producer_consumer_pair)::MULTI_DEALLOC(@PTR states, @COUNT pairs);
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write_unsigned(elapsed); output.write_byte(32);
   output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(10); output.flush();
 }

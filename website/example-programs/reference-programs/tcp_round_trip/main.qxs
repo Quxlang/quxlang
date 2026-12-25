@@ -2,7 +2,6 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT net;
-IMPORT std;
 
 ::main FUNCTION(): I32
 {
@@ -28,7 +27,7 @@ IMPORT std;
   request[3] := 'l';
   request[4] := 'o';
   VAR output io::buffer_ref :(@data request[&0], @size 5);
-  std::printf#("written: {size}\n")(@size client.write(@buffer output));
+  io::printf#("written: {size}\n")(@size client.write(@buffer output));
 
   // A read transfers a prefix of the requested size, so the loop continues until the request is complete.
   VAR received [5]BYTE;
@@ -38,11 +37,11 @@ IMPORT std;
     VAR input io::buffer_ref :(@data received[&count], @size 5 - count);
     count += server.read(@buffer input);
   }
-  std::printf#("received: {count}, equal: {equal}\n")(@count count, @equal received == request);
+  io::printf#("received: {count}, equal: {equal}\n")(@count count, @equal received == request);
 
   // Shutting down the sending direction delivers end of stream to the peer.
   client.shutdown(@direction net::shutdown_direction::send);
   VAR remaining io::buffer_ref :(@data received[&0], @size 5);
-  std::printf#("read after peer shutdown: {size}\n")(@size server.read(@buffer remaining));
+  io::printf#("read after peer shutdown: {size}\n")(@size server.read(@buffer remaining));
   RETURN 0;
 }

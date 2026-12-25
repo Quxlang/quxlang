@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 DOC <$ The workload retains a complete balanced tree before recursively releasing its nodes. $>
 ::bulk_lifetime_workload TEMPLATE(@bytes VALUE SZ) STRUCT
@@ -60,7 +60,7 @@ DOC <$ The workload retains a complete balanced tree before recursively releasin
       allocated_ticks += allocated - start;
       deallocated_ticks += finished - allocated;
     }
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(allocated_ticks); output.write_byte(32);
     output.write_unsigned(deallocated_ticks); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);

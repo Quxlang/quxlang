@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::circle STRUCT
 {
@@ -37,20 +37,20 @@ IMPORT std;
   {
     TYPE circle
     {
-      std::printf#("circle with radius {radius:.1f}\n")(@radius payload.radius);
+      io::printf#("circle with radius {radius:.1f}\n")(@radius payload.radius);
     }
     TYPE rectangle WHERE payload.width == payload.height
     {
-      std::printf#("square with side {side:.1f}\n")(@side payload.width);
+      io::printf#("square with side {side:.1f}\n")(@side payload.width);
     }
     TYPE rectangle OTHERWISE
     {
-      std::printf#("rectangle {width:.1f} by {height:.1f}\n")(
+      io::printf#("rectangle {width:.1f} by {height:.1f}\n")(
         @width payload.width, @height payload.height);
     }
     TYPE VOID
     {
-      std::print("empty slot\n");
+      io::print("empty slot\n");
     }
   }
 }
@@ -76,7 +76,7 @@ IMPORT std;
       occupied_slots++;
     }
   }
-  std::printf#("{count} shapes, total area {total:.2f}\n")(
+  io::printf#("{count} shapes, total area {total:.2f}\n")(
     @count occupied_slots, @total total_area);
   RETURN 0;
 }

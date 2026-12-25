@@ -17,15 +17,15 @@ that apply throughout the language:
 
 - Keywords are uppercase, and user identifiers are lowercase.
 - `LANGUAGE QUXLANG EN 0.0;` is the language declaration.
-- `IMPORT std;` makes the standard module available under the name `std`.
+- `IMPORT io;` makes the I/O module available under the name `io`.
 - `::main` is a declaration in the current module. The function `main` of the application module
   is the entry function of the executable.
 - `FUNCTION(): I32` declares a function that has no parameters and returns an `I32` value.
-- `std::print` writes a string to standard output and appends no newline, so the string literal
+- `io::print` writes a string to standard output and appends no newline, so the string literal
   ends with the escape sequence `\n`.
 - `RETURN 0;` ends the function. The returned value becomes the exit status of the process.
 
-[`std::printf`](../standard-modules/std/format.md#printf) writes formatted text.
+[`io::printf`](../standard-modules/io/print.md#printf) writes formatted text.
 [Syntax at a Glance](syntax-examples.md) presents a longer program that declares parameters, local
 variables, and conditional statements.
 

@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::resource STRUCT
@@ -10,7 +11,7 @@ IMPORT std;
 
   .DESTRUCTOR FUNCTION()
   {
-    std::printf#("destroy resource {number}\n")(@number .number);
+    io::printf#("destroy resource {number}\n")(@number .number);
   }
 }
 
@@ -18,16 +19,16 @@ IMPORT std;
 {
   AUTO first := std::make_unique#resource(@number 1);
   VAR second std::unique_ptr#resource := MOVE(first);
-  std::printf#("first has value: {first}, second owns resource {number}\n")(
+  io::printf#("first has value: {first}, second owns resource {number}\n")(
     @first first.has_value(), @number second->.number);
 
   second.reset(@pointer NEW resource :(@number 2));
 
   VAR released MUT->resource := second.release();
-  std::printf#("second has value after release: {second}\n")(@second second.has_value());
+  io::printf#("second has value after release: {second}\n")(@second second.has_value());
   DELETE released;
 
   AUTO third := std::make_unique#resource(@number 3);
-  std::print("end of main\n");
+  io::print("end of main\n");
   RETURN 0;
 }

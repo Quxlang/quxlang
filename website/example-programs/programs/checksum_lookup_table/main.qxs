@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::polynomial STATIC U8 := 7;
 ::use_lookup_table STATIC BOOL := TRUE;
@@ -67,12 +67,12 @@ IMPORT std;
   STATIC expected U8 := checksum#(@count 9)(decimal_digits());
   VAR message [9]U8 := decimal_digits();
   VAR computed U8 := checksum#(@count 9)(message);
-  std::printf#("table entries: {first:x} {second:x} {last:x}\n")(
+  io::printf#("table entries: {first:x} {second:x} {last:x}\n")(
     @first checksum_table[1], @second checksum_table[2], @last checksum_table[255]);
-  std::printf#("expected {expected:x}, computed {computed:x}\n")(
+  io::printf#("expected {expected:x}, computed {computed:x}\n")(
     @expected expected, @computed computed);
   message[4] := 48;
-  std::printf#("corrupted message detected: {detected}\n")(
+  io::printf#("corrupted message detected: {detected}\n")(
     @detected checksum#(@count 9)(message) != expected);
   RETURN 0;
 }

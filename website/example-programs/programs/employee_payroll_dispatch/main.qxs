@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::employee STRUCT POLYMORPHIC
 {
@@ -13,7 +13,7 @@ IMPORT std;
 
   .DESTRUCTOR FUNCTION()
   {
-    std::printf#("release employee record {identifier}\n")(@identifier .identifier);
+    io::printf#("release employee record {identifier}\n")(@identifier .identifier);
   }
 
   .role FUNCTION() CONST VIRTUAL: STRING_CONSTANT
@@ -56,7 +56,7 @@ IMPORT std;
 
   .DESTRUCTOR FUNCTION()
   {
-    std::printf#("archive timesheet of {hours} hours\n")(@hours .hours_worked);
+    io::printf#("archive timesheet of {hours} hours\n")(@hours .hours_worked);
   }
 
   .role FUNCTION() CONST VIRTUAL(OVERRIDE): STRING_CONSTANT
@@ -72,7 +72,7 @@ IMPORT std;
 
 ::print_pay FUNCTION(@ARG:member CONST& employee)
 {
-  std::printf#("{role} {identifier} earns {pay}\n")(
+  io::printf#("{role} {identifier} earns {pay}\n")(
     @role member.role(), @identifier member.identifier, @pay member.monthly_pay());
 }
 
@@ -84,6 +84,6 @@ IMPORT std;
     NEW hourly_employee :(@identifier 31, @hourly_rate 45, @hours_worked 120);
   print_pay(contractor->);
   DELETE contractor;
-  std::print("end of main\n");
+  io::print("end of main\n");
   RETURN 0;
 }

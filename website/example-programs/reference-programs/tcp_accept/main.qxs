@@ -2,7 +2,6 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT net;
-IMPORT std;
 
 ::main FUNCTION(): I32
 {
@@ -16,7 +15,7 @@ IMPORT std;
   listener.bind(@endpoint endpoint);
   listener.listen(@backlog 16);
   endpoint := listener.local_endpoint();
-  std::printf#("listening on an ephemeral port: {assigned}\n")(@assigned endpoint.port != 0);
+  io::printf#("listening on an ephemeral port: {assigned}\n")(@assigned endpoint.port != 0);
 
   // The accept operation is submitted before any client exists and completes after the connection arrives.
   VAR runtime io::async_runtime :(@workers 1);
@@ -25,8 +24,8 @@ IMPORT std;
   VAR client net::tcp_connection :(@address endpoint.address);
   client.connect(@endpoint endpoint);
   VAR server net::tcp_connection := pending.get();
-  std::printf#("accepted connection open: {open}\n")(@open server.is_open());
-  std::printf#("accepted connection uses the listening port: {same}\n")(
+  io::printf#("accepted connection open: {open}\n")(@open server.is_open());
+  io::printf#("accepted connection uses the listening port: {same}\n")(
     @same server.local_endpoint().port == endpoint.port);
 
   runtime.drain();

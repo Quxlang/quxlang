@@ -73,6 +73,6 @@ Output:
 ## See also
 
 - [`std::big_integer`](big-integer.md)
-- [`std::fmt`, `std::printf`, and `std::print`](format.md)
+- [`std::fmt`](format.md) and [standard output](../io/print.md)
 - [Runtime Module Contracts: square root](../../reference/runtime-module-contracts.md#square-root)
 - [Primitive Types and Literals](../../reference/primitive-types-and-literals.md)

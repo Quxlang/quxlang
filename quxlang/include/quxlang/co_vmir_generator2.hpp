@@ -11561,35 +11561,59 @@ namespace quxlang
                 }
             }
 
-            value_index storage_reference;
-            if (runtime.polymorphism == struct_polymorphism_kind::none)
+            bool const uses_virtual_storage = runtime.polymorphism != struct_polymorphism_kind::none;
+            storage object_storage;
+            object_storage.storable_types.insert(target_type);
+            type_symbol const storage_type = uses_virtual_storage ? type_symbol(virtual_storage{}) : type_symbol(object_storage);
+            type_symbol const pointer_type = ptrref_type{.target = storage_type, .ptr_class = pointer_class::instance, .qual = qualifier::mut};
+            value_index storage_pointer;
+            if (allocator.has_value())
             {
-                storage object_storage;
-                object_storage.storable_types.insert(target_type);
-                value_index storage_pointer = allocator.has_value()
-                    ? co_await co_call_allocation_member(bidx, *allocator, "ALLOCATE", target_type, {})
-                    : co_await co_allocate_default_storage(bidx, target_type);
-                storage_pointer = co_await co_gen_implicit_conversion(bidx, storage_pointer, ptrref_type{.target = object_storage, .ptr_class = pointer_class::instance, .qual = qualifier::mut});
-                storage_reference = create_local_value(make_mref(object_storage));
-                this->emit(bidx, vmir2::dereference_pointer{
-                                     .from_pointer = get_local_index(storage_pointer),
-                                     .to_reference = get_local_index(storage_reference),
-                                 });
+                storage_pointer = co_await co_call_allocation_member(bidx, *allocator, "ALLOCATE", target_type, {});
+            }
+            else if (uses_virtual_storage)
+            {
+                struct_layout const& layout = co_await rpnx::querygraph::request< struct_layout_query >(target_type);
+                storage_pointer = co_await co_allocate_virtual_storage(bidx, layout);
             }
             else
             {
-                struct_layout const layout = co_await rpnx::querygraph::request< struct_layout_query >(target_type);
-                value_index storage_pointer = allocator.has_value()
-                    ? co_await co_call_allocation_member(bidx, *allocator, "ALLOCATE", target_type, {})
-                    : co_await co_allocate_virtual_storage(bidx, layout);
-                storage_pointer = co_await co_gen_implicit_conversion(bidx, storage_pointer, ptrref_type{.target = virtual_storage{}, .ptr_class = pointer_class::instance, .qual = qualifier::mut});
-                storage_reference = create_local_value(make_mref(type_symbol(virtual_storage{})));
-                this->emit(bidx, vmir2::dereference_pointer{
-                                     .from_pointer = get_local_index(storage_pointer),
-                                     .to_reference = get_local_index(storage_reference),
-                                 });
+                storage_pointer = co_await co_allocate_default_storage(bidx, target_type);
             }
-            value_index result = co_await co_generate_construction_in_storage(bidx, storage_reference, std::move(target_type), arguments);
+            storage_pointer = co_await co_gen_implicit_conversion(bidx, storage_pointer, pointer_type);
+
+            // Protect argument evaluation and construction only after allocation succeeds.
+            type_symbol exception_type = subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "EXCEPTION_PTR"};
+            value_index exception = co_await co_gen_call_ctor(bidx, exception_type, {});
+            std::optional< vmir2::exception_catcher > outer_catcher = state.catcher;
+            block_index failure = generate_subblock(bidx, "instance_allocation_failure");
+            // Cleanup rethrows without reading source bindings. Defer its entry snapshot
+            // until argument lowering has identified transferred locals and pack fields.
+            block(failure).entry_state.clear();
+            block(failure).entry_packs.clear();
+            state.catcher = vmir2::exception_catcher{.exception = get_local_index(exception), .handler = failure};
+            block_index construction = generate_subblock(bidx, "instance_allocation_construct");
+            generate_jump(bidx, construction);
+            value_index storage_copy = co_await co_construct_copy(construction, storage_pointer, pointer_type);
+            value_index storage_reference = create_local_value(make_mref(storage_type));
+            emit(construction, vmir2::dereference_pointer{
+                                   .from_pointer = get_local_index(storage_copy),
+                                   .to_reference = get_local_index(storage_reference),
+                               });
+            value_index result = co_await co_generate_construction_in_storage(construction, storage_reference, target_type, arguments);
+            state.catcher = outer_catcher;
+            block(failure).entry_state = block(failure).current_state;
+            block(failure).entry_packs = block(failure).current_packs;
+            // Exceptional edges record reachability in emit(), but the cleanup
+            // has no incoming ownership snapshot until this first merge.
+            bool const failure_reachable = std::exchange(block(failure).has_incoming_flow, false);
+            merge_pack_flow(construction, failure);
+            block(failure).has_incoming_flow = failure_reachable;
+            bidx = generate_subblock(construction, "instance_allocation_success");
+            generate_jump(construction, bidx);
+            co_await co_deallocate_instance_storage(failure, target_type, storage_pointer, allocator, uses_virtual_storage);
+            co_await co_gen_call_functum(failure, subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "THROW_EXCEPTION_PTR"}, codegen_invocation_args{.named = {{"ARG", exception}}});
+            set_terminator(failure, vmir2::unreachable{});
             if (destination.has_value())
             {
                 co_await co_generate_binary(bidx, ":=", copy_ref_value(bidx, *destination), result);
@@ -11757,13 +11781,21 @@ namespace quxlang
                                  .of_index = get_local_index(storage_reference),
                                  .pointer_index = get_local_index(pointer_for_deallocation),
                              });
+            co_await co_deallocate_instance_storage(bidx, object_type, pointer_for_deallocation, allocator, uses_virtual_storage);
+            co_await co_finish_deletion();
+            co_return value_index(0);
+        }
+
+        /** Releases single-object storage after destruction or failed initialization. */
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_deallocate_instance_storage(block_index& bidx, type_symbol const& object_type, value_index pointer_for_deallocation, std::optional< value_index > allocator, bool uses_virtual_storage) -> co_type< void >
+        {
             if (allocator.has_value())
             {
                 co_await co_call_allocation_member(bidx, *allocator, "DEALLOCATE", object_type, codegen_invocation_args{.named = {{"PTR", pointer_for_deallocation}}});
             }
             else if (uses_virtual_storage)
             {
-                struct_layout const layout = co_await rpnx::querygraph::request< struct_layout_query >(object_type);
+                struct_layout const& layout = co_await rpnx::querygraph::request< struct_layout_query >(object_type);
                 type_symbol size_type = co_await rpnx::querygraph::request< uintpointer_type_query >({});
                 value_index allocation_size = create_small_uint_value(bidx, layout.complete_size, size_type);
                 value_index allocation_align = create_small_uint_value(bidx, layout.complete_align, size_type);
@@ -11773,8 +11805,6 @@ namespace quxlang
             {
                 co_await co_deallocate_default_storage(bidx, object_type, pointer_for_deallocation);
             }
-            co_await co_finish_deletion();
-            co_return value_index(0);
         }
 
         QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate(block_index& bidx, expression_unary_postfix input) -> co_type< value_index >

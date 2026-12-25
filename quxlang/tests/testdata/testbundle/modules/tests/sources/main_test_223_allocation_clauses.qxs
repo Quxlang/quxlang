@@ -22,6 +22,48 @@ LANGUAGE QUXLANG EN 0.0;
     }
   }
 
+  ::rejected_item STRUCT
+  {
+    .CONSTRUCTOR FUNCTION(@reason I32)
+    {
+      THROW reason;
+    }
+  }
+
+  ::reject_argument FUNCTION(): I32
+  {
+    THROW 29 AS I32;
+  }
+
+  DOC <$ Forwards a named argument pack across the allocation's cleanup scope. $>
+  ::allocate_rejected_item FUNCTION(@memory MUT& allocator, @slot MUT& MUT->rejected_item, @KWARGS ...)
+  {
+    NEW WITH(memory) TO(slot) :(...FORWARD PACK(KWARGS));
+  }
+
+  DOC <$ A failed initializer releases the allocation through the selected
+    receiver before the caller handles the exception. $>
+  ::failed_instance_initialization UNIT_TEST
+  {
+    VAR memory allocator;
+    VAR pointer MUT->rejected_item;
+    TRY {
+      allocate_rejected_item(@memory memory, @slot pointer, @reason 17);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& I32 {
+      TEST_ASSERT(reason == 17);
+      TEST_ASSERT(pointer == NULL);
+      TEST_ASSERT(memory.allocations == 1 && memory.deallocations == 1);
+    }
+    TRY {
+      VAR result := NEW WITH(memory) rejected_item :(@reason reject_argument());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& I32 {
+      TEST_ASSERT(reason == 29);
+      TEST_ASSERT(memory.allocations == 2 && memory.deallocations == 2);
+    }
+  }
+
   DOC <$ Supplies typed allocation operations through class members. $>
   ::allocator_class STRUCT
   {
@@ -135,8 +177,27 @@ LANGUAGE QUXLANG EN 0.0;
     .destroyed VAR MUT->I32;
     .CONSTRUCTOR FUNCTION(@destroyed MUT->I32)
     { .destroyed := destroyed; }
+    .CONSTRUCTOR FUNCTION(@reject MUT& I32)
+    {
+      .destroyed := reject<-;
+      THROW UNWIND_OUT_OF_MEMORY;
+    }
     .DESTRUCTOR FUNCTION()
     { .destroyed-> += 1; }
+  }
+
+  DOC <$ Failed polymorphic construction propagates the allocation failure sentinel
+    without publishing a pointer or invoking the complete-object destructor. $>
+  ::failed_polymorphic_initialization INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+  {
+    VAR destroyed I32;
+    VAR pointer MUT->polymorphic_item;
+    TRY {
+      NEW TO(pointer) :(@reject destroyed);
+      TEST_ASSERT(FALSE);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      TEST_ASSERT(pointer == NULL && destroyed == 0);
+    }
   }
 
   DOC <$ Custom allocator selection retains complete-object construction and virtual destruction. $>

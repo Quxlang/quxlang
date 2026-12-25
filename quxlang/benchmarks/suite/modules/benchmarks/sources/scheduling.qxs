@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::scheduling_benchmarks NAMESPACE
@@ -38,7 +39,7 @@ IMPORT std;
       VAR before_queued := std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED();
       VAR sample := ON(runtime) RUN nested_calls(@count count);
       TEST_ASSERT(sample.get() == count);
-      std::printfln#("child_handoffs={} queued_children={}")(% [
+      io::printfln#("child_handoffs={} queued_children={}")(% [
         std::coroutine_counters::child_handoffs.LOAD#ATOMIC_RELAXED() - before_direct,
         std::coroutine_counters::queued_children.LOAD#ATOMIC_RELAXED() - before_queued]);
     }

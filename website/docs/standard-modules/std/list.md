@@ -20,6 +20,12 @@ provide indexed sequences.
 `CONST& T` overloads of the insertion functions and the copy constructor
 require a copy-constructible `T`. The `TEMP& T` overloads require a
 move-constructible `T` and accept a `MOVE_ONLY` element type.
+The destructor of `T` must not throw.
+
+`push_front`, `push_back`, and `insert` construct the node before linking it
+into the list. If construction throws, `NEW` releases the node storage and
+the list retains its size and links. Moving from an element of the same
+list can change that element's value.
 
 `list` declares no assignment operator and no swap operator. Assignment uses
 the compiler-generated operation described in
@@ -96,6 +102,9 @@ policy defaults for each build type.
 2. Copy-constructs each element of `OTHER` in sequence order into a new node.
 3. Transfers all nodes of `OTHER` to the new list and leaves `OTHER` empty. No
    element is copied or moved.
+
+**Exceptions**: If copying an element throws, (2) destroys all completed
+copies and releases their nodes before propagating the exception.
 
 **Complexity**: (1) and (3) are constant. (2) is linear in `OTHER.size()`.
 

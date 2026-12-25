@@ -34,6 +34,20 @@ VAR value MUT->point := NEW point;
 The allocation occurs before construction. If `point` has no callable default
 constructor, the expression is rejected.
 
+## Single-object initialization failures
+
+If evaluation of a constructor argument or construction of the object throws
+after allocation succeeds, `NEW` releases the storage through the selected
+allocator and propagates the exception. Ordinary exception cleanup destroys
+completed subobjects before deallocation. The incomplete object receives no
+complete-object destructor call. A `TO` destination receives its pointer only
+after successful construction.
+
+For a single object, `WITH(allocator)` selects `ALLOCATE#T()` and
+`DEALLOCATE#T(@PTR storage)`. Both calls use the same allocator expression
+evaluated once. The storage pointer identifies `TYPED_STORAGE(T)` for an
+ordinary object and `VIRTUAL_STORAGE` for a polymorphic object.
+
 ## Construction from one source
 
 `FROM` passes the source through a named constructor category:

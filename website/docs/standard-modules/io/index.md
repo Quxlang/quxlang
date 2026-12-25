@@ -1,6 +1,6 @@
 # Module `io`
 
-Module `io` · source files `filesystem.qxs`, `io_descriptor_ref.qxs`, `async_runtime.qxs`, `async_controller.qxs`
+Module `io` · source files `print.qxs`, `buffered_io.qxs`, `filesystem.qxs`, `io_descriptor_ref.qxs`, `async_runtime.qxs`, `async_controller.qxs`
 
 The `io` module provides paths, directory operations, file metadata, file owners, descriptors and byte ranges. The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
 
@@ -17,6 +17,8 @@ declarations with the prefix `io::`.
 
 | Page | Contents |
 | --- | --- |
+| [`io::print`, `io::println`, `io::printf`, and `io::printfln`](print.md) | Literal and formatted text on standard output. |
+| [`io::buffered_reader`, `io::buffered_writer`, and standard streams](buffered-io.md) | Buffered transfers and references to standard input and output. |
 | [`io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`](buffer-ref.md) | Mutable and constant byte ranges and the outcome of one transfer. |
 | [Byte streams and UTF-8](byte-streams.md) | Sequential field access, reusable output storage and Unicode scalars. |
 | [`io::io_descriptor_ref`](io-descriptor-ref.md) | Non-owning native descriptor or handle. |
@@ -114,6 +116,6 @@ target.
 - [Module `net`](../net/index.md)
 - [`std::future`](../std/future.md)
 - [`std::thread_pool_cort_runtime`](../std/thread-pool-coroutine.md)
-- [`std::buffered_writer` and `std::buffered_reader`](../std/buffered-io.md)
+- [`std::fmt`](../std/format.md)
 - [Thread-pool coroutines](../../reference/thread-pool-coroutines.md)
 - [Build Options](../../reference/build-options.md)

@@ -184,7 +184,7 @@ Output:
 ## See also
 
 - [`std::string`](string.md)
-- [`std::fmt`, `std::printf`, and `std::print`](format.md)
+- [`std::fmt`](format.md) and [standard output](../io/print.md)
 - [Target Availability](../../reference/availability-and-targets.md)
 - [Failure Statements](../../reference/diagnostics-and-failure.md)
 - [Program Startup and Runtime Hooks](../../reference/program-startup-and-runtime-hooks.md)

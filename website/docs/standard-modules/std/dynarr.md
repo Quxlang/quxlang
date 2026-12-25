@@ -23,6 +23,8 @@ the copy constructor requires a copy-constructible `T`, growth requires a
 move-constructible `T`, and `resize` requires a default-constructible `T` when
 the array grows. A `MOVE_ONLY` element type is supported by `push_back`, the
 `TEMP&` overload of `insert`, `erase`, `reserve`, and the move constructor.
+The destructor of `T` must not throw. A move constructor that throws must
+leave its source safe to destroy.
 
 `dynarr` declares no assignment operator and no swap operator. Assignment uses
 the compiler-generated operation described in
@@ -116,6 +118,9 @@ policy defaults for each build type.
 3. Exchanges the allocation, size, and capacity of the new array with those of
    `OTHER`. `OTHER` is left empty with a capacity of zero.
 
+**Exceptions**: If an element copy throws, (2) destroys the completed copies
+and releases their storage before propagating the exception.
+
 **Complexity**: (1) and (3) are constant. (2) is linear in `OTHER.size()`.
 
 ### `DESTRUCTOR`
@@ -179,6 +184,13 @@ move-constructs every element into the new storage in index order, destroys the
 moved-from elements, and releases the previous allocation. The size of the
 array does not change.
 
+**Exceptions**: If an element move throws, the function destroys the elements
+constructed in the replacement allocation and releases that allocation.
+The array retains its original storage, size, and capacity. Elements already
+moved from and the source of the failed move can have changed values.
+The same guarantee applies when another operation calls `reserve` to grow
+the array.
+
 **Complexity**: Linear in `size()` when a reallocation occurs.
 
 **Iterator and reference validity**: A reallocation invalidates every pointer,
@@ -190,10 +202,12 @@ reference, and iterator into the array.
 .push_back FUNCTION(@ARG:value T) MUT: VOID
 ```
 
-`push_back` receives `value` by value and inserts it at index `size()` through
-the `TEMP&` overload of [`insert`](#insert). The argument is copied or moved
-into the parameter before the array grows, so the argument may refer to an
-element of the same array.
+`push_back` receives `value` by value before the array grows, so the argument
+may refer to an element of the same array. The function move-constructs the
+new element directly from the parameter.
+
+**Exceptions**: If construction of the final element throws, the size does
+not change. A completed reallocation takes effect.
 
 **Checked failures**: The function asserts with `ASSERT` that `size()` is less
 than the maximum `SZ` value.
@@ -227,6 +241,13 @@ is relocated, `value` may refer to an element of the same array.
 **Parameters**: `index` is the zero-based position that the new element
 occupies. `value` is the source of the new element.
 
+**Exceptions**: If staging throws, the array retains its size and allocation.
+Moving from an argument that refers to an array element can change that
+element. If a shift or the final construction throws, the array retains the
+live prefix before the vacant slot and destroys the shifted suffix. The
+source of the failed move can have a changed value. A completed reallocation
+takes effect.
+
 **Checked failures**: The function asserts with `ASSERT` that `index <= size()`
 and that `size()` is less than the maximum `SZ` value.
 
@@ -249,6 +270,11 @@ position toward the beginning by move construction followed by destruction of
 the source. The capacity does not change.
 
 **Checked failures**: The function asserts with `ASSERT` that `index < size()`.
+
+**Exceptions**: If a move throws, the array retains the elements before
+`index` and the elements successfully shifted left. The function destroys
+the unshifted suffix, including the source of the failed move, and propagates
+the exception.
 
 **Complexity**: Linear in `size() - index`.
 

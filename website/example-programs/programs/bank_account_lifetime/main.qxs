@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::account STRUCT
 {
@@ -11,13 +11,13 @@ IMPORT std;
   {
     .number := number;
     .balance := opening_balance;
-    std::printf#("open account {number} with balance {balance}\n")(
+    io::printf#("open account {number} with balance {balance}\n")(
       @number .number, @balance .balance);
   }
 
   .DESTRUCTOR FUNCTION()
   {
-    std::printf#("close account {number} with balance {balance}\n")(
+    io::printf#("close account {number} with balance {balance}\n")(
       @number .number, @balance .balance);
   }
 
@@ -58,12 +58,12 @@ IMPORT std;
   VAR savings account :(@number 2002, @opening_balance 4000);
   checking.deposit(125);
   VAR accepted BOOL := transfer(@source checking, @destination savings, @amount 900);
-  std::printf#("transfer of 900 accepted: {accepted}\n")(@accepted accepted);
+  io::printf#("transfer of 900 accepted: {accepted}\n")(@accepted accepted);
   {
     VAR escrow account :(@number 3003, @opening_balance 0);
     accepted := transfer(@source savings, @destination escrow, @amount 1500);
-    std::printf#("transfer of 1500 accepted: {accepted}\n")(@accepted accepted);
+    io::printf#("transfer of 1500 accepted: {accepted}\n")(@accepted accepted);
   }
-  std::print("end of main\n");
+  io::print("end of main\n");
   RETURN 0;
 }

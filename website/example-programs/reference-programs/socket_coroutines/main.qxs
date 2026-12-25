@@ -2,7 +2,6 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
 IMPORT net;
-IMPORT std;
 
 DOC <$ Accepts one connection and returns every received byte to the peer until end of stream. $>
 ::serve_echo FUNCTION(@listener net::tcp_listener_ref) ASYNC: SZ
@@ -72,8 +71,8 @@ DOC <$ Sends one message, shuts down the sending direction, and counts the echoe
   VAR runtime io::async_runtime :(@workers 1);
   VAR served := ON(runtime) RUN serve_echo(@listener listener.reference());
   VAR exchanged := ON(runtime) RUN exchange(@destination endpoint);
-  std::printf#("client received: {count}\n")(@count exchanged.get());
-  std::printf#("server echoed: {count}\n")(@count served.get());
+  io::printf#("client received: {count}\n")(@count exchanged.get());
+  io::printf#("server echoed: {count}\n")(@count served.get());
   runtime.drain();
   RETURN 0;
 }

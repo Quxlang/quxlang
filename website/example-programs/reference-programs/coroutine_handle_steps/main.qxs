@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::step_awaiter STRUCT
@@ -48,11 +49,11 @@ IMPORT std;
   {
     suspensions++;
   }
-  std::printf#("suspensions: {suspensions}, result: {result}\n")(
+  io::printf#("suspensions: {suspensions}, result: {result}\n")(
     @suspensions suspensions, @result controller.result);
 
   VAR moved std::coroutine_handle#accumulate_descriptor := MOVE(handle);
-  std::printf#("source owns frame: {source}, destination owns frame: {destination}\n")(
+  io::printf#("source owns frame: {source}, destination owns frame: {destination}\n")(
     @source handle.has_value(), @destination moved.has_value());
 
   VAR view std::coroutine_view#accumulate_descriptor :(@frame moved.get());
@@ -60,6 +61,6 @@ IMPORT std;
   LOOP WHILE (view.RESUME(@CO_CONTROLLER controller) == FALSE) DO
   {
   }
-  std::printf#("result through view: {result}\n")(@result controller.result);
+  io::printf#("result through view: {result}\n")(@result controller.result);
   RETURN 0;
 }

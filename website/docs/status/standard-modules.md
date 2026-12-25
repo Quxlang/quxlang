@@ -56,8 +56,6 @@ not build.
 | `std::args::at` | Yes | Yes | Yes | Yes | Yes | Same compilation error |
 | `std::args::address_at` | Yes | Yes | Yes | Yes | No | Same compilation error |
 | `std::env::count`, `std::env::at` | Yes | No | Yes | No | No | Compilation fails with `std::env is not supported on this platform.` |
-| `std::standard_output`, `std::standard_input` | Yes | Yes | Yes | Yes | No | The declarations do not exist. |
-| `std::print`, `std::printf` | Yes | Yes | Yes | Yes | Yes | The functions write through `std::standard_output`, or through the Java standard output stream on the JVM. |
 | `std::thread` | Linux static and Linux glibc | Yes | Yes | Yes | No | Compilation fails with `std::thread is not supported on this target.` |
 | `std::thin_mutex` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
 | `std::ordering_mutex` | Linux static and Linux glibc on x64 | Yes | Yes | x64 | No | The operations reach `UNIMPLEMENTED`. |
@@ -111,6 +109,8 @@ mark them as broken on a JVM target; see
 
 | Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
 | --- | --- | --- | --- | --- | --- |
+| [`io::print`, `io::println`, `io::printf`, `io::printfln`](../standard-modules/io/print.md) | Yes | Yes | Yes | Yes | Yes |
+| [`io::standard_output`, `io::standard_input`](../standard-modules/io/buffered-io.md) | Yes | Yes | Yes | Yes | No |
 | `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes | Yes |
 | `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes | Yes |
 | `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | Yes | No |

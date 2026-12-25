@@ -56,7 +56,7 @@ IMPORT std;
     table[letter AS SZ] := pairs.BEGIN()[index + 1];
     IF (letter >= 65 && letter <= 90) { table[(letter + 32) AS SZ] := pairs.BEGIN()[index + 1]; }
   }
-  VAR input io::file_ref := std::standard_input();
+  VAR input io::file_ref := io::standard_input();
   VAR bytes std::dynarr#BYTE;
   VAR capacity SZ := 8192;
   bytes.resize(capacity);
@@ -84,7 +84,7 @@ IMPORT std;
     IF (begin == 0) { BREAK; }
     end := begin - 1;
   }
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   VAR data MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-));
   output.write(io::buffer_ref(@data data, @size length));
 }

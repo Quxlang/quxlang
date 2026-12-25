@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::spectral_matrix STRUCT
@@ -62,7 +63,7 @@ IMPORT std;
     uv += u[index] * v[index];
     vv += v[index] * v[index];
   }
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write_fixed(@value std::sqrt(uv / vv), @precision 9);
   output.write("\n");
   output.flush();

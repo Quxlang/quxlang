@@ -26,6 +26,6 @@ returns `TRUE`. When an equal key is already present, `insert` leaves the set un
 so the variable `inserted` receives `FALSE` and [`size`](../standard-modules/std/set.md#size)
 returns 2.
 
-[`std::printf`](../standard-modules/std/format.md#printf) receives both values as [named
+[`io::printf`](../standard-modules/io/print.md#printf) receives both values as [named
 arguments](../reference/call-arguments.md#named-arguments). A `BOOL` argument is formatted as `true`
 or `false`.

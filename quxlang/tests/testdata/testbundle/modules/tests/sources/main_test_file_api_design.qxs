@@ -438,7 +438,7 @@ IMPORT system;
     VAR output io::file :(@native_ref io::file_ref(@descriptor io::io_descriptor_ref(@native_handle descriptors[1])));
     VAR bytes [3]BYTE :[65, 66, 10];
     output.write_bytes(@buffer_ref io::buffer_ref(@data bytes[&0], @size 3));
-    VAR reader std::buffered_reader := input.reference() AS std::buffered_reader;
+    VAR reader io::buffered_reader := input.reference() AS io::buffered_reader;
     VAR line io::buffer;
     TEST_ASSERT(reader.read_line(line) && line.size() == 2 && line[0] == 65 && line[1] == 66);
     output.close();

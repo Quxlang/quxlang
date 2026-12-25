@@ -18,15 +18,15 @@ IMPORT std;
   VAR prefix := whole.subrange(@offset 0, @size 2);
   VAR result SZ;
   source.read_bytes(@buffer_ref prefix, @read_count result);
-  std::printf#("size: {size}\n")(@size result);
-  std::printf#("bytes: {first} {second} {third} {fourth}\n")(
+  io::printf#("size: {size}\n")(@size result);
+  io::printf#("bytes: {first} {second} {third} {fourth}\n")(
     @first bytes[0] AS U8, @second bytes[1] AS U8, @third bytes[2] AS U8, @fourth bytes[3] AS U8);
 
   VAR closed io::file;
   TRY { closed.read_bytes(@buffer_ref prefix); }
   CATCH failure CONST& io::transfer_failure
   {
-    std::printf#("closed owner read failed with code {code}\n")(@code failure.code);
+    io::printf#("closed owner read failed with code {code}\n")(@code failure.code);
   }
   RETURN 0;
 }

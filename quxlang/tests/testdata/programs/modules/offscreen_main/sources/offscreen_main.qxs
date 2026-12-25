@@ -127,7 +127,7 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
     }
     device_name.push_back(data.name[index]);
   }
-  std::println(device_name);
+  io::println(device_name);
   VAR family := graphics_family(@api api, @physical physical);
   VAR priority F32 := 1.0;
   VAR queues queue_parameters;
@@ -159,7 +159,7 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
     driver += 2;
   }
   IF (count != driver + 2 && count != driver + 3) {
-    std::println("Usage: offscreen [-L directory] [--preload library] <driver> <output.png> [scene directory]");
+    io::println("Usage: offscreen [-L directory] [--preload library] <driver> <output.png> [scene directory]");
     RETURN 2;
   }
   VAR destination := driver + 1;
@@ -191,27 +191,27 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
     render(@entry entry, @assets assets, @path std::args::at(@index destination));
     RETURN 0;
   } CATCH code CONST& I32 {
-    std::println(std::args::at(@index current_path));
-    std::printfln#("File open failed with status {}")(% [code]);
+    io::println(std::args::at(@index current_path));
+    io::printfln#("File open failed with status {}")(% [code]);
   } CATCH error CONST& io::transfer_failure {
-    std::println(std::args::at(@index current_path));
-    std::printfln#("File transfer failed with status {}")(% [error.code]);
+    io::println(std::args::at(@index current_path));
+    io::printfln#("File transfer failed with status {}")(% [error.code]);
   } CATCH error CONST& io::incomplete_write {
-    std::println(std::args::at(@index current_path));
-    std::println("PNG write did not complete");
+    io::println(std::args::at(@index current_path));
+    io::println("PNG write did not complete");
   } CATCH reason CONST& dynamic::load_error {
-    std::println(std::args::at(@index current_path));
-    std::println(reason.reason);
+    io::println(std::args::at(@index current_path));
+    io::println(reason.reason);
     IF (reason.name.size() != 0) {
-      std::println(reason.name);
+      io::println(reason.name);
     }
   } CATCH reason CONST& failure {
-    std::println(reason.operation);
+    io::println(reason.operation);
     IF (reason.status != 0) {
-      std::printfln#("Vulkan status {}")(% [reason.status]);
+      io::printfln#("Vulkan status {}")(% [reason.status]);
     }
   } CATCH DEFAULT {
-    std::println("Off-screen rendering failed");
+    io::println("Off-screen rendering failed");
   }
   RETURN 1;
 }

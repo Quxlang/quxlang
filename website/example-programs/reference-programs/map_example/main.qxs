@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
@@ -12,7 +13,7 @@ IMPORT std;
   stock.erase(@key 30);
   LOOP INDEX(item) VALUE(quantity) IN(stock) DO
   {
-    std::printf#("item {item}: {quantity}\n")(@item item, @quantity quantity);
+    io::printf#("item {item}: {quantity}\n")(@item item, @quantity quantity);
   };
   TRY
   {
@@ -20,9 +21,9 @@ IMPORT std;
   }
   CATCH error CONST& std::container_error
   {
-    std::print("item 30 is absent\n");
+    io::print("item 30 is absent\n");
   }
-  std::printf#("inserted: {inserted}, size: {size}\n")(
+  io::printf#("inserted: {inserted}, size: {size}\n")(
     @inserted inserted, @size stock.size());
   RETURN 0;
 }

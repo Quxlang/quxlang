@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::first_negative_index FUNCTION(@ARG:values CONST& [4]I32): std::optional#SZ
@@ -17,19 +18,19 @@ IMPORT std;
   VAR position std::optional#SZ := first_negative_index(readings);
   IF (position??)
   {
-    std::printf#("first negative reading at index {index}\n")(@index position.value());
+    io::printf#("first negative reading at index {index}\n")(@index position.value());
   }
 
   readings[2] := 2;
   position := first_negative_index(readings);
-  std::printf#("has value after correction: {engaged}\n")(@engaged position.has_value());
+  io::printf#("has value after correction: {engaged}\n")(@engaged position.has_value());
 
   VAR threshold std::optional#I32;
   VAR stored MUT& I32 := threshold.emplace(@OTHER 10);
   stored += 5;
-  std::printf#("threshold {value}\n")(@value threshold.value());
+  io::printf#("threshold {value}\n")(@value threshold.value());
 
   threshold := NULL;
-  std::printf#("threshold has value: {engaged}\n")(@engaged threshold.has_value());
+  io::printf#("threshold has value: {engaged}\n")(@engaged threshold.has_value());
   RETURN 0;
 }

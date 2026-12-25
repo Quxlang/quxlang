@@ -2,6 +2,166 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
+PRIVATE(MODULE) ::container_exception_tests NAMESPACE
+{
+  ::tracking STRUCT
+  {
+    .live VAR SZ;
+    .reject_copy VAR I32;
+    .reject_move VAR I32;
+  }
+
+  DOC <$ Counts every live object, including moved-from elements. $>
+  ::element STRUCT
+  {
+    .state VAR MUT->tracking;
+    .number VAR I32;
+
+    .CONSTRUCTOR FUNCTION(@state MUT& tracking, @number I32)
+    {
+      .state := state<-;
+      .number := number;
+      state.live++;
+    }
+
+    .CONSTRUCTOR FUNCTION(@OTHER CONST& element)
+    {
+      IF (OTHER.number == OTHER.state->.reject_copy) {
+        THROW OTHER.number;
+      }
+      .state := OTHER.state;
+      .number := OTHER.number;
+      .state->.live++;
+    }
+
+    .CONSTRUCTOR FUNCTION(@OTHER TEMP& element)
+    {
+      IF (OTHER.number == OTHER.state->.reject_move) {
+        THROW OTHER.number;
+      }
+      .state := OTHER.state;
+      .number := OTHER.number;
+      OTHER.number := -1;
+      .state->.live++;
+    }
+
+    .DESTRUCTOR FUNCTION()
+    {
+      .state->.live--;
+    }
+  }
+
+  ::partial_copies UNIT_TEST
+  {
+    VAR state tracking;
+    {
+      VAR array std::dynarr#element;
+      VAR list std::list#element;
+      LOOP VALUE(number I32) FROM(1) UNTIL(3) DO {
+        array.push_back(element(@state state, @number number));
+        list.push_back(array.back());
+      }
+      state.reject_copy := 2;
+      TRY {
+        VAR copy := array;
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == 4);
+      }
+      TRY {
+        VAR copy := list;
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == 4);
+      }
+      TEST_ASSERT(array.front().number == 1 && list.back().number == 2);
+    }
+    TEST_ASSERT(state.live == 0);
+  }
+
+  ::failed_growth UNIT_TEST
+  {
+    VAR state tracking;
+    VAR array std::dynarr#element;
+    array.reserve(2);
+    array.push_back(element(@state state, @number 1));
+    array.push_back(element(@state state, @number 2));
+    state.reject_move := 2;
+    TRY {
+      array.reserve(4);
+      TEST_ASSERT(FALSE);
+    } CATCH number CONST& I32 {
+      TEST_ASSERT(number == 2);
+    }
+    TEST_ASSERT(array.size() == 2 && array.capacity() == 2 && state.live == 2);
+    TEST_ASSERT(array.back().number == 2);
+    state.reject_move := 0;
+    array.reserve(4);
+    state.reject_move := 3;
+    TRY {
+      array.push_back(element(@state state, @number 3));
+      TEST_ASSERT(FALSE);
+    } CATCH number CONST& I32 {
+      TEST_ASSERT(number == 3);
+    }
+    TEST_ASSERT(array.size() == 2 && state.live == 2);
+    array.clear();
+    TEST_ASSERT(state.live == 0);
+  }
+
+  ::failed_insert UNIT_TEST
+  {
+    VAR state tracking;
+    VAR array std::dynarr#element;
+    array.reserve(4);
+    LOOP VALUE(number I32) FROM(1) UNTIL(4) DO {
+      array.push_back(element(@state state, @number number));
+    }
+    state.reject_move := 2;
+    TRY {
+      array.insert(@index 0, @value element(@state state, @number 4));
+      TEST_ASSERT(FALSE);
+    } CATCH number CONST& I32 {
+      TEST_ASSERT(number == 2);
+    }
+    TEST_ASSERT(array.size() == 2 && state.live == 2);
+    TEST_ASSERT(array.front().number == 1);
+    state.reject_move := 1;
+    TRY {
+      array.insert(@index 1, @value array.front());
+      TEST_ASSERT(FALSE);
+    } CATCH number CONST& I32 {
+      TEST_ASSERT(number == 1);
+    }
+    TEST_ASSERT(array.size() == 1 && state.live == 1);
+    array.push_back(element(@state state, @number 5));
+    TEST_ASSERT(array.back().number == 5);
+    array.clear();
+    TEST_ASSERT(state.live == 0);
+  }
+
+  ::failed_erase UNIT_TEST
+  {
+    VAR state tracking;
+    VAR array std::dynarr#element;
+    LOOP VALUE(number I32) FROM(1) UNTIL(5) DO {
+      array.push_back(element(@state state, @number number));
+    }
+    state.reject_move := 3;
+    TRY {
+      array.erase(@index 0);
+      TEST_ASSERT(FALSE);
+    } CATCH number CONST& I32 {
+      TEST_ASSERT(number == 3);
+    }
+    TEST_ASSERT(array.size() == 1 && array.front().number == 2 && state.live == 1);
+    array.push_back(element(@state state, @number 5));
+    TEST_ASSERT(array.back().number == 5);
+    array.clear();
+    TEST_ASSERT(state.live == 0);
+  }
+}
+
 DOC <$
   Copies an owning element before growth invalidates its original storage.
   $>

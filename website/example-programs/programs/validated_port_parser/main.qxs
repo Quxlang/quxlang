@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::syntax_error STRUCT
@@ -19,12 +20,12 @@ IMPORT std;
   .CONSTRUCTOR FUNCTION(@index I32, @text CONST& std::string)
   {
     .index := index;
-    std::printf#("field {index}: parsing \"{text}\"\n")(@index index, @text text);
+    io::printf#("field {index}: parsing \"{text}\"\n")(@index index, @text text);
   }
 
   .DESTRUCTOR FUNCTION()
   {
-    std::printf#("field {index}: done\n")(@index .index);
+    io::printf#("field {index}: done\n")(@index .index);
   }
 }
 
@@ -57,11 +58,11 @@ IMPORT std;
   TRY
   {
     VAR port I32 := parse_port(text);
-    std::printf#("field {index}: port {port}\n")(@index index, @port port);
+    io::printf#("field {index}: port {port}\n")(@index index, @port port);
   }
   CATCH error CONST& syntax_error
   {
-    std::printf#("field {index}: unexpected character at offset {position}\n")(
+    io::printf#("field {index}: unexpected character at offset {position}\n")(
       @index index, @position error.position);
   }
 }
@@ -78,7 +79,7 @@ IMPORT std;
   }
   CATCH error CONST& range_error
   {
-    std::printf#("configuration rejected: {value} exceeds 65535\n")(@value error.value);
+    io::printf#("configuration rejected: {value} exceeds 65535\n")(@value error.value);
   }
   RETURN 0;
 }
