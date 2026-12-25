@@ -1,0 +1,171 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT system;
+
+DOC <$ A lookup copies the value, so the result is independent of the native
+  environment. Names must be nonempty and contain neither '=' nor a zero byte. $>
+::environment INCLUDE_IF(supported) NAMESPACE
+{
+  ::get FUNCTION(@ARG:name std::string_view): std::optional#std::string
+  {
+    IF (name.size() == 0) {
+      THROW error(@code STATIC_CHOOSE(OS_IS_WINDOWS, 87, 22));
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(name.size()) DO {
+      IF (name[index] == 0 || name[index] == '=') {
+        THROW error(@code STATIC_CHOOSE(OS_IS_WINDOWS, 87, 22));
+      }
+    }
+    RETURN native::lookup_environment(name);
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::environment_data FUNCTION(): IBC CONST=>>ADDRESS
+  {
+    STATIC_IF(OS_IS_LINUX) {
+      RETURN RUNTIME_MODULE::linux_environment;
+    } STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+      RETURN RUNTIME_MODULE::bsd_environment;
+    } STATIC_ELSE {
+      RETURN IBC_PUN#(IBC CONST=>>ADDRESS)(@ADDR system::macos::environment()->);
+    }
+  }
+
+  ::lookup_environment FUNCTION(@ARG:name std::string_view): std::optional#std::string
+  {
+    VAR data := environment_data();
+    VAR index SZ;
+    LOOP WHILE (data[index]??) DO {
+      VAR entry := IBC_PUN#(CONST=>>BYTE)(@ADDR data[index]);
+      VAR position SZ;
+      LOOP WHILE (position < name.size() && entry[position] == name[position]) DO {
+        position++;
+      }
+      IF (position == name.size() && entry[position] == '=') {
+        position++;
+        VAR first := position;
+        LOOP WHILE (entry[position] != 0) DO {
+          position++;
+        }
+        RETURN std::string(@view std::string_view(@data entry[&first], @size position - first));
+      }
+      index++;
+    }
+    RETURN NULL;
+  }
+}
+
+::environment INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  DOC <$ Counts native entries up to the terminating null pointer. $>
+  ::count FUNCTION(): SZ
+  {
+    STATIC_IF(OS_IS_LINUX) {
+      RETURN RUNTIME_MODULE::linux_environment_count;
+    } STATIC_ELSE STATIC_IF(OS_IS_BSD) {
+      RETURN RUNTIME_MODULE::bsd_environment_count;
+    } STATIC_ELSE {
+      VAR data := native::environment_data();
+      VAR size SZ;
+      LOOP WHILE (data[size]??) DO {
+        size++;
+      }
+      RETURN size;
+    }
+  }
+
+  DOC <$ An address refers to a native, null-terminated environment entry. $>
+  ::at FUNCTION(@index SZ): ADDRESS
+  {
+    ASSERT(index < count());
+    RETURN native::environment_data()[index];
+  }
+
+  DOC <$ Copies the named entries as NAME=value strings in native order. $>
+  ::entries FUNCTION(): std::dynarr#std::string
+  {
+    VAR result std::dynarr#std::string;
+    VAR data := native::environment_data();
+    VAR index SZ;
+    LOOP WHILE (data[index]??) DO {
+      VAR entry := IBC_PUN#(CONST=>>BYTE)(@ADDR data[index]);
+      VAR length SZ;
+      VAR named BOOL;
+      LOOP WHILE (entry[length] != 0) DO {
+        IF (entry[length] == '=') {
+          named := TRUE;
+        }
+        length++;
+      }
+      IF (named && entry[0] != '=') {
+        result.push_back(std::string(@view std::string_view(@data entry, @size length)));
+      }
+      index++;
+    }
+    RETURN MOVE(result);
+  }
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::lookup_environment FUNCTION(@ARG:name std::string_view): std::optional#std::string
+  {
+    VAR key := io::terminated_utf16(name);
+    VAR local [256]U16;
+    VAR larger std::dynarr#U16;
+    VAR output := local[&0];
+    VAR capacity := local.SIZE() AS CHECKED U32;
+    LOOP DO {
+      system::windows::set_last_error(@code 0);
+      VAR length := system::windows::get_environment_variable(@name key[&0], @value output, @size capacity);
+      IF (length == 0) {
+        VAR code := system::windows::get_last_error();
+        IF (code == 203) { // ERROR_ENVVAR_NOT_FOUND
+          RETURN NULL;
+        }
+        IF (code != 0) {
+          THROW error(@code code AS PARTIAL I32);
+        }
+      }
+      IF (length < capacity) {
+        RETURN io::string_from_utf16(@data output, @size length AS SZ);
+      }
+      larger.resize(length AS SZ);
+      output := larger[&0];
+      capacity := length;
+    }
+  }
+}
+
+::environment INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ Copies the named variables in the captured environment block.
+    Windows drive state has an empty name and is excluded. $>
+  ::entries FUNCTION(): std::dynarr#std::string
+  {
+    VAR block := system::windows::get_environment_strings();
+    IF (block!?) {
+      THROW error(@code system::windows::get_last_error() AS PARTIAL I32);
+    }
+    DEFER {
+      system::windows::free_environment_strings(@block block);
+    }
+    VAR result std::dynarr#std::string;
+    VAR offset SZ;
+    LOOP WHILE (block[offset] != 0) DO {
+      VAR start := offset;
+      LOOP WHILE (block[offset] != 0) DO {
+        offset++;
+      }
+      IF (block[start] != '=') {
+        result.push_back(io::string_from_utf16(@data block[&start], @size offset - start));
+      }
+      offset++;
+    }
+    RETURN MOVE(result);
+  }
+}

@@ -8,6 +8,12 @@ PRIVATE(MODULE)
   {
     .time VAR U64;
     .notification VAR std::promise#VOID;
+
+    DOC <$ The earliest deadline has the highest priority. $>
+    .OPERATOR<=> FUNCTION(@OTHER CONST& deadline) CONST: ORDER
+    {
+      RETURN OTHER.time <=> .time;
+    }
   }
 }
 
@@ -19,49 +25,9 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
   {
     .mutex VAR std::unfair_mutex;
     .changed VAR std::condition_variable;
-    .heap VAR std::dynarr#deadline;
+    .heap VAR std::priority_queue#deadline;
     .stopping VAR BOOL;
     .worker VAR std::optional#std::thread;
-
-    .insert FUNCTION(@item deadline) MUT
-    {
-      VAR index SZ := .heap.size();
-      .heap.push_back(MOVE(item));
-      LOOP WHILE (index > 0) DO {
-        VAR parent SZ := (index - 1) / 2;
-        IF (.heap[index].time >= .heap[parent].time) {
-          BREAK;
-        }
-        .heap[index] <-> .heap[parent];
-        index := parent;
-      }
-      IF (index == 0) {
-        .changed.notify_one();
-      }
-    }
-
-    .take FUNCTION() MUT: deadline
-    {
-      IF (.heap.size() > 1) {
-        .heap[0] <-> .heap.back();
-      }
-      VAR item MUT& deadline := .heap.back();
-      VAR first deadline := MOVE(item);
-      .heap.pop_back();
-      VAR index SZ;
-      LOOP WHILE (index < (.heap.size() / 2)) DO {
-        VAR child SZ := index * 2 + 1;
-        IF (child + 1 < .heap.size() && .heap[child + 1].time < .heap[child].time) {
-          child++;
-        }
-        IF (.heap[child].time >= .heap[index].time) {
-          BREAK;
-        }
-        .heap[child] <-> .heap[index];
-        index := child;
-      }
-      RETURN MOVE(first);
-    }
 
     .run FUNCTION() MUT
     {
@@ -75,8 +41,8 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
           CONTINUE;
         }
         VAR now := RUNTIME_MODULE::monotonic_nanoseconds();
-        IF (.heap[0].time > now) {
-          VAR wait U64 := (.heap[0].time - now + 999999) / 1000000;
+        IF (.heap.top().time > now) {
+          VAR wait U64 := (.heap.top().time - now + 999999) / 1000000;
           IF (wait > 4294967294) {
             wait := 4294967294;
           }
@@ -84,8 +50,8 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
           CONTINUE;
         }
         VAR count SZ;
-        LOOP WHILE (count < ready.SIZE() && .heap.empty() == FALSE && .heap[0].time <= now) DO {
-          ready[count].emplace(@OTHER .take());
+        LOOP WHILE (count < ready.SIZE() && .heap.empty() == FALSE && .heap.top().time <= now) DO {
+          ready[count].emplace(@OTHER .heap.pop());
           count++;
         }
         .mutex.unlock();
@@ -124,7 +90,11 @@ DOC <$ A shared monotonic timer queue. A single thread waits for the earliest de
     DEFER {
       .mutex.unlock();
     }
-    .insert(@item MOVE(item));
+    VAR earlier := .heap.empty() || time < .heap.top().time;
+    .heap.push(MOVE(item));
+    IF (earlier) {
+      .changed.notify_one();
+    }
     RETURN MOVE(future);
   }
 

@@ -1,0 +1,182 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Returns the magnitude. A signed minimum value has no representable magnitude. $>
+::abs FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type)): integer_type
+{
+  STATIC_IF(IS_SIGNED(integer_type)) {
+    IF (value < 0) {
+      RETURN 0 -? value;
+    }
+  }
+  RETURN value;
+}
+
+DOC <$ Picks the lesser operand and prefers the first on a tie. $>
+::min FUNCTION(@left AUTO(value_type), @right:argument AUTO& AUTO): value_type
+{
+  VAR right value_type := FORWARD(argument);
+  IF (right < left) {
+    RETURN MOVE(right);
+  }
+  RETURN MOVE(left);
+}
+
+DOC <$ Picks the greater operand and prefers the first on a tie. $>
+::max FUNCTION(@left AUTO(value_type), @right:argument AUTO& AUTO): value_type
+{
+  VAR right value_type := FORWARD(argument);
+  IF (left < right) {
+    RETURN MOVE(right);
+  }
+  RETURN MOVE(left);
+}
+
+DOC <$ Returns the nearest value in the closed interval from lower to upper. $>
+::clamp FUNCTION(@value AUTO(value_type), @lower:minimum AUTO, @upper:maximum AUTO): value_type
+{
+  VAR lower value_type := minimum;
+  VAR upper value_type := maximum;
+  ASSERT(lower <= upper);
+  IF (value < lower) {
+    RETURN lower;
+  }
+  IF (value > upper) {
+    RETURN upper;
+  }
+  RETURN value;
+}
+
+DOC <$ Computes the greatest common divisor using nonpositive remainders for
+  signed types. This permits the most negative input whenever the result fits. $>
+::gcd FUNCTION(@left AUTO(integer_type), @right:argument AUTO) ENABLE_IF(IS_INTEGRAL(integer_type)): integer_type
+{
+  VAR right integer_type := argument;
+  STATIC_IF(IS_SIGNED(integer_type)) {
+    IF (left > 0) {
+      left := 0 - left;
+    }
+    IF (right > 0) {
+      right := 0 - right;
+    }
+  }
+  LOOP WHILE (right != 0) DO {
+    STATIC_IF(IS_SIGNED(integer_type)) {
+      IF (right == -1) {
+        RETURN 1;
+      }
+    }
+    VAR remainder := left - (left / right) * right;
+    left := right;
+    right := remainder;
+  }
+  RETURN abs(left);
+}
+
+DOC <$ Returns zero if either argument is zero. An unrepresentable result
+  raises ARITHMETIC_OVERFLOW. $>
+::lcm FUNCTION(@left AUTO(integer_type), @right:argument AUTO) ENABLE_IF(IS_INTEGRAL(integer_type)): integer_type
+{
+  VAR right integer_type := argument;
+  IF (left == 0 || right == 0) {
+    RETURN 0;
+  }
+  RETURN (abs(left) / gcd(@left left, @right right)) *? abs(right);
+}
+
+DOC <$ The logical shift halves the full unsigned distance between the endpoints.
+  An odd distance rounds the midpoint toward the first argument. $>
+::midpoint FUNCTION(@first AUTO(integer_type), @second:argument AUTO) ENABLE_IF(IS_INTEGRAL(integer_type)): integer_type
+{
+  VAR second integer_type := argument;
+  IF (first < second) {
+    RETURN first + ((second - first) #-- 1);
+  }
+  RETURN first - ((first - second) #-- 1);
+}
+
+DOC <$ Rounds a quotient toward positive infinity with checked division. $>
+::ceil_div FUNCTION(@numerator AUTO(integer_type), @denominator:argument AUTO) ENABLE_IF(IS_INTEGRAL(integer_type)): integer_type
+{
+  VAR denominator integer_type := argument;
+  VAR quotient := numerator /? denominator;
+  VAR remainder := numerator - quotient * denominator;
+  IF (remainder != 0 && ((remainder < 0) == (denominator < 0))) {
+    quotient++;
+  }
+  RETURN quotient;
+}
+
+DOC <$ Counts the set bits in the complete representation. $>
+::population_count FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type)): SZ
+{
+  VAR count SZ;
+  LOOP WHILE (value != 0) DO {
+    value #&&= value - 1;
+    count++;
+  }
+  RETURN count;
+}
+
+DOC <$ The width is zero for a zero representation and otherwise equals
+  the index of the highest set bit plus one. $>
+::bit_width FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type)): SZ
+{
+  VAR low SZ;
+  VAR high SZ := BITS(integer_type);
+  LOOP WHILE (low < high) DO {
+    VAR middle := low + ((high - low) #-- 1);
+    IF ((value #-- middle) == 0) {
+      high := middle;
+    } ELSE {
+      low := middle + 1;
+    }
+  }
+  RETURN low;
+}
+
+DOC <$ An untyped integer literal uses the native size width. $>
+::bit_width FUNCTION(@ARG:value NUMERIC_LITERAL_ANY(literal_type)): SZ
+{
+  RETURN bit_width(value AS CHECKED SZ);
+}
+
+::count_leading_zeros FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type)): SZ
+{
+  RETURN (BITS(integer_type) AS SZ) - bit_width(value);
+}
+
+::count_trailing_zeros FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type)): SZ
+{
+  IF (value == 0) {
+    RETURN BITS(integer_type);
+  }
+  RETURN bit_width(value #&& (0 - value)) - 1;
+}
+
+DOC <$ Returns the least representable power of two at least as large as value. $>
+::next_power_of_two FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type) && IS_SIGNED(integer_type) == FALSE): integer_type
+{
+  IF (value < 2) {
+    RETURN 1;
+  }
+  VAR shift := bit_width(value - 1);
+  IF (shift == BITS(integer_type)) {
+    THROW ARITHMETIC_OVERFLOW();
+  }
+  RETURN (1 AS integer_type) #++ shift;
+}
+
+DOC <$ Reverses the order of the bytes in a whole-byte integer. $>
+::byte_swap FUNCTION(@ARG:value AUTO(integer_type)) ENABLE_IF(IS_INTEGRAL(integer_type) && (BITS(integer_type) % 8) == 0): integer_type
+{
+  STATIC_IF(BITS(integer_type) == 8) {
+    RETURN value;
+  } STATIC_ELSE {
+    VAR result integer_type;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(BITS(integer_type) / 8) DO {
+      result := (result #++ 8) #|| (value #&& 255);
+      value #--= 8;
+    }
+    RETURN result;
+  }
+}

@@ -3,12 +3,10 @@
 Module `std` · source file `synchronization.qxs`
 
 `std::semaphore` is a process-local counting semaphore. The object holds a
-count of permits. `acquire` consumes one permit and blocks while no permit is
-available, `try_acquire` consumes a permit only when one is available, and
+count of permits. `acquire` waits for a complete group of permits, `try_acquire` tests whether a complete group is available, and
 `release` adds one or more permits. The type is composed of a
 [`std::ordering_mutex`](mutexes.md#stdordering_mutex), a
-[`std::condition_variable`](condition-variable.md), and a permit count of type
-`SZ`. The properties shared with the other primitives of the source file are
+[`std::condition_variable`](condition-variable.md), and two `SZ` counts for permits and waiting group requests. The properties shared with the other primitives of the source file are
 described in [Synchronization primitives](synchronization.md).
 
 ## Declaration
@@ -26,8 +24,8 @@ of `SZ`.
 | Member | Description |
 | --- | --- |
 | [`CONSTRUCTOR`](#constructor) | Creates a semaphore with an initial number of permits. |
-| [`acquire`](#acquire) | Blocks until one permit is available and consumes it. |
-| [`try_acquire`](#try_acquire) | Consumes one available permit without waiting for a permit. |
+| [`acquire`](#acquire) | Waits for all requested permits and consumes them. |
+| [`try_acquire`](#try_acquire) | Consumes a complete group of available permits. |
 | [`release`](#release) | Adds permits and wakes blocked acquirers. |
 
 ## Member functions
@@ -51,26 +49,18 @@ those types.
 ### `acquire`
 
 ```quxlang
-.acquire FUNCTION()
+.acquire FUNCTION(@count SZ DEFAULT(1))
 ```
 
-Locks the internal mutex, waits on the internal condition variable while the
-permit count is zero, decrements the count, and unlocks the mutex. The function
-rechecks the count after every return of the wait, so a spurious wake-up does
-not consume a permit.
+The function waits until at least `count` permits are available, then consumes the complete group under the mutex. A blocked request reserves no permits. The wait predicate is rechecked after each wake. The count must be positive. Waiters have no guaranteed acquisition order.
 
 ### `try_acquire`
 
 ```quxlang
-.try_acquire FUNCTION(): BOOL
+.try_acquire FUNCTION(@count SZ DEFAULT(1)): BOOL
 ```
 
-Locks the internal mutex, decrements the permit count when it is nonzero, and
-unlocks the mutex. The function does not wait for a permit. The function
-blocks only while another thread holds the internal mutex.
-
-**Return value**: `TRUE` when the function consumed one permit, and `FALSE`
-when the permit count was zero.
+The function locks the internal mutex, consumes `count` permits if they are available and returns `TRUE` on success. If fewer permits are available, it returns `FALSE` and leaves the count unchanged. It can block while another thread holds the internal mutex. The count must be positive.
 
 ### `release`
 
@@ -78,9 +68,7 @@ when the permit count was zero.
 .release FUNCTION(@count SZ DEFAULT(1))
 ```
 
-Adds `count` permits while the internal mutex is locked. After the mutex is
-unlocked, the function calls `notify_one` on the internal condition variable
-when `count` is `1` and `notify_all` otherwise.
+The function adds `count` permits while holding the internal mutex. A single permit wakes one waiter when every waiting request needs one permit. Otherwise all waiters recheck availability.
 
 **Parameters**
 

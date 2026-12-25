@@ -1,0 +1,43 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::bitset_tests NAMESPACE
+{
+  ::tail_padding DUAL_TEST
+  {
+    VAR bits bitset#(130);
+    TEST_ASSERT(bits.none() && bits.find_first().has_value() == FALSE);
+    bits.set();
+    TEST_ASSERT(bits.all() && bits.count() == 130);
+    bits.reset();
+    bits[63] := TRUE;
+    bits.set(64);
+    bits.flip(129);
+    TEST_ASSERT(bits.test(63) && bits[64] && bits.count() == 3);
+    TEST_ASSERT(bits.find_first().value() == 63 && bits.find_next(63).value() == 64);
+    TEST_ASSERT(bits.find_next(64).value() == 129 && bits.find_next(129).has_value() == FALSE);
+    VAR inverse := bits #!!;
+    TEST_ASSERT(inverse.count() == 127 && (bits #&& inverse).none());
+    TEST_ASSERT((bits #|| inverse).all());
+    bits #^^= inverse;
+    TEST_ASSERT(bits.all());
+  }
+
+  ::growth DUAL_TEST
+  {
+    VAR bits dynamic_bitset :(@size 65, @value TRUE);
+    bits.resize(5);
+    bits.resize(66);
+    TEST_ASSERT(bits.count() == 5 && bits[5] == FALSE && bits[64] == FALSE);
+    bits.resize(@ARG 128, @value TRUE);
+    TEST_ASSERT(bits.count() == 67);
+    VAR copy := bits;
+    copy.push_back(TRUE);
+    TEST_ASSERT(copy.size() == 129 && copy[128] && bits.size() == 128);
+    copy.pop_back();
+    TEST_ASSERT(copy == bits);
+    VAR moved := MOVE(bits);
+    TEST_ASSERT(moved == copy && bits.empty() && bits.all() && bits.none());
+    moved #^^= copy;
+    TEST_ASSERT(moved.none());
+  }
+}

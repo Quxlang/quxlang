@@ -1,0 +1,158 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::parser STRUCT
+{
+  .input VAR source;
+  .max_depth VAR SZ;
+
+  .descend FUNCTION(@depth MUT& SZ) CONST
+  {
+    IF (depth == .max_depth) {
+      THROW .input.failure(error_code::depth_limit);
+    }
+    depth++;
+  }
+
+  .item FUNCTION(@depth SZ) MUT: value
+  {
+    .input.space();
+    IF (.input.at(34) || .input.at(39)) {
+      RETURN value(@string .input.quoted(@multiline TRUE));
+    }
+    IF (.input.consume('[')) {
+      .descend(@depth depth);
+      VAR items array;
+      .input.skip();
+      LOOP WHILE (.input.consume(']') == FALSE) DO {
+        items.push_back(.item(@depth depth));
+        .input.skip();
+        IF (.input.consume(']')) {
+          BREAK;
+        }
+        .input.require(',');
+        .input.skip();
+      }
+      RETURN value(@array MOVE(items));
+    }
+    IF (.input.consume('{')) {
+      .descend(@depth depth);
+      VAR fields table;
+      .input.skip();
+      LOOP WHILE (.input.consume('}') == FALSE) DO {
+        .assignment(@parent fields, @depth depth);
+        .input.skip();
+        IF (.input.consume('}')) {
+          BREAK;
+        }
+        .input.require(',');
+        .input.skip();
+      }
+      RETURN value(@table MOVE(fields));
+    }
+    RETURN scalar(@input .input);
+  }
+
+  .assignment FUNCTION(@parent MUT& table, @depth SZ) MUT
+  {
+    VAR target MUT->table := parent<-;
+    LOOP DO {
+      VAR key := .input.key();
+      .input.space();
+      VAR fields MUT& table := target->;
+      IF (.input.consume('.')) {
+        .descend(@depth depth);
+        VAR child MUT& value := fields[MOVE(key)];
+        IF (child.definition != definition::implicit_parent && child.definition != definition::dotted) {
+          THROW .input.failure(error_code::conflicting_table);
+        }
+        child.definition := definition::dotted;
+        target := child.get#table()<-;
+      } ELSE {
+        .input.require('=');
+        VAR item := .item(@depth depth);
+        IF (fields.insert(@key MOVE(key), @value MOVE(item)) == FALSE) {
+          THROW .input.failure(error_code::duplicate_key);
+        }
+        RETURN;
+      }
+    }
+  }
+
+  DOC <$ Each header starts at the document root. A child of an array
+    of tables belongs to the most recently appended element. $>
+  .header FUNCTION(@root MUT& table, @depth MUT& SZ) MUT: MUT->table
+  {
+    VAR sequence := .input.consume('[');
+    VAR target MUT->table := root<-;
+    depth := 0;
+    LOOP DO {
+      VAR key := .input.key();
+      .input.space();
+      .descend(@depth depth);
+      VAR fields MUT& table := target->;
+      VAR child MUT& value := fields[MOVE(key)];
+      IF (.input.consume('.')) {
+        IF (child.definition == definition::literal) {
+          THROW .input.failure(error_code::conflicting_table);
+        }
+        IF (child.definition == definition::table_sequence) {
+          .descend(@depth depth);
+          target := child.get#array().back().get#table()<-;
+        } ELSE {
+          target := child.get#table()<-;
+        }
+      } ELSE {
+        .input.require(']');
+        IF (sequence) {
+          .input.require(']');
+          .descend(@depth depth);
+          IF (child.definition == definition::implicit_parent && child.get#table().empty()) {
+            child := value(@array array());
+            child.definition := definition::table_sequence;
+          } ELSE IF (child.definition != definition::table_sequence) {
+            THROW .input.failure(error_code::conflicting_table);
+          }
+          VAR added MUT& value := child.get#array().emplace_back();
+          added.definition := definition::header;
+          RETURN added.get#table()<-;
+        }
+        IF (child.definition != definition::implicit_parent) {
+          THROW .input.failure(error_code::conflicting_table);
+        }
+        child.definition := definition::header;
+        RETURN child.get#table()<-;
+      }
+    }
+  }
+
+  .document FUNCTION() MUT: table
+  {
+    VAR root table;
+    VAR current MUT->table := root<-;
+    VAR depth SZ;
+    .input.validate();
+    .input.skip();
+    LOOP WHILE (.input.position < .input.text.size()) DO {
+      IF (.input.consume('[')) {
+        current := .header(@root root, @depth depth);
+      } ELSE {
+        .assignment(@parent current->, @depth depth);
+      }
+      .input.end_line();
+      .input.skip();
+    }
+    RETURN MOVE(root);
+  }
+}
+
+DOC <$ Parses a complete UTF-8 TOML document. Each nested table and array
+  counts once toward the depth limit. The root has depth zero. $>
+::parse FUNCTION(@ARG:text std::string_view, @max_depth SZ DEFAULT(128)): table
+{
+  VAR reader parser;
+  reader.input.text := text;
+  reader.max_depth := max_depth;
+  RETURN reader.document();
+}

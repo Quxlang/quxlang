@@ -1,0 +1,79 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::tables NAMESPACE
+{
+  DOC <$ Each group of 128 records occupies one string constant. Each
+    digit holds six bits, most significant digit first. $>
+  ::field TEMPLATE(@T:digits VALUE SZ) FUNCTION(@ARG:data CONST=>>BYTE): U64
+  {
+    VAR result U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(digits) DO {
+      result := (result #++ 6) #|| (((data[index] AS U8) - 48) AS U64);
+    }
+    RETURN result;
+  }
+
+  DOC <$ Shared property pages map each code point to a compact attribute record. $>
+  ::properties FUNCTION(@ARG:point U32): U64
+  {
+    IF (point > 1114111) {
+      THROW io::invalid_unicode();
+    }
+    VAR index := point AS ASSUME SZ;
+    VAR page := index #-- 7;
+    VAR block := field#(2)(page_numbers[page #-- 7].BEGIN() + ((page #&& 127) * 2)) AS ASSUME SZ;
+    VAR key := field#(2)(property_blocks[block].BEGIN() + ((index #&& 127) * 2)) AS ASSUME SZ;
+    RETURN field#(7)(attributes[key #-- 7].BEGIN() + ((key #&& 127) * 7));
+  }
+
+  DOC <$ A missing mapping returns zero. Mappings never produce U+0000. $>
+  ::lookup TEMPLATE(@key_size VALUE SZ) FUNCTION(@source CONST& AUTO, @count SZ, @key U64): U32
+  {
+    VAR left SZ;
+    VAR right := count;
+    LOOP WHILE (left < right) DO {
+      VAR middle := left + ((right - left) #-- 1);
+      VAR record := source[middle #-- 7].BEGIN() + ((middle #&& 127) * (key_size + 4));
+      VAR candidate := field#(key_size)(record);
+      IF (candidate == key) {
+        RETURN field#(4)(record + key_size) AS ASSUME U32;
+      }
+      IF (candidate < key) {
+        left := middle + 1;
+      } ELSE {
+        right := middle;
+      }
+    }
+    RETURN 0;
+  }
+
+  DOC <$ A single code point is stored directly. A tagged sequence
+    carries a five-bit length and an index into the shared expansion pool. $>
+  ::mapping STRUCT
+  {
+    .count VAR SZ;
+    PRIVATE(CLASS) .value VAR U32;
+
+    .CONSTRUCTOR FUNCTION(@value U32)
+    {
+      .value := value;
+      IF (value < 8388608) {
+        .count := 1;
+      } ELSE {
+        .count := (value #&& 31) AS SZ;
+      }
+    }
+
+    .OPERATOR[] FUNCTION(%index SZ) CONST: U32
+    {
+      ASSERT(index < .count);
+      IF (.value < 8388608) {
+        RETURN .value;
+      }
+      VAR position := (((.value #&& 8388607) #-- 5) AS SZ) + index;
+      RETURN field#(4)(expansions[position #-- 7].BEGIN() + ((position #&& 127) * 4)) AS ASSUME U32;
+    }
+  }
+}

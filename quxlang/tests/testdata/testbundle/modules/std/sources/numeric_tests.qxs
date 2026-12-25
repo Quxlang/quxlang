@@ -1,0 +1,170 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::numeric_tests NAMESPACE
+{
+  ::integer_conversion DUAL_TEST
+  {
+    TEST_ASSERT(parse_integer#I8("-128") == -128);
+    TEST_ASSERT(parse_integer#U5(@ARG "V", @base 32) == 31);
+    TEST_ASSERT(parse_integer#U64(@ARG "FfffFFFFffffFFFF", @base 16) == 18446744073709551615);
+    TEST_ASSERT(parse_integer#I32("+00034") == 34);
+    TRY {
+      parse_integer#U64("18446744073709551616");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::overflow);
+    }
+    TRY {
+      parse_integer#I8("128");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::overflow);
+    }
+    TRY {
+      parse_integer#U32(@ARG "102", @base 2);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::invalid_input);
+    }
+  }
+
+  ::integer_functions DUAL_TEST
+  {
+    VAR low I8 := -128;
+    VAR high I8 := 127;
+    TEST_ASSERT(midpoint(@first low, @second high) == -1);
+    TEST_ASSERT(midpoint(@first high, @second low) == 0);
+    TEST_ASSERT(max(@left low, @right 7) == 7 && min(@left low, @right high) == low);
+    TEST_ASSERT(clamp(@value high, @lower -5, @upper 5) == 5);
+    TEST_ASSERT(gcd(@left low, @right 12) == 4);
+    TEST_ASSERT(lcm(@left (14 AS U32), @right 21) == 42);
+    TEST_ASSERT(ceil_div(@numerator (-7 AS I32), @denominator 3) == -2);
+    TEST_ASSERT(ceil_div(@numerator (-7 AS I32), @denominator -3) == 3);
+    TEST_ASSERT(ceil_div(@numerator (255 AS U8), @denominator 4) == 64);
+  }
+
+  ::bits DUAL_TEST
+  {
+    VAR bits U16 := 4608;
+    TEST_ASSERT(population_count(bits) == 2 && bit_width(bits) == 13);
+    TEST_ASSERT(count_leading_zeros(bits) == 3 && count_trailing_zeros(bits) == 9);
+    TEST_ASSERT(count_leading_zeros(0 AS U12) == 12 && count_trailing_zeros(0 AS U12) == 12);
+    TEST_ASSERT(next_power_of_two(bits) == 8192 && next_power_of_two(0 AS U32) == 1);
+    TEST_ASSERT(byte_swap(bits) == 18);
+    TRY {
+      next_power_of_two(129 AS U8);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& ARITHMETIC_OVERFLOW {
+    }
+  }
+
+  ::decimal_syntax DUAL_TEST
+  {
+    TEST_ASSERT(parse_float("-1.25e+2") == -125.0);
+    TEST_ASSERT(parse_float_as#F64(".5") == 0.5);
+    TEST_ASSERT(binary64::encode(parse_float("-0e999999999")) == 9223372036854775808);
+    TRY {
+      parse_float("2.0e+");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::invalid_input);
+    }
+  }
+
+  ::binary_rounding UNIT_TEST
+  {
+    TEST_ASSERT(parse_float("9007199254740993") == 9007199254740992.0);
+    TEST_ASSERT(parse_float("9007199254740995") == 9007199254740996.0);
+    TEST_ASSERT(parse_float_as#F32("16777217") == 16777216.0);
+    TEST_ASSERT(parse_float_as#F32("16777217.000000000000001") == 16777218.0);
+    TEST_ASSERT(binary64::encode(parse_float("5e-324")) == 1);
+    TEST_ASSERT(binary64::encode(parse_float("2.2250738585072014e-308")) == 4503599627370496);
+    TEST_ASSERT(binary64::encode(parse_float("1.7976931348623157e308")) == 9218868437227405311);
+    TRY {
+      parse_float("1.7976931348623159e308");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::overflow);
+    }
+    TRY {
+      parse_float("2.47e-324");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& parse_error {
+      TEST_ASSERT(failure == parse_error::underflow);
+    }
+  }
+
+  ::product STRUCT
+  {
+    .OPERATOR() FUNCTION(@accumulator I32, @value I32) CONST: I32
+    {
+      RETURN accumulator * value;
+    }
+  }
+
+  ::numeric_ranges DUAL_TEST
+  {
+    VAR values [3]I32;
+    values[0] := 2;
+    values[1] := 3;
+    values[2] := 4;
+    VAR sums := partial_sum(@range values, @output values[&0]);
+    TEST_ASSERT(sums.out == values[&3] && values[1] == 5 && values[2] == 9);
+    adjacent_difference(@first values[&0], @last values[&3], @output values[&0]);
+    TEST_ASSERT(values[0] == 2 && values[1] == 3 && values[2] == 4);
+    VAR factors [2]I32;
+    factors[0] := 10;
+    factors[1] := 20;
+    TEST_ASSERT(inner_product(@range1 values, @range2 factors, @initial (1 AS I32)) == 81);
+    VAR operation product;
+    VAR inclusive [3]I32;
+    inclusive_scan(@range values, @initial (1 AS I32), @operation operation, @output inclusive[&0]);
+    TEST_ASSERT(inclusive[0] == 2 && inclusive[1] == 6 && inclusive[2] == 24);
+    exclusive_scan(@range values, @initial (1 AS I32), @operation operation, @output values[&0]);
+    TEST_ASSERT(values[0] == 1 && values[1] == 2 && values[2] == 6);
+  }
+
+  ::floating_boundaries DUAL_TEST
+  {
+    VAR negative_zero := binary64::decode(9223372036854775808);
+    TEST_ASSERT(sign_bit(trunc(-0.75)) && sign_bit(ceil(-0.75)));
+    TEST_ASSERT(floor(-0.25) == -1.0 && ceil(0.25) == 1.0);
+    TEST_ASSERT(round(-1.5) == -2.0 && round(1.5) == 2.0);
+    TEST_ASSERT(sign_bit(next_after(@from 0.0, @toward negative_zero)));
+    TEST_ASSERT(binary64::encode(next_after(@from 0.0, @toward -1.0)) == 9223372036854775809);
+    VAR infinity := next_after(@from binary64::decode(9218868437227405311),
+      @toward binary64::decode(9218868437227405312));
+    TEST_ASSERT(is_infinite(infinity) && is_finite(infinity) == FALSE);
+    TEST_ASSERT(is_nan(sqrt(-1.0)));
+    TEST_ASSERT(is_finite(numbers::pi) && abs(-3.0) == 3.0);
+    TEST_ASSERT(hypot(@x 3.0, @y 4.0) == 5.0);
+  }
+
+  ::exponential_limits UNIT_TEST
+  {
+    TEST_ASSERT(exp(0.0) == 1.0 && log(1.0) == 0.0);
+    TEST_ASSERT(abs(exp(1.0) - numbers::e) < (0.000000000000001 AS APPROXIMATE F64));
+    TEST_ASSERT(abs(log(10.0) - numbers::ln10) < (0.000000000000001 AS APPROXIMATE F64));
+    TEST_ASSERT(log10(10.0) == 1.0);
+    TEST_ASSERT(is_infinite(log(0.0)) && sign_bit(log(0.0)) && is_nan(log(-1.0)));
+    TEST_ASSERT(exp2(-1074.0) == binary64::decode(1) && log2(binary64::decode(1)) == -1074.0);
+    TEST_ASSERT(is_infinite(exp2(1024.0)) && exp2(-1075.0) == 0.0);
+    TEST_ASSERT(pow(@base -2.0, @exponent -3.0) == -0.125);
+    TEST_ASSERT(is_nan(pow(@base -2.0, @exponent 0.5)));
+  }
+
+  ::angles UNIT_TEST
+  {
+    VAR tolerance := 0.000000000000001 AS APPROXIMATE F64;
+    VAR half := numbers::pi * 0.5;
+    TEST_ASSERT(sin(half) == 1.0 && cos(numbers::pi) == -1.0);
+    TEST_ASSERT(abs(tan(half * 0.5) - 1.0) < tolerance);
+    TEST_ASSERT(abs(sin(100000000000000000000.0) + (0.6452512852657808 AS APPROXIMATE F64)) < tolerance);
+    TEST_ASSERT(abs(cos(binary64::decode(9218868437227405311)) + (0.9999876894265599 AS APPROXIMATE F64)) < tolerance);
+    TEST_ASSERT(abs(atan(1.0) - half * 0.5) < tolerance);
+    TEST_ASSERT(abs(asin(0.5) * 3.0 - half) < tolerance);
+    TEST_ASSERT(abs(acos(-0.5) * 1.5 - numbers::pi) < tolerance);
+    TEST_ASSERT(is_nan(asin(2.0)) && is_nan(cos(binary64::decode(9218868437227405312))));
+    TEST_ASSERT(atan2(@y binary64::decode(9223372036854775808), @x -1.0) == 0.0 - numbers::pi);
+  }
+}

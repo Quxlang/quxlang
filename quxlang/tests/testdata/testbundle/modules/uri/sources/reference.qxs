@@ -1,0 +1,167 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ URI components are views into the source. An empty scheme denotes
+  a relative reference. The optional components retain empty delimiters. $>
+::reference STRUCT
+{
+  .scheme VAR std::string_view;
+  .authority VAR std::optional#authority;
+  .path VAR std::string_view;
+  .query VAR std::optional#std::string_view;
+  .fragment VAR std::optional#std::string_view;
+
+  .to_string FUNCTION() CONST: std::string
+  {
+    VAR output std::string;
+    IF (.scheme.empty() == FALSE) {
+      output.append(.scheme);
+      output.push_back(':');
+    }
+    IF (.authority.has_value()) {
+      output.append("//");
+      .authority.value().append_to(@output output);
+    } ELSE IF (.path.starts_with("//")) {
+      // Dot-segment removal can expose two slashes that would introduce an authority.
+      output.append("/.");
+    }
+    output.append(.path);
+    IF (.query.has_value()) {
+      output.push_back('?');
+      output.append(.query.value());
+    }
+    IF (.fragment.has_value()) {
+      output.push_back('#');
+      output.append(.fragment.value());
+    }
+    RETURN MOVE(output);
+  }
+}
+
+PRIVATE(MODULE) ::valid_scheme FUNCTION(@ARG:text std::string_view): BOOL
+{
+  IF (text.empty() || std::ascii::is_letter(text[0]) == FALSE) {
+    RETURN FALSE;
+  }
+  LOOP VALUE(index SZ) FROM(1) UNTIL(text.size()) DO {
+    VAR value := text[index];
+    IF (std::ascii::is_letter(value) == FALSE && std::ascii::is_digit(value) == FALSE
+      && value != '+' && value != '-' && value != '.') {
+      RETURN FALSE;
+    }
+  }
+  RETURN TRUE;
+}
+
+DOC <$ Splits a URI reference on literal delimiters, validates the encoded
+  syntax and preserves the source spelling of every component. $>
+::parse FUNCTION(@ARG:text std::string_view): reference
+{
+  VAR result reference;
+  VAR position SZ;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(text.size()) DO {
+    VAR value := text[index];
+    IF (value == '/' || value == '?' || value == '#') {
+      BREAK;
+    }
+    IF (value == ':') {
+      result.scheme := text.substring(@offset 0, @size index);
+      IF (valid_scheme(result.scheme) == FALSE) {
+        THROW error::invalid_scheme;
+      }
+      position := index + 1;
+      BREAK;
+    }
+  }
+  IF (text.size() - position >= 2 && text[position] == '/' && text[position + 1] == '/') {
+    position += 2;
+    VAR start := position;
+    LOOP WHILE (position < text.size() && text[position] != '/' && text[position] != '?' && text[position] != '#') DO {
+      position++;
+    }
+    result.authority := parse_authority(text.substring(@offset start, @size position - start));
+    IF (result.authority.has_value() == FALSE) {
+      THROW error::invalid_authority;
+    }
+  }
+  VAR start := position;
+  LOOP WHILE (position < text.size() && text[position] != '?' && text[position] != '#') DO {
+    position++;
+  }
+  result.path := text.substring(@offset start, @size position - start);
+  IF (valid_component(@text result.path, @part component::path) == FALSE) {
+    THROW error::invalid_path;
+  }
+  IF (position < text.size() && text[position] == '?') {
+    position++;
+    start := position;
+    LOOP WHILE (position < text.size() && text[position] != '#') DO {
+      position++;
+    }
+    VAR query := text.substring(@offset start, @size position - start);
+    IF (valid_component(@text query, @part component::query) == FALSE) {
+      THROW error::invalid_query;
+    }
+    result.query.emplace(@OTHER query);
+  }
+  IF (position < text.size()) {
+    VAR fragment := text.substring(@offset position + 1);
+    IF (valid_component(@text fragment, @part component::fragment) == FALSE) {
+      THROW error::invalid_fragment;
+    }
+    result.fragment.emplace(@OTHER fragment);
+  }
+  RETURN result;
+}
+
+DOC <$ The optional value distinguishes a bare name from an empty assignment. $>
+::query_field STRUCT
+{
+  .name VAR std::string_view;
+  .value VAR std::optional#std::string_view;
+}
+
+DOC <$ Enumerates ampersand-separated fields in source order. A literal
+  equals sign separates the name from the value at its first occurrence. $>
+::query_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .input VAR std::string_view;
+    .position VAR SZ;
+    .finished VAR BOOL;
+  }
+
+  .CONSTRUCTOR FUNCTION(@query std::string_view)
+  {
+    .input := query;
+    .finished := query.empty();
+  }
+
+  .next FUNCTION() MUT: std::optional#query_field
+  {
+    IF (.finished) {
+      RETURN NULL;
+    }
+    VAR start := .position;
+    LOOP WHILE (.position < .input.size() && .input[.position] != '&') DO {
+      .position++;
+    }
+    VAR field := .input.substring(@offset start, @size .position - start);
+    IF (.position == .input.size()) {
+      .finished := TRUE;
+    } ELSE {
+      .position++;
+    }
+    VAR result query_field;
+    VAR delimiter := field.find("=");
+    IF (delimiter.has_value()) {
+      result.name := field.substring(@offset 0, @size delimiter.value());
+      result.value.emplace(@OTHER field.substring(@offset delimiter.value() + 1));
+    } ELSE {
+      result.name := field;
+    }
+    RETURN result;
+  }
+}

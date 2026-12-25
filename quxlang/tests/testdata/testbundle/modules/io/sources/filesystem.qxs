@@ -175,6 +175,20 @@ DOC <$
     .size := (OTHER.END() - OTHER.BEGIN()) AS CHECKED SZ;
   }
 
+  DOC <$ References the bytes of an owning string through its current storage. $>
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& std::string)
+  {
+    .data := OTHER.view().data();
+    .size := OTHER.size();
+  }
+
+  DOC <$ Reads the bytes of a string view without copying them. $>
+  .CONSTRUCTOR FUNCTION(@OTHER std::string_view)
+  {
+    .data := OTHER.data();
+    .size := OTHER.size();
+  }
+
   DOC <$ Compares the lengths and contents of two ranges, stopping at the first mismatch. $>
   .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
   {
@@ -974,10 +988,7 @@ DOC <$
 
 PRIVATE(MODULE)
 {
-  ::native_posix_calls INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux;
-  ::native_posix_calls INCLUDE_IF(OS_IS_MACOS) ALIAS system::macos;
-  ::native_posix_calls INCLUDE_IF(OS_IS_FREEBSD) ALIAS system::freebsd;
-  ::native_posix_calls INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
+  ::native_posix_calls INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) ALIAS system::native_posix;
 
   ::file_access ENUM [read_only, read_write, replace, create_new, temporary, append, directory];
 

@@ -1,0 +1,94 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::append_fraction FUNCTION(@text MUT& std::string, @nanoseconds U32)
+{
+  IF (nanoseconds == 0) {
+    RETURN;
+  }
+  text.push_back('.');
+  calendar::append_digits(@text text, @value nanoseconds, @divisor 100000000);
+  LOOP WHILE (text[text.size() - 1] == '0') DO {
+    text.pop_back();
+  }
+}
+
+DOC <$ Parses a complete RFC 3339 timestamp at nanosecond resolution.
+  Leap seconds have no distinct instant on the system clock. $>
+::parse_rfc3339 FUNCTION(@ARG:text std::string_view): system::instant
+{
+  IF (text.size() < 20 || (text[10] != 'T' && text[10] != 't')) {
+    THROW invalid_calendar();
+  }
+  VAR civil calendar::date_time;
+  civil.date := calendar::parse_date(text.substring(@offset 0, @size 10));
+  civil.time := calendar::parse_time(text.substring(@offset 11, @size 8));
+  VAR position SZ := 19;
+  VAR fraction U32;
+  IF (text[position] == '.') {
+    position++;
+    VAR start := position;
+    LOOP WHILE (position < text.size() && std::ascii::is_digit(text[position])) DO {
+      IF (position - start < 9) {
+        fraction := fraction * 10 + (std::ascii::digit_value(text[position]) AS U32);
+      } ELSE IF (text[position] != '0') {
+        THROW inexact_time();
+      }
+      position++;
+    }
+    IF (position == start) {
+      THROW invalid_calendar();
+    }
+    VAR digits := position - start;
+    LOOP WHILE (digits < 9) DO {
+      fraction *= 10;
+      digits++;
+    }
+  }
+  VAR offset I32;
+  VAR size := text.size() - position;
+  IF (size == 6 && (text[position] == '+' || text[position] == '-') && text[position + 3] == ':') {
+    VAR hours := calendar::digits(@text text, @start position + 1, @count 2);
+    VAR minutes := calendar::digits(@text text, @start position + 4, @count 2);
+    IF (hours > 23 || minutes > 59) {
+      THROW invalid_calendar();
+    }
+    offset := (hours * 3600 + minutes * 60) AS ASSUME I32;
+    IF (text[position] == '-') {
+      offset := 0 - offset;
+    }
+  } ELSE IF (size != 1 || (text[position] != 'Z' && text[position] != 'z')) {
+    THROW invalid_calendar();
+  }
+  VAR instant system::instant := calendar::to_unix(@value civil, @offset_seconds offset);
+  RETURN instant + system::nanoseconds(fraction AS I128);
+}
+
+DOC <$ Formats a system instant with a whole-minute offset east of UTC.
+  The fractional part omits insignificant trailing zeros. $>
+::format_rfc3339 FUNCTION(@ARG:value system::instant, @offset_seconds I32 DEFAULT(0)): std::string
+{
+  IF (offset_seconds % 60 != 0 || offset_seconds <= -86400 || offset_seconds >= 86400) {
+    THROW invalid_calendar();
+  }
+  VAR whole := value AS APPROXIMATE unix::instant;
+  VAR start system::instant := whole;
+  VAR fraction := (value - start).total_nanoseconds() AS ASSUME U32;
+  VAR text := calendar::format_iso8601(calendar::from_unix(@value whole, @offset_seconds offset_seconds));
+  append_fraction(@text text, @nanoseconds fraction);
+  IF (offset_seconds == 0) {
+    text.push_back('Z');
+  } ELSE {
+    IF (offset_seconds < 0) {
+      text.push_back('-');
+    } ELSE {
+      text.push_back('+');
+    }
+    VAR magnitude := std::abs(offset_seconds) AS ASSUME U32;
+    calendar::append_digits(@text text, @value magnitude / 3600, @divisor 10);
+    text.push_back(':');
+    calendar::append_digits(@text text, @value (magnitude / 60) % 60, @divisor 10);
+  }
+  RETURN MOVE(text);
+}

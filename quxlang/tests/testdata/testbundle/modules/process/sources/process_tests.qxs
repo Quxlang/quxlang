@@ -47,9 +47,10 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     RETURN child.standard_output.read(@buffer destination);
   }
 
-  ::send FUNCTION(@child MUT& subprocess) ASYNC: SZ
+  ::send FUNCTION(@child MUT& subprocess) ASYNC: U64
   {
-    VAR count := child.standard_input.write_bytes(@buffer_ref "test");
+    VAR input io::byte_reader :(@input "test");
+    VAR count := io::copy_stream(@input input, @output child.standard_input);
     child.standard_input.close();
     RETURN count;
   }
@@ -110,22 +111,6 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     }
   }
 
-  ::read_all FUNCTION(@source CONST& pipe_reader): std::string
-  {
-    VAR output std::string;
-    VAR storage [256]BYTE;
-    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
-    LOOP DO {
-      VAR count := source.read(@buffer bytes);
-      IF (count == 0) {
-        RETURN output;
-      }
-      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        output.push_back(storage[index]);
-      }
-    }
-  }
-
   ::literal_arguments_and_environment UNIT_TEST
   {
     VAR program command :(@executable "/bin/sh");
@@ -138,12 +123,15 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     program.argument("a $b * ;");
     program.argument("");
     VAR child := program.start(@standard_output stream::piped, @standard_error stream::piped);
-    TEST_ASSERT(read_all(@source child.standard_output) == "hello world:a $b * ;::/");
-    TEST_ASSERT(read_all(@source child.standard_error) == "err");
+    VAR output := io::read_all(@input child.standard_output);
+    TEST_ASSERT(io::buffer_const_ref(@buffer output).content_equals("hello world:a $b * ;::/"));
+    VAR diagnostic := io::read_all(@input child.standard_error);
+    TEST_ASSERT(io::buffer_const_ref(@buffer diagnostic).content_equals("err"));
     VAR status := child.wait();
     TEST_ASSERT(status.exit_code == 23 && status.signal == 0 && status.success() == FALSE);
     VAR merged := program.start(@standard_output stream::piped, @standard_error stream::merge_output);
-    TEST_ASSERT(read_all(@source merged.standard_output) == "hello world:a $b * ;::/err");
+    VAR combined := io::read_all(@input merged.standard_output);
+    TEST_ASSERT(io::buffer_const_ref(@buffer combined).content_equals("hello world:a $b * ;::/err"));
     TEST_ASSERT(merged.standard_error.is_open() == FALSE);
     TEST_ASSERT(merged.wait().exit_code == 23);
   }
@@ -241,7 +229,8 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     program.argument("printf abc");
     VAR child := program.start(@standard_output channel.writer.descriptor());
     TEST_ASSERT(channel.writer.close());
-    TEST_ASSERT(read_all(@source channel.reader) == "abc");
+    VAR output := io::read_all(@input channel.reader);
+    TEST_ASSERT(io::buffer_const_ref(@buffer output).content_equals("abc"));
     TEST_ASSERT(child.wait().success());
   }
 
@@ -295,7 +284,8 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     VAR second := consumer.start(@standard_input channel.read_end(), @standard_output stream::piped);
     VAR first := producer.start(@standard_output channel.write_end());
     TEST_ASSERT(channel.close());
-    TEST_ASSERT(read_all(@source second.standard_output) == "pipeline data");
+    VAR output := io::read_all(@input second.standard_output);
+    TEST_ASSERT(io::buffer_const_ref(@buffer output).content_equals("pipeline data"));
     TEST_ASSERT(first.wait().success() && second.wait().success());
   }
 

@@ -1,0 +1,137 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::boundary ENUM [other DEFAULT, carriage_return, line_feed, control, extend, joiner, regional_indicator,
+    prepend, spacing_mark, leading, vowel, trailing, leading_vowel, syllable];
+
+  ::boundaries STATIC [14]boundary := [14]boundary(% [
+    boundary::other, boundary::carriage_return, boundary::line_feed, boundary::control,
+    boundary::extend, boundary::joiner, boundary::regional_indicator, boundary::prepend,
+    boundary::spacing_mark, boundary::leading, boundary::vowel, boundary::trailing,
+    boundary::leading_vowel, boundary::syllable
+  ]);
+
+  ::grapheme_properties STRUCT
+  {
+    .group VAR boundary;
+    .indic VAR U8;
+    .pictographic VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@scalar U32)
+    {
+      VAR data := tables::properties(scalar);
+      .group := boundaries[((data #-- 13) #&& 15) AS ASSUME SZ];
+      .indic := ((data #-- 17) #&& 3) AS ASSUME U8;
+      .pictographic := (data #&& tables::extended_pictographic_mask) != 0;
+    }
+
+    .is_control FUNCTION() CONST: BOOL
+    {
+      RETURN .group == boundary::carriage_return || .group == boundary::line_feed || .group == boundary::control;
+    }
+  }
+
+  DOC <$ The state records only the suffixes needed by the Unicode 18
+    extended grapheme cluster rules in UAX #29. $>
+  ::cluster_state STRUCT
+  {
+    .previous VAR grapheme_properties;
+    .odd_regional_run VAR BOOL;
+    .linker VAR BOOL;
+    .pictographic_run VAR BOOL;
+    .pictographic_join VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@first grapheme_properties) :> .previous:(@OTHER first)
+    {
+      .advance(@current first);
+    }
+
+    .advance FUNCTION(@current grapheme_properties) MUT
+    {
+      .odd_regional_run := current.group == boundary::regional_indicator && .odd_regional_run == FALSE;
+      IF (current.indic != 2) {
+        .linker := current.indic == 3;
+      }
+      .pictographic_join := current.group == boundary::joiner && .pictographic_run;
+      .pictographic_run := current.pictographic || (current.group == boundary::extend && .pictographic_run);
+      .previous := current;
+    }
+
+    .continues FUNCTION(@current grapheme_properties) CONST: BOOL
+    {
+      VAR left := .previous.group;
+      VAR right := current.group;
+      IF (left == boundary::carriage_return && right == boundary::line_feed) {
+        RETURN TRUE;
+      }
+      IF (.previous.is_control() || current.is_control()) {
+        RETURN FALSE;
+      }
+      IF (left == boundary::leading && (right == boundary::leading || right == boundary::vowel
+        || right == boundary::leading_vowel || right == boundary::syllable)) {
+        RETURN TRUE;
+      }
+      IF ((left == boundary::leading_vowel || left == boundary::vowel)
+        && (right == boundary::vowel || right == boundary::trailing)) {
+        RETURN TRUE;
+      }
+      IF ((left == boundary::syllable || left == boundary::trailing) && right == boundary::trailing) {
+        RETURN TRUE;
+      }
+      IF (right == boundary::extend || right == boundary::joiner ||
+        right == boundary::spacing_mark || left == boundary::prepend) {
+        RETURN TRUE;
+      }
+      IF ((.linker && current.indic == 1) || (.pictographic_join && current.pictographic)) {
+        RETURN TRUE;
+      }
+      RETURN .odd_regional_run && right == boundary::regional_indicator;
+    }
+  }
+}
+
+DOC <$ Iterates extended grapheme clusters as views of complete UTF-8 byte ranges. $>
+::grapheme_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .text VAR std::string_view;
+    .position VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION(@input std::string_view) :> .text:(@OTHER input)
+  {
+  }
+
+  .offset FUNCTION() CONST: SZ
+  {
+    RETURN .position;
+  }
+
+  .next FUNCTION() MUT: std::optional#std::string_view
+  {
+    IF (.position == .text.size()) {
+      RETURN NULL;
+    }
+    VAR start := .position;
+    VAR cursor := start;
+    VAR first := io::read_utf8(@input .text, @position cursor);
+    VAR state cluster_state :(@first grapheme_properties(@scalar first));
+    LOOP WHILE (cursor < .text.size()) DO {
+      VAR end := cursor;
+      VAR scalar := io::read_utf8(@input .text, @position end);
+      VAR current grapheme_properties :(@scalar scalar);
+      IF (state.continues(@current current) == FALSE) {
+        BREAK;
+      }
+      state.advance(@current current);
+      cursor := end;
+    }
+    .position := cursor;
+    RETURN .text.substring(@offset start, @size cursor - start);
+  }
+}

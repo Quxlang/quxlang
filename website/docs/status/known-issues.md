@@ -967,7 +967,6 @@ text is the `DOC` text of the declaration.
 | --- | --- | --- |
 | Windows execution | Windows x64 executables are cross-compiled. Their execution is unverified. | [Exception Handling](../reference/exceptions.md#constant-evaluation-and-native-support) |
 | RISC-V execution | The recorded RISC-V runs used QEMU system emulation. Hardware execution remains unverified. | [Targets](targets.md#linux-risc-v) |
-| `std::env` | The environment interface is available on Linux, FreeBSD and OpenBSD. | `std/sources/std.qxs` |
 
 ### Runtime module
 

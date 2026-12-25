@@ -14,9 +14,18 @@ complexity and target restrictions.
 | Module | Contents |
 | --- | --- |
 | [`std`](std/index.md) | Containers, strings, ownership types, formatting, numerics, algorithms, threads, synchronization, futures, and coroutine support |
-| [`time`](time/index.md) | Gregorian calendars, Unix seconds, atomic time, native clocks and monotonic deadlines |
-| [`io`](io/index.md) | Standard streams, printing, paths, files, directories, buffers, completion queues and the asynchronous runtime |
-| [`process`](process/index.md) | Commands, subprocesses, exit status, pipes and pipelines |
+| [`time`](time/index.md) | Calendars, clocks, time zones, timestamp and duration text, and monotonic deadlines |
+| [`io`](io/index.md) | Standard streams, terminal dimensions, files, mappings, locks, buffers, completion queues and the asynchronous runtime |
+| [`process`](process/index.md) | Arguments, read-only environment access, process information, subprocesses, pipes and pipelines |
+| [`base64`](base64/index.md) | Standard and URL-safe Base64 encoding and decoding |
+| [`random`](random/index.md) | Seeded generators, distributions, shuffling and sampling |
+| [`uuid`](uuid/index.md) | UUID parsing, formatting, binary storage and v4 and v7 generation |
+| [`uri`](uri/index.md) | URI references, resolution, query fields and percent encoding |
+| [`cli`](cli/index.md) | Typed command-line parsing, subcommands and help text |
+| [`csv`](csv/index.md) | Delimited records with quoted fields and streaming readers and writers |
+| [`unicode`](unicode/index.md) | UTF conversion, properties, normalization, case mapping and grapheme clusters |
+| [`toml`](toml/index.md) | Typed TOML tables, document parsing and serialization |
+| [`terminal`](terminal/index.md) | Terminal modes, key decoding, cursor movement and text styles |
 | [`compress`](compress/index.md) | gzip and zlib encoding, CRC-32 checksums |
 | [`png`](png/index.md) | Encoding of RGB and RGBA pixel buffers to PNG files and byte streams |
 | [`dynamic`](dynamic/index.md) | ELF64 inspection, native mapping, relocation and versioned symbol resolution |
@@ -52,6 +61,15 @@ modules:
   time: {source: time}
   io: {source: io}
   process: {source: process}
+  base64: {source: base64}
+  random: {source: random}
+  uuid: {source: uuid}
+  uri: {source: uri}
+  cli: {source: cli}
+  csv: {source: csv}
+  unicode: {source: unicode}
+  toml: {source: toml}
+  terminal: {source: terminal}
   compress: {source: compress}
   png: {source: png}
   dynamic: {source: dynamic}

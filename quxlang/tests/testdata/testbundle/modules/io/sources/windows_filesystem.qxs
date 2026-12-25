@@ -6,22 +6,17 @@ IMPORT system;
 PRIVATE(MODULE)
 {
   DOC <$ The native path contains a validated UTF-16 encoding and a trailing zero. $>
-  ::terminated_windows_path INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:path CONST& std::string): std::dynarr#U16
+  ::terminated_windows_path INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:path std::string_view): std::dynarr#U16
   {
-    VAR encoded buffer;
-    encoded.reserve(path.size());
-    LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
-      IF (path[index] == 0) {
-        THROW (-1 AS I32);
-      }
-      encoded.push_back(path[index]);
-    }
-    VAR input buffer_const_ref :(@buffer encoded);
+    VAR input buffer_const_ref := path;
     VAR native_path std::dynarr#U16;
     native_path.reserve(input.size +? 1);
     VAR position SZ;
     LOOP WHILE (position < input.size) DO {
       VAR scalar := read_utf8(@input input, @position position);
+      IF (scalar == 0) {
+        THROW (-1 AS I32);
+      }
       IF (scalar < 65536) {
         native_path.push_back(scalar AS CHECKED U16);
       } ELSE {
@@ -77,7 +72,7 @@ PRIVATE(MODULE)
 
 DOC <$ Encodes a Windows API string as UTF-16 with one trailing zero.
   Embedded zero bytes and invalid UTF-8 cannot represent a single argument. $>
-::terminated_utf16 INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:value CONST& std::string): std::dynarr#U16
+::terminated_utf16 INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@ARG:value std::string_view): std::dynarr#U16
 {
   TRY {
     RETURN terminated_windows_path(value);

@@ -1,0 +1,127 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A batch accumulates consecutive ranges up to the portable count
+    limit. Partial native transfers advance a private copy of the ranges. $>
+  ::range_batch INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) TEMPLATE(@writing VALUE BOOL) STRUCT
+  {
+    .ranges VAR [16]system::buffer_range;
+    .count VAR SZ;
+    .pending VAR SZ;
+    .total VAR U64;
+
+    .transfer FUNCTION(@file:reference file_ref) MUT: BOOL
+    {
+      VAR first SZ;
+      LOOP WHILE (first < .count) DO {
+        VAR result I32;
+        VAR count := (.count - first) AS ASSUME I32;
+        STATIC_IF(writing) {
+          result := native_posix_calls::write_ranges(@descriptor reference.descriptor.native_handle(),
+            @ranges .ranges[&first], @count count) AS ASSUME I32;
+        } STATIC_ELSE {
+          result := native_posix_calls::read_ranges(@descriptor reference.descriptor.native_handle(),
+            @ranges .ranges[&first], @count count) AS ASSUME I32;
+        }
+        IF (result < 0) {
+          VAR error := posix_error_number(@result result);
+          IF (error == 4) { // EINTR
+            CONTINUE;
+          }
+          THROW transfer_failure(@code error AS ASSUME U32);
+        }
+        IF (result == 0) {
+          STATIC_IF(writing) {
+            THROW incomplete_write();
+          } STATIC_ELSE {
+            RETURN FALSE;
+          }
+        }
+        .total +=? result AS ASSUME U64;
+        VAR progress := result AS ASSUME SZ;
+        LOOP WHILE (progress != 0) DO {
+          VAR current MUT& system::buffer_range := .ranges[first];
+          IF (progress < current.size) {
+            current.address := current.address + progress;
+            current.size -= progress;
+            BREAK;
+          }
+          progress -= current.size;
+          first++;
+        }
+      }
+      .pending := 0;
+      .count := 0;
+      RETURN TRUE;
+    }
+  }
+
+  ::transfer_ranges INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@file:reference file_ref, @buffers CONST& AUTO): U64
+  {
+    VAR batch range_batch#(@writing writing);
+    LOOP ITEM(bytes) IN(buffers) DO {
+      VAR offset SZ;
+      LOOP WHILE (offset < bytes.size) DO {
+        VAR available SZ := 2147483647 - batch.pending;
+        VAR size := std::min(@left bytes.size - offset, @right available);
+        batch.ranges[batch.count].address := IBC_GETADDR(@PTR bytes.data) + offset;
+        batch.ranges[batch.count].size := size;
+        batch.pending += size;
+        batch.count++;
+        offset += size;
+        IF (batch.count == batch.ranges.SIZE() || batch.pending == 2147483647) {
+          IF (batch.transfer(@file reference) == FALSE) {
+            RETURN batch.total;
+          }
+        }
+      }
+    }
+    batch.transfer(@file reference);
+    RETURN batch.total;
+  }
+
+  DOC <$ Windows scatter and gather calls require page-sized segments and
+    unbuffered handles. Ordinary file references accept arbitrary ranges. $>
+  ::transfer_ranges INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
+    FUNCTION(@file:reference file_ref, @buffers CONST& AUTO): U64
+  {
+    VAR total U64;
+    LOOP ITEM(bytes) IN(buffers) DO {
+      IF (bytes.size == 0) {
+        CONTINUE;
+      }
+      STATIC_IF(writing) {
+        total +=? reference.write_bytes(@buffer_ref bytes) AS U64;
+      } STATIC_ELSE {
+        VAR count SZ;
+        reference.read_bytes(@buffer_ref bytes, @read_count count);
+        total +=? count AS U64;
+        IF (count != bytes.size) {
+          BREAK;
+        }
+      }
+    }
+    RETURN total;
+  }
+}
+
+DOC <$ Fills disjoint destinations in order until the last byte or EOF.
+  The result counts bytes placed in the supplied storage. $>
+::read_scattered INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref, @buffers std::const_span#buffer_ref): U64
+{
+  RETURN transfer_ranges#(@writing FALSE)(@file reference, @buffers buffers);
+}
+
+DOC <$ Writes each nonempty source in order at the current file position.
+  The result counts the total number of bytes written. $>
+::write_gathered INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref, @buffers std::const_span#buffer_const_ref): U64
+{
+  RETURN transfer_ranges#(@writing TRUE)(@file reference, @buffers buffers);
+}

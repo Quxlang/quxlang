@@ -17,14 +17,15 @@ declarations with the prefix `io::`.
 
 | Page | Contents |
 | --- | --- |
-| [`io::print`, `io::println`, `io::printf`, and `io::printfln`](print.md) | Literal and formatted text on standard output. |
-| [`io::buffered_reader`, `io::buffered_writer`, and standard streams](buffered-io.md) | Buffered transfers and references to standard input and output. |
+| [`io::print`, `io::println`, `io::printf`, and `io::printfln`](print.md) | Literal and formatted text on standard output and standard error, including `io::eprint` and `io::eprintf`. |
+| [`io::buffered_reader`, `io::buffered_writer`, and standard streams](buffered-io.md) | Buffered transfers, standard input, output and error, terminal detection and dimensions. |
 | [`io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`](buffer-ref.md) | Mutable and constant byte ranges and the outcome of one transfer. |
-| [Byte streams and UTF-8](byte-streams.md) | Sequential field access, reusable output storage and Unicode scalars. |
+| [Byte streams and UTF-8](byte-streams.md) | Bounded stream transfers, sequential field access, reusable output storage and Unicode scalars. |
 | [`io::io_descriptor_ref`](io-descriptor-ref.md) | Non-owning native descriptor or handle. |
 | [`io::file_ref`](file-ref.md) | Non-owning file reference with read, write, and close operations. |
 | [`io::file`](file.md) | Move-only owner that closes its file. |
 | [`io::posix_path`, `io::windows_path`, `io::native_path`](filesystem.md#path-types) | Lexical path operations with explicit or target-selected syntax. |
+| [Mapped files, locks and disjoint buffers](mappings.md) | File and anonymous mappings, whole-file locks, byte-range locks and scatter/gather transfers. |
 | [Path-based file opening](filesystem.md) | Opening modes, exclusive creation, append mode and temporary paths. |
 | [Filesystem operations](filesystem-operations.md) | Metadata, directories, links, whole-file transfers and asynchronous submission. |
 | [`io::directory_iterator`, `io::recursive_directory_iterator`](directory-iterators.md) | Single-pass traversal, subtree selection and asynchronous increments. |

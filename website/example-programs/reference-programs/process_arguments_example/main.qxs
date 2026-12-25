@@ -1,18 +1,18 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT process;
 IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
 {
-  VAR count SZ := std::args::count();
-  VAR launcher std::string := std::args::at(@index 0);
-  io::printf#("launcher name is empty: {empty}\n")(@empty launcher.size() == 0);
-  io::printf#("user-supplied arguments: {count}\n")(@count count - 1);
-  LOOP VALUE(index) FROM(1 AS SZ) UNTIL(count) DO
-  {
-    VAR argument std::string := std::args::at(@index index);
-    io::printf#("argument {index}: {argument}\n")(@index index, @argument argument);
+  VAR count SZ := process::arguments::count();
+  VAR launcher std::string := process::arguments::at(@index 0);
+  io::printfln#("launcher name is empty: {empty}")(@empty launcher.size() == 0);
+  io::printfln#("user-supplied arguments: {count}")(@count count - 1);
+  LOOP VALUE(index SZ) FROM(1) UNTIL(count) DO {
+    VAR argument std::string := process::arguments::at(@index index);
+    io::printfln#("argument {index}: {argument}")(@index index, @argument argument);
   }
   RETURN 0;
 }

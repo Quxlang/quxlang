@@ -1,0 +1,86 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::random_tests NAMESPACE
+{
+  ::replay DUAL_TEST
+  {
+    VAR seed splitmix64 :(@seed 0);
+    TEST_ASSERT(seed.next() == 16294208416658607535);
+    TEST_ASSERT(seed.next() == 7960286522194355700);
+    VAR first xoshiro256 :(@seed 0);
+    VAR other := first;
+    TEST_ASSERT(first.next() == 11091344671253066420);
+    TEST_ASSERT(first.next() == 13793997310169335082);
+    other.jump();
+    TEST_ASSERT(other.next() == 3990776330815198764);
+    TEST_ASSERT(other.next() == 6323160657905912999);
+    TEST_ASSERT(first.next() == 1900383378846508768);
+  }
+
+  ::extremes STRUCT
+  {
+    .value VAR U64;
+
+    .next FUNCTION() MUT: U64
+    {
+      VAR result := .value;
+      .value := .value #!!;
+      RETURN result;
+    }
+  }
+
+  ::integer_endpoints DUAL_TEST
+  {
+    VAR source extremes;
+    TEST_ASSERT(below(@engine source, @limit 10) == 9);
+    TEST_ASSERT(uniform_integer#I8(@engine source, @minimum -128, @maximum 127) == -128);
+    TEST_ASSERT(uniform_integer#I8(@engine source, @minimum -128, @maximum 127) == 127);
+    TEST_ASSERT(uniform_integer#U64(@engine source, @minimum 0, @maximum 18446744073709551615) == 0);
+    TEST_ASSERT(uniform_integer#I64(@engine source, @minimum -9223372036854775808, @maximum 9223372036854775807) == -1);
+    TEST_ASSERT(uniform_integer#U16(@engine source, @minimum 19, @maximum 19) == 19);
+    TEST_ASSERT(uniform_integer#I32(@engine source, @minimum -3, @maximum 4) == 4);
+  }
+
+  ::floating_intervals DUAL_TEST
+  {
+    VAR source extremes;
+    TEST_ASSERT(unit_real(@engine source) == 0.0);
+    TEST_ASSERT(unit_real(@engine source) == std::next_after(@from 1.0, @toward 0.0));
+    VAR hi := std::next_after(@from 1.0, @toward 2.0);
+    TEST_ASSERT(uniform_real(@engine source, @minimum 1.0, @maximum hi) == 1.0);
+    TEST_ASSERT(uniform_real(@engine source, @minimum 1.0, @maximum hi) == 1.0);
+    TEST_ASSERT(bernoulli(@engine source, @probability 0.0) == FALSE);
+    TEST_ASSERT(bernoulli(@engine source, @probability 1.0));
+    TEST_ASSERT(exponential(@engine source) == 0.0);
+    VAR engine xoshiro256 :(@seed 49);
+    VAR gaussian normal_distribution;
+    TEST_ASSERT(std::is_finite(gaussian.next(@engine engine)));
+    VAR checkpoint := engine;
+    TEST_ASSERT(std::is_finite(gaussian.next(@engine engine)));
+    TEST_ASSERT(engine.next() == checkpoint.next());
+  }
+
+  ::selection DUAL_TEST
+  {
+    VAR engine xoshiro256 :(@seed 1);
+    VAR input [8]SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      input[index] := index;
+    }
+    VAR output [3]SZ;
+    VAR end := sample(@engine engine, @range input, @count 3, @output output[&0]);
+    TEST_ASSERT(end == output[&3] && output[0] < output[1] && output[1] < output[2] && output[2] < 8);
+    shuffle(@engine engine, @range input);
+    VAR present std::bitset#(8);
+    LOOP ITEM(index) IN(input) DO {
+      present.set(index);
+    }
+    TEST_ASSERT(present.all());
+    VAR source extremes;
+    VAR buffer [10]BYTE;
+    fill_bytes(@engine source, @output std::span#BYTE(@data buffer[&0], @size 9));
+    TEST_ASSERT(buffer[0] == 0 && buffer[7] == 0 && buffer[8] == 255 && buffer[9] == 0);
+  }
+}

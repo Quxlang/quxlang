@@ -1,0 +1,112 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Lemire's multiplication method maps a uniform U64 to [0, limit).
+  The rejected low products account for the incomplete multiple of limit. $>
+::below FUNCTION(@engine MUT& AUTO, @limit U64): U64
+{
+  ASSERT(limit != 0);
+  VAR product := (engine.next() AS U128) * (limit AS U128);
+  IF ((product AS PARTIAL U64) < limit) {
+    VAR threshold := (0 - limit) % limit;
+    LOOP WHILE ((product AS PARTIAL U64) < threshold) DO {
+      product := (engine.next() AS U128) * (limit AS U128);
+    }
+  }
+  RETURN (product #-- 64) AS ASSUME U64;
+}
+
+DOC <$ Both ends of the interval are included. A zero width after modular
+  addition denotes the full set of 2^64 possible results. $>
+::uniform_integer TEMPLATE(@T TYPE AUTO) ENABLE_IF(IS_INTEGRAL(T) && BITS(T) <= 64)
+  FUNCTION(@engine MUT& AUTO, @minimum T, @maximum T): T
+{
+  ASSERT(minimum <= maximum);
+  VAR width := ((maximum AS I128) - (minimum AS I128) + 1) AS PARTIAL U64;
+  IF (width == 0) {
+    RETURN (engine.next() AS U128) AS PARTIAL T;
+  }
+  VAR offset := below(@engine engine, @limit width);
+  RETURN ((minimum AS I128) + (offset AS I128)) AS ASSUME T;
+}
+
+DOC <$ Returns a multiple of 2^-53 in the half-open unit interval. $>
+::unit_real FUNCTION(@engine MUT& AUTO): F64
+{
+  RETURN ((engine.next() #-- 11) AS APPROXIMATE F64) / 9007199254740992.0;
+}
+
+DOC <$ Returns a binary64 variate in [minimum, maximum). Interpolating
+  opposite signs separately avoids overflow in the interval length. $>
+::uniform_real FUNCTION(@engine MUT& AUTO, @minimum F64, @maximum F64): F64
+{
+  ASSERT(std::is_finite(minimum) && std::is_finite(maximum) && minimum < maximum);
+  VAR weight := unit_real(@engine engine);
+  VAR result F64;
+  IF (minimum < 0.0 && maximum > 0.0) {
+    result := minimum * (1.0 - weight) + maximum * weight;
+  } ELSE {
+    result := minimum + (maximum - minimum) * weight;
+  }
+  IF (result >= maximum) {
+    RETURN std::next_after(@from maximum, @toward minimum);
+  }
+  RETURN result;
+}
+
+::bernoulli FUNCTION(@engine MUT& AUTO, @probability F64): BOOL
+{
+  ASSERT(probability >= 0.0 && probability <= 1.0);
+  RETURN unit_real(@engine engine) < probability;
+}
+
+::exponential FUNCTION(@engine MUT& AUTO, @rate F64 DEFAULT(1.0)): F64
+{
+  ASSERT(rate > 0.0 && std::is_finite(rate));
+  RETURN (0.0 - std::log(1.0 - unit_real(@engine engine))) / rate;
+}
+
+DOC <$ The polar method produces pairs of independent standard normal
+  variates. Each distribution instance retains the unused half of the pair. $>
+::normal_distribution STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .center VAR F64;
+    .scale VAR F64;
+    .spare VAR F64;
+    .ready VAR BOOL;
+  }
+
+  .CONSTRUCTOR FUNCTION(@mean F64 DEFAULT(0.0), @standard_deviation F64 DEFAULT(1.0))
+  {
+    ASSERT(std::is_finite(mean) && std::is_finite(standard_deviation) && standard_deviation > 0.0);
+    .center := mean;
+    .scale := standard_deviation;
+  }
+
+  .reset FUNCTION() MUT
+  {
+    .ready := FALSE;
+  }
+
+  .next FUNCTION(@engine MUT& AUTO) MUT: F64
+  {
+    IF (.ready) {
+      .ready := FALSE;
+      RETURN .spare;
+    }
+    LOOP DO {
+      VAR first := unit_real(@engine engine) * 2.0 - 1.0;
+      VAR second := unit_real(@engine engine) * 2.0 - 1.0;
+      VAR radius := first * first + second * second;
+      IF (radius > 0.0 && radius < 1.0) {
+        VAR factor := std::sqrt(((-2.0) * std::log(radius)) / radius);
+        .spare := .center + .scale * (second * factor);
+        .ready := TRUE;
+        RETURN .center + .scale * (first * factor);
+      }
+    }
+  }
+}

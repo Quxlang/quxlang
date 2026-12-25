@@ -1,0 +1,171 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::sequence_tests NAMESPACE
+{
+  ::inline_storage DUAL_TEST
+  {
+    VAR values inline_dynarr#(@T string, @capacity 2);
+    TEST_ASSERT(values.empty() && values.is_inline() && values.capacity() == 2);
+    values.push_back("one");
+    values.emplace_back(@OTHER "two");
+    TEST_ASSERT(values.is_inline());
+    VAR copy := values;
+    values.emplace_back(@OTHER values[0]);
+    TEST_ASSERT(values.is_inline() == FALSE && values[2] == "one");
+    TEST_ASSERT(copy.is_inline() && copy.back() == "two");
+    values <-> copy;
+    TEST_ASSERT(values.size() == 2 && values.is_inline() && copy.size() == 3);
+    VAR moved := MOVE(copy);
+    TEST_ASSERT(copy.empty() && moved[1] == "two");
+    moved.insert(@index 0, @value "zero");
+    moved.erase(@index 2);
+    TEST_ASSERT(moved.front() == "zero" && moved.back() == "one");
+    TEST_ASSERT(moved.END() - moved.BEGIN() == 3);
+    moved.clear();
+    TEST_ASSERT(moved.empty() && moved.capacity() >= 4);
+    values.resize(1);
+    VAR read_only CONST& inline_dynarr#(@T string, @capacity 2) := values;
+    TEST_ASSERT(read_only.BEGIN()[0] == "one" && read_only.END() == read_only[&1]);
+  }
+
+  DOC <$ Small increases in the requested minimum leave space for subsequent insertions. $>
+  ::check_reserve_growth FUNCTION(@sequence MUT& AUTO)
+  {
+    sequence.push_back(42 AS I32);
+    VAR initial := sequence.capacity();
+    sequence.reserve(initial + 1);
+    VAR grown := sequence.capacity();
+    TEST_ASSERT(grown > initial + 1);
+    sequence.reserve(initial + 2);
+    TEST_ASSERT(sequence.capacity() == grown);
+    sequence.reserve(grown * 3);
+    TEST_ASSERT(sequence.capacity() >= grown * 3);
+    TEST_ASSERT(sequence.size() == 1 && sequence.front() == 42);
+  }
+
+  ::reserve_growth DUAL_TEST
+  {
+    VAR dynamic dynarr#I32;
+    dynamic.reserve(5);
+    check_reserve_growth(@sequence dynamic);
+    VAR local inline_dynarr#(@T I32, @capacity 5);
+    check_reserve_growth(@sequence local);
+    VAR ring ring_buffer#I32 :(@capacity 5);
+    check_reserve_growth(@sequence ring);
+  }
+
+  ::inline_resize_growth DUAL_TEST
+  {
+    VAR values inline_dynarr#(@T I32, @capacity 3);
+    values.push_back(7);
+    values.resize(4);
+    TEST_ASSERT(values.capacity() > 4 && values.front() == 7);
+    VAR capacity := values.capacity();
+    values.resize(capacity + 1);
+    TEST_ASSERT(values.capacity() > values.size());
+    TEST_ASSERT(values.front() == 7 && values.back() == 0);
+    values.resize(1);
+    TEST_ASSERT(values.is_inline() == FALSE && values.front() == 7);
+  }
+
+  ::emplace_with_alias DUAL_TEST
+  {
+    VAR values dynarr#string;
+    values.emplace_back(@OTHER "longer than the inline string buffer");
+    values.emplace_back(@OTHER values[0]);
+    TEST_ASSERT(values.size() == 2 && values[0] == values[1]);
+  }
+
+  ::smallest_first STRUCT
+  {
+    .OPERATOR() FUNCTION(@left I32, @right I32) CONST: ORDER
+    {
+      RETURN right <=> left;
+    }
+  }
+
+  ::priorities DUAL_TEST
+  {
+    VAR queue priority_queue#I32;
+    queue.reserve(4);
+    queue.push(4);
+    queue.push(7);
+    queue.push(2);
+    queue.push(7);
+    TEST_ASSERT(queue.top() == 7 && queue.size() == 4);
+    TEST_ASSERT(queue.pop() == 7 && queue.pop() == 7);
+    TEST_ASSERT(queue.pop() == 4 && queue.pop() == 2);
+    TEST_ASSERT(queue.empty());
+    VAR items dynarr#I32;
+    items.push_back(4);
+    items.push_back(7);
+    items.push_back(2);
+    VAR ascending priority_queue#(@T I32, @compare smallest_first) :(@values MOVE(items));
+    TEST_ASSERT(ascending.pop() == 2 && ascending.pop() == 4 && ascending.top() == 7);
+  }
+
+  ::wrapped_storage DUAL_TEST
+  {
+    VAR queue ring_buffer#I32 :(@capacity 3);
+    queue.push_back(1);
+    queue.push_back(2);
+    queue.pop_front();
+    TEST_ASSERT(queue.try_push_back(3) && queue.try_push_back(4));
+    TEST_ASSERT(queue.full() && queue.try_push_front(0) == FALSE);
+    TEST_ASSERT(queue.front() == 2 && queue.back() == 4);
+    VAR copy := queue;
+    queue.pop_back();
+    queue.push_front(1);
+    TEST_ASSERT(queue[0] == 1 && queue[1] == 2 && queue[2] == 3);
+    copy.reserve(6);
+    TEST_ASSERT(copy.front() == 2 && copy.back() == 4 && copy.full() == FALSE);
+    VAR first := copy.BEGIN();
+    TEST_ASSERT(copy.END() - first == 3 && first[2] == 4);
+    VAR read_only CONST& ring_buffer#I32 := queue;
+    TEST_ASSERT(read_only.BEGIN()-> == 1);
+    queue.clear();
+    TEST_ASSERT(queue.empty() && queue.capacity() == 3);
+  }
+
+  ::stable_deque DUAL_TEST
+  {
+    VAR items deque#(@T I32, @block_size 2);
+    items.push_back(7);
+    VAR middle MUT& I32 := items.front();
+    LOOP VALUE(index I32) FROM(1) UNTIL(7) DO {
+      items.push_back(7 + index);
+      items.push_front(7 - index);
+    }
+    TEST_ASSERT(items.size() == 13 && items.front() == 1 && items.back() == 13);
+    TEST_ASSERT(middle<- == items[6]<-);
+    middle := 42;
+    TEST_ASSERT(items[6] == 42);
+    VAR copy := items;
+    LOOP WHILE (items.size() > 1) DO {
+      items.pop_front();
+      items.pop_back();
+    }
+    TEST_ASSERT(items[0] == 42 && copy.size() == 13);
+    items.pop_front();
+    items.push_back(8);
+    TEST_ASSERT(items.size() == 1 && items.front() == 8);
+    VAR moved := MOVE(copy);
+    TEST_ASSERT(copy.empty() && moved.END() - moved.BEGIN() == 13);
+    VAR default_blocks deque#string;
+    default_blocks.push_front("word");
+    TEST_ASSERT(default_blocks.back() == "word");
+  }
+
+  ::projection_lifetime DUAL_TEST
+  {
+    VAR projection identity;
+    VAR original string := "input";
+    VAR mutable MUT& string := projection(original);
+    VAR view CONST& string := original;
+    VAR readable CONST& string := projection(view);
+    mutable.push_back('!');
+    TEST_ASSERT(readable<- == view<- && readable == "input!");
+    VAR owned := projection(MOVE(original));
+    TEST_ASSERT(owned == "input!");
+  }
+}

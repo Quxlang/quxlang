@@ -1,0 +1,108 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The hash-radix table manages one stable record per unique key.
+  All key references are read-only. The default policy hashes serialization. $>
+::unordered_set TEMPLATE(@T TYPE AUTO, @hasher_type TYPE AUTO) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::membership STRUCT
+    {
+    }
+    ::table_type ALIAS hadix_map#(@INDEX T, @VALUE membership, @hasher_type hasher_type);
+    .table VAR table_type;
+  }
+
+  ::iterator STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .cursor VAR table_type::const_iterator;
+    }
+
+    .CONSTRUCTOR FUNCTION(@cursor table_type::const_iterator) :> .cursor:(@OTHER cursor)
+    {
+    }
+
+    .OPERATOR== FUNCTION(@OTHER CONST& iterator) CONST: BOOL
+    {
+      RETURN .cursor == OTHER.cursor;
+    }
+
+    .OPERATOR++ FUNCTION() MUT: iterator
+    {
+      RETURN iterator(@cursor .cursor++);
+    }
+
+    .OPERATOR-> FUNCTION() CONST: CONST& T
+    {
+      RETURN .cursor->.key();
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@hasher AUTO& hasher_type) :> .table:(@hasher FORWARD(hasher))
+  {
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .table.size();
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .table.empty();
+  }
+
+  .bucket_count FUNCTION() CONST: SZ
+  {
+    RETURN .table.bucket_count();
+  }
+
+  .insert FUNCTION(@ARG:key AUTO& T) MUT: BOOL
+  {
+    RETURN .table.insert(@key FORWARD(key), @value membership());
+  }
+
+  .insert FUNCTION(@ARG:key T) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .insert(MOVE(key));
+  }
+
+  .erase FUNCTION(@ARG:key CONST& T) MUT: BOOL
+  {
+    RETURN .table.erase(key);
+  }
+
+  .contains FUNCTION(@ARG:key CONST& T) CONST: BOOL
+  {
+    RETURN .table.contains(key);
+  }
+
+  .clear FUNCTION() MUT
+  {
+    .table.clear();
+  }
+
+  .find FUNCTION(@ARG:key CONST& T) CONST: iterator
+  {
+    RETURN iterator(@cursor .table.find(key));
+  }
+
+  .BEGIN FUNCTION() CONST: iterator
+  {
+    RETURN iterator(@cursor .table.BEGIN());
+  }
+
+  .END FUNCTION() CONST: iterator
+  {
+    RETURN iterator(@cursor .table.END());
+  }
+}
+
+::unordered_set TEMPLATE(@T TYPE AUTO)
+  ALIAS unordered_set#(@T T, @hasher_type default_hasher);

@@ -1,0 +1,112 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::uri_tests NAMESPACE
+{
+  ::encoded_components DUAL_TEST
+  {
+    VAR source std::string_view := "X+1://user:p%40ss@[::ffff:192.0.2.1]:0080/a%2Fb/?x+y=%26#";
+    VAR parts := parse(source);
+    TEST_ASSERT(parts.scheme == "X+1" && parts.path == "/a%2Fb/");
+    VAR server := parts.authority.value();
+    TEST_ASSERT(server.user_info.value() == "user:p%40ss");
+    TEST_ASSERT(server.kind == host_kind::ipv6 && server.host == "::ffff:192.0.2.1");
+    TEST_ASSERT(server.port.value() == "0080");
+    TEST_ASSERT(parts.query.value() == "x+y=%26" && parts.fragment.value().empty());
+    TEST_ASSERT(parts.to_string().view() == source);
+    VAR empty := parse("//@:/?#");
+    TEST_ASSERT(empty.authority.value().host.empty() && empty.authority.value().port.value().empty());
+    TEST_ASSERT(empty.authority.value().user_info.value().empty());
+    TEST_ASSERT(empty.query.value().empty() && empty.fragment.value().empty());
+    TEST_ASSERT(parse("").to_string().empty());
+    TEST_ASSERT(parse("file:///x").to_string() == "file:///x");
+    TEST_ASSERT(parse("//[vF.a:b]").authority.value().kind == host_kind::ipv_future);
+  }
+
+  ::escaping DUAL_TEST
+  {
+    TEST_ASSERT(percent_decode("a+b%2Bc") == "a+b+c");
+    TEST_ASSERT(percent_decode(@ARG "a+b%2Bc", @form TRUE) == "a b+c");
+    TEST_ASSERT(percent_encode(@ARG "a+b *~", @component component::form) == "a%2Bb+*%7E");
+    TEST_ASSERT(percent_encode("a/b?c#d%") == "a%2Fb%3Fc%23d%25");
+    TEST_ASSERT(percent_encode(@ARG "a/b?c#d%", @component component::path) == "a/b%3Fc%23d%25");
+    VAR binary := percent_decode("%00%ff%2520");
+    TEST_ASSERT(binary.size() == 5 && binary[0] == 0 && binary[1] == 255);
+    TEST_ASSERT(percent_encode(binary) == "%00%FF%2520");
+    TRY {
+      percent_decode("%G1");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure == error::invalid_escape);
+    }
+  }
+
+  ::query_fields DUAL_TEST
+  {
+    VAR fields query_reader :(@query "k=1&k=a=b&bare&empty=&%26=");
+    VAR first := fields.next();
+    VAR second := fields.next();
+    TEST_ASSERT(first.value().name == second.value().name && first.value().value.value() == "1");
+    TEST_ASSERT(second.value().value.value() == "a=b");
+    TEST_ASSERT(fields.next().value().value.has_value() == FALSE);
+    TEST_ASSERT(fields.next().value().value.value().empty());
+    TEST_ASSERT(fields.next().value().name == "%26");
+    TEST_ASSERT(fields.next().has_value() == FALSE);
+  }
+
+  ::invalid_reference FUNCTION(@ARG:input std::string_view, @reason error)
+  {
+    TRY {
+      parse(input);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure == reason);
+    }
+  }
+
+  ::invalid_inputs DUAL_TEST
+  {
+    invalid_reference(@ARG "8bad:scheme", @reason error::invalid_scheme);
+    invalid_reference(@ARG "//a@b@c", @reason error::invalid_authority);
+    invalid_reference(@ARG "//[1::2::3]", @reason error::invalid_authority);
+    invalid_reference(@ARG "//[::ffff:010.0.0.1]", @reason error::invalid_authority);
+    invalid_reference(@ARG "//host:port/", @reason error::invalid_authority);
+    invalid_reference(@ARG "/bad%2", @reason error::invalid_path);
+    invalid_reference(@ARG "?space here", @reason error::invalid_query);
+    invalid_reference(@ARG "#one#two", @reason error::invalid_fragment);
+  }
+
+  ::authority_after_resolution DUAL_TEST
+  {
+    VAR text := resolve(@base "file:/a", @reference ".//server/share?q#f");
+    VAR target := parse(text);
+    TEST_ASSERT(target.authority.has_value() == FALSE);
+    TEST_ASSERT(remove_dot_segments(target.path) == "//server/share");
+    TEST_ASSERT(target.query.value() == "q" && target.fragment.value() == "f");
+    TEST_ASSERT(resolve(@base "file:///a", @reference ".//server/share") == "file:////server/share");
+  }
+
+  ::resolution UNIT_TEST
+  {
+    VAR base std::string_view := "http://a/b/c/d;p?q";
+    TEST_ASSERT(resolve(@base base, @reference "g:h") == "g:h");
+    TEST_ASSERT(resolve(@base base, @reference "g") == "http://a/b/c/g");
+    TEST_ASSERT(resolve(@base base, @reference "//g") == "http://g");
+    TEST_ASSERT(resolve(@base base, @reference "?y") == "http://a/b/c/d;p?y");
+    TEST_ASSERT(resolve(@base base, @reference "#s") == "http://a/b/c/d;p?q#s");
+    TEST_ASSERT(resolve(@base base, @reference "") == "http://a/b/c/d;p?q");
+    TEST_ASSERT(resolve(@base base, @reference ".") == "http://a/b/c/");
+    TEST_ASSERT(resolve(@base base, @reference "../..") == "http://a/");
+    TEST_ASSERT(resolve(@base base, @reference "../../../../g") == "http://a/g");
+    TEST_ASSERT(resolve(@base base, @reference "g/./h") == "http://a/b/c/g/h");
+    TEST_ASSERT(resolve(@base base, @reference "g;x=1/../y") == "http://a/b/c/y");
+    TEST_ASSERT(resolve(@base base, @reference "g?y/../x") == "http://a/b/c/g?y/../x");
+    TEST_ASSERT(resolve(@base base, @reference "http:g") == "http:g");
+    TEST_ASSERT(resolve(@base base, @reference "x:/a/..//b") == "x:/.//b");
+    TEST_ASSERT(resolve(@base base, @reference "/a/..//b") == "http://a//b");
+    TEST_ASSERT(resolve(@base "http://a", @reference "b") == "http://a/b");
+    TEST_ASSERT(resolve(@base "x:a/b?c#d", @reference "?") == "x:a/b?");
+    TEST_ASSERT(remove_dot_segments("/a//b/%2E/./") == "/a//b/%2E/");
+  }
+}

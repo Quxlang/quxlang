@@ -1,0 +1,217 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  ::terminal_flags INCLUDE_IF(OS_IS_MACOS) ALIAS U64;
+  ::terminal_flags INCLUDE_IF(OS_IS_BSD || OS_IS_LINUX) ALIAS U32;
+}
+
+DOC <$ The Linux record is the kernel termios layout. Hosted targets use
+  their libc layout, including the input and output speed fields. $>
+::terminal_settings INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .input VAR terminal_flags;
+  .output VAR terminal_flags;
+  .control VAR terminal_flags;
+  .local VAR terminal_flags;
+  .line INCLUDE_IF(OS_IS_LINUX && ARCH_IS_POWERPC64LE == FALSE) VAR BYTE;
+  .characters INCLUDE_IF(OS_IS_LINUX && ARCH_IS_SPARC64) VAR [17]BYTE;
+  .characters INCLUDE_IF(OS_IS_LINUX && ARCH_IS_SPARC64 == FALSE) VAR [19]BYTE;
+  .characters INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) VAR [20]BYTE;
+  .line INCLUDE_IF(OS_IS_LINUX && ARCH_IS_POWERPC64LE) VAR BYTE;
+  .input_speed INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_POWERPC64LE) VAR terminal_flags;
+  .output_speed INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || ARCH_IS_POWERPC64LE) VAR terminal_flags;
+}
+
+::terminal_window INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .rows VAR U16;
+  .columns VAR U16;
+  .pixel_width VAR U16;
+  .pixel_height VAR U16;
+}
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  PRIVATE(MODULE)
+  {
+    ::read_settings_request INCLUDE_IF(ARCH_IS_POWERPC64LE) STATIC U32 := 1076655123;
+    ::write_settings_request INCLUDE_IF(ARCH_IS_POWERPC64LE) STATIC U32 := 2150396948;
+    ::read_settings_request INCLUDE_IF(ARCH_IS_SPARC64) STATIC U32 := 1076122632;
+    ::write_settings_request INCLUDE_IF(ARCH_IS_SPARC64) STATIC U32 := 2149864457;
+    ::read_settings_request INCLUDE_IF(ARCH_IS_POWERPC64LE == FALSE && ARCH_IS_SPARC64 == FALSE) STATIC U32 := 21505;
+    ::write_settings_request INCLUDE_IF(ARCH_IS_POWERPC64LE == FALSE && ARCH_IS_SPARC64 == FALSE) STATIC U32 := 21506;
+  }
+
+  ::get_terminal_settings FUNCTION(@descriptor I32, @settings MUT->terminal_settings): I32
+  {
+    RETURN device_control(@descriptor descriptor, @request read_settings_request AS SZ,
+      @argument (IBC_GETADDR(@PTR settings) - NULL) AS SZ);
+  }
+
+  ::set_terminal_settings FUNCTION(@descriptor I32, @settings CONST->terminal_settings): I32
+  {
+    RETURN device_control(@descriptor descriptor, @request write_settings_request AS SZ,
+      @argument (IBC_GETADDR(@PTR settings) - NULL) AS SZ);
+  }
+
+  ::get_terminal_window FUNCTION(@descriptor I32, @window MUT->terminal_window): I32
+  {
+    STATIC request U32 := STATIC_CHOOSE(ARCH_IS_SPARC64 || ARCH_IS_POWERPC64LE, 1074295912 AS U32, 21523 AS U32);
+    RETURN device_control(@descriptor descriptor, @request request AS SZ,
+      @argument (IBC_GETADDR(@PTR window) - NULL) AS SZ);
+  }
+
+  DOC <$ The raw configuration preserves speed and framing outside the
+    character size and parity fields. One input byte satisfies a read. $>
+  ::configure_raw_terminal FUNCTION(@settings MUT->terminal_settings)
+  {
+    STATIC software_flow_control U32 := STATIC_CHOOSE(ARCH_IS_POWERPC64LE, 512 AS U32, 1024 AS U32);
+    STATIC character_size U32 := STATIC_CHOOSE(ARCH_IS_POWERPC64LE, 768 AS U32, 48 AS U32);
+    STATIC parity U32 := STATIC_CHOOSE(ARCH_IS_POWERPC64LE, 4096 AS U32, 256 AS U32);
+    STATIC local_processing U32 := STATIC_CHOOSE(ARCH_IS_POWERPC64LE, 1432 AS U32, 32843 AS U32);
+    // IGNBRK, BRKINT, PARMRK, ISTRIP, INLCR, IGNCR, ICRNL and IXON.
+    settings->.input #&&= (491 #|| software_flow_control) #!!;
+    settings->.output #&&= (1 AS U32) #!!;
+    settings->.control := (settings->.control #&& (parity #!!)) #|| character_size;
+    settings->.local #&&= local_processing #!!;
+    STATIC_IF(ARCH_IS_POWERPC64LE) {
+      settings->.characters[5] := 1;
+      settings->.characters[7] := 0;
+    } STATIC_ELSE STATIC_IF(ARCH_IS_SPARC64) {
+      settings->.characters[4] := 1;
+      settings->.characters[5] := 0;
+    } STATIC_ELSE {
+      settings->.characters[6] := 1;
+      settings->.characters[5] := 0;
+    }
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::get_terminal_settings EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"tcgetattr"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @settings MUT->terminal_settings; RETURN I32);
+
+  ::configure_raw_terminal EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"cfmakeraw"]
+    CALLABLE CALLCONV CCALL(@settings MUT->terminal_settings);
+
+  PRIVATE(MODULE)
+  {
+    ::tcsetattr EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"tcsetattr"]
+      CALLABLE CALLCONV CCALL(@descriptor I32, @action I32, @settings CONST->terminal_settings; RETURN I32);
+
+    ::ioctl_variadic EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"ioctl"]
+      CALLABLE CALLCONV CCALL(@descriptor I32, @request U64; RETURN I32);
+
+    DOC <$ Darwin ARM64 places the first variadic pointer on the stack. $>
+    ::device_control ASM_PROCEDURE ARM64
+      CALLABLE CALLCONV CCALL(@descriptor I32, @request U64, @argument ADDRESS; RETURN I32)
+    {
+      SUB SP, SP, 32
+      STP X29, X30, [SP, 16]
+      ADD X29, SP, 16
+      STR X2, [SP]
+      BL PROCEDURE_REF("CCALL", ioctl_variadic!$[0])
+      LDP X29, X30, [SP, 16]
+      ADD SP, SP, 32
+      RET
+    }
+
+    ::device_control ASM_PROCEDURE X64
+      CALLABLE CALLCONV CCALL(@descriptor I32, @request U64, @argument ADDRESS; RETURN I32)
+    {
+      XOR EAX, EAX
+      JMP PROCEDURE_REF("CCALL", ioctl_variadic!$[0])
+    }
+  }
+
+  ::set_terminal_settings FUNCTION(@descriptor I32, @settings CONST->terminal_settings): I32
+  {
+    RETURN tcsetattr(@descriptor descriptor, @action 0, @settings settings);
+  }
+
+  ::get_terminal_window FUNCTION(@descriptor I32, @window MUT->terminal_window): I32
+  {
+    RETURN device_control(@descriptor descriptor, @request 1074295912, @argument IBC_GETADDR(@PTR window));
+  }
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::get_terminal_settings EXTERN_PROCEDURE["libc":"tcgetattr"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @settings MUT->terminal_settings; RETURN I32);
+
+  ::configure_raw_terminal EXTERN_PROCEDURE["libc":"cfmakeraw"]
+    CALLABLE CALLCONV CCALL(@settings MUT->terminal_settings);
+
+  PRIVATE(MODULE)
+  {
+    ::tcsetattr EXTERN_PROCEDURE["libc":"tcsetattr"]
+      CALLABLE CALLCONV CCALL(@descriptor I32, @action I32, @settings CONST->terminal_settings; RETURN I32);
+
+    ::ioctl_variadic EXTERN_PROCEDURE["libc":"ioctl"]
+      CALLABLE CALLCONV CCALL(@descriptor I32, @request U64; RETURN I32);
+
+    ::device_control ASM_PROCEDURE X64
+      CALLABLE CALLCONV CCALL(@descriptor I32, @request U64, @argument ADDRESS; RETURN I32)
+    {
+      XOR EAX, EAX
+      JMP PROCEDURE_REF("CCALL", ioctl_variadic!$[0])
+    }
+  }
+
+  ::set_terminal_settings FUNCTION(@descriptor I32, @settings CONST->terminal_settings): I32
+  {
+    RETURN tcsetattr(@descriptor descriptor, @action 0, @settings settings);
+  }
+
+  ::get_terminal_window FUNCTION(@descriptor I32, @window MUT->terminal_window): I32
+  {
+    RETURN device_control(@descriptor descriptor, @request 1074295912, @argument IBC_GETADDR(@PTR window));
+  }
+}
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::console_buffer_information IBC_STRUCT
+  {
+    .width VAR I16;
+    .height VAR I16;
+    .cursor_column VAR I16;
+    .cursor_row VAR I16;
+    .attributes VAR U16;
+    .left VAR I16;
+    .top VAR I16;
+    .right VAR I16;
+    .bottom VAR I16;
+    .maximum_width VAR I16;
+    .maximum_height VAR I16;
+  }
+
+  ::get_console_mode EXTERN_PROCEDURE["kernel32":"GetConsoleMode"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @mode MUT->U32; RETURN I32);
+  ::set_console_mode EXTERN_PROCEDURE["kernel32":"SetConsoleMode"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @mode U32; RETURN I32);
+  ::get_console_buffer_information EXTERN_PROCEDURE["kernel32":"GetConsoleScreenBufferInfo"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @information MUT->console_buffer_information; RETURN I32);
+  ::get_console_input_count EXTERN_PROCEDURE["kernel32":"GetNumberOfConsoleInputEvents"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @count MUT->U32; RETURN I32);
+}
+
+DOC <$ Native control requests encode the record size on several targets. $>
+::terminal_abi INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STATIC_TEST
+{
+  STATIC_IF(OS_IS_WINDOWS) {
+    TEST_ASSERT(SIZEOF(windows::console_buffer_information) == 22);
+  } STATIC_ELSE {
+    TEST_ASSERT(SIZEOF(terminal_window) == 8);
+    STATIC_IF(OS_IS_MACOS) {
+      TEST_ASSERT(SIZEOF(terminal_settings) == 72);
+    } STATIC_ELSE STATIC_IF(OS_IS_BSD || ARCH_IS_POWERPC64LE) {
+      TEST_ASSERT(SIZEOF(terminal_settings) == 44);
+    } STATIC_ELSE {
+      TEST_ASSERT(SIZEOF(terminal_settings) == 36);
+    }
+  }
+}

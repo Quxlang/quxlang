@@ -4,6 +4,14 @@ The `process` module starts child programs, collects their exit status and trans
 
 The bundle maps `process: {source: process}` alongside the dependencies of [`io`](../io/index.md). Source files import the module with `IMPORT process;`. The declarations reside in `modules/process/sources`.
 
+## Current process
+
+[Arguments and environment](arguments.md) specifies the read-only `process::arguments` and `process::environment` interfaces.
+
+`process::id()` and `process::parent_id()` return native process identifiers as `I32`. A parent identifier can refer to a process that has exited. The operating system may reuse identifiers. `process::working_directory()` names the [current directory operation](../io/filesystem-operations.md) and returns an `io::native_path`.
+
+`process::usage()` returns a `process::resource_usage` snapshot. The `user_nanoseconds` and `kernel_nanoseconds` fields give cumulative CPU time for the process across its threads. The `peak_resident_bytes` field gives the maximum resident set reported by the operating system. All three fields have type `U64`. The time resolution depends on the operating system. Native query errors raise `process::error`.
+
 ## Commands
 
 In this example, `report_path` names a program that generates a summary. The command captures up to 65,536 bytes of output.

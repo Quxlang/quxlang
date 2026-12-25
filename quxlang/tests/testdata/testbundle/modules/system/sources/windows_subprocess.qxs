@@ -46,6 +46,12 @@ LANGUAGE QUXLANG EN 0.0;
   ::get_environment_variable EXTERN_PROCEDURE["kernel32":"GetEnvironmentVariableW"]
     CALLABLE CALLCONV CCALL(@name CONST=>>U16, @value MUT=>>U16, @size U32; RETURN U32);
 
+  ::get_environment_strings EXTERN_PROCEDURE["kernel32":"GetEnvironmentStringsW"]
+    CALLABLE CALLCONV CCALL(; RETURN CONST=>>U16);
+
+  ::free_environment_strings EXTERN_PROCEDURE["kernel32":"FreeEnvironmentStringsW"]
+    CALLABLE CALLCONV CCALL(@block CONST=>>U16; RETURN I32);
+
   ::create_pipe EXTERN_PROCEDURE["kernel32":"CreatePipe"]
     CALLABLE CALLCONV CCALL(@reader MUT->ADDRESS, @writer MUT->ADDRESS, @attributes ADDRESS, @size U32; RETURN I32);
 

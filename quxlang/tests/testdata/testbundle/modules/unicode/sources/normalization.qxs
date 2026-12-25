@@ -1,0 +1,251 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::normalization_form ENUM [nfc DEFAULT, nfd, nfkc, nfkd];
+
+PRIVATE(MODULE)
+{
+  DOC <$ Modern Hangul syllables have an algorithmic decomposition into
+    an initial consonant, a vowel and an optional trailing consonant. $>
+  ::syllable_start STATIC U32 := 44032;
+  ::leading_start STATIC U32 := 4352;
+  ::vowel_start STATIC U32 := 4449;
+  ::trailing_base STATIC U32 := 4519;
+  ::leading_count STATIC U32 := 19;
+  ::vowel_count STATIC U32 := 21;
+  ::trailing_count STATIC U32 := 28;
+  ::syllable_count STATIC U32 := leading_count * vowel_count * trailing_count;
+
+  ::is_syllable FUNCTION(@ARG:scalar U32): BOOL
+  {
+    RETURN scalar >= syllable_start && scalar - syllable_start < syllable_count;
+  }
+
+  ::composite FUNCTION(@first U32, @second U32): U32
+  {
+    IF (second < 128) {
+      RETURN 0;
+    }
+    IF (first >= leading_start && first - leading_start < leading_count &&
+        second >= vowel_start && second - vowel_start < vowel_count) {
+      RETURN syllable_start + (((first - leading_start) * vowel_count + (second - vowel_start)) * trailing_count);
+    }
+    IF (is_syllable(first) && ((first - syllable_start) % trailing_count) == 0 &&
+        second > trailing_base && second - trailing_base < trailing_count) {
+      RETURN first + (second - trailing_base);
+    }
+    IF ((tables::properties(second) #&& tables::composition_trailing_mask) == 0) {
+      RETURN 0;
+    }
+    VAR key := ((first AS U64) #++ 21) #|| (second AS U64);
+    RETURN tables::lookup#(@key_size 7)(@source tables::pairs, @count tables::pairs_count, @key key);
+  }
+
+  ::element STRUCT
+  {
+    .scalar VAR U32;
+    .order VAR U8;
+  }
+
+  DOC <$ The pending sequence contains at most one starter followed by
+    nonstarters. Only that sequence can change as more input arrives. $>
+  ::normalizer STRUCT
+  {
+    .compose VAR BOOL;
+    .compatibility VAR BOOL;
+    .pending VAR std::inline_dynarr#(@T element, @capacity 16);
+    .unordered VAR BOOL;
+
+    .CONSTRUCTOR FUNCTION(@form normalization_form)
+    {
+      .compose := form == normalization_form::nfc || form == normalization_form::nfkc;
+      .compatibility := form == normalization_form::nfkc || form == normalization_form::nfkd;
+    }
+
+    DOC <$ A stable counting sort bounds work on long nonstarter sequences. $>
+    .sort_long_sequence FUNCTION() MUT
+    {
+      VAR offsets [256]SZ;
+      LOOP ITEM(item) IN(.pending) DO {
+        offsets[item.order AS SZ]++;
+      }
+      VAR position SZ;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(256) DO {
+        VAR count := offsets[index];
+        offsets[index] := position;
+        position += count;
+      }
+      VAR sorted std::dynarr#element;
+      sorted.resize(.pending.size());
+      LOOP ITEM(item) IN(.pending) DO {
+        VAR order := item.order AS SZ;
+        sorted[offsets[order]] := item;
+        offsets[order]++;
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(sorted.size()) DO {
+        .pending[index] := sorted[index];
+      }
+    }
+
+    .order_marks FUNCTION() MUT
+    {
+      IF (.pending.size() > 32) {
+        .sort_long_sequence();
+      } ELSE {
+        LOOP VALUE(index SZ) FROM(1) UNTIL(.pending.size()) DO {
+          VAR position := index;
+          LOOP WHILE (position != 0 && .pending[position].order < .pending[position - 1].order) DO {
+            .pending[position] <-> .pending[position - 1];
+            position--;
+          }
+        }
+      }
+      .unordered := FALSE;
+    }
+
+    DOC <$ Only an intervening uncombined mark can block a later composition. $>
+    .prepare FUNCTION() MUT
+    {
+      IF (.unordered) {
+        .order_marks();
+      }
+      IF (.compose == FALSE || .pending.size() < 2 || .pending[0].order != 0) {
+        RETURN;
+      }
+      VAR retained SZ := 1;
+      VAR previous U8;
+      LOOP VALUE(index SZ) FROM(1) UNTIL(.pending.size()) DO {
+        VAR mark := .pending[index];
+        IF (previous < mark.order) {
+          VAR combined := composite(@first .pending[0].scalar, @second mark.scalar);
+          IF (combined != 0) {
+            .pending[0].scalar := combined;
+            CONTINUE;
+          }
+        }
+        .pending[retained] := mark;
+        retained++;
+        previous := mark.order;
+      }
+      .pending.resize(retained);
+    }
+
+    .emit FUNCTION(@output MUT& AUTO) MUT
+    {
+      LOOP ITEM(item) IN(.pending) DO {
+        io::write_utf8(@scalar item.scalar, @output output);
+      }
+      .pending.clear();
+    }
+
+    .append FUNCTION(@scalar U32, @output MUT& AUTO) MUT
+    {
+      VAR order U8;
+      IF (scalar >= 128) {
+        order := combining_class(scalar);
+      }
+      IF (order == 0 && .pending.empty() == FALSE) {
+        .prepare();
+        IF (.compose && .pending.size() == 1 && .pending[0].order == 0) {
+          VAR combined := composite(@first .pending[0].scalar, @second scalar);
+          IF (combined != 0) {
+            .pending[0].scalar := combined;
+            RETURN;
+          }
+        }
+        .emit(@output output);
+      } ELSE IF (.pending.empty() == FALSE && .pending.back().order > order) {
+        .unordered := TRUE;
+      }
+      VAR item MUT& element := .pending.emplace_back();
+      item.scalar := scalar;
+      item.order := order;
+    }
+
+    .decompose FUNCTION(@scalar U32, @output MUT& AUTO) MUT
+    {
+      VAR value U32;
+      IF (scalar >= 128 && is_syllable(scalar) == FALSE) {
+        IF (.compatibility) {
+          value := tables::lookup#(@key_size 4)(@source tables::compatibility,
+            @count tables::compatibility_count, @key scalar AS U64);
+        }
+        IF (value == 0) {
+          value := tables::lookup#(@key_size 4)(@source tables::canonical,
+            @count tables::canonical_count, @key scalar AS U64);
+        }
+      }
+      IF (value == 0) {
+        value := scalar;
+      }
+      VAR expanded tables::mapping :(@value value);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(expanded.count) DO {
+        VAR point := expanded[index];
+        IF (is_syllable(point)) {
+          VAR syllable := point - syllable_start;
+          VAR pair := syllable / trailing_count;
+          .append(@scalar leading_start + (pair / vowel_count), @output output);
+          .append(@scalar vowel_start + (pair % vowel_count), @output output);
+          VAR tail := syllable % trailing_count;
+          IF (tail != 0) {
+            .append(@scalar trailing_base + tail, @output output);
+          }
+        } ELSE {
+          .append(@scalar point, @output output);
+        }
+      }
+    }
+  }
+
+  ::comparison_writer STRUCT
+  {
+    .input VAR io::buffer_const_ref;
+    .position VAR SZ;
+    .different VAR BOOL;
+
+    .write_byte FUNCTION(@ARG:byte BYTE) MUT
+    {
+      IF (.position == .input.size || .input.data[.position] != byte) {
+        .different := TRUE;
+      } ELSE {
+        .position++;
+      }
+    }
+  }
+}
+
+DOC <$ Normalizes UTF-8 to a byte writer, retaining a single combining
+  sequence at a time. The default form is canonical composition. $>
+::normalize FUNCTION(@input io::buffer_const_ref, @output MUT& AUTO,
+  @form normalization_form DEFAULT(normalization_form::nfc))
+{
+  VAR state normalizer :(@form form);
+  VAR position SZ;
+  LOOP WHILE (position < input.size) DO {
+    VAR scalar := io::read_utf8(@input input, @position position);
+    state.decompose(@scalar scalar, @output output);
+  }
+  state.prepare();
+  state.emit(@output output);
+}
+
+::normalize FUNCTION(@ARG:input io::buffer_const_ref,
+  @form normalization_form DEFAULT(normalization_form::nfc)): std::string
+{
+  VAR output std::string_writer;
+  output.text.reserve(input.size);
+  normalize(@input input, @output output, @form form);
+  VAR result MUT& std::string := output.text;
+  RETURN MOVE(result);
+}
+
+::is_normalized FUNCTION(@ARG:input io::buffer_const_ref,
+  @form normalization_form DEFAULT(normalization_form::nfc)): BOOL
+{
+  VAR writer comparison_writer;
+  writer.input := input;
+  normalize(@input input, @output writer, @form form);
+  RETURN writer.different == FALSE && writer.position == input.size;
+}

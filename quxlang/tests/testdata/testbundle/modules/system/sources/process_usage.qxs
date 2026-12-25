@@ -1,0 +1,113 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The native timeval stores seconds followed by a microsecond count.
+  Darwin and Linux SPARC64 use a 32-bit count followed by padding. $>
+::resource_time INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .seconds VAR SZ;
+  .microseconds VAR native_posix::resource_microseconds;
+}
+
+::process_usage INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .user VAR resource_time;
+  .kernel VAR resource_time;
+  .maximum_resident_set VAR SZ;
+  .counters VAR [13]SZ;
+}
+
+::process_usage_layout INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STATIC_TEST
+{
+  STATIC_IF(OS_IS_MACOS || (OS_IS_LINUX && ARCH_IS_SPARC64)) {
+    TEST_ASSERT(SIZEOF(PUBLIC_FIELD_TYPE(resource_time, "microseconds")) == 4);
+  } STATIC_ELSE {
+    TEST_ASSERT(SIZEOF(PUBLIC_FIELD_TYPE(resource_time, "microseconds")) == SIZEOF(SZ));
+  }
+  TEST_ASSERT(SIZEOF(resource_time) == SIZEOF(SZ) * 2);
+  TEST_ASSERT(SIZEOF(process_usage) == SIZEOF(SZ) * 18);
+}
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  PRIVATE(MODULE) ::resource_microseconds INCLUDE_IF(ARCH_IS_SPARC64) ALIAS U32;
+  PRIVATE(MODULE) ::resource_microseconds INCLUDE_IF(ARCH_IS_SPARC64 == FALSE) ALIAS SZ;
+
+  ::getppid FUNCTION(): I32
+  {
+    RETURN call(@first 0, @second 0, @third 0, @fourth 0, @fifth 0,
+      @number number(@generic 173, @x64 110, @x86 64, @arm 64, @power 64, @mainframe 64, @sparc 197));
+  }
+
+  ::getrusage FUNCTION(@who I32, @output MUT->process_usage): I32
+  {
+    RETURN call(@first who AS PARTIAL U32 AS SZ, @second word(IBC_GETADDR(@PTR output)), @third 0, @fourth 0, @fifth 0,
+      @number number(@generic 165, @x64 98, @x86 77, @arm 77, @power 77, @mainframe 77, @sparc 117));
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  PRIVATE(MODULE) ::resource_microseconds ALIAS U32;
+
+  ::getpid EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getpid"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::getppid EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getppid"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::getrusage EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getrusage"]
+    CALLABLE CALLCONV CCALL(@who I32, @output MUT->process_usage; RETURN I32);
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  PRIVATE(MODULE) ::resource_microseconds ALIAS SZ;
+
+  ::getpid EXTERN_PROCEDURE["libc":"getpid"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::getppid EXTERN_PROCEDURE["libc":"getppid"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  ::getrusage EXTERN_PROCEDURE["libc":"getrusage"]
+    CALLABLE CALLCONV CCALL(@who I32, @output MUT->process_usage; RETURN I32);
+}
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::basic_process_information IBC_STRUCT
+  {
+    .exit_status VAR I32;
+    .environment_block VAR ADDRESS;
+    .affinity_mask VAR SZ;
+    .priority VAR I32;
+    .identifier VAR SZ;
+    .parent VAR SZ;
+  }
+
+  ::process_memory_counters IBC_STRUCT
+  {
+    .size VAR U32;
+    .page_faults VAR U32;
+    .peak_working_set VAR SZ;
+    .working_set VAR SZ;
+    .pool_and_page_file VAR [6]SZ;
+  }
+
+  ::usage_layout INCLUDE_IF(ARCH_IS_X64) STATIC_TEST
+  {
+    TEST_ASSERT(SIZEOF(basic_process_information) == 48);
+    TEST_ASSERT(SIZEOF(process_memory_counters) == 72);
+  }
+
+  ::query_process_information EXTERN_PROCEDURE["ntdll":"NtQueryInformationProcess"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @kind U32, @data ADDRESS,
+      @size U32, @returned_size ADDRESS; RETURN I32);
+
+  ::get_process_times EXTERN_PROCEDURE["kernel32":"GetProcessTimes"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @created MUT->file_time, @exited MUT->file_time,
+      @kernel MUT->file_time, @user MUT->file_time; RETURN I32);
+
+  ::get_process_memory_info EXTERN_PROCEDURE["kernel32":"K32GetProcessMemoryInfo"]
+    CALLABLE CALLCONV CCALL(@process ADDRESS, @counters MUT->process_memory_counters, @size U32; RETURN I32);
+}

@@ -1,0 +1,268 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT io;
+
+PRIVATE(MODULE)
+{
+  ::bare_key_byte FUNCTION(@ARG:byte BYTE): BOOL
+  {
+    RETURN std::ascii::is_letter(byte) || std::ascii::is_digit(byte) || byte == '-' || byte == '_';
+  }
+
+  ::forbidden_control FUNCTION(@ARG:byte BYTE): BOOL
+  {
+    RETURN ((byte AS U8) < 32 && byte != 9) || byte == 127;
+  }
+
+  ::source STRUCT
+  {
+    .text VAR std::string_view;
+    .position VAR SZ;
+
+    .failure FUNCTION(@ARG:reason error_code) CONST: error
+    {
+      VAR line SZ := 1;
+      VAR start SZ;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.position) DO {
+        IF (.text[index] == 10) {
+          line++;
+          start := index + 1;
+        }
+      }
+      RETURN error(@code reason, @offset .position, @line line, @column (.position - start) + 1);
+    }
+
+    .validate FUNCTION() MUT
+    {
+      VAR bytes io::buffer_const_ref := .text;
+      TRY {
+        LOOP WHILE (.position < .text.size()) DO {
+          IF ((.text[.position] AS U8) < 128) {
+            .position++;
+          } ELSE {
+            io::read_utf8(@input bytes, @position .position);
+          }
+        }
+      } CATCH problem CONST& io::invalid_unicode {
+        THROW .failure(error_code::invalid_unicode);
+      }
+      .position := 0;
+      IF (.text.size() >= 3 && .text[0] == 239 && .text[1] == 187 && .text[2] == 191) {
+        .position := 3;
+      }
+    }
+
+    .at FUNCTION(@ARG:byte BYTE) CONST: BOOL
+    {
+      RETURN .position < .text.size() && .text[.position] == byte;
+    }
+
+    .consume FUNCTION(@ARG:byte BYTE) MUT: BOOL
+    {
+      IF (.at(byte)) {
+        .position++;
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    }
+
+    .require FUNCTION(@ARG:byte BYTE) MUT
+    {
+      IF (.consume(byte) == FALSE) {
+        THROW .failure(error_code::syntax);
+      }
+    }
+
+    .space FUNCTION() MUT
+    {
+      LOOP WHILE (.at(' ') || .at(9)) DO {
+        .position++;
+      }
+    }
+
+    .newline FUNCTION() MUT: BOOL
+    {
+      IF (.consume(13)) {
+        .require(10);
+        RETURN TRUE;
+      }
+      RETURN .consume(10);
+    }
+
+    .comment FUNCTION() MUT
+    {
+      IF (.consume('#')) {
+        LOOP WHILE (.position < .text.size() && .at(10) == FALSE && .at(13) == FALSE) DO {
+          IF (forbidden_control(.text[.position])) {
+            THROW .failure(error_code::syntax);
+          }
+          .position++;
+        }
+      }
+    }
+
+    .skip FUNCTION() MUT
+    {
+      LOOP DO {
+        .space();
+        .comment();
+        IF (.newline() == FALSE) {
+          RETURN;
+        }
+      }
+    }
+
+    .end_line FUNCTION() MUT
+    {
+      .space();
+      .comment();
+      IF (.position != .text.size() && .newline() == FALSE) {
+        THROW .failure(error_code::syntax);
+      }
+    }
+
+    .escape FUNCTION(@output MUT& std::string_writer, @multiline BOOL) MUT
+    {
+      IF (multiline && (.at(' ') || .at(9) || .at(10) || .at(13))) {
+        .space();
+        IF (.newline() == FALSE) {
+          THROW .failure(error_code::invalid_escape);
+        }
+        .space();
+        LOOP WHILE (.newline()) DO {
+          .space();
+        }
+        RETURN;
+      }
+      IF (.position == .text.size()) {
+        THROW .failure(error_code::invalid_escape);
+      }
+      VAR code := .text[.position];
+      .position++;
+      IF (code == 34 || code == 92) {
+        output.write_byte(code);
+      } ELSE IF (code == 'b') {
+        output.write_byte(8);
+      } ELSE IF (code == 't') {
+        output.write_byte(9);
+      } ELSE IF (code == 'n') {
+        output.write_byte(10);
+      } ELSE IF (code == 'f') {
+        output.write_byte(12);
+      } ELSE IF (code == 'r') {
+        output.write_byte(13);
+      } ELSE IF (code == 'e') {
+        output.write_byte(27);
+      } ELSE {
+        VAR count SZ;
+        IF (code == 'x') {
+          count := 2;
+        } ELSE IF (code == 'u') {
+          count := 4;
+        } ELSE IF (code == 'U') {
+          count := 8;
+        } ELSE {
+          THROW .failure(error_code::invalid_escape);
+        }
+        VAR scalar U32;
+        LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+          IF (.position == .text.size() || std::ascii::is_hex_digit(.text[.position]) == FALSE) {
+            THROW .failure(error_code::invalid_escape);
+          }
+          scalar := (scalar #++ 4) #|| (std::ascii::digit_value(.text[.position]) AS U32);
+          .position++;
+        }
+        TRY {
+          io::write_utf8(@scalar scalar, @output output);
+        } CATCH problem CONST& io::invalid_unicode {
+          THROW .failure(error_code::invalid_escape);
+        }
+      }
+    }
+
+    .quoted FUNCTION(@multiline BOOL) MUT: std::string
+    {
+      VAR quote := .text[.position];
+      .position++;
+      VAR triple := multiline && .text.size() - .position >= 2 && .at(quote) && .text[.position + 1] == quote;
+      IF (triple) {
+        .position += 2;
+        .newline();
+      }
+      VAR output std::string_writer;
+      LOOP WHILE (.position < .text.size()) DO {
+        IF (.consume(quote)) {
+          IF (triple) {
+            IF (.consume(quote) == FALSE) {
+              output.write_byte(quote);
+              CONTINUE;
+            }
+            IF (.consume(quote) == FALSE) {
+              output.write_byte(quote);
+              output.write_byte(quote);
+              CONTINUE;
+            }
+            LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
+              IF (.consume(quote)) {
+                output.write_byte(quote);
+              }
+            }
+          }
+          VAR result MUT& std::string := output.text;
+          RETURN MOVE(result);
+        }
+        IF (quote == 34 && .consume(92)) {
+          .escape(@output output, @multiline triple);
+        } ELSE IF (triple && .newline()) {
+          output.write_byte(10);
+        } ELSE {
+          VAR byte := .text[.position];
+          IF (forbidden_control(byte)) {
+            THROW .failure(error_code::syntax);
+          }
+          .position++;
+          output.write_byte(byte);
+        }
+      }
+      THROW .failure(error_code::syntax);
+    }
+
+    .key FUNCTION() MUT: std::string
+    {
+      .space();
+      IF (.at(34) || .at(39)) {
+        RETURN .quoted(@multiline FALSE);
+      }
+      VAR begin := .position;
+      LOOP WHILE (.position < .text.size() && bare_key_byte(.text[.position])) DO {
+        .position++;
+      }
+      IF (begin == .position) {
+        THROW .failure(error_code::syntax);
+      }
+      RETURN std::string(@view .text.substring(@offset begin, @size .position - begin));
+    }
+
+    .token FUNCTION() MUT: std::string_view
+    {
+      VAR begin := .position;
+      LOOP WHILE (.position < .text.size()) DO {
+        VAR byte := .text[.position];
+        IF (byte == ' ' && .position - begin == 10 && .text[begin + 4] == '-'
+          && .text.size() - .position >= 2 && std::ascii::is_digit(.text[.position + 1])) {
+          .position++;
+          CONTINUE;
+        }
+        IF ((byte AS U8) <= 32 || byte == ',' || byte == ']' || byte == '}' || byte == '#') {
+          BREAK;
+        }
+        .position++;
+      }
+      IF (begin == .position) {
+        THROW .failure(error_code::syntax);
+      }
+      RETURN .text.substring(@offset begin, @size .position - begin);
+    }
+  }
+}

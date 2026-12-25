@@ -1,0 +1,84 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::unicode_tests NAMESPACE
+{
+  ::classified_points UNIT_TEST
+  {
+    TEST_ASSERT(is_scalar(1114111) && is_scalar(55296) == FALSE && is_scalar(1114112) == FALSE);
+    TEST_ASSERT(category(55296) == general_category::surrogate);
+    TEST_ASSERT(is_letter(233) && is_alphabetic(233) && is_lowercase(233));
+    TEST_ASSERT(is_uppercase(937) && is_xid_start(937) && is_xid_continue(769));
+    TEST_ASSERT(is_mark(769) && combining_class(769) == 230);
+    TEST_ASSERT(is_decimal_digit(1637) && decimal_value(1637).value() == 5);
+    TEST_ASSERT(is_number(8547) && decimal_value(8547).has_value() == FALSE);
+    TEST_ASSERT(is_white_space(160) && is_separator(160) && is_control(10));
+    TEST_ASSERT(is_punctuation(33) && is_symbol(128512) && is_emoji(128512));
+    TEST_ASSERT(is_emoji_presentation(128512) && is_default_ignorable_code_point(8205));
+    TEST_ASSERT(east_asian_width(20013) == width::wide);
+  }
+
+  ::transcoding DUAL_TEST
+  {
+    VAR source std::string_view := "A\0é🌍";
+    VAR points := decode_utf8(source);
+    TEST_ASSERT(points.size() == 4 && points[1] == 0 && points[2] == 233 && points[3] == 127757);
+    TEST_ASSERT(encode_utf8(points).view() == source);
+    VAR units := to_utf16(source);
+    TEST_ASSERT(units.size() == 5 && from_utf16(std::const_span#U16(@array units)).view() == source);
+    VAR reader scalar_reader :(@input source);
+    TEST_ASSERT(reader.next().value() == 65 && reader.offset() == 1 && reader.next().value() == 0);
+    TEST_ASSERT(reader.next().value() == 233 && reader.next().value() == 127757 && reader.next().has_value() == FALSE);
+    TEST_ASSERT(is_valid_utf8(source));
+    VAR invalid [3]BYTE :[237, 160, 128];
+    TEST_ASSERT(is_valid_utf8(io::buffer_const_ref(@data invalid[&0], @size 3)) == FALSE);
+    VAR lone [1]U16 :[55296];
+    VAR position SZ;
+    TRY {
+      read_utf16(@input std::const_span#U16(@data lone[&0], @size 1), @position position);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& io::invalid_unicode {
+      TEST_ASSERT(position == 0);
+    }
+  }
+
+  ::case_mappings UNIT_TEST
+  {
+    TEST_ASSERT(to_upper(223) == 223 && to_lower(304) == 105 && simple_case_fold(962) == 963);
+    TEST_ASSERT(case_fold("Straße") == "strasse");
+    TEST_ASSERT(uppercase("ﬀß") == "FFSS");
+    TEST_ASSERT(lowercase("İ") == "i̇");
+    TEST_ASSERT(lowercase("ΟΣ ΟΣΑ ΟΣ́") == "ος οσα ος́");
+    TEST_ASSERT(case_fold("Σσς") == "σσσ");
+  }
+
+  ::normal_forms UNIT_TEST
+  {
+    TEST_ASSERT(normalize("Å") == "Å");
+    TEST_ASSERT(is_normalized("Å") == FALSE && is_normalized("Å"));
+    TEST_ASSERT(normalize(@ARG "각", @form normalization_form::nfd) == "각");
+    TEST_ASSERT(normalize("각") == "각");
+    TEST_ASSERT(normalize(@ARG "ﬃＡ", @form normalization_form::nfkc) == "ffiA");
+    TEST_ASSERT(normalize(@ARG "Ⅷé", @form normalization_form::nfkd) == "VIIIé");
+    TEST_ASSERT(normalize(@ARG "ạ́", @form normalization_form::nfd) == "ạ́");
+    VAR repeated std::string := "b";
+    LOOP VALUE(index SZ) FROM(0) UNTIL(40) DO {
+      repeated.append("̣́");
+    }
+    VAR ordered := decode_utf8(normalize(@ARG repeated, @form normalization_form::nfd));
+    TEST_ASSERT(ordered.size() == 81 && ordered[40] == 803 && ordered[41] == 769);
+  }
+
+  ::clusters UNIT_TEST
+  {
+    VAR reader grapheme_reader :(@input "á👩‍🔬🇺🇸🇨🇦क्ष\r\n");
+    TEST_ASSERT(reader.next().value() == "á" && reader.offset() == 3);
+    TEST_ASSERT(reader.next().value() == "👩‍🔬");
+    TEST_ASSERT(reader.next().value() == "🇺🇸");
+    TEST_ASSERT(reader.next().value() == "🇨🇦");
+    TEST_ASSERT(reader.next().value() == "क्ष");
+    TEST_ASSERT(reader.next().value() == "\r\n" && reader.next().has_value() == FALSE);
+  }
+}

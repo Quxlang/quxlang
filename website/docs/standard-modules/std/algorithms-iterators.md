@@ -61,7 +61,9 @@ operator of a user-defined random-access iterator.
 ```quxlang
 ::identity STRUCT
 
-.OPERATOR() FUNCTION(@ARG:value AUTO& DECAY(result)) CONST: result
+.OPERATOR() FUNCTION(@ARG:value MUT& AUTO(value_type)) CONST: MUT& value_type
+.OPERATOR() FUNCTION(@ARG:value CONST& AUTO(value_type)) CONST: CONST& value_type
+.OPERATOR() FUNCTION(@ARG:value TEMP& AUTO(value_type)) CONST: value_type
 ```
 
 `identity` is the default projection of the algorithm functions. The call

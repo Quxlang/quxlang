@@ -1,0 +1,157 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::general_category ENUM [
+  unassigned, uppercase_letter, lowercase_letter, titlecase_letter,
+  modifier_letter, other_letter, nonspacing_mark, spacing_mark,
+  enclosing_mark, decimal_number, letter_number, other_number,
+  connector_punctuation, dash_punctuation, open_punctuation, close_punctuation,
+  initial_punctuation, final_punctuation, other_punctuation, math_symbol,
+  currency_symbol, modifier_symbol, other_symbol, space_separator,
+  line_separator, paragraph_separator, control, format,
+  surrogate, private_use
+];
+
+::width ENUM [neutral, narrow, halfwidth, ambiguous, wide, fullwidth];
+
+PRIVATE(MODULE)
+{
+  ::categories STATIC [30]general_category := [30]general_category(% [
+    general_category::unassigned, general_category::uppercase_letter, general_category::lowercase_letter,
+    general_category::titlecase_letter, general_category::modifier_letter, general_category::other_letter,
+    general_category::nonspacing_mark, general_category::spacing_mark, general_category::enclosing_mark,
+    general_category::decimal_number, general_category::letter_number, general_category::other_number,
+    general_category::connector_punctuation, general_category::dash_punctuation, general_category::open_punctuation,
+    general_category::close_punctuation, general_category::initial_punctuation, general_category::final_punctuation,
+    general_category::other_punctuation, general_category::math_symbol, general_category::currency_symbol,
+    general_category::modifier_symbol, general_category::other_symbol, general_category::space_separator,
+    general_category::line_separator, general_category::paragraph_separator, general_category::control,
+    general_category::format, general_category::surrogate, general_category::private_use
+  ]);
+  ::widths STATIC [6]width := [6]width(% [
+    width::neutral, width::narrow, width::halfwidth,
+    width::ambiguous, width::wide, width::fullwidth
+  ]);
+}
+
+DOC <$ A scalar excludes surrogate code points and values above U+10FFFF. $>
+::is_scalar FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN point <= 1114111 && (point < 55296 || point > 57343);
+}
+
+::category FUNCTION(@ARG:point U32): general_category
+{
+  RETURN categories[(tables::properties(point) #&& 31) AS ASSUME SZ];
+}
+
+::combining_class FUNCTION(@ARG:point U32): U8
+{
+  RETURN (tables::properties(point) #-- 5) AS PARTIAL U8;
+}
+
+::east_asian_width FUNCTION(@ARG:point U32): width
+{
+  RETURN widths[((tables::properties(point) #-- 30) #&& 7) AS ASSUME SZ];
+}
+
+::decimal_value FUNCTION(@ARG:point U32): std::optional#U8
+{
+  VAR properties := tables::properties(point);
+  IF ((properties #&& 31) != 9) {
+    RETURN NULL;
+  }
+  RETURN ((properties #-- 33) #&& 15) AS ASSUME U8;
+}
+
+::is_letter FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 1 && code <= 5;
+}
+
+::is_mark FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 6 && code <= 8;
+}
+
+::is_number FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 9 && code <= 11;
+}
+
+::is_punctuation FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 12 && code <= 18;
+}
+
+::is_symbol FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 19 && code <= 22;
+}
+
+::is_separator FUNCTION(@ARG:point U32): BOOL
+{
+  VAR code := tables::properties(point) #&& 31;
+  RETURN code >= 23 && code <= 25;
+}
+
+::is_decimal_digit FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN category(point) == general_category::decimal_number;
+}
+
+::is_control FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN category(point) == general_category::control;
+}
+
+::is_white_space FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::white_space_mask) != 0;
+}
+
+::is_alphabetic FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::alphabetic_mask) != 0;
+}
+
+::is_uppercase FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::uppercase_mask) != 0;
+}
+
+::is_lowercase FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::lowercase_mask) != 0;
+}
+
+::is_xid_start FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::xid_start_mask) != 0;
+}
+
+::is_xid_continue FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::xid_continue_mask) != 0;
+}
+
+::is_emoji FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::emoji_mask) != 0;
+}
+
+::is_emoji_presentation FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::emoji_presentation_mask) != 0;
+}
+
+::is_default_ignorable_code_point FUNCTION(@ARG:point U32): BOOL
+{
+  RETURN (tables::properties(point) #&& tables::default_ignorable_code_point_mask) != 0;
+}

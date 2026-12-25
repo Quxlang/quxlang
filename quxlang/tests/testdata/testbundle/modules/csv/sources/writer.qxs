@@ -1,0 +1,83 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Emits one record at a time. The default line ending is CRLF. $>
+::writer STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .format VAR layout;
+    .crlf VAR BOOL;
+    .quote_all VAR BOOL;
+
+    .needs_quotes FUNCTION(@ARG:text std::string_view) CONST: BOOL
+    {
+      IF (.quote_all) {
+        RETURN TRUE;
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(text.size()) DO {
+        VAR byte := text[index];
+        IF (byte == .format.delimiter || byte == '"' || byte == '\n' || byte == '\r') {
+          RETURN TRUE;
+        }
+      }
+      RETURN FALSE;
+    }
+
+    .write_field FUNCTION(@text std::string_view, @output MUT& AUTO) CONST
+    {
+      VAR quoted := .needs_quotes(text);
+      IF (quoted) {
+        output.write_byte('"');
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(text.size()) DO {
+        IF (text[index] == '"') {
+          output.write_byte('"');
+        }
+        output.write_byte(text[index]);
+      }
+      IF (quoted) {
+        output.write_byte('"');
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@delimiter BYTE DEFAULT(','), @strict_width BOOL DEFAULT(TRUE),
+    @crlf BOOL DEFAULT(TRUE), @quote_all BOOL DEFAULT(FALSE))
+    :> .format:(@delimiter delimiter, @strict_width strict_width),
+      .crlf:(@OTHER crlf), .quote_all:(@OTHER quote_all)
+  {
+  }
+
+  .write FUNCTION(@row:fields CONST& AUTO, @output MUT& AUTO) MUT
+  {
+    VAR count := (fields.END() - fields.BEGIN()) AS ASSUME SZ;
+    .format.check_width(@count count);
+    VAR first BOOL := TRUE;
+    LOOP ITEM(field) IN(fields) DO {
+      IF (first == FALSE) {
+        output.write_byte(.format.delimiter);
+      }
+      .write_field(@text field, @output output);
+      first := FALSE;
+    }
+    IF (.crlf) {
+      output.write_byte('\r');
+    }
+    output.write_byte('\n');
+    .format.complete(@count count);
+  }
+}
+
+DOC <$ Serializes a range of records to one string. $>
+::format FUNCTION(@ARG:rows CONST& AUTO, @KWARGS:options ...): std::string
+{
+  VAR serializer writer :(...FORWARD PACK(options));
+  VAR output std::string_writer;
+  LOOP ITEM(fields) IN(rows) DO {
+    serializer.write(@row fields, @output output);
+  }
+  VAR result MUT& std::string := output.text;
+  RETURN MOVE(result);
+}

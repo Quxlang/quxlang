@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT base64;
 IMPORT io;
 
 DOC <$ Identifies malformed or unsupported Base64, PEM and DER encodings. $>
@@ -59,20 +60,32 @@ DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. Th
     .consume("-----BEGIN ");
     .consume(label);
     .consume("-----");
-    VAR decoder base64_decoder;
-    LOOP DO {
-      .skip_space();
-      IF (.offset == .input.size) {
-        THROW invalid_encoding();
+    VAR decoder base64::decoder;
+    VAR output io::byte_writer;
+    TRY {
+      LOOP DO {
+        .skip_space();
+        IF (.offset == .input.size) {
+          THROW invalid_encoding();
+        }
+        IF (.input.data[.offset] == '-') {
+          BREAK;
+        }
+        VAR start := .offset;
+        LOOP WHILE (.offset < .input.size) DO {
+          VAR value := .input.data[.offset];
+          IF (value == '-' || value == 9 || value == 10 || value == 13 || value == 32) {
+            BREAK;
+          }
+          .offset++;
+        }
+        decoder.update(@input .input.subrange(@offset start, @size .offset - start), @output output);
       }
-      VAR character BYTE := .input.data[.offset];
-      IF (character == 45) {
-        BREAK;
-      }
-      .offset++;
-      decoder.append(character);
+      decoder.finish();
+    } CATCH failure CONST& base64::invalid_encoding {
+      THROW invalid_encoding();
     }
-    VAR decoded := decoder.finish();
+    VAR decoded := output.take();
     IF (decoded.empty()) {
       THROW invalid_encoding();
     }

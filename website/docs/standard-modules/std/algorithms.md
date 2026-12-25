@@ -298,6 +298,8 @@ caller.
 | [`inplace_merge`](algorithms-buffered.md#inplace_merge) | Buffered algorithms | Merges two adjacent sorted subsequences and preserves the relative order of equal elements. | [range form](algorithms-ranges.md#inplace_merge) |
 | [`stable_sort`](algorithms-buffered.md#stable_sort) | Buffered algorithms | Sorts a sequence and preserves the relative order of equal elements. | [range form](algorithms-ranges.md#stable_sort) |
 
+The [numeric algorithms](algorithms-numeric.md) include `partial_sum`, `adjacent_difference`, `inclusive_scan`, `exclusive_scan` and `inner_product`. Each accepts iterator pairs or lvalue ranges.
+
 The functions `std::subrange` and `std::back_inserter` and the supporting types
 are specified in [Iterator utilities](algorithms-iterators.md).
 

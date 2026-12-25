@@ -1,0 +1,255 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  DOC <$ The first nineteen significant decimal digits fit in U64. Longer
+    significands retain their source range for a second pass. $>
+  ::decimal_token STRUCT
+  {
+    .negative VAR BOOL;
+    .digits VAR SZ;
+    .significand VAR U64;
+    .coefficient VAR string_view;
+    .order VAR I32;
+
+    .CONSTRUCTOR FUNCTION(@text string_view)
+    {
+      VAR position SZ;
+      IF (text.empty()) {
+        THROW parse_error::invalid_input;
+      }
+      IF (text[0] == '+' || text[0] == '-') {
+        .negative := text[0] == '-';
+        position++;
+      }
+      VAR start := position;
+      VAR decimal_point BOOL;
+      VAR present BOOL;
+      VAR fractional SZ;
+      LOOP WHILE (position < text.size()) DO {
+        VAR current := text[position];
+        IF (current == '.' && decimal_point == FALSE) {
+          decimal_point := TRUE;
+        } ELSE IF (current >= '0' && current <= '9') {
+          present := TRUE;
+          IF (decimal_point) {
+            fractional++;
+          }
+          IF (current != '0' || .digits != 0) {
+            IF (.digits < 19) {
+              .significand := .significand * 10 + ((current AS U8) - 48) AS U64;
+            }
+            .digits++;
+          }
+        } ELSE {
+          BREAK;
+        }
+        position++;
+      }
+      IF (present == FALSE) {
+        THROW parse_error::invalid_input;
+      }
+      .coefficient := text.substring(@offset start, @size position - start);
+
+      VAR exponent I128;
+      IF (position < text.size()) {
+        IF (text[position] != 'e' && text[position] != 'E') {
+          THROW parse_error::invalid_input;
+        }
+        position++;
+        VAR minus BOOL;
+        IF (position < text.size() && (text[position] == '+' || text[position] == '-')) {
+          minus := text[position] == '-';
+          position++;
+        }
+        IF (position == text.size()) {
+          THROW parse_error::invalid_input;
+        }
+        LOOP WHILE (position < text.size()) DO {
+          VAR current := text[position];
+          IF (current < '0' || current > '9') {
+            THROW parse_error::invalid_input;
+          }
+          // An exponent beyond the longest possible token cannot cancel its scale.
+          IF (exponent < (text.size() AS I128) + 1024) {
+            exponent := exponent * 10 + ((current AS U8) - 48) AS I128;
+          }
+          position++;
+        }
+        IF (minus) {
+          exponent := 0 - exponent;
+        }
+      }
+      IF (.digits != 0) {
+        VAR order := exponent + (.digits AS I128) - (fractional AS I128) - 1;
+        IF (order > 308) {
+          THROW parse_error::overflow;
+        }
+        IF (order < -324) {
+          THROW parse_error::underflow;
+        }
+        .order := order AS ASSUME I32;
+      }
+    }
+  }
+
+  DOC <$ Represents the decimal as numerator / denominator times a power of
+    two. The quotient contains the leading bit and fraction. One comparison
+    of twice the remainder rounds it to the nearest even significand. $>
+  ::rounded_binary TEMPLATE(@fraction VALUE SZ, @bias VALUE I32)
+    FUNCTION(@coefficient AUTO(integer_type), @decimal_exponent I32, @sticky BOOL): U64
+  {
+    VAR numerator := coefficient;
+    VAR denominator integer_type := 1;
+    VAR power := decimal_exponent;
+    LOOP WHILE (power > 0) DO {
+      numerator *= 5;
+      power--;
+    }
+    LOOP WHILE (power < 0) DO {
+      denominator *= 5;
+      power++;
+    }
+    VAR exponent := (bit_width(numerator) AS CHECKED I32) - (bit_width(denominator) AS CHECKED I32);
+    IF (exponent >= 0) {
+      IF (numerator < (denominator #++ (exponent AS ASSUME SZ))) {
+        exponent--;
+      }
+    } ELSE IF ((numerator #++ ((0 - exponent) AS ASSUME SZ)) < denominator) {
+      exponent--;
+    }
+    exponent += decimal_exponent;
+    IF (exponent > bias) {
+      THROW parse_error::overflow;
+    }
+    IF (exponent < 1 - bias) {
+      exponent := 1 - bias;
+    }
+    VAR shift := decimal_exponent + (fraction AS CHECKED I32) - exponent;
+    IF (shift >= 0) {
+      numerator #++= shift AS ASSUME SZ;
+    } ELSE {
+      denominator #++= (0 - shift) AS ASSUME SZ;
+    }
+    VAR significand := (numerator / denominator) AS ASSUME U64;
+    VAR twice := (numerator % denominator) * 2;
+    IF (twice > denominator || (twice == denominator && (sticky || (significand #&& 1) != 0))) {
+      significand++;
+    }
+    IF (significand == 0) {
+      THROW parse_error::underflow;
+    }
+    // The implicit leading one carries into the exponent field. Subnormals
+    // have no leading one and use the zero exponent field.
+    VAR encoding := (((exponent + bias - 1) AS ASSUME U64) #++ fraction) + significand;
+    IF ((encoding #-- fraction) > ((bias * 2) AS ASSUME U64)) {
+      THROW parse_error::overflow;
+    }
+    RETURN encoding;
+  }
+
+  DOC <$ Every midpoint between adjacent finite binary64 values has at
+    most 768 significant decimal digits. Retaining 800 digits and a sticky
+    flag therefore distinguishes both sides of every rounding boundary.
+    The largest scaled denominator is 5^1123. With a 53-bit significand,
+    the scaled numerator and doubled remainder each fit in 2816 bits. $>
+  ::long_decimal TEMPLATE(@fraction VALUE SZ, @bias VALUE I32)
+    FUNCTION(@token CONST& decimal_token): U64
+  {
+    VAR significand U2816;
+    VAR count I32;
+    VAR sticky BOOL;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(token.coefficient.size()) DO {
+      VAR current := token.coefficient[index];
+      IF (current != '.' && (current != '0' || count != 0)) {
+        IF (count < 800) {
+          significand := significand * 10 + ((current AS U8) - 48) AS U2816;
+          count++;
+        } ELSE IF (current != '0') {
+          sticky := TRUE;
+          BREAK;
+        }
+      }
+    }
+    RETURN rounded_binary#(@fraction fraction, @bias bias)(@coefficient significand,
+      @decimal_exponent token.order + 1 - count, @sticky sticky);
+  }
+
+  ::decimal_magnitude TEMPLATE(@fraction VALUE SZ, @bias VALUE I32)
+    FUNCTION(@token CONST& decimal_token): U64
+  {
+    IF (token.digits == 0) {
+      RETURN 0;
+    }
+    STATIC_IF(fraction == 23) {
+      IF (token.order > 38) {
+        THROW parse_error::overflow;
+      }
+      IF (token.order < -46) {
+        THROW parse_error::underflow;
+      }
+    }
+    IF (token.digits <= 19) {
+      VAR exponent := token.order + 1 - (token.digits AS ASSUME I32);
+      IF (exponent >= -30 && exponent <= 26) {
+        RETURN rounded_binary#(@fraction fraction, @bias bias)(@coefficient token.significand AS U128,
+          @decimal_exponent exponent, @sticky FALSE);
+      }
+    }
+    RETURN long_decimal#(@fraction fraction, @bias bias)(@token token);
+  }
+}
+
+DOC <$ Parses a decimal with optional sign, point and base-ten exponent.
+  The entire input must match. Nonzero values that round to zero raise
+  underflow. Values that round to infinity raise overflow. $>
+::parse_float FUNCTION(@ARG:text string_view): F64
+{
+  VAR token decimal_token :(@text text);
+  // Integers through 2^53 and powers of ten through 10^22 are exact binary64
+  // operands. One multiplication or division supplies the final rounding.
+  IF (token.digits <= 19 && token.significand <= 9007199254740992) {
+    VAR exponent := token.order + 1 - (token.digits AS ASSUME I32);
+    IF (exponent >= -22 && exponent <= 22) {
+      VAR value := token.significand AS APPROXIMATE F64;
+      IF (token.negative) {
+        value *= -1.0;
+      }
+      VAR scale F64 := 1.0;
+      LOOP VALUE(index I32) FROM(0) UNTIL(abs(exponent)) DO {
+        scale *= 10.0;
+      }
+      IF (exponent < 0) {
+        RETURN value / scale;
+      }
+      RETURN value * scale;
+    }
+  }
+  VAR encoding := decimal_magnitude#(@fraction 52, @bias 1023)(@token token);
+  IF (token.negative) {
+    encoding #||= 9223372036854775808;
+  }
+  RETURN binary64::decode(encoding);
+}
+
+DOC <$ Conversion to F32 rounds the input directly to binary32 precision. $>
+::parse_float_as TEMPLATE(@T TYPE AUTO) ENABLE_IF(SAME_TYPES(T, F32) || SAME_TYPES(T, F64))
+  FUNCTION(@ARG:text string_view): T
+{
+  STATIC_IF(SAME_TYPES(T, F64)) {
+    RETURN parse_float(text);
+  } STATIC_ELSE {
+    VAR token decimal_token :(@text text);
+    VAR encoding := decimal_magnitude#(@fraction 23, @bias 127)(@token token);
+    IF (token.negative) {
+      encoding #||= 2147483648;
+    }
+    VAR bytes [4]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      bytes[index] := (encoding #-- (index * 8)) AS PARTIAL U8 AS BYTE;
+    }
+    VAR result F32;
+    result.DESERIALIZE(@INPUT_ITERATOR bytes[&0]);
+    RETURN result;
+  }
+}

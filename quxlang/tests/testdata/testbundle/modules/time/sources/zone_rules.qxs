@@ -1,0 +1,230 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::rule_day ENUM [ordinal DEFAULT, julian, month_week];
+
+  DOC <$ A rule describes a transition in local wall time immediately
+    before the change. An extended time can cross a day or year boundary. $>
+  ::transition_rule STRUCT
+  {
+    .kind VAR rule_day;
+    .day VAR I32;
+    .month VAR U8;
+    .week VAR U8;
+    .time VAR I32;
+
+    .date FUNCTION(@year I64) CONST: calendar::date
+    {
+      VAR first calendar::date;
+      first.year := year;
+      first.month := 1;
+      first.day := 1;
+      IF (.kind == rule_day::ordinal) {
+        RETURN first.add_days(.day AS I64);
+      }
+      IF (.kind == rule_day::julian) {
+        VAR offset := (.day AS I64) - 1;
+        IF (.day >= 60 && calendar::is_leap_year(year)) {
+          offset++;
+        }
+        RETURN first.add_days(offset);
+      }
+      first.month := .month;
+      VAR weekday := (first.day_of_week() % 7) AS I32;
+      VAR offset := ((.day + 7 - weekday) % 7) + ((.week AS I32) - 1) * 7;
+      IF (offset >= (calendar::days_in_month(@year year, @month .month) AS I32)) {
+        offset -= 7;
+      }
+      first.day := (offset + 1) AS ASSUME U8;
+      RETURN first;
+    }
+
+    .at FUNCTION(@year I64, @prior_offset I32) CONST: I128
+    {
+      RETURN .date(@year year).days_since_epoch() * 86400 + (.time AS I128) - (prior_offset AS I128);
+    }
+  }
+
+  ::recurrence STRUCT
+  {
+    .standard VAR SZ;
+    .daylight VAR SZ;
+    .start VAR transition_rule;
+    .end VAR transition_rule;
+
+    DOC <$ The most recent applicable transition determines the type in
+      either hemisphere. Adjacent years cover signed transition times
+      and Julian day 365 in a common year. $>
+    .select FUNCTION(@types CONST& std::dynarr#zone_info, @instant I64) CONST: SZ
+    {
+      IF (.standard == .daylight) {
+        RETURN .standard;
+      }
+      VAR year := calendar::from_days(floor_divide(@value instant AS I128, @by 86400)).year;
+      VAR current := instant AS I128;
+      VAR latest I128;
+      VAR found BOOL;
+      VAR selected := .standard;
+      LOOP VALUE(candidate I64) FROM(year - 2) UNTIL(year + 2) DO {
+        VAR arrival := .start.at(@year candidate, @prior_offset types[.standard].offset_seconds);
+        VAR departure := .end.at(@year candidate, @prior_offset types[.daylight].offset_seconds);
+        IF (arrival <= current && (found == FALSE || arrival >= latest)) {
+          found := TRUE;
+          latest := arrival;
+          selected := .daylight;
+        }
+        IF (departure <= current && (found == FALSE || departure > latest)) {
+          found := TRUE;
+          latest := departure;
+          selected := .standard;
+        }
+      }
+      RETURN selected;
+    }
+  }
+
+  DOC <$ Parses the portable POSIX rule syntax used by TZif footers.
+    The sign of a POSIX offset is west of UTC. $>
+  ::rule_parser STRUCT
+  {
+    .text VAR std::string_view;
+    .position VAR SZ;
+
+    .consume FUNCTION(@ARG:value BYTE) MUT: BOOL
+    {
+      IF (.position < .text.size() && .text[.position] == value) {
+        .position++;
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    }
+
+    .require FUNCTION(@ARG:value BYTE) MUT
+    {
+      IF (.consume(value) == FALSE) {
+        THROW zone_error::invalid_rule;
+      }
+    }
+
+    .number FUNCTION(@limit I32) MUT: I32
+    {
+      VAR start := .position;
+      VAR result I32;
+      LOOP WHILE (.position < .text.size() && std::ascii::is_digit(.text[.position])) DO {
+        result := result * 10 + (std::ascii::digit_value(.text[.position]) AS I32);
+        IF (result > limit) {
+          THROW zone_error::invalid_rule;
+        }
+        .position++;
+      }
+      IF (start == .position) {
+        THROW zone_error::invalid_rule;
+      }
+      RETURN result;
+    }
+
+    .abbreviation FUNCTION() MUT: std::string
+    {
+      VAR quoted := .consume('<');
+      VAR start := .position;
+      LOOP WHILE (.position < .text.size()) DO {
+        VAR byte := .text[.position];
+        IF (std::ascii::is_letter(byte) || (quoted && (byte == '-' || byte == '+' || std::ascii::is_digit(byte)))) {
+          .position++;
+        } ELSE {
+          BREAK;
+        }
+      }
+      VAR length := .position - start;
+      IF (length < 3) {
+        THROW zone_error::invalid_rule;
+      }
+      IF (quoted) {
+        .require('>');
+      }
+      RETURN std::string(@view .text.substring(@offset start, @size length));
+    }
+
+    .seconds FUNCTION(@limit I32) MUT: I32
+    {
+      VAR negative := .consume('-');
+      IF (negative == FALSE) {
+        .consume('+');
+      }
+      VAR total := .number(@limit limit) * 3600;
+      IF (.consume(':')) {
+        total += .number(@limit 59) * 60;
+        IF (.consume(':')) {
+          total += .number(@limit 59);
+        }
+      }
+      IF (negative) {
+        RETURN 0 - total;
+      }
+      RETURN total;
+    }
+
+    .rule FUNCTION() MUT: transition_rule
+    {
+      .require(',');
+      VAR result transition_rule;
+      IF (.consume('M')) {
+        result.kind := rule_day::month_week;
+        result.month := .number(@limit 12) AS ASSUME U8;
+        .require('.');
+        result.week := .number(@limit 5) AS ASSUME U8;
+        .require('.');
+        result.day := .number(@limit 6);
+        IF (result.month == 0 || result.week == 0) {
+          THROW zone_error::invalid_rule;
+        }
+      } ELSE IF (.consume('J')) {
+        result.kind := rule_day::julian;
+        result.day := .number(@limit 365);
+        IF (result.day == 0) {
+          THROW zone_error::invalid_rule;
+        }
+      } ELSE {
+        result.day := .number(@limit 365);
+      }
+      result.time := 7200;
+      IF (.consume('/')) {
+        result.time := .seconds(@limit 167);
+      }
+      RETURN result;
+    }
+
+    .parse FUNCTION(@types MUT& std::dynarr#zone_info) MUT: recurrence
+    {
+      VAR result recurrence;
+      VAR standard zone_info;
+      standard.abbreviation := .abbreviation();
+      standard.offset_seconds := 0 - .seconds(@limit 24);
+      VAR offset := standard.offset_seconds;
+      result.standard := types.size();
+      types.push_back(MOVE(standard));
+      IF (.position == .text.size()) {
+        result.daylight := result.standard;
+        RETURN result;
+      }
+      VAR daylight zone_info;
+      daylight.daylight := TRUE;
+      daylight.abbreviation := .abbreviation();
+      daylight.offset_seconds := offset + 3600;
+      IF (.position < .text.size() && .text[.position] != ',') {
+        daylight.offset_seconds := 0 - .seconds(@limit 24);
+      }
+      result.daylight := types.size();
+      types.push_back(MOVE(daylight));
+      result.start := .rule();
+      result.end := .rule();
+      IF (.position != .text.size()) {
+        THROW zone_error::invalid_rule;
+      }
+      RETURN result;
+    }
+  }
+}

@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT process;
 IMPORT std;
 IMPORT io;
 IMPORT dynamic;
@@ -149,10 +150,10 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
 
 ::main FUNCTION(): I32
 {
-  VAR count := std::args::count();
+  VAR count := process::arguments::count();
   VAR driver SZ := 1;
   LOOP WHILE (driver < count) DO {
-    VAR option := std::args::at(@index driver);
+    VAR option := process::arguments::at(@index driver);
     IF (option != "-L" && option != "--preload") {
       BREAK;
     }
@@ -170,9 +171,9 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
   TRY {
     VAR loader xdl::loader :(@thread_storage thread_bytes<-, @extensions extra);
     LOOP WHILE (current_path < driver) DO {
-      VAR option := std::args::at(@index current_path);
+      VAR option := process::arguments::at(@index current_path);
       current_path++;
-      VAR path := std::args::at(@index current_path);
+      VAR path := process::arguments::at(@index current_path);
       IF (option == "-L") {
         loader.add_search_directory(@path MOVE(path));
       } ELSE {
@@ -180,27 +181,27 @@ DOC <$ The Vulkan ICD interface negotiates the loader protocol before the
       }
       current_path++;
     }
-    VAR library CONST& dynamic::library := loader.load(@path std::args::at(@index driver));
+    VAR library CONST& dynamic::library := loader.load(@path process::arguments::at(@index driver));
     VAR entry := driver_entry(@library library);
     VAR assets scene_assets;
     IF (count > directory) {
       current_path := directory;
-      assets.load(@directory std::args::at(@index directory));
+      assets.load(@directory process::arguments::at(@index directory));
     }
     current_path := destination;
-    render(@entry entry, @assets assets, @path std::args::at(@index destination));
+    render(@entry entry, @assets assets, @path process::arguments::at(@index destination));
     RETURN 0;
   } CATCH code CONST& I32 {
-    io::println(std::args::at(@index current_path));
+    io::println(process::arguments::at(@index current_path));
     io::printfln#("File open failed with status {}")(% [code]);
   } CATCH error CONST& io::transfer_failure {
-    io::println(std::args::at(@index current_path));
+    io::println(process::arguments::at(@index current_path));
     io::printfln#("File transfer failed with status {}")(% [error.code]);
   } CATCH error CONST& io::incomplete_write {
-    io::println(std::args::at(@index current_path));
+    io::println(process::arguments::at(@index current_path));
     io::println("PNG write did not complete");
   } CATCH reason CONST& dynamic::load_error {
-    io::println(std::args::at(@index current_path));
+    io::println(process::arguments::at(@index current_path));
     io::println(reason.reason);
     IF (reason.name.size() != 0) {
       io::println(reason.name);

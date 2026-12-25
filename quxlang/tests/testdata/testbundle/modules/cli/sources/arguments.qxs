@@ -1,0 +1,148 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::kind ENUM [flag DEFAULT, text, integer, unsigned_integer, real, help];
+::error_code ENUM [invalid_declaration, duplicate_name, unknown_option, unexpected_value,
+  missing_value, invalid_value, out_of_range, repeated_argument, unexpected_argument,
+  required_argument, unknown_command, required_command, missing_argument, wrong_type];
+
+DOC <$ An index counts input tokens from zero, excluding the launcher.
+  A missing option value identifies the option token. An unmet argument
+  or command requirement at end of input uses the number of supplied tokens. $>
+::error STRUCT
+{
+  .code VAR error_code;
+  .name VAR std::string;
+  .index VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@code error_code, @name std::string_view, @index SZ DEFAULT(0))
+    :> .code:(@OTHER code), .name:(@view name), .index:(@OTHER index)
+  {
+  }
+}
+
+::value INLINE_VARIANT [BOOL DEFAULT, std::string, I64, U64, F64];
+
+DOC <$ An occurrence owns its canonical name and the typed value. $>
+::argument STRUCT
+{
+  .name VAR std::string;
+  .value VAR value;
+  .index VAR SZ;
+  .depth VAR SZ;
+  .positional VAR BOOL;
+}
+
+DOC <$ The result owns every argument, selected subcommand name and requested help text. $>
+::result STRUCT
+{
+  .arguments VAR std::dynarr#argument;
+  .commands VAR std::dynarr#std::string;
+  .help VAR std::optional#std::string;
+
+  .count FUNCTION(@ARG:name std::string_view) CONST: SZ
+  {
+    VAR total SZ;
+    LOOP ITEM(entry) IN(.arguments) DO {
+      IF (entry.name.view() == name) {
+        total++;
+      }
+    }
+    RETURN total;
+  }
+
+  DOC <$ Occurrences of a name are numbered in input order from zero. $>
+  .get TEMPLATE(@T TYPE AUTO)
+    FUNCTION(@ARG:name std::string_view, @occurrence SZ DEFAULT(0)) CONST: CONST& T
+  {
+    LOOP ITEM(entry) IN(.arguments) DO {
+      IF (entry.name.view() == name) {
+        IF (occurrence == 0) {
+          IF (entry.value ISA T) {
+            RETURN UNWRAP entry.value INTO T;
+          }
+          THROW error(@code error_code::wrong_type, @name name, @index entry.index);
+        }
+        occurrence--;
+      }
+    }
+    THROW error(@code error_code::missing_argument, @name name);
+  }
+}
+
+PRIVATE(MODULE) ::declaration STRUCT
+{
+  .name VAR std::string;
+  .description VAR std::string;
+  .short_name VAR BYTE;
+  .kind VAR kind;
+  .required VAR BOOL;
+  .repeatable VAR BOOL;
+  .positional VAR BOOL;
+
+  .takes_value FUNCTION() CONST: BOOL
+  {
+    RETURN .kind != kind::flag && .kind != kind::help;
+  }
+
+  .convert FUNCTION(@text std::string_view, @index SZ) CONST: value
+  {
+    TRY {
+      IF (.kind == kind::integer) {
+        RETURN value(@OTHER std::parse_integer#I64(text));
+      }
+      IF (.kind == kind::unsigned_integer) {
+        RETURN value(@OTHER std::parse_integer#U64(text));
+      }
+      IF (.kind == kind::real) {
+        RETURN value(@OTHER std::parse_float(text));
+      }
+    } CATCH failure CONST& std::parse_error {
+      IF (failure == std::parse_error::overflow || failure == std::parse_error::underflow) {
+        THROW error(@code error_code::out_of_range, @name .name, @index index);
+      }
+      THROW error(@code error_code::invalid_value, @name .name, @index index);
+    }
+    IF (.kind == kind::flag) {
+      RETURN value(@OTHER TRUE);
+    }
+    RETURN value(@OTHER std::string(@view text));
+  }
+
+  .write_description FUNCTION(@output MUT& std::string) CONST
+  {
+    output.append("  ");
+    IF (.positional == FALSE) {
+      IF (.short_name != 0) {
+        output.push_back('-');
+        output.push_back(.short_name);
+        output.append(", ");
+      }
+      output.append("--");
+    }
+    output.append(.name);
+    IF (.takes_value() && .positional == FALSE) {
+      IF (.kind == kind::text) {
+        output.append(" TEXT");
+      } ELSE IF (.kind == kind::integer) {
+        output.append(" INTEGER");
+      } ELSE IF (.kind == kind::unsigned_integer) {
+        output.append(" UNSIGNED");
+      } ELSE {
+        output.append(" REAL");
+      }
+    }
+    IF (.repeatable) {
+      output.append("...");
+    }
+    IF (.required) {
+      output.append(" (required)");
+    }
+    IF (.description.empty() == FALSE) {
+      output.append("  ");
+      output.append(.description);
+    }
+    output.push_back(10);
+  }
+}

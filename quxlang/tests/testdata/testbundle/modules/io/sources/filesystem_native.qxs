@@ -4,6 +4,24 @@ IMPORT system;
 
 PRIVATE(MODULE)
 {
+  DOC <$ Waits for an overlapped file operation with a dedicated event.
+    The native error code is captured immediately after each call. $>
+  ::complete_file_call INCLUDE_IF(OS_IS_WINDOWS)
+    FUNCTION(@accepted I32, @handle ADDRESS, @request MUT& system::windows::overlapped, @transferred MUT& U32): U32
+  {
+    IF (accepted != 0) {
+      RETURN 0;
+    }
+    VAR code := system::windows::get_last_error();
+    IF (code != 997) {
+      RETURN code;
+    }
+    IF (system::windows::get_overlapped_result(@handle handle, @overlapped request<-, @transferred transferred<-, @wait 1) == 0) {
+      RETURN system::windows::get_last_error();
+    }
+    RETURN 0;
+  }
+
   DOC <$ Performs a positioned transfer without associating the resource with a runtime. $>
   ::positioned_file_transfer INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) TEMPLATE(@writing VALUE BOOL)
     FUNCTION(@descriptor io_descriptor_ref, @buffer CONST& AUTO, @offset U64): transfer_result
@@ -41,18 +59,7 @@ PRIVATE(MODULE)
         accepted := system::windows::read_file(@handle descriptor.native_handle(), @buffer buffer.data,
           @count windows_transfer_size(@size buffer.size), @transferred transferred<-, @overlapped request<-);
       }
-      VAR code U32;
-      IF (accepted == 0)
-      {
-        code := system::windows::get_last_error();
-        IF (code == 997)
-        {
-          accepted := system::windows::get_overlapped_result(@handle descriptor.native_handle(), @overlapped request<-,
-            @transferred transferred<-, @wait 1);
-          IF (accepted != 0) { code := 0; }
-          ELSE { code := system::windows::get_last_error(); }
-        }
-      }
+      VAR code := complete_file_call(@accepted accepted, @handle descriptor.native_handle(), @request request, @transferred transferred);
       outcome.succeeded := code == 0;
       STATIC_IF(writing == FALSE) { IF (code == 38 || code == 109) { outcome.succeeded := TRUE; } }
       IF (outcome.succeeded) { outcome.size := transferred AS SZ; }

@@ -1,88 +1,11 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT std;
+IMPORT uri;
 
 PRIVATE(MODULE)
 {
-  ::hexadecimal_digit FUNCTION(@ARG:byte BYTE): BOOL
-  {
-    RETURN (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F');
-  }
-
-  DOC <$ Validates the IPv4 suffix of a mixed IPv6 literal. $>
-  ::valid_ipv4_suffix FUNCTION(@ARG:input io::buffer_const_ref): BOOL
-  {
-    VAR position SZ;
-    LOOP VALUE(part SZ) FROM(0) UNTIL(4) DO {
-      IF (part != 0) {
-        IF (position == input.size || input.data[position] != '.') {
-          RETURN FALSE;
-        }
-        position++;
-      }
-      VAR start := position;
-      VAR value U32;
-      LOOP WHILE (position < input.size && input.data[position] >= '0' && input.data[position] <= '9') DO {
-        value := value * 10 + ((input.data[position] AS U8 AS U32) - 48);
-        IF (value > 255) {
-          RETURN FALSE;
-        }
-        position++;
-      }
-      IF (position == start || (position > start + 1 && input.data[start] == '0')) {
-        RETURN FALSE;
-      }
-    }
-    RETURN position == input.size;
-  }
-
-  DOC <$ Accepts IPv6 text with eight groups, including one optional compressed run and an IPv4 suffix. $>
-  ::valid_ipv6 FUNCTION(@ARG:input io::buffer_const_ref): BOOL
-  {
-    VAR position SZ;
-    VAR groups SZ;
-    VAR compressed BOOL;
-    IF (input.size >= 2 && input.data[0] == ':' && input.data[1] == ':') {
-      position := 2;
-      compressed := TRUE;
-    }
-    LOOP WHILE (position < input.size) DO {
-      VAR start := position;
-      LOOP WHILE (position < input.size && hexadecimal_digit(input.data[position])) DO {
-        position++;
-      }
-      IF (position == start || position - start > 4) {
-        RETURN FALSE;
-      }
-      IF (position < input.size && input.data[position] == '.') {
-        IF (valid_ipv4_suffix(input.subrange(@offset start)) == FALSE) {
-          RETURN FALSE;
-        }
-        groups += 2;
-        BREAK;
-      }
-      groups++;
-      IF (position == input.size) {
-        BREAK;
-      }
-      IF (input.data[position] != ':' || position + 1 == input.size) {
-        RETURN FALSE;
-      }
-      position++;
-      IF (input.data[position] == ':') {
-        IF (compressed) {
-          RETURN FALSE;
-        }
-        compressed := TRUE;
-        position++;
-      }
-    }
-    IF (compressed) {
-      RETURN groups < 8;
-    }
-    RETURN groups == 8;
-  }
-
   DOC <$ Locates the authority and path of an HTTP or HTTPS absolute-form request target.
     An empty path can be followed directly by a query. $>
   ::absolute_target STRUCT
@@ -114,57 +37,26 @@ PRIVATE(MODULE)
   DOC <$ Checks a registered host name or a bracketed IPv6 address and an optional numeric port. $>
   ::valid_host FUNCTION(@ARG:value io::buffer_const_ref): BOOL
   {
-    IF (value.size == 0) {
+    VAR parsed := uri::parse_authority(std::string_view(@data value.data, @size value.size));
+    IF (parsed.has_value() == FALSE) {
       RETURN FALSE;
     }
-    VAR index SZ;
-    IF (value.data[0] == '[') {
-      index := find_byte(@input value, @value ']', @start 1);
-      IF (index == value.size || valid_ipv6(value.subrange(@offset 1, @size index - 1)) == FALSE) {
+    VAR address CONST& uri::authority := parsed.value();
+    IF (address.user_info.has_value() || address.host.empty() || address.kind == uri::host_kind::ipv_future) {
+      RETURN FALSE;
+    }
+    IF (address.port.has_value()) {
+      VAR digits := address.port.value();
+      IF (digits.empty()) {
         RETURN FALSE;
       }
-      index++;
-    } ELSE {
-      LOOP WHILE (index < value.size && value.data[index] != ':') DO {
-        VAR byte U8 := value.data[index] AS U8;
-        IF (byte == 37) {
-          IF (value.size - index < 3 || hexadecimal_digit(value.data[index + 1]) == FALSE ||
-            hexadecimal_digit(value.data[index + 2]) == FALSE) {
-            RETURN FALSE;
-          }
-          index += 3;
-          CONTINUE;
+      VAR port U32;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(digits.size()) DO {
+        port := port * 10 + ((digits[index] AS U8) - 48) AS U32;
+        IF (port > 65535) {
+          RETURN FALSE;
         }
-        IF ((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
-          byte == 45 || byte == 46 || byte == 95 || byte == 126 || byte == 33 || byte == 36 ||
-          (byte >= 38 && byte <= 43) || byte == 59 || byte == 61) {
-          index++;
-          CONTINUE;
-        }
-        RETURN FALSE;
       }
-    }
-    IF (index == 0) {
-      RETURN FALSE;
-    }
-    IF (index == value.size) {
-      RETURN TRUE;
-    }
-    IF (value.data[index] != ':' || index + 1 == value.size) {
-      RETURN FALSE;
-    }
-    index++;
-    VAR port U32;
-    LOOP WHILE (index < value.size) DO {
-      VAR byte := value.data[index] AS U8;
-      IF (byte < 48 || byte > 57) {
-        RETURN FALSE;
-      }
-      port := port * 10 + ((byte - 48) AS U32);
-      IF (port > 65535) {
-        RETURN FALSE;
-      }
-      index++;
     }
     RETURN TRUE;
   }

@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parent
 REPOSITORY = ROOT.parents[2]
 STANDARD = REPOSITORY / "quxlang/tests/testdata/testbundle/modules"
 MODULES = (
-    "system", "posix", "runtime", "std", "io", "compress", "net", "crypto",
-    "tls", "quic", "http", "protobuf", "grpc", "json", "xml",
+    "system", "posix", "runtime", "std", "io", "process", "compress", "net", "base64", "crypto",
+    "tls", "quic", "uri", "http", "protobuf", "grpc", "json", "xml",
 )
 
 
@@ -30,7 +30,7 @@ def configuration(targets, tests):
         outputs += """  tests:
     target: native
     type: unit_test_suite
-    test_modules: [RUNTIME, std, io, compress, net, crypto, tls, quic, http, protobuf, grpc, json, xml]
+    test_modules: [RUNTIME, std, io, compress, net, base64, crypto, tls, quic, uri, http, protobuf, grpc, json, xml]
 """
     configurations = {}
     binaries = []

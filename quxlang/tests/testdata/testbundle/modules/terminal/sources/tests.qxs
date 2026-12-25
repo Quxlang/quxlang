@@ -1,0 +1,111 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT io;
+
+PRIVATE(MODULE) ::terminal_tests NAMESPACE
+{
+  ::ordinary_file INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
+  {
+    VAR path := io::create_temporary_path();
+    DEFER {
+      io::remove_file(@path path);
+    }
+    VAR source := io::open_read(@path path);
+    VAR reference := source.reference();
+    TEST_ASSERT(io::is_terminal(@file reference) == FALSE);
+    TRY {
+      io::terminal_size(@file reference);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& io::filesystem_failure {
+      TEST_ASSERT(failure.code != 0);
+    }
+    TRY {
+      VAR guard raw_mode :(@file reference);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& io::filesystem_failure {
+      TEST_ASSERT(failure.code != 0);
+    }
+    TRY {
+      VAR guard output_mode :(@file reference);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& io::filesystem_failure {
+      TEST_ASSERT(failure.code != 0);
+    }
+  }
+
+  ::rendition UNIT_TEST
+  {
+    VAR attributes style;
+    attributes.bold := TRUE;
+    attributes.foreground := color(@red 12, @green 34, @blue 56);
+    attributes.background := color(@index 91);
+    VAR output std::string_writer;
+    attributes.apply(@output output);
+    cursor_to(@output output, @row 7, @column 19);
+    move_cursor(@output output, @rows -2, @columns 5);
+    reset_style(@output output);
+    VAR bytes io::byte_writer;
+    bytes.write_byte(27);
+    bytes.write("[0;1;38;2;12;34;56;48;5;91m");
+    bytes.write_byte(27);
+    bytes.write("[7;19H");
+    bytes.write_byte(27);
+    bytes.write("[2A");
+    bytes.write_byte(27);
+    bytes.write("[5C");
+    bytes.write_byte(27);
+    bytes.write("[0m");
+    TEST_ASSERT(bytes.bytes().content_equals(output.text));
+  }
+
+  ::fragmented_key DUAL_TEST
+  {
+    VAR decoder key_decoder;
+    TEST_ASSERT(decoder.feed(27).has_value() == FALSE && decoder.pending());
+    TEST_ASSERT(decoder.finish().value().key == key::escape && decoder.pending() == FALSE);
+    TEST_ASSERT(decoder.feed(27).has_value() == FALSE);
+    TEST_ASSERT(decoder.feed(207).has_value() == FALSE);
+    VAR letter := decoder.feed(128);
+    TEST_ASSERT(letter.value().alt && letter.value().key == key::character && letter.value().scalar == 960);
+    decoder.feed(27);
+    decoder.feed('[');
+    VAR rest io::byte_reader :(@input "1;6Dx");
+    VAR arrow := decoder.read(@input rest);
+    TEST_ASSERT(arrow.value().key == key::left && arrow.value().shift && arrow.value().control && arrow.value().alt == FALSE);
+    TEST_ASSERT(decoder.read(@input rest).value().scalar == 120);
+    TEST_ASSERT(decoder.read(@input rest).has_value() == FALSE);
+  }
+
+  ::control_sequences UNIT_TEST
+  {
+    VAR decoder key_decoder;
+    VAR bytes io::byte_writer;
+    bytes.write_byte(27);
+    bytes.write("OP");
+    bytes.write_byte(27);
+    bytes.write("[24~");
+    bytes.write_byte(27);
+    bytes.write("[200~π");
+    bytes.write_byte(27);
+    bytes.write("[201~");
+    bytes.write_byte(27);
+    bytes.write("[999999;1~");
+    bytes.write_byte(3);
+    VAR input io::byte_reader :(@input bytes.bytes());
+    TEST_ASSERT(decoder.read(@input input).value().function_number == 1);
+    TEST_ASSERT(decoder.read(@input input).value().function_number == 12);
+    TEST_ASSERT(decoder.read(@input input).value().key == key::paste_begin);
+    TEST_ASSERT(decoder.read(@input input).value().scalar == 960);
+    TEST_ASSERT(decoder.read(@input input).value().key == key::paste_end);
+    TEST_ASSERT(decoder.read(@input input).value().key == key::unknown);
+    VAR control := decoder.read(@input input);
+    TEST_ASSERT(control.value().control && control.value().scalar == 99);
+    decoder.feed(240);
+    TRY {
+      decoder.finish();
+      TEST_ASSERT(FALSE);
+    } CATCH problem CONST& io::invalid_unicode {}
+    TEST_ASSERT(decoder.pending() == FALSE);
+  }
+}

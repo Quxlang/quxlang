@@ -1,0 +1,171 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::zone_error ENUM [invalid_data, invalid_rule, leap_adjusted_data, unavailable, nonexistent_time, ambiguous_time];
+::ambiguity ENUM [reject DEFAULT, earliest, latest];
+
+DOC <$ A positive offset denotes local time east of UTC. $>
+::zone_info STRUCT
+{
+  .offset_seconds VAR I32;
+  .abbreviation VAR std::string;
+  .daylight VAR BOOL;
+}
+
+PRIVATE(MODULE)
+{
+  ::zone_transition STRUCT
+  {
+    .instant VAR I64;
+    .type_index VAR SZ;
+  }
+
+  ::zone_data STRUCT
+  {
+    .types VAR std::dynarr#zone_info;
+    .transitions VAR std::dynarr#zone_transition;
+    .tail VAR std::optional#recurrence;
+
+    .set_rule FUNCTION(@ARG:text std::string_view) MUT
+    {
+      VAR parser rule_parser;
+      parser.text := text;
+      .tail.emplace(@OTHER parser.parse(@types .types));
+    }
+
+    DOC <$ An index equal to the type count denotes an unspecified interval. $>
+    .type_at FUNCTION(@ARG:instant I64) CONST: SZ
+    {
+      IF (.types.empty()) {
+        RETURN 0;
+      }
+      VAR index SZ;
+      IF (.transitions.empty() || instant >= .transitions.back().instant) {
+        IF (.tail.has_value()) {
+          index := .tail.value().select(@types .types, @instant instant);
+        } ELSE IF (.transitions.empty() == FALSE) {
+          RETURN .types.size();
+        }
+      } ELSE {
+        VAR first SZ;
+        VAR last := .transitions.size();
+        LOOP WHILE (first < last) DO {
+          VAR middle := first + ((last - first) #-- 1);
+          IF (.transitions[middle].instant <= instant) {
+            first := middle + 1;
+          } ELSE {
+            last := middle;
+          }
+        }
+        IF (first != 0) {
+          index := .transitions[first - 1].type_index;
+        }
+      }
+      IF (.types[index].abbreviation == "-00") {
+        RETURN .types.size();
+      }
+      RETURN index;
+    }
+  }
+}
+
+DOC <$ Owns a fixed offset, a recurring rule or the decoded transitions
+  and designations from a TZif file. The source may be released after construction. $>
+::time_zone STRUCT
+{
+  PRIVATE(CLASS) .data VAR zone_data;
+
+  .CONSTRUCTOR FUNCTION(@offset_seconds I32, @abbreviation std::string DEFAULT(std::string()))
+  {
+    IF (offset_seconds < -89999 || offset_seconds > 93599) {
+      THROW zone_error::invalid_data;
+    }
+    VAR fixed zone_info;
+    fixed.offset_seconds := offset_seconds;
+    fixed.abbreviation := MOVE(abbreviation);
+    .data.types.push_back(MOVE(fixed));
+  }
+
+  .CONSTRUCTOR FUNCTION(@posix std::string_view)
+  {
+    .data.set_rule(posix);
+  }
+
+  .CONSTRUCTOR FUNCTION(@tzif std::string_view)
+  {
+    VAR input zone_reader;
+    input.bytes := tzif;
+    input.decode(@result .data);
+  }
+
+  .info_at FUNCTION(@ARG:instant unix::instant) CONST: CONST& zone_info
+  {
+    VAR index := .data.type_at(instant.seconds());
+    IF (index == .data.types.size()) {
+      THROW zone_error::unavailable;
+    }
+    RETURN .data.types[index];
+  }
+
+  .to_local FUNCTION(@ARG:instant unix::instant) CONST: calendar::date_time
+  {
+    VAR offset := .info_at(instant).offset_seconds;
+    RETURN calendar::from_microseconds(((instant.seconds() AS I128) + (offset AS I128)) * 1000000);
+  }
+
+  DOC <$ Each distinct matching offset gives a possible instant. A
+    forward shift can leave no match and a backward shift can give two. $>
+  .to_unix FUNCTION(@ARG:local calendar::date_time, @choose ambiguity DEFAULT(ambiguity::reject)) CONST: unix::instant
+  {
+    IF (local.valid() == FALSE) {
+      THROW invalid_calendar();
+    }
+    IF (local.time.microsecond != 0) {
+      THROW inexact_time();
+    }
+    VAR wall := local.date.days_since_epoch() * 86400 + ((local.time.since_midnight() / 1000000) AS I128);
+    VAR found BOOL;
+    VAR unknown BOOL;
+    VAR representable BOOL;
+    VAR selected I64;
+    LOOP ITEM(info) IN(.data.types) DO {
+      VAR candidate := wall - (info.offset_seconds AS I128);
+      IF (candidate < -9223372036854775808 || candidate > 9223372036854775807) {
+        CONTINUE;
+      }
+      representable := TRUE;
+      VAR instant := candidate AS ASSUME I64;
+      VAR index := .data.type_at(instant);
+      IF (index == .data.types.size()) {
+        unknown := TRUE;
+        CONTINUE;
+      }
+      IF (.data.types[index].offset_seconds != info.offset_seconds) {
+        CONTINUE;
+      }
+      IF (found == FALSE) {
+        selected := instant;
+        found := TRUE;
+      } ELSE IF (selected != instant) {
+        IF (choose == ambiguity::reject) {
+          THROW zone_error::ambiguous_time;
+        }
+        IF ((choose == ambiguity::earliest && instant < selected) ||
+          (choose == ambiguity::latest && instant > selected)) {
+          selected := instant;
+        }
+      }
+    }
+    IF (found == FALSE) {
+      IF (representable == FALSE) {
+        THROW ARITHMETIC_OVERFLOW();
+      }
+      IF (unknown) {
+        THROW zone_error::unavailable;
+      }
+      THROW zone_error::nonexistent_time;
+    }
+    RETURN unix::instant(@seconds selected);
+  }
+}

@@ -1,0 +1,158 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT time;
+
+::error_code ENUM [syntax, invalid_unicode, invalid_escape, invalid_number, out_of_range, invalid_date_time,
+  duplicate_key, conflicting_table, depth_limit, wrong_type];
+
+DOC <$ Offset is the zero-based byte position at which parsing detected the error.
+  Line and column count from one. Column counts source bytes. $>
+::error STRUCT
+{
+  .code VAR error_code;
+  .offset VAR SZ;
+  .line VAR SZ;
+  .column VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@code error_code, @offset SZ DEFAULT(0), @line SZ DEFAULT(1), @column SZ DEFAULT(1))
+    :> .code:(@OTHER code), .offset:(@OTHER offset), .line:(@OTHER line), .column:(@OTHER column)
+  {
+  }
+}
+
+::kind ENUM [table DEFAULT, array, string, integer, floating, boolean, date, local_time, local_date_time, offset_date_time];
+
+DOC <$ The civil fields hold whole microseconds. The remainder retains
+  additional nanoseconds and the signed offset is measured in minutes east of UTC. $>
+::date_time STRUCT
+{
+  .type VAR kind;
+  .date VAR time::calendar::date;
+  .time VAR time::calendar::time_of_day;
+  .nanosecond_remainder VAR U16;
+  .offset_minutes VAR I16;
+  .unknown_offset VAR BOOL;
+
+  .valid FUNCTION() CONST: BOOL
+  {
+    IF (.type != kind::date && .type != kind::local_time && .type != kind::local_date_time && .type != kind::offset_date_time) {
+      RETURN FALSE;
+    }
+    IF (.type != kind::local_time && (.date.valid() == FALSE || .date.year < 0 || .date.year > 9999)) {
+      RETURN FALSE;
+    }
+    IF (.type != kind::date && (.time.valid() == FALSE || .nanosecond_remainder > 999)) {
+      RETURN FALSE;
+    }
+    RETURN .type != kind::offset_date_time || (.offset_minutes >= -1439 && .offset_minutes <= 1439
+      && (.unknown_offset == FALSE || .offset_minutes == 0));
+  }
+
+  .instant FUNCTION() CONST: time::system::instant
+  {
+    IF (.type != kind::offset_date_time) {
+      THROW error(@code error_code::wrong_type);
+    }
+    IF (.valid() == FALSE) {
+      THROW error(@code error_code::invalid_date_time);
+    }
+    VAR civil time::calendar::date_time;
+    civil.date := .date;
+    civil.time := .time;
+    civil.time.microsecond := 0;
+    VAR base time::system::instant := time::calendar::to_unix(@value civil, @offset_seconds (.offset_minutes AS I32) * 60);
+    RETURN base + time::system::microseconds(.time.microsecond AS I128)
+      + time::system::nanoseconds(.nanosecond_remainder AS I128);
+  }
+}
+
+::table ALIAS std::map#[std::string:value];
+::array ALIAS std::dynarr#value;
+
+PRIVATE(MODULE)
+{
+  ::payload INLINE_VARIANT [table DEFAULT, array, std::string, I64, F64, BOOL, date_time];
+  ::definition ENUM [literal DEFAULT, implicit_parent, dotted, header, table_sequence];
+}
+
+DOC <$ A TOML value owns one active alternative. The default is an empty table. $>
+::value STRUCT
+{
+  PRIVATE(MODULE)
+  {
+    .data VAR payload;
+    .definition VAR definition;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    .definition := definition::implicit_parent;
+  }
+
+  .CONSTRUCTOR FUNCTION(@table:items table) :> .data:(@OTHER MOVE(items))
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@array:items array) :> .data:(@OTHER MOVE(items))
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@string:text std::string) :> .data:(@OTHER MOVE(text))
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@integer I64) :> .data:(@OTHER integer)
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@floating F64) :> .data:(@OTHER floating)
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@boolean BOOL) :> .data:(@OTHER boolean)
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@date_time:fields date_time) :> .data:(@OTHER fields)
+  {
+    IF (fields.valid() == FALSE) {
+      THROW error(@code error_code::invalid_date_time);
+    }
+  }
+
+  .type FUNCTION() CONST: kind
+  {
+    MATCH .data AS item {
+      TYPE table {
+        RETURN kind::table;
+      }
+      TYPE array {
+        RETURN kind::array;
+      }
+      TYPE std::string {
+        RETURN kind::string;
+      }
+      TYPE I64 {
+        RETURN kind::integer;
+      }
+      TYPE F64 {
+        RETURN kind::floating;
+      }
+      TYPE BOOL {
+        RETURN kind::boolean;
+      }
+      TYPE date_time {
+        RETURN item.type;
+      }
+    }
+  }
+
+  .get TEMPLATE(@T TYPE AUTO) FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    IF (.data ISA T) {
+      RETURN UNWRAP .data INTO T;
+    }
+    THROW error(@code error_code::wrong_type);
+  }
+}

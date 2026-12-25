@@ -1,0 +1,127 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ Checks all scalar boundaries, including the end of the input. $>
+::is_valid_utf8 FUNCTION(@ARG:input io::buffer_const_ref): BOOL
+{
+  VAR validator io::utf8_validator;
+  TRY {
+    validator.update(input);
+    validator.finish();
+    RETURN TRUE;
+  } CATCH failure CONST& io::invalid_unicode {
+    RETURN FALSE;
+  }
+}
+
+DOC <$ Each result is the scalar at the next byte offset. The input
+  remains owned by the caller for the lifetime of the reader. $>
+::scalar_reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .input VAR io::buffer_const_ref;
+    .position VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref) :> .input:(@OTHER input)
+  {
+  }
+
+  .offset FUNCTION() CONST: SZ
+  {
+    RETURN .position;
+  }
+
+  .next FUNCTION() MUT: std::optional#U32
+  {
+    IF (.position == .input.size) {
+      RETURN NULL;
+    }
+    RETURN io::read_utf8(@input .input, @position .position);
+  }
+}
+
+::decode_utf8 FUNCTION(@ARG:input io::buffer_const_ref): std::dynarr#U32
+{
+  VAR scalars std::dynarr#U32;
+  VAR position SZ;
+  LOOP WHILE (position < input.size) DO {
+    scalars.push_back(io::read_utf8(@input input, @position position));
+  }
+  RETURN MOVE(scalars);
+}
+
+::encode_utf8 FUNCTION(@ARG:scalars CONST& AUTO): std::string
+{
+  VAR output std::string_writer;
+  LOOP ITEM(scalar) IN(scalars) DO {
+    io::write_utf8(@scalar scalar, @output output);
+  }
+  VAR result MUT& std::string := output.text;
+  RETURN MOVE(result);
+}
+
+DOC <$ Reads one scalar from native U16 code units. A failure preserves the cursor. $>
+::read_utf16 FUNCTION(@input std::const_span#U16, @position MUT& SZ): U32
+{
+  IF (position >= input.size()) {
+    THROW io::invalid_unicode();
+  }
+  VAR first := input[position] AS U32;
+  IF (first < 55296 || first > 57343) {
+    position++;
+    RETURN first;
+  }
+  IF (first > 56319 || input.size() - position < 2) {
+    THROW io::invalid_unicode();
+  }
+  VAR second := input[position + 1] AS U32;
+  IF (second < 56320 || second > 57343) {
+    THROW io::invalid_unicode();
+  }
+  position += 2;
+  RETURN 65536 + ((first - 55296) #++ 10) + (second - 56320);
+}
+
+::write_utf16 FUNCTION(@scalar U32, @output MUT& std::dynarr#U16)
+{
+  IF (is_scalar(scalar) == FALSE) {
+    THROW io::invalid_unicode();
+  }
+  IF (scalar <= 65535) {
+    output.push_back(scalar AS ASSUME U16);
+  } ELSE {
+    VAR value := scalar - 65536;
+    VAR start := output.size();
+    output.resize(start +? 2);
+    output[start] := (55296 + (value #-- 10)) AS ASSUME U16;
+    output[start + 1] := (56320 + (value #&& 1023)) AS ASSUME U16;
+  }
+}
+
+DOC <$ Converts UTF-8 bytes to UTF-16 without adding a terminator or a byte order mark. $>
+::to_utf16 FUNCTION(@ARG:input io::buffer_const_ref): std::dynarr#U16
+{
+  VAR output std::dynarr#U16;
+  VAR position SZ;
+  LOOP WHILE (position < input.size) DO {
+    VAR scalar := io::read_utf8(@input input, @position position);
+    write_utf16(@scalar scalar, @output output);
+  }
+  RETURN MOVE(output);
+}
+
+::from_utf16 FUNCTION(@ARG:input std::const_span#U16): std::string
+{
+  VAR output std::string_writer;
+  VAR position SZ;
+  LOOP WHILE (position < input.size()) DO {
+    VAR scalar := read_utf16(@input input, @position position);
+    io::write_utf8(@scalar scalar, @output output);
+  }
+  VAR result MUT& std::string := output.text;
+  RETURN MOVE(result);
+}

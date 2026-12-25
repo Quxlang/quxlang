@@ -1,0 +1,44 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ One POSIX iovec contains a byte address and the range length. $>
+::buffer_range INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .address VAR ADDRESS;
+  .size VAR SZ;
+}
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  DOC <$ Each batch contains at most 2147483647 bytes. $>
+  ::read_ranges FUNCTION(@descriptor I32, @ranges CONST=>>buffer_range, @count I32): I32
+  {
+    STATIC number SZ := filesystem_number(@generic 65, @x64 19, @x86 145, @arm 145, @powerpc 145, @sparc 120, @z_arch 145);
+    RETURN filesystem_call(@number number, @first descriptor AS PARTIAL U32 AS SZ,
+      @second (IBC_GETADDR(@PTR ranges) - NULL) AS SZ, @third count AS ASSUME SZ, @fourth 0, @fifth 0);
+  }
+
+  ::write_ranges FUNCTION(@descriptor I32, @ranges CONST=>>buffer_range, @count I32): I32
+  {
+    STATIC number SZ := filesystem_number(@generic 66, @x64 20, @x86 146, @arm 146, @powerpc 146, @sparc 121, @z_arch 146);
+    RETURN filesystem_call(@number number, @first descriptor AS PARTIAL U32 AS SZ,
+      @second (IBC_GETADDR(@PTR ranges) - NULL) AS SZ, @third count AS ASSUME SZ, @fourth 0, @fifth 0);
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::read_ranges EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"readv"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @ranges CONST=>>buffer_range, @count I32; RETURN I64);
+
+  ::write_ranges EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"writev"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @ranges CONST=>>buffer_range, @count I32; RETURN I64);
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::read_ranges EXTERN_PROCEDURE["libc":"readv"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @ranges CONST=>>buffer_range, @count I32; RETURN I64);
+
+  ::write_ranges EXTERN_PROCEDURE["libc":"writev"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @ranges CONST=>>buffer_range, @count I32; RETURN I64);
+}

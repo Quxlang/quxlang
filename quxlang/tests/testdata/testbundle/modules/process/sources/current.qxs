@@ -1,0 +1,100 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT system;
+
+DOC <$ The calling process's working directory has native path syntax. $>
+::working_directory INCLUDE_IF(supported) ALIAS io::current_directory;
+
+DOC <$ CPU times accumulate across the threads of the calling process.
+  The peak resident set measures physical memory in bytes. $>
+::resource_usage STRUCT
+{
+  .user_nanoseconds VAR U64;
+  .kernel_nanoseconds VAR U64;
+  .peak_resident_bytes VAR U64;
+}
+
+::id INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): I32
+{
+  RETURN native::calls::getpid();
+}
+
+::parent_id INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): I32
+{
+  RETURN native::calls::getppid();
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAMESPACE
+{
+  ::cpu_nanoseconds FUNCTION(@ARG:value system::resource_time): U64
+  {
+    RETURN (value.seconds AS U64) * 1000000000 + (value.microseconds AS U64) * 1000;
+  }
+}
+
+::usage INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) FUNCTION(): resource_usage
+{
+  VAR record system::process_usage;
+  native::require_success(native::status(native::calls::getrusage(@who 0, @output record<-)));
+  VAR result resource_usage;
+  result.user_nanoseconds := native::cpu_nanoseconds(record.user);
+  result.kernel_nanoseconds := native::cpu_nanoseconds(record.kernel);
+  result.peak_resident_bytes := (record.maximum_resident_set AS U64) * STATIC_CHOOSE(OS_IS_MACOS, 1, 1024);
+  RETURN result;
+}
+
+::id INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): I32
+{
+  RETURN system::windows::get_current_process_id() AS PARTIAL I32;
+}
+
+::parent_id INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): I32
+{
+  VAR data system::windows::basic_process_information;
+  VAR status := system::windows::query_process_information(@process (NULL AS ADDRESS) - (1 AS SZ),
+    @kind 0, @data IBC_GETADDR(@PTR data<-), @size SIZEOF(system::windows::basic_process_information) AS CHECKED U32,
+    @returned_size NULL);
+  IF (status < 0) {
+    THROW error(@code system::windows::nt_status_to_dos_error(@status status) AS PARTIAL I32);
+  }
+  RETURN data.parent AS PARTIAL I32;
+}
+
+PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::cpu_nanoseconds FUNCTION(@ARG:value system::windows::file_time): U64
+  {
+    RETURN (((value.high AS U64) #++ 32) #|| (value.low AS U64)) * 100;
+  }
+}
+
+::usage INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): resource_usage
+{
+  VAR current := (NULL AS ADDRESS) - (1 AS SZ);
+  VAR created system::windows::file_time;
+  VAR exited system::windows::file_time;
+  VAR kernel system::windows::file_time;
+  VAR user system::windows::file_time;
+  native::check(system::windows::get_process_times(@process current, @created created<-, @exited exited<-,
+    @kernel kernel<-, @user user<-));
+  VAR counters system::windows::process_memory_counters;
+  counters.size := SIZEOF(system::windows::process_memory_counters) AS CHECKED U32;
+  native::check(system::windows::get_process_memory_info(@process current, @counters counters<-, @size counters.size));
+  VAR result resource_usage;
+  result.user_nanoseconds := native::cpu_nanoseconds(user);
+  result.kernel_nanoseconds := native::cpu_nanoseconds(kernel);
+  result.peak_resident_bytes := counters.peak_working_set AS U64;
+  RETURN result;
+}
+
+PRIVATE(MODULE) ::current_process INCLUDE_IF(supported) UNIT_TEST
+{
+  VAR first := usage();
+  TEST_ASSERT(id() > 0 && id() != parent_id());
+  TEST_ASSERT(working_directory().is_absolute());
+  VAR last := usage();
+  TEST_ASSERT(last.user_nanoseconds >= first.user_nanoseconds);
+  TEST_ASSERT(last.kernel_nanoseconds >= first.kernel_nanoseconds);
+  TEST_ASSERT(last.peak_resident_bytes >= first.peak_resident_bytes);
+}

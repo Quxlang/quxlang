@@ -1,0 +1,60 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT std;
+
+PRIVATE(MODULE) ::identifier_tests NAMESPACE
+{
+  ::representation DUAL_TEST
+  {
+    VAR empty uuid;
+    TEST_ASSERT(empty.is_nil() && empty.to_string() == "00000000-0000-0000-0000-000000000000");
+    VAR value := parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+    TEST_ASSERT(value.version() == 7 && value.variant() == variant::rfc);
+    TEST_ASSERT(value.unix_milliseconds() == 1645557742000);
+    TEST_ASSERT(value.to_string() == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f");
+    TEST_ASSERT(value > empty && parse(value.to_string()) == value);
+    VAR buffer [16]BYTE;
+    TEST_ASSERT(value.SERIALIZE(@OUTPUT_ITERATOR buffer[&0]) == buffer[&16]);
+    VAR copy uuid;
+    copy.DESERIALIZE(@INPUT_ITERATOR buffer[&0]);
+    TEST_ASSERT(value == copy);
+    VAR keys std::unordered_set#uuid;
+    keys.insert(value);
+    TEST_ASSERT(keys.contains(copy));
+    TRY {
+      parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398g");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure == error::invalid_text);
+    }
+  }
+
+  ::layouts DUAL_TEST
+  {
+    VAR random [16]BYTE;
+    random[6] := 255;
+    random[8] := 255;
+    VAR fourth := v4(@random_bytes random);
+    TEST_ASSERT(fourth.to_string() == "00000000-0000-4f00-bf00-000000000000");
+    VAR tail [10]BYTE;
+    VAR earlier := v7(@unix_milliseconds 255, @random_bytes tail);
+    VAR later := v7(@unix_milliseconds 256, @random_bytes tail);
+    TEST_ASSERT(earlier < later && later.unix_milliseconds() == 256);
+    TRY {
+      v7(@unix_milliseconds 281474976710656, @random_bytes tail);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure == error::timestamp_out_of_range);
+    }
+  }
+
+  ::generation INCLUDE_IF(crypto::secure_random_supported) UNIT_TEST
+  {
+    VAR random := v4();
+    VAR ordered := v7();
+    TEST_ASSERT(random.variant() == variant::rfc && random.version() == 4);
+    TEST_ASSERT(ordered.variant() == variant::rfc && ordered.version() == 7);
+    TEST_ASSERT(parse(ordered.to_string()) == ordered);
+  }
+}

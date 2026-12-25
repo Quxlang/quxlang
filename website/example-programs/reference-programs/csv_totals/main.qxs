@@ -1,0 +1,27 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT csv;
+IMPORT io;
+IMPORT std;
+IMPORT unicode;
+
+::main FUNCTION(): I32
+{
+  VAR input io::byte_reader :(@input "Straße,5\nAtlas,12\nSTRASSE,2\n");
+  VAR reader csv::reader;
+  VAR fields csv::row;
+  VAR totals std::flat_map#[std::string:I64];
+  LOOP WHILE (reader.read(@input input, @row fields)) DO {
+    IF (fields.size() != 2) {
+      io::eprintln("Each row requires a name and a quantity.");
+      RETURN 1;
+    }
+    VAR key := unicode::case_fold(fields[0]);
+    VAR total MUT& I64 := totals[MOVE(key)];
+    total := total +? std::parse_integer#I64(fields[1]);
+  }
+  LOOP INDEX(name) VALUE(total) IN(totals) DO {
+    io::printfln#("{name} {total}")(@name name, @total total);
+  }
+  RETURN 0;
+}

@@ -1,0 +1,172 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Each constant is rounded to the nearest binary64 value. $>
+::numbers NAMESPACE
+{
+  ::pi STATIC F64 := 3.141592653589793238462643383279502884 AS APPROXIMATE F64;
+  ::e STATIC F64 := 2.718281828459045235360287471352662498 AS APPROXIMATE F64;
+  ::ln2 STATIC F64 := 0.693147180559945309417232121458176568 AS APPROXIMATE F64;
+  ::ln10 STATIC F64 := 2.302585092994045684017991454684364208 AS APPROXIMATE F64;
+  ::sqrt2 STATIC F64 := 1.414213562373095048801688724209698079 AS APPROXIMATE F64;
+}
+
+PRIVATE(MODULE) ::floating NAMESPACE
+{
+  ::sign STATIC U64 := 9223372036854775808;
+  ::magnitude STATIC U64 := 9223372036854775807;
+  ::fraction STATIC U64 := 4503599627370495;
+  ::infinity STATIC U64 := 9218868437227405312;
+  ::nan STATIC U64 := 9221120237041090560;
+
+  DOC <$ The argument lies in the interval from -2^30 through 2^30.
+    Shifting the significand to unit spacing rounds it to an integer. $>
+  ::nearest_integer FUNCTION(@ARG:value F64): I32
+  {
+    VAR rounded := binary64::encode(abs(value) + 4503599627370496.0);
+    VAR integer := (rounded #&& fraction) AS ASSUME I32;
+    IF (value < 0.0) {
+      RETURN 0 - integer;
+    }
+    RETURN integer;
+  }
+
+  DOC <$ Scales a significand near one by a power of two. The final
+    multiplication supplies the subnormal or overflow rounding. $>
+  ::scale FUNCTION(@value F64, @exponent I32): F64
+  {
+    IF (exponent < -1022) {
+      IF (exponent < -1075) {
+        RETURN 0.0;
+      }
+      value *= binary64::decode(4363988038922010624); // 2^-54
+      exponent += 54;
+    } ELSE IF (exponent > 1023) {
+      IF (exponent > 1024) {
+        RETURN binary64::decode(infinity);
+      }
+      value *= 2.0;
+      exponent--;
+    }
+    RETURN value * binary64::decode(((exponent + 1023) AS ASSUME U64) #++ 52);
+  }
+}
+
+::is_nan FUNCTION(@ARG:value F64): BOOL
+{
+  RETURN (binary64::encode(value) #&& floating::magnitude) > floating::infinity;
+}
+
+::is_finite FUNCTION(@ARG:value F64): BOOL
+{
+  RETURN (binary64::encode(value) #&& floating::magnitude) < floating::infinity;
+}
+
+::is_infinite FUNCTION(@ARG:value F64): BOOL
+{
+  RETURN (binary64::encode(value) #&& floating::magnitude) == floating::infinity;
+}
+
+::sign_bit FUNCTION(@ARG:value F64): BOOL
+{
+  RETURN (binary64::encode(value) #&& floating::sign) != 0;
+}
+
+::abs FUNCTION(@ARG:value F64): F64
+{
+  RETURN binary64::decode(binary64::encode(value) #&& floating::magnitude);
+}
+
+::copy_sign FUNCTION(@magnitude F64, @sign F64): F64
+{
+  RETURN binary64::decode((binary64::encode(magnitude) #&& floating::magnitude)
+    #|| (binary64::encode(sign) #&& floating::sign));
+}
+
+DOC <$ Rounds toward zero, preserving the sign of zero. $>
+::trunc FUNCTION(@ARG:value F64): F64
+{
+  VAR encoding := binary64::encode(value);
+  VAR exponent := ((encoding #-- 52) #&& 2047) AS ASSUME I32;
+  IF (exponent < 1023) {
+    RETURN binary64::decode(encoding #&& floating::sign);
+  }
+  IF (exponent >= 1075) {
+    RETURN value;
+  }
+  VAR bits := (1075 - exponent) AS ASSUME SZ;
+  RETURN binary64::decode((encoding #-- bits) #++ bits);
+}
+
+::floor FUNCTION(@ARG:value F64): F64
+{
+  VAR integral := trunc(value);
+  IF (value < integral) {
+    RETURN integral - 1.0;
+  }
+  RETURN integral;
+}
+
+::ceil FUNCTION(@ARG:value F64): F64
+{
+  VAR integral := trunc(value);
+  IF (value > integral) {
+    RETURN integral + 1.0;
+  }
+  RETURN integral;
+}
+
+DOC <$ Halfway values round away from zero. $>
+::round FUNCTION(@ARG:value F64): F64
+{
+  VAR integral := trunc(value);
+  IF (integral == value) {
+    RETURN value;
+  }
+  IF (abs(value - integral) >= 0.5) {
+    RETURN integral + copy_sign(@magnitude 1.0, @sign value);
+  }
+  RETURN integral;
+}
+
+DOC <$ Returns the adjacent binary64 value toward the destination.
+  Equal operands return the destination, including its sign for zero. $>
+::next_after FUNCTION(@from F64, @toward F64): F64
+{
+  IF (is_nan(from) || is_nan(toward)) {
+    RETURN binary64::decode(floating::nan);
+  }
+  IF (from == toward) {
+    RETURN toward;
+  }
+  IF (from == 0.0) {
+    RETURN copy_sign(@magnitude binary64::decode(1), @sign toward);
+  }
+  VAR encoding := binary64::encode(from);
+  IF ((toward > from) == (from > 0.0)) {
+    encoding++;
+  } ELSE {
+    encoding--;
+  }
+  RETURN binary64::decode(encoding);
+}
+
+DOC <$ Scaled Euclidean length avoids intermediate overflow and underflow. $>
+::hypot FUNCTION(@x F64, @y F64): F64
+{
+  VAR larger := abs(x);
+  VAR smaller := abs(y);
+  IF (is_infinite(larger) || is_infinite(smaller)) {
+    RETURN binary64::decode(floating::infinity);
+  }
+  IF (is_nan(larger) || is_nan(smaller)) {
+    RETURN binary64::decode(floating::nan);
+  }
+  IF (larger < smaller) {
+    larger <-> smaller;
+  }
+  IF (smaller == 0.0) {
+    RETURN larger;
+  }
+  VAR ratio := smaller / larger;
+  RETURN larger * sqrt(1.0 + ratio * ratio);
+}

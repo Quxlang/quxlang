@@ -1,0 +1,75 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::view_tests NAMESPACE
+{
+  ::contiguous_storage DUAL_TEST
+  {
+    VAR storage [3]I32 :[1, 2, 3];
+    VAR fixed span#I32 :(@array storage);
+    VAR input const_span#I32 :(@array storage);
+    fixed[2] := 9;
+    TEST_ASSERT(input.size() == 3 && input[2] == 9);
+    VAR small inline_dynarr#(@T I32, @capacity 4);
+    small.push_back(8);
+    VAR live span#I32 :(@array small);
+    TEST_ASSERT(live.size() == 1 && live.data() == small[&0]);
+    VAR values dynarr#I32;
+    VAR empty span#I32 :(@array values);
+    TEST_ASSERT(empty.empty() && empty.BEGIN() == empty.END());
+    values.push_back(5);
+    values.push_back(6);
+    values.push_back(7);
+    VAR range span#I32 :(@array values);
+    VAR part := range.subspan(@offset 1, @size 1);
+    part[0] := 11;
+    VAR read_only const_span#I32 := range;
+    TEST_ASSERT(values[1] == 11 && read_only[1] == 11);
+    TEST_ASSERT(read_only.subspan(@offset 3).BEGIN() == read_only.END());
+    TEST_ASSERT(read_only[&1] == part.data());
+  }
+
+  ::repeated_patterns DUAL_TEST
+  {
+    VAR input string_view := "xaabaabaabaabaabb";
+    TEST_ASSERT(input.find("aabaabaabaab").value() == 1);
+    TEST_ASSERT(input.find(@ARG "aabaabaab", @offset 2).value() == 4);
+    TEST_ASSERT(input.find("aabaabb").value() == 10);
+    TEST_ASSERT(input.find("baabaabaabaaba").has_value() == FALSE);
+    VAR binary string_view := "b\0a\0b\0a";
+    TEST_ASSERT(binary.find(@ARG "b\0a", @offset 1).value() == 4);
+  }
+
+  ::text_ranges DUAL_TEST
+  {
+    VAR text string := "  first::second:::: \t";
+    VAR full string_view := text;
+    VAR trimmed := full.trim();
+    TEST_ASSERT(trimmed.starts_with("first") && trimmed.ends_with("::"));
+    TEST_ASSERT(trimmed.find("second").value() == 7);
+    TEST_ASSERT(trimmed.contains("second:") && trimmed.find("third").has_value() == FALSE);
+    TEST_ASSERT(trimmed.find(@ARG "", @offset trimmed.size()).value() == trimmed.size());
+    VAR fields := trimmed.split("::");
+    VAR first := fields.BEGIN();
+    VAR other := first;
+    first++;
+    TEST_ASSERT(other-> == "first" && first-> == "second");
+    TEST_ASSERT(other->.data() == trimmed.data());
+    VAR empty string_view;
+    VAR count SZ;
+    LOOP ITEM(field) IN(empty.split(",")) DO {
+      TEST_ASSERT(field.empty());
+      count++;
+    }
+    TEST_ASSERT(count == 1);
+    VAR pieces := fields.to_dynarr();
+    TEST_ASSERT(pieces.size() == 4 && pieces[1] == "second");
+    TEST_ASSERT(pieces[2].empty() && pieces[3].empty());
+    TEST_ASSERT(fmt#("{}")(% [pieces[1]]) == "second");
+    VAR copy string :(@view pieces[1]);
+    text.append(trimmed);
+    TEST_ASSERT(text.view().ends_with("first::second::::") && copy == "second");
+    copy.push_back(0);
+    copy.append(copy.view());
+    TEST_ASSERT(copy.size() == 14 && copy[6] == 0 && copy[13] == 0);
+  }
+}

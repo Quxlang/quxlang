@@ -10,6 +10,10 @@ field to a direct call for the static type of its argument.
 [`io::printf` and `io::printfln`](../io/print.md) use the same format
 strings to write directly to standard output.
 
+## `std::string_writer`
+
+A default-constructed `std::string_writer` owns an empty `std::string` in its public `text` member. `write_byte(value)` appends a `BYTE` to that string. The writer accepts the output of the formatting functions and of other algorithms that emit bytes. Moving `text` transfers the result to the caller.
+
 ## `fmt`
 
 ```quxlang

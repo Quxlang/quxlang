@@ -1,13 +1,13 @@
 LANGUAGE QUXLANG EN 0.0;
 
-PRIVATE(MODULE)
+DOC <$ Collects bytes from a writer operation in an owned string. $>
+::string_writer STRUCT
 {
-  DOC <$ Collects formatted bytes in an owned string. $>
-  ::format_string_writer STRUCT
+  .text VAR string;
+
+  .write_byte FUNCTION(@ARG:value BYTE) MUT
   {
-    .text VAR string;
-    DOC <$ Appends one byte to the formatted result. $>
-    .write_byte FUNCTION(@ARG:value BYTE) MUT { .text.push_back(value); }
+    .text.push_back(value);
   }
 }
 
@@ -23,8 +23,9 @@ DOC <$ Writes a constant byte sequence through a byte writer. $>
   }
 }
 
-DOC <$ Writes an owned string through a byte writer. $>
-::format_value FUNCTION(@output MUT& AUTO, @value CONST& AUTO(text_type)) ENABLE_IF(SAME_TYPES(text_type, string))
+DOC <$ Writes the bytes of a string or view through a byte writer. $>
+::format_value FUNCTION(@output MUT& AUTO, @value CONST& AUTO(text_type))
+  ENABLE_IF(SAME_TYPES(text_type, string) || SAME_TYPES(text_type, string_view))
 {
   LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
     output.write_byte(value[index]);
@@ -62,10 +63,7 @@ PRIVATE(MODULE)
         STATIC_IF(IS_SIGNED(integer_type))
         { IF (digit < 0) { digit := 0 - digit; } }
         begin--;
-        VAR code U8 := digit AS CHECKED U8;
-        IF (code < 10) { code += 48; }
-        ELSE { code += STATIC_CHOOSE(uppercase, 55 AS U8, 87 AS U8); }
-        digits[begin] := code AS BYTE;
+        digits[begin] := ascii::digit_character(@ARG digit AS ASSUME U8, @uppercase uppercase);
         remaining /= divisor;
         IF (remaining == 0) { BREAK; }
       }
@@ -434,7 +432,7 @@ DOC <$
 ::fmt TEMPLATE(@T:text VALUE STRING_CONSTANT)
   FUNCTION(%...args CONST& AUTO, @KWARGS ...): string
 {
-  VAR output format_string_writer;
+  VAR output string_writer;
   format_arguments#text(% [output], ...FORWARD PACK(args), ...FORWARD PACK(KWARGS));
   RETURN output.text AS TEMP& string;
 }

@@ -1,9 +1,9 @@
 # Time
 
 The `time` module provides civil calendar arithmetic, Unix and atomic timestamps,
-native clock readings and monotonic deadlines. Its dependencies are `std`,
-`RUNTIME`, `system` and the target's runtime dependencies. The implementation
-resides in `clock.qxs`, `calendar.qxs`, `leap_seconds.qxs` and `sleep.qxs`.
+native clock readings, monotonic deadlines, [text conversion](text.md) and
+[time-zone rules](zones.md). Its dependencies are `std`, `RUNTIME`, `system` and
+the target's runtime dependencies.
 
 ## Clocks
 
@@ -109,6 +109,8 @@ A nonzero microsecond field raises `time::inexact_time` on conversion to Unix.
 fractional digits. The parser rejects offset suffixes and invalid fields.
 `format_iso8601(value)` returns a `std::string` with six fractional digits
 when microseconds are nonzero. Both operations require years 0000 through 9999.
+
+The [calendar and timestamp formats](text.md) also support separate dates and times, ISO week dates, nanosecond system timestamps with a numeric offset, and exact duration text. A [time zone](zones.md) supplies offsets from a rule or a transition table.
 
 ## Leap-second tables
 

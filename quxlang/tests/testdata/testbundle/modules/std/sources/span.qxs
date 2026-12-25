@@ -1,0 +1,114 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A non-owning view of contiguous live elements. Mutation through the
+  view changes the source. Reallocation invalidates the entire view. $>
+::span TEMPLATE(@T TYPE AUTO) ALIAS contiguous_range#(@T T, @writable TRUE);
+
+DOC <$ A non-owning view with read-only access to the elements. $>
+::const_span TEMPLATE(@T TYPE AUTO) ALIAS contiguous_range#(@T T, @writable FALSE);
+
+PRIVATE(MODULE) ::contiguous_range TEMPLATE(@T TYPE AUTO, @writable VALUE BOOL) STRUCT
+{
+  ::pointer INCLUDE_IF(writable) ALIAS MUT=>>T;
+  ::pointer INCLUDE_IF(writable == FALSE) ALIAS CONST=>>T;
+  ::reference INCLUDE_IF(writable) ALIAS MUT& T;
+  ::reference INCLUDE_IF(writable == FALSE) ALIAS CONST& T;
+
+  PRIVATE(CLASS)
+  {
+    .first VAR pointer;
+    .length VAR SZ;
+
+    DOC <$ A built-in array reports its extent through SIZE. An array
+      container reports the number of live elements through size. $>
+    ::array_size FUNCTION(@ARG:array CONST& AUTO(array_type)): SZ
+    {
+      STATIC_IF(TYPE_HAS_MEMBER(array_type, "size")) {
+        RETURN array.size();
+      } STATIC_ELSE {
+        RETURN array.SIZE();
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@data pointer, @size SZ)
+  {
+    .first := data;
+    .length := size;
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(writable) FUNCTION(@array MUT& AUTO)
+  {
+    .first := array[&0];
+    .length := array_size(array);
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(writable == FALSE) FUNCTION(@array CONST& AUTO)
+  {
+    .first := array[&0];
+    .length := array_size(array);
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(writable == FALSE) FUNCTION(@OTHER CONST& span#T)
+  {
+    .first := OTHER.data();
+    .length := OTHER.size();
+  }
+
+  .data FUNCTION() CONST: pointer
+  {
+    RETURN .first;
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .length;
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .length == 0;
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ) CONST: reference
+  {
+    ASSERT(index < .length);
+    RETURN .first[index];
+  }
+
+  .OPERATOR[&] FUNCTION(%index SZ) CONST: pointer
+  {
+    ASSERT(index <= .length);
+    IF (index == 0) {
+      RETURN .first;
+    }
+    RETURN .first[&index];
+  }
+
+  .BEGIN FUNCTION() CONST: pointer
+  {
+    RETURN .first;
+  }
+
+  .END FUNCTION() CONST: pointer
+  {
+    VAR length := .length;
+    RETURN THIS[&length];
+  }
+
+  .subspan FUNCTION(@offset SZ, @size SZ) CONST: contiguous_range#(@T T, @writable writable)
+  {
+    ASSERT(offset <= .length && size <= .length - offset);
+    RETURN contiguous_range#(@T T, @writable writable)(@data (THIS)[&offset], @size size);
+  }
+
+  .subspan FUNCTION(@offset SZ) CONST: contiguous_range#(@T T, @writable writable)
+  {
+    ASSERT(offset <= .length);
+    RETURN .subspan(@offset offset, @size .length - offset);
+  }
+}

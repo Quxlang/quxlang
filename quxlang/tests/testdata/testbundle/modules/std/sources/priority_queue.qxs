@@ -1,0 +1,100 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A binary heap puts the greatest value under the three-way comparison
+  at the front. Equally ordered values have no defined removal order. $>
+::priority_queue TEMPLATE(@T TYPE AUTO, @compare:comparison TYPE AUTO) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .values VAR dynarr#T;
+    .order VAR comparison;
+
+    DOC <$ Moving an element or exchanging a pair can fail after the keys
+      change. Restore the heap before propagating the original exception. $>
+    .repair FUNCTION() MUT
+    {
+      TRY {
+        make_heap(@range .values, @compare .order);
+      } CATCH DEFAULT {
+        .values.clear();
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@compare comparison) :> .order:(@OTHER MOVE(compare))
+  {
+  }
+
+  DOC <$ Builds the heap in linear time from an existing dynamic array. $>
+  .CONSTRUCTOR FUNCTION(@values dynarr#T, @compare comparison DEFAULT(comparison()))
+    :> .values:(@OTHER MOVE(values)), .order:(@OTHER MOVE(compare))
+  {
+    make_heap(@range .values, @compare .order);
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .values.size();
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .values.empty();
+  }
+
+  .reserve FUNCTION(@ARG:count SZ) MUT
+  {
+    TRY {
+      .values.reserve(count);
+    } CATCH DEFAULT {
+      .repair();
+      RETHROW;
+    }
+  }
+
+  .top FUNCTION() CONST: CONST& T
+  {
+    ASSERT(.empty() == FALSE);
+    RETURN .values.front();
+  }
+
+  .push FUNCTION(@ARG:value T) MUT
+  {
+    TRY {
+      .values.emplace_back(@OTHER MOVE(value));
+      push_heap(@range .values, @compare .order);
+    } CATCH DEFAULT {
+      .repair();
+      RETHROW;
+    }
+  }
+
+  DOC <$ Removes the greatest value and transfers it to the caller. $>
+  .pop FUNCTION() MUT: T
+  {
+    ASSERT(.empty() == FALSE);
+    TRY {
+      pop_heap(@range .values, @compare .order);
+    } CATCH DEFAULT {
+      .repair();
+      RETHROW;
+    }
+    VAR result MUT& T := .values.back();
+    DEFER {
+      .values.pop_back();
+    }
+    RETURN MOVE(result);
+  }
+
+  .clear FUNCTION() MUT
+  {
+    .values.clear();
+  }
+}
+
+::priority_queue TEMPLATE(@T TYPE AUTO)
+  ALIAS priority_queue#(@T T, @compare compare_three_way);

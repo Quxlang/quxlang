@@ -75,6 +75,27 @@ DOC <$ Reads contiguous fields and network byte order integers from a range view
     RETURN .bytes.size;
   }
 
+  DOC <$ Tests the next byte without consuming it. End of input supplies zero. $>
+  .peek_byte FUNCTION(@ARG:value WRITE& BYTE) CONST: BOOL
+  {
+    IF (.bytes.size == 0) {
+      value := 0;
+      RETURN FALSE;
+    }
+    value := .bytes.data[0];
+    RETURN TRUE;
+  }
+
+  DOC <$ Consumes one byte when available. $>
+  .read_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
+  {
+    IF (.peek_byte(value) == FALSE) {
+      RETURN FALSE;
+    }
+    .bytes := .bytes.subrange(@offset 1);
+    RETURN TRUE;
+  }
+
   DOC <$ Copies the next bytes into a nonempty destination. A short read consumes
     the remaining input. Zero denotes the end of the stream. $>
   .read FUNCTION(@buffer buffer_ref) MUT: SZ
@@ -91,6 +112,25 @@ DOC <$ Reads contiguous fields and network byte order integers from a range view
     }
     .bytes := .bytes.subrange(@offset count);
     RETURN count;
+  }
+
+  .skip FUNCTION(@ARG:count SZ) MUT: SZ
+  {
+    IF (count > .bytes.size) {
+      count := .bytes.size;
+    }
+    .bytes := .bytes.subrange(@offset count);
+    RETURN count;
+  }
+
+  .read_until FUNCTION(@ARG:result MUT& AUTO, @delimiter BYTE, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) MUT: BOOL
+  {
+    RETURN read_delimited(@input THIS, @output result, @delimiter delimiter, @max_bytes max_bytes);
+  }
+
+  .read_line FUNCTION(@ARG:line MUT& AUTO, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) MUT: BOOL
+  {
+    RETURN .read_until(@ARG line, @delimiter 10, @max_bytes max_bytes);
   }
 
   DOC <$ Consumes a field or throws unexpected_eof before advancing the reader. $>
@@ -169,6 +209,16 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   .clear FUNCTION() MUT
   {
     .used := 0;
+  }
+
+  DOC <$ Transfers the written prefix to the caller and resets the writer to empty storage. $>
+  .take FUNCTION() MUT: buffer
+  {
+    .storage.resize(.used);
+    VAR result buffer;
+    result <-> .storage;
+    .used := 0;
+    RETURN MOVE(result);
   }
 
   DOC <$ Discards the suffix following the first size bytes. $>

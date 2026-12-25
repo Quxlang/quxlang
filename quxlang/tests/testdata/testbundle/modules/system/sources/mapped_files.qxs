@@ -1,0 +1,72 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::synchronize_mapping FUNCTION(@address ADDRESS, @size SZ): I32
+  {
+    STATIC number SZ := filesystem_number(@generic 227, @x64 26, @x86 144, @arm 144, @powerpc 144, @sparc 65, @z_arch 144);
+    RETURN filesystem_call(@number number, @first (address - NULL) AS SZ, @second size, @third 4, @fourth 0, @fifth 0);
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::mapping_page_size EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"getpagesize"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  PRIVATE(MODULE) ::msync EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"msync"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @flags I32; RETURN I32);
+
+  ::synchronize_mapping FUNCTION(@address ADDRESS, @size SZ): I32
+  {
+    RETURN msync(@address address, @size size, @flags 16); // MS_SYNC
+  }
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::mapping_page_size EXTERN_PROCEDURE["libc":"getpagesize"]
+    CALLABLE CALLCONV CCALL(; RETURN I32);
+
+  PRIVATE(MODULE) ::msync EXTERN_PROCEDURE["libc":"msync"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ, @flags I32; RETURN I32);
+
+  ::synchronize_mapping FUNCTION(@address ADDRESS, @size SZ): I32
+  {
+    STATIC flags I32 := STATIC_CHOOSE(OS_IS_FREEBSD, 0 AS I32, 2 AS I32); // MS_SYNC
+    RETURN msync(@address address, @size size, @flags flags);
+  }
+}
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::system_information IBC_STRUCT
+  {
+    .architecture VAR U16;
+    .reserved VAR U16;
+    .page_size VAR U32;
+    .minimum_address VAR ADDRESS;
+    .maximum_address VAR ADDRESS;
+    .processor_mask VAR UINTPTR;
+    .processor_count VAR U32;
+    .processor_type VAR U32;
+    .allocation_granularity VAR U32;
+    .processor_level VAR U16;
+    .processor_revision VAR U16;
+  }
+
+  ::get_system_information EXTERN_PROCEDURE["kernel32":"GetSystemInfo"]
+    CALLABLE CALLCONV CCALL(@information MUT->system_information);
+
+  ::create_file_mapping EXTERN_PROCEDURE["kernel32":"CreateFileMappingW"]
+    CALLABLE CALLCONV CCALL(@file ADDRESS, @attributes ADDRESS, @protection U32, @size_high U32, @size_low U32, @name ADDRESS; RETURN ADDRESS);
+
+  ::map_view_of_file EXTERN_PROCEDURE["kernel32":"MapViewOfFile"]
+    CALLABLE CALLCONV CCALL(@mapping ADDRESS, @access U32, @offset_high U32, @offset_low U32, @size SZ; RETURN ADDRESS);
+
+  ::unmap_view_of_file EXTERN_PROCEDURE["kernel32":"UnmapViewOfFile"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS; RETURN I32);
+
+  ::flush_view_of_file EXTERN_PROCEDURE["kernel32":"FlushViewOfFile"]
+    CALLABLE CALLCONV CCALL(@address ADDRESS, @size SZ; RETURN I32);
+}

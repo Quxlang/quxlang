@@ -25,22 +25,16 @@ failure throws `crypto::entropy_failure` and invalidates the entire result.
 for equal-length inputs before reporting equality. Buffer views also provide
 `content_equals` for ordinary byte comparisons.
 
-## Base64 and WebSocket handshakes
+## WebSocket handshakes
 
 ```quxlang
-::decode_base64 FUNCTION(@ARG:input io::buffer_const_ref): io::buffer
-::write_base64 FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
-
 ::sha1 STRUCT
 .CONSTRUCTOR FUNCTION()
 .update FUNCTION(@ARG:input io::buffer_const_ref) MUT
 .digest FUNCTION() CONST: [20]BYTE
 ```
 
-`write_base64` appends the standard Base64 encoding with padding and
-without line breaks. `decode_base64` returns the decoded bytes in an
-owning buffer. Invalid digits, whitespace, missing or misplaced padding,
-and nonzero padding bits throw `crypto::invalid_encoding`.
+The [Base64 module](../base64/index.md) encodes and decodes WebSocket handshake fields. The PEM reader converts a Base64 syntax error to `crypto::invalid_encoding`.
 
 The [WebSocket handshake](../http/index.md#websocket-sessions) uses SHA-1
 for the protocol's accept value. Successive `update` calls hash the

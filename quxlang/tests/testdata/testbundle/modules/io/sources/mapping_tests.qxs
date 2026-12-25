@@ -1,0 +1,122 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::mapping_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  ::anonymous_pages UNIT_TEST
+  {
+    VAR storage mapped_region :(@size 65539);
+    VAR data := storage.writable();
+    TEST_ASSERT(data.size == 65539 && data.data[65538] == 0);
+    data.data[65538] := 253;
+    VAR destination mapped_region :(@size 1);
+    destination := MOVE(storage);
+    TEST_ASSERT(storage.size() == 0 && destination.bytes().data[65538] == 253);
+    TRY {
+      destination.flush();
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& mapping_error {
+      TEST_ASSERT(failure == mapping_error::not_shared);
+    }
+  }
+
+  ::file_views UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    VAR view mapped_region;
+    {
+      VAR output := open_read_write(@path path);
+      VAR empty mapped_region :(@file output.reference());
+      TEST_ASSERT(empty.bytes().size == 0);
+      output.truncate(@size 65550);
+      VAR shared mapped_region :(@file output.reference(), @access mapping_access::read_write, @offset 65539, @size 4 AS SZ);
+      VAR bytes := shared.writable();
+      TEST_ASSERT(bytes.size == 4);
+      bytes.data[0] := 'f';
+      bytes.data[1] := 'i';
+      bytes.data[2] := 'l';
+      bytes.data[3] := 'e';
+      shared.flush();
+      output.synchronize();
+    }
+    {
+      VAR input := open_read(@path path);
+      VAR private_view mapped_region :(@file input.reference(), @access mapping_access::copy_on_write, @offset 65539);
+      TEST_ASSERT(private_view.size() == 11);
+      private_view.writable().data[0] := 't';
+      TEST_ASSERT(private_view.bytes().subrange(@offset 0, @size 4).content_equals("tile"));
+      view := mapped_region(@file input.reference(), @offset 65539, @size 4 AS SZ);
+      TRY {
+        VAR excess mapped_region :(@file input.reference(), @offset 65549, @size 2 AS SZ);
+        TEST_ASSERT(FALSE);
+      } CATCH failure CONST& mapping_error {
+        TEST_ASSERT(failure == mapping_error::invalid_range);
+      }
+    }
+    TEST_ASSERT(view.bytes().content_equals("file"));
+    TRY {
+      view.writable();
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& mapping_error {
+      TEST_ASSERT(failure == mapping_error::read_only);
+    }
+  }
+
+  ::independent_locks UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    VAR first := open_read_write(@path path);
+    VAR second := open_read_write(@path path);
+    {
+      VAR reader file_lock :(@file first.reference(), @mode lock_mode::shared);
+      TEST_ASSERT(try_file_lock(@file second.reference()).has_value() == FALSE);
+      VAR shared := try_file_lock(@file second.reference(), @mode lock_mode::shared);
+      TEST_ASSERT(shared.has_value());
+      reader.unlock();
+      TEST_ASSERT(reader.owns_lock() == FALSE);
+      TEST_ASSERT(try_file_lock(@file first.reference()).has_value() == FALSE);
+    }
+    VAR exclusive := try_file_lock(@file second.reference());
+    TEST_ASSERT(exclusive.has_value());
+    VAR owner MUT& file_lock := exclusive.value();
+    VAR moved := MOVE(owner);
+    TEST_ASSERT(moved.owns_lock() && owner.owns_lock() == FALSE);
+    TEST_ASSERT(try_file_lock(@file first.reference(), @mode lock_mode::shared).has_value() == FALSE);
+    moved.unlock();
+    TEST_ASSERT(try_file_lock(@file first.reference()).has_value());
+  }
+
+  ::byte_ranges UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    VAR first := open_read_write(@path path);
+    VAR second := open_read_write(@path path);
+    VAR start U64 := 4294967300;
+    VAR owner range_lock :(@file first.reference(), @offset start, @size 8);
+    VAR neighbor := try_range_lock(@file second.reference(), @offset start + 8, @size 12);
+    TEST_ASSERT(neighbor.has_value());
+    STATIC_IF(OS_IS_BSD == FALSE) {
+      VAR overlap := try_range_lock(@file second.reference(), @offset start + 7, @size 1, @mode lock_mode::shared);
+      TEST_ASSERT(overlap.has_value() == FALSE);
+    }
+    VAR moved := MOVE(owner);
+    moved.unlock();
+    TEST_ASSERT(try_range_lock(@file second.reference(), @offset start, @size 8).has_value());
+    TRY {
+      try_range_lock(@file first.reference(), @offset 0, @size 0);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& invalid_transfer_size {}
+    TRY {
+      try_range_lock(@file first.reference(), @offset 9223372036854775807, @size 2);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& invalid_transfer_size {}
+  }
+}

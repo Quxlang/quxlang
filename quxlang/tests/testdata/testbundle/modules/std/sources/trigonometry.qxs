@@ -1,0 +1,226 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::floating NAMESPACE
+{
+  DOC <$ Reduces a nonnegative finite angle to a quadrant and a signed
+    remainder in [-pi/4, pi/4]. Three parts of pi/2 preserve the low bits
+    of a small remainder when the number of quadrants fits in 20 bits. $>
+  ::reduced_angle STRUCT
+  {
+    .quadrant VAR U64;
+    .angle VAR F64;
+
+    .CONSTRUCTOR FUNCTION(@value F64)
+    {
+      IF (value <= numbers::pi * 0.25) {
+        .angle := value;
+      } ELSE IF (value < 1048576.0) {
+        VAR count := nearest_integer(value / (numbers::pi * 0.5));
+        .quadrant := (count AS ASSUME U64) #&& 3;
+        VAR multiple := count AS APPROXIMATE F64;
+        .angle := value - multiple * 1.570796326734125614166259765625;
+        .angle -= multiple * (0.0000000000607710050359346054538178805159986950457096099853 AS APPROXIMATE F64);
+        .angle -= multiple * (0.0000000000000000000291273205609335615825860046418433005021 AS APPROXIMATE F64);
+      } ELSE {
+        .reduce_large(value);
+      }
+    }
+
+    PRIVATE(CLASS)
+    {
+      DOC <$ The integral part of (2/pi) * 2^1280 supplies enough bits
+        to extract the quadrant even at the largest binary64 exponent. $>
+      .reduce_large FUNCTION(@ARG:value F64) MUT
+      {
+        STATIC reciprocal U1344 := 13251790849168942109612193564237285510574518571617059678496723384145870806859859435686276441620781402849332694742024761255273538807538682593506644434241105882616071464297529494277474383182443908304918445910366742700125653237641914110187843538649843155020586987044906594964439354304862046326799620084390378707649808410401539323558882109796595731766708511136152951336230699275587719280157;
+        VAR bits := binary64::encode(value);
+        VAR significand := (bits #&& fraction) #|| 4503599627370496;
+        VAR product := (significand AS U1344) * reciprocal;
+        VAR shift SZ := 2355 - ((bits #-- 52) AS ASSUME SZ);
+        VAR unit := (1 AS U1344) #++ shift;
+        VAR distance := product #&& (unit - 1);
+        .quadrant := ((product #-- shift) AS PARTIAL U64) #&& 3;
+        VAR negative := distance >= (unit #-- 1);
+        IF (negative) {
+          .quadrant := (.quadrant + 1) #&& 3;
+          distance := unit - distance;
+        }
+        VAR width := bit_width(distance);
+        VAR offset SZ;
+        IF (width > 64) {
+          offset := width - 64;
+        }
+        VAR high := (distance #-- offset) AS PARTIAL U64;
+        VAR power := (offset AS ASSUME I32) - (shift AS ASSUME I32);
+        .angle := scale(@value high AS APPROXIMATE F64, @exponent power) * (numbers::pi * 0.5);
+        IF (negative) {
+          .angle *= -1.0;
+        }
+      }
+    }
+
+    .sine FUNCTION() CONST: F64
+    {
+      VAR value F64;
+      IF ((.quadrant #&& 1) == 0) {
+        value := sine_series(.angle);
+      } ELSE {
+        value := cosine_series(.angle);
+      }
+      IF (.quadrant >= 2) {
+        value *= -1.0;
+      }
+      RETURN value;
+    }
+
+    .cosine FUNCTION() CONST: F64
+    {
+      VAR value F64;
+      IF ((.quadrant #&& 1) == 0) {
+        value := cosine_series(.angle);
+      } ELSE {
+        value := sine_series(.angle);
+      }
+      IF (.quadrant == 1 || .quadrant == 2) {
+        value *= -1.0;
+      }
+      RETURN value;
+    }
+  }
+
+  ::sine_series FUNCTION(@ARG:value F64): F64
+  {
+    VAR negative_square := (0.0 - value) * value;
+    VAR polynomial F64 := ((1.0 AS F64) / 355687428096000.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 1307674368000.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 6227020800.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 39916800.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 362880.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 5040.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 120.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 6.0);
+    polynomial := polynomial * negative_square + 1.0;
+    RETURN value * polynomial;
+  }
+
+  ::cosine_series FUNCTION(@ARG:value F64): F64
+  {
+    VAR negative_square := (0.0 - value) * value;
+    VAR polynomial F64 := ((1.0 AS F64) / 20922789888000.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 87178291200.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 479001600.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 3628800.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 40320.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 720.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 24.0);
+    polynomial := polynomial * negative_square + ((1.0 AS F64) / 2.0);
+    polynomial := polynomial * negative_square + 1.0;
+    RETURN polynomial;
+  }
+
+  DOC <$ The arctangent addition formula bounds the series argument by
+    sqrt(2) - 1. Each coefficient is the reciprocal of an odd integer. $>
+  ::positive_atan FUNCTION(@ARG:value F64): F64
+  {
+    VAR reciprocal := value > 1.0;
+    IF (reciprocal) {
+      value := 1.0 / value;
+    }
+    VAR offset F64;
+    IF (value > numbers::sqrt2 - 1.0) {
+      value := (value - 1.0) / (value + 1.0);
+      offset := numbers::pi * 0.25;
+    }
+    VAR negative_square := (0.0 - value) * value;
+    VAR polynomial F64;
+    STATIC_VAR denominator I32 := 43;
+    STATIC_WHILE(denominator > 0) {
+      STATIC coefficient F64 := (1.0 AS F64) / (denominator AS APPROXIMATE F64);
+      polynomial := polynomial * negative_square + coefficient;
+      STATIC_EVAL denominator -= 2;
+    }
+    VAR angle := offset + value * polynomial;
+    IF (reciprocal) {
+      RETURN numbers::pi * 0.5 - angle;
+    }
+    RETURN angle;
+  }
+}
+
+::sin FUNCTION(@ARG:value F64): F64
+{
+  IF (is_finite(value) == FALSE) {
+    RETURN binary64::decode(floating::nan);
+  }
+  VAR reduced floating::reduced_angle :(@value abs(value));
+  VAR result := reduced.sine();
+  IF (sign_bit(value)) {
+    result *= -1.0;
+  }
+  RETURN result;
+}
+
+::cos FUNCTION(@ARG:value F64): F64
+{
+  IF (is_finite(value) == FALSE) {
+    RETURN binary64::decode(floating::nan);
+  }
+  VAR reduced floating::reduced_angle :(@value abs(value));
+  RETURN reduced.cosine();
+}
+
+::tan FUNCTION(@ARG:value F64): F64
+{
+  IF (is_finite(value) == FALSE) {
+    RETURN binary64::decode(floating::nan);
+  }
+  VAR reduced floating::reduced_angle :(@value abs(value));
+  VAR result := reduced.sine() / reduced.cosine();
+  IF (sign_bit(value)) {
+    result *= -1.0;
+  }
+  RETURN result;
+}
+
+::atan FUNCTION(@ARG:value F64): F64
+{
+  IF (is_nan(value)) {
+    RETURN value;
+  }
+  RETURN copy_sign(@magnitude floating::positive_atan(abs(value)), @sign value);
+}
+
+DOC <$ Returns the signed angle from the positive x axis in radians.
+  The signs of zero select the limiting direction at an axis. $>
+::atan2 FUNCTION(@y F64, @x F64): F64
+{
+  IF (is_nan(x) || is_nan(y)) {
+    RETURN binary64::decode(floating::nan);
+  }
+  VAR angle F64;
+  IF (y == 0.0) {
+    angle := 0.0;
+  } ELSE IF (x == 0.0) {
+    angle := numbers::pi * 0.5;
+  } ELSE IF (is_infinite(x) && is_infinite(y)) {
+    angle := numbers::pi * 0.25;
+  } ELSE IF (abs(y) > abs(x)) {
+    angle := numbers::pi * 0.5 - floating::positive_atan(abs(x / y));
+  } ELSE {
+    angle := floating::positive_atan(abs(y / x));
+  }
+  IF (sign_bit(x)) {
+    angle := numbers::pi - angle;
+  }
+  RETURN copy_sign(@magnitude angle, @sign y);
+}
+
+::asin FUNCTION(@ARG:value F64): F64
+{
+  RETURN atan2(@y value, @x sqrt((1.0 - value) * (1.0 + value)));
+}
+
+::acos FUNCTION(@ARG:value F64): F64
+{
+  RETURN atan2(@y sqrt((1.0 - value) * (1.0 + value)), @x value);
+}

@@ -1,0 +1,134 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::error ENUM [invalid_text, invalid_version, timestamp_out_of_range];
+::variant ENUM [ncs, rfc, microsoft, reserved];
+
+DOC <$ A UUID in network byte order. The default value is the nil UUID. $>
+::uuid STRUCT SERIALOID
+{
+  .bytes VAR [16]BYTE;
+
+  .is_nil FUNCTION() CONST: BOOL
+  {
+    LOOP ITEM(value) IN(.bytes) DO {
+      IF (value != 0) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  .version FUNCTION() CONST: U8
+  {
+    RETURN (.bytes[6] AS U8) #-- 4;
+  }
+
+  .variant FUNCTION() CONST: variant
+  {
+    VAR prefix := .bytes[8] AS U8;
+    IF (prefix < 128) {
+      RETURN variant::ncs;
+    }
+    IF (prefix < 192) {
+      RETURN variant::rfc;
+    }
+    IF (prefix < 224) {
+      RETURN variant::microsoft;
+    }
+    RETURN variant::reserved;
+  }
+
+  .unix_milliseconds FUNCTION() CONST: U64
+  {
+    IF (.variant() != variant::rfc || .version() != 7) {
+      THROW error::invalid_version;
+    }
+    VAR value U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+      value := (value #++ 8) #|| (.bytes[index] AS U8 AS U64);
+    }
+    RETURN value;
+  }
+
+  .OPERATOR== FUNCTION(@OTHER CONST& uuid) CONST: BOOL
+  {
+    RETURN .bytes == OTHER.bytes;
+  }
+
+  .OPERATOR<=> FUNCTION(@OTHER CONST& uuid) CONST: ORDER
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      RETURN_UNEQUAL (.bytes[index] AS U8) <=> (OTHER.bytes[index] AS U8);
+    }
+    RETURN ORDER::EQUAL;
+  }
+
+  DOC <$ Writes the canonical lower-case, hyphenated representation. $>
+  .write FUNCTION(@output MUT& AUTO) CONST
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      IF (index == 4 || index == 6 || index == 8 || index == 10) {
+        output.write_byte('-');
+      }
+      VAR value := .bytes[index] AS U8;
+      output.write_byte(std::ascii::digit_character(value #-- 4));
+      output.write_byte(std::ascii::digit_character(value #&& 15));
+    }
+  }
+
+  .to_string FUNCTION() CONST: std::string
+  {
+    VAR output std::string_writer;
+    output.text.reserve(36);
+    .write(@output output);
+    VAR result MUT& std::string := output.text;
+    RETURN MOVE(result);
+  }
+
+  .SERIALIZE FUNCTION(@OUTPUT_ITERATOR:output AUTO(iterator)) CONST: iterator
+  {
+    LOOP ITEM(value) IN(.bytes) DO {
+      (output++)-> := value;
+    }
+    RETURN output;
+  }
+
+  .DESERIALIZE FUNCTION(@INPUT_ITERATOR:input AUTO(iterator)) MUT: iterator
+  {
+    VAR replacement [16]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+      replacement[index] := (input++)->;
+    }
+    .bytes := replacement;
+    RETURN input;
+  }
+}
+
+DOC <$ Parses five groups of hexadecimal digits, accepting either letter case.
+  All bit patterns are valid inputs, including the nil and maximum UUIDs. $>
+::parse FUNCTION(@ARG:text std::string_view): uuid
+{
+  IF (text.size() != 36) {
+    THROW error::invalid_text;
+  }
+  VAR result uuid;
+  VAR position SZ;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(16) DO {
+    IF (index == 4 || index == 6 || index == 8 || index == 10) {
+      IF (text[position] != '-') {
+        THROW error::invalid_text;
+      }
+      position++;
+    }
+    VAR high := std::ascii::digit_value(text[position]);
+    VAR low := std::ascii::digit_value(text[position + 1]);
+    IF (high >= 16 || low >= 16) {
+      THROW error::invalid_text;
+    }
+    result.bytes[index] := ((high #++ 4) #|| low) AS BYTE;
+    position += 2;
+  }
+  RETURN result;
+}

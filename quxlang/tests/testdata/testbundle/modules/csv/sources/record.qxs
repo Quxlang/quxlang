@@ -1,0 +1,53 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::row ALIAS std::dynarr#std::string;
+::table ALIAS std::dynarr#row;
+::error_code ENUM [invalid_delimiter, misplaced_quote, unterminated_quote,
+  trailing_data, invalid_line_ending, wrong_field_count, record_too_large, too_many_fields];
+
+DOC <$ Record and field numbers start at zero. An offset counts source
+  bytes from the beginning of the stream. $>
+::error STRUCT
+{
+  .code VAR error_code;
+  .record VAR U64;
+  .field VAR SZ;
+  .offset VAR U64;
+
+  .CONSTRUCTOR FUNCTION(@code error_code, @record U64 DEFAULT(0), @field SZ DEFAULT(0), @offset U64 DEFAULT(0))
+    :> .code:(@OTHER code), .record:(@OTHER record), .field:(@OTHER field), .offset:(@OTHER offset)
+  {
+  }
+}
+
+PRIVATE(MODULE) ::layout STRUCT
+{
+  .delimiter VAR BYTE;
+  .strict_width VAR BOOL;
+  .expected VAR SZ;
+  .record VAR U64;
+
+  .CONSTRUCTOR FUNCTION(@delimiter BYTE, @strict_width BOOL)
+  {
+    IF (delimiter == 0 || delimiter == '\n' || delimiter == '\r' || delimiter == '"') {
+      THROW error(@code error_code::invalid_delimiter);
+    }
+    .delimiter := delimiter;
+    .strict_width := strict_width;
+  }
+
+  .check_width FUNCTION(@count SZ, @offset U64 DEFAULT(0)) CONST
+  {
+    IF (count == 0 || (.strict_width && .record != 0 && count != .expected)) {
+      THROW error(@code error_code::wrong_field_count, @record .record, @field count, @offset offset);
+    }
+  }
+
+  .complete FUNCTION(@count SZ) MUT
+  {
+    .expected := count;
+    .record++;
+  }
+}

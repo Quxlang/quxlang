@@ -1,0 +1,313 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A logical position supports random access across a wrapped or
+  segmented sequence. Changes to the logical origin invalidate positions. $>
+PRIVATE(MODULE) ::indexed_iterator TEMPLATE(@owner TYPE AUTO, @T TYPE AUTO, @writable VALUE BOOL) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::iterator_type ALIAS indexed_iterator#(@owner owner, @T T, @writable writable);
+    ::pointer INCLUDE_IF(writable) ALIAS MUT->owner;
+    ::pointer INCLUDE_IF(writable == FALSE) ALIAS CONST->owner;
+    ::reference INCLUDE_IF(writable) ALIAS MUT& T;
+    ::reference INCLUDE_IF(writable == FALSE) ALIAS CONST& T;
+    .sequence VAR pointer;
+    .position VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION(@sequence pointer, @position SZ)
+  {
+    .sequence := sequence;
+    .position := position;
+  }
+
+  .OPERATOR== FUNCTION(@OTHER CONST& iterator_type) CONST: BOOL
+  {
+    RETURN .sequence == OTHER.sequence && .position == OTHER.position;
+  }
+
+  .OPERATOR<=> FUNCTION(@OTHER CONST& iterator_type) CONST: ORDER
+  {
+    ASSERT(.sequence == OTHER.sequence);
+    RETURN .position <=> OTHER.position;
+  }
+
+  .OPERATOR++ FUNCTION() MUT: iterator_type
+  {
+    VAR old iterator_type := THIS;
+    .position++;
+    RETURN old;
+  }
+
+  .OPERATOR-- FUNCTION() MUT: iterator_type
+  {
+    VAR old iterator_type := THIS;
+    .position--;
+    RETURN old;
+  }
+
+  .OPERATOR+= FUNCTION(@OTHER SZ) MUT: MUT& iterator_type
+  {
+    .position += OTHER;
+    RETURN THIS;
+  }
+
+  .OPERATOR-= FUNCTION(@OTHER SZ) MUT: MUT& iterator_type
+  {
+    .position -= OTHER;
+    RETURN THIS;
+  }
+
+  .OPERATOR+ FUNCTION(@OTHER SZ) CONST: iterator_type
+  {
+    RETURN iterator_type(@sequence .sequence, @position .position + OTHER);
+  }
+
+  .OPERATOR- FUNCTION(@OTHER SZ) CONST: iterator_type
+  {
+    RETURN iterator_type(@sequence .sequence, @position .position - OTHER);
+  }
+
+  .OPERATOR- FUNCTION(@OTHER CONST& iterator_type) CONST: iterator_difference
+  {
+    ASSERT(.sequence == OTHER.sequence);
+    RETURN (.position - OTHER.position) AS PARTIAL iterator_difference;
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ) CONST: reference
+  {
+    RETURN (.sequence->)[.position + index];
+  }
+
+  .OPERATOR-> FUNCTION() CONST: reference
+  {
+    RETURN (.sequence->)[.position];
+  }
+}
+
+DOC <$ A bounded double-ended FIFO. Only explicit reserve increases capacity.
+  Neither end overwrites a live element. A zero capacity buffer is both
+  empty and full. Element destructors must not throw. $>
+::ring_buffer TEMPLATE(@T TYPE AUTO) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .slots VAR MUT=>>TYPED_STORAGE(T);
+    .limit VAR SZ;
+    .head VAR SZ;
+    .length VAR SZ;
+
+    .offset FUNCTION(@ARG:index SZ) CONST: SZ
+    {
+      VAR tail := .limit - .head;
+      IF (index >= tail) {
+        RETURN index - tail;
+      }
+      RETURN .head + index;
+    }
+
+    .before_head FUNCTION() CONST: SZ
+    {
+      IF (.head == 0) {
+        RETURN .limit - 1;
+      }
+      RETURN .head - 1;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@capacity SZ DEFAULT(0))
+  {
+    IF (capacity != 0) {
+      .slots := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_ALLOC(@COUNT capacity);
+      .limit := capacity;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& ring_buffer#T)
+  {
+    VAR copy ring_buffer#T :(@capacity OTHER.limit);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(OTHER.length) DO {
+      copy.emplace_back(@OTHER OTHER[index]);
+    }
+    THIS <-> copy;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& ring_buffer#T)
+  {
+    .slots <-> OTHER.slots;
+    .limit <-> OTHER.limit;
+    .head <-> OTHER.head;
+    .length <-> OTHER.length;
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    .clear();
+    IF (.limit != 0) {
+      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_DEALLOC(@PTR .slots, @COUNT .limit);
+    }
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .length;
+  }
+
+  .capacity FUNCTION() CONST: SZ
+  {
+    RETURN .limit;
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .length == 0;
+  }
+
+  .full FUNCTION() CONST: BOOL
+  {
+    RETURN .length == .limit;
+  }
+
+  .reserve FUNCTION(@ARG:capacity SZ) MUT
+  {
+    IF (capacity <= .limit) {
+      RETURN;
+    }
+    VAR replacement ring_buffer#T :(@capacity growth_capacity#T(@current .limit, @minimum capacity));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.length) DO {
+      VAR item MUT& T := THIS[index];
+      replacement.emplace_back(@OTHER MOVE(item));
+    }
+    THIS <-> replacement;
+  }
+
+  .emplace_back FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    ASSERT(.full() == FALSE);
+    VAR item := PLACE AT(.slots[.offset(.length)]) T :(
+      ...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+    .length++;
+    RETURN item->;
+  }
+
+  .emplace_front FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    ASSERT(.full() == FALSE);
+    VAR next := .before_head();
+    VAR item := PLACE AT(.slots[next]) T :(...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+    .head := next;
+    .length++;
+    RETURN item->;
+  }
+
+  .push_back FUNCTION(@ARG:value AUTO& T) MUT
+  {
+    .emplace_back(@OTHER FORWARD(value));
+  }
+
+  .push_back FUNCTION(@ARG:value T) MUT PRIORITY(-1)
+  {
+    .push_back(MOVE(value));
+  }
+
+  .try_push_back FUNCTION(@ARG:value AUTO& T) MUT: BOOL
+  {
+    IF (.full()) {
+      RETURN FALSE;
+    }
+    .emplace_back(@OTHER FORWARD(value));
+    RETURN TRUE;
+  }
+
+  .try_push_back FUNCTION(@ARG:value T) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .try_push_back(MOVE(value));
+  }
+
+  .push_front FUNCTION(@ARG:value AUTO& T) MUT
+  {
+    .emplace_front(@OTHER FORWARD(value));
+  }
+
+  .push_front FUNCTION(@ARG:value T) MUT PRIORITY(-1)
+  {
+    .push_front(MOVE(value));
+  }
+
+  .try_push_front FUNCTION(@ARG:value AUTO& T) MUT: BOOL
+  {
+    IF (.full()) {
+      RETURN FALSE;
+    }
+    .emplace_front(@OTHER FORWARD(value));
+    RETURN TRUE;
+  }
+
+  .try_push_front FUNCTION(@ARG:value T) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .try_push_front(MOVE(value));
+  }
+
+  .pop_front FUNCTION() MUT
+  {
+    ASSERT(.length > 0);
+    DESTROY AT(.slots[.head]) T;
+    .head := .offset(1);
+    .length--;
+  }
+
+  .pop_back FUNCTION() MUT
+  {
+    ASSERT(.length > 0);
+    .length--;
+    DESTROY AT(.slots[.offset(.length)]) T;
+  }
+
+  .clear FUNCTION() MUT
+  {
+    LOOP WHILE (.length > 0) DO {
+      .pop_back();
+    }
+    .head := 0;
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ, @THIS AUTO& THISTYPE): AUTO& T
+  {
+    ASSERT(index < .length);
+    RETURN PUN .slots[.offset(index)] AS T;
+  }
+
+  .front FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[0];
+  }
+
+  .back FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[.length - 1];
+  }
+
+  ::iterator ALIAS indexed_iterator#(@owner ring_buffer#T, @T T, @writable TRUE);
+
+  .BEGIN FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@sequence THIS<-, @position 0);
+  }
+
+  .END FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@sequence THIS<-, @position .length);
+  }
+
+  ::const_iterator ALIAS indexed_iterator#(@owner ring_buffer#T, @T T, @writable FALSE);
+
+  .BEGIN FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@sequence THIS<-, @position 0);
+  }
+
+  .END FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@sequence THIS<-, @position .length);
+  }
+}

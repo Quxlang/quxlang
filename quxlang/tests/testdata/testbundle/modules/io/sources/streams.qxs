@@ -1,0 +1,111 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ A delimited field has a further data byte after the configured bound. $>
+::read_limit_exceeded STRUCT
+{
+}
+
+PRIVATE(MODULE)
+{
+  ::read_delimited FUNCTION(@input MUT& AUTO, @output MUT& AUTO, @delimiter BYTE, @max_bytes SZ): BOOL
+  {
+    output.clear();
+    VAR byte BYTE;
+    LOOP WHILE (output.size() < max_bytes) DO {
+      IF (input.read_byte(byte) == FALSE) {
+        RETURN output.size() != 0;
+      }
+      IF (byte == delimiter) {
+        RETURN TRUE;
+      }
+      output.push_back(byte);
+    }
+    IF (input.peek_byte(byte) == FALSE) {
+      RETURN output.size() != 0;
+    }
+    IF (byte != delimiter) {
+      THROW read_limit_exceeded();
+    }
+    input.read_byte(byte);
+    RETURN TRUE;
+  }
+
+  DOC <$ Files report early EOF through read_count. Stream readers return
+    the number of available bytes and use zero for end of input. $>
+  ::read_prefix FUNCTION(@input AUTO& AUTO(source), @destination buffer_ref) AUTOASYNC: SZ
+  {
+    STATIC_IF(TYPE_HAS_MEMBER(source, "read")) {
+      RETURN input.read(@buffer destination);
+    } STATIC_ELSE {
+      VAR count SZ;
+      RETURN input.read_bytes_partial(@buffer_ref destination, @read_count count);
+    }
+  }
+
+  ::write_block FUNCTION(@output AUTO& AUTO(destination), @bytes buffer_const_ref) AUTOASYNC
+  {
+    STATIC_IF(TYPE_HAS_MEMBER(destination, "write_bytes")) {
+      output.write_bytes(@buffer_ref bytes);
+    } STATIC_ELSE {
+      output.write(bytes);
+    }
+  }
+}
+
+DOC <$ Returns at most max_bytes from the reader. A short read with a
+  nonzero byte count permits a subsequent read. $>
+::read_all FUNCTION(@input AUTO& AUTO, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) AUTOASYNC: buffer
+{
+  VAR bytes buffer;
+  VAR block SZ := 8192;
+  VAR used SZ;
+  LOOP WHILE (used < max_bytes) DO {
+    IF (used == bytes.size()) {
+      bytes.resize(used + std::min(@left block, @right max_bytes - used));
+      IF (block < 65536) {
+        block *= 2;
+      }
+    }
+    VAR destination buffer_ref :(@data bytes[&used], @size bytes.size() - used);
+    VAR count := read_prefix(@input input, @destination destination);
+    IF (count == 0) {
+      bytes.resize(used);
+      BREAK;
+    }
+    used += count;
+  }
+  RETURN MOVE(bytes);
+}
+
+DOC <$ Copies up to max_bytes using the caller's scratch storage. Each
+  nonempty block completes its write before the next read starts. $>
+::copy_stream FUNCTION(@input AUTO& AUTO, @output AUTO& AUTO, @scratch buffer_ref,
+  @max_bytes U64 DEFAULT((0 AS U64) #!!)) AUTOASYNC: U64
+{
+  IF (scratch.size == 0) {
+    THROW invalid_transfer_size();
+  }
+  VAR total U64;
+  LOOP WHILE (total < max_bytes) DO {
+    VAR limit := std::min(@left scratch.size AS U64, @right max_bytes - total);
+    VAR bytes := scratch.subrange(@offset 0, @size limit AS ASSUME SZ);
+    VAR count := read_prefix(@input input, @destination bytes);
+    IF (count == 0) {
+      BREAK;
+    }
+    write_block(@output output, @bytes bytes.subrange(@offset 0, @size count));
+    total += count AS U64;
+  }
+  RETURN total;
+}
+
+DOC <$ Copies a stream through a fixed-size block in automatic storage. $>
+::copy_stream FUNCTION(@input AUTO& AUTO, @output AUTO& AUTO,
+  @max_bytes U64 DEFAULT((0 AS U64) #!!)) AUTOASYNC: U64
+{
+  VAR block [16384]BYTE;
+  VAR bytes buffer_ref :(@data block[&0], @size block.SIZE());
+  RETURN copy_stream(@input input, @output output, @scratch bytes, @max_bytes max_bytes);
+}

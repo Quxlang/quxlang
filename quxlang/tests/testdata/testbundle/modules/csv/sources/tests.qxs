@@ -1,0 +1,65 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::record_tests NAMESPACE
+{
+  ::quoting DUAL_TEST
+  {
+    VAR rows := parse("name,note,\r\n\"a,b\",\"one\r\ntwo \"\"quotes\"\"\", ");
+    TEST_ASSERT(rows.size() == 2 && rows[0][2].empty());
+    TEST_ASSERT(rows[1][0] == "a,b" && rows[1][1] == "one\r\ntwo \"quotes\"" && rows[1][2] == " ");
+    VAR text := format(rows);
+    TEST_ASSERT(text == "name,note,\r\n\"a,b\",\"one\r\ntwo \"\"quotes\"\"\", \r\n");
+  }
+
+  ::reuse DUAL_TEST
+  {
+    VAR fields row;
+    VAR source io::byte_reader :(@input "alpha;beta\n\n\";\"\nlast;");
+    VAR parser reader :(@delimiter ';', @strict_width FALSE);
+    TEST_ASSERT(parser.read(@input source, @row fields) && fields[1] == "beta");
+    TEST_ASSERT(parser.read(@input source, @row fields) && fields.size() == 1 && fields[0].empty());
+    TEST_ASSERT(parser.read(@input source, @row fields) && fields[0] == ";");
+    TEST_ASSERT(parser.read(@input source, @row fields) && fields.size() == 2 && fields[1].empty());
+    TEST_ASSERT(parser.read(@input source, @row fields) == FALSE && fields[0] == "last");
+    VAR output io::byte_writer;
+    VAR serializer writer :(@delimiter ';', @crlf FALSE, @quote_all TRUE);
+    serializer.write(@row fields, @output output);
+    TEST_ASSERT(output.bytes().content_equals("\"last\";\"\"\n"));
+  }
+
+  ::reject FUNCTION(@ARG:input io::buffer_const_ref, @reason error_code, @KWARGS:options ...)
+  {
+    VAR parser reader :(...FORWARD PACK(options));
+    VAR source io::byte_reader :(@input input);
+    VAR fields row;
+    TRY {
+      LOOP WHILE (parser.read(@input source, @row fields)) DO {}
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == reason);
+    }
+  }
+
+  ::invalid_records UNIT_TEST
+  {
+    reject(@ARG "a,b\nc", @reason error_code::wrong_field_count);
+    reject(@ARG "a,\"open", @reason error_code::unterminated_quote);
+    reject(@ARG "\"closed\" tail", @reason error_code::trailing_data);
+    reject(@ARG "one\"two", @reason error_code::misplaced_quote);
+    reject(@ARG "one\rtwo", @reason error_code::invalid_line_ending);
+    reject(@ARG "a,b,c", @reason error_code::too_many_fields, @max_fields 2);
+    reject(@ARG "\"a\nb\"", @reason error_code::record_too_large, @max_record_bytes 4);
+    TEST_ASSERT(parse(@ARG "a,b\r\nc,d", @max_record_bytes 3).size() == 2);
+    TEST_ASSERT(parse("").empty());
+    TRY {
+      parse("name,code\r\n\"one\ntwo\",a\"b");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == error_code::misplaced_quote);
+      TEST_ASSERT(failure.record == 1 && failure.field == 1 && failure.offset == 22);
+    }
+  }
+}

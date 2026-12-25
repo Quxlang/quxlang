@@ -45,6 +45,11 @@ PRIVATE(MODULE) ::container_exception_tests NAMESPACE
       .state->.live++;
     }
 
+    .OPERATOR<=> FUNCTION(@OTHER CONST& element) CONST: ORDER
+    {
+      RETURN .number <=> OTHER.number;
+    }
+
     .DESTRUCTOR FUNCTION()
     {
       .state->.live--;
@@ -79,6 +84,114 @@ PRIVATE(MODULE) ::container_exception_tests NAMESPACE
     TEST_ASSERT(state.live == 0);
   }
 
+  ::failed_inline_relocation UNIT_TEST
+  {
+    VAR state tracking;
+    {
+      VAR values std::inline_dynarr#(@T element, @capacity 2);
+      values.emplace_back(@state state, @number 1);
+      values.emplace_back(@state state, @number 2);
+      state.reject_copy := 2;
+      TRY {
+        VAR copy := values;
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == 2);
+      }
+      state.reject_move := 2;
+      TRY {
+        values.emplace_back(@state state, @number 3);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == 2);
+      }
+      TEST_ASSERT(values.is_inline() && values.size() == 2 && values.back().number == 2);
+      state.reject_move := 0;
+      values.reserve(10);
+      TEST_ASSERT(values.is_inline() == FALSE && state.live == 2);
+    }
+    TEST_ASSERT(state.live == 0);
+  }
+
+  ::failed_end_insertion UNIT_TEST
+  {
+    VAR state tracking;
+    {
+      VAR queue std::deque#(@T element, @block_size 1);
+      queue.emplace_front(@state state, @number 1);
+      VAR value element :(@state state, @number 2);
+      state.reject_copy := 2;
+      TRY {
+        queue.push_front(value);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && queue.size() == 1 && state.live == 2);
+      }
+      TRY {
+        queue.push_back(value);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && queue.size() == 1 && state.live == 2);
+      }
+      state.reject_copy := 0;
+      queue.push_back(value);
+      queue.push_front(value);
+      TEST_ASSERT(queue[1].number == 1 && state.live == 4);
+      VAR ring std::ring_buffer#element :(@capacity 1);
+      ring.push_front(value);
+      TEST_ASSERT(ring.try_push_back(MOVE(value)) == FALSE && value.number == 2);
+      state.reject_move := 2;
+      TRY {
+        ring.reserve(3);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && ring.full() && ring.size() == 1);
+      }
+      TEST_ASSERT(state.live == 5);
+    }
+    TEST_ASSERT(state.live == 0);
+  }
+
+  ::failed_ordered_relocation UNIT_TEST
+  {
+    VAR state tracking;
+    {
+      VAR keys std::flat_set#element;
+      keys.reserve(3);
+      VAR heap std::priority_queue#element;
+      heap.reserve(3);
+      LOOP VALUE(number I32) FROM(1) UNTIL(4) DO {
+        keys.insert(element(@state state, @number number));
+        heap.push(element(@state state, @number number));
+      }
+      state.reject_move := 2;
+      TRY {
+        keys.reserve(6);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == keys.size() + heap.size());
+      }
+      TRY {
+        heap.reserve(6);
+        TEST_ASSERT(FALSE);
+      } CATCH number CONST& I32 {
+        TEST_ASSERT(number == 2 && state.live == keys.size() + heap.size());
+      }
+      state.reject_move := 0;
+      VAR extra element :(@state state, @number 4);
+      TEST_ASSERT(keys.insert(extra) && keys.contains(@key extra));
+      heap.push(extra);
+      VAR previous := heap.pop();
+      TEST_ASSERT(previous.number == 4);
+      LOOP WHILE (heap.empty() == FALSE) DO {
+        VAR next := heap.pop();
+        TEST_ASSERT(previous.number >= next.number);
+        previous <-> next;
+      }
+    }
+    TEST_ASSERT(state.live == 0);
+  }
+
   ::failed_growth UNIT_TEST
   {
     VAR state tracking;
@@ -86,17 +199,18 @@ PRIVATE(MODULE) ::container_exception_tests NAMESPACE
     array.reserve(2);
     array.push_back(element(@state state, @number 1));
     array.push_back(element(@state state, @number 2));
+    VAR capacity := array.capacity();
     state.reject_move := 2;
     TRY {
-      array.reserve(4);
+      array.reserve(capacity + 1);
       TEST_ASSERT(FALSE);
     } CATCH number CONST& I32 {
       TEST_ASSERT(number == 2);
     }
-    TEST_ASSERT(array.size() == 2 && array.capacity() == 2 && state.live == 2);
+    TEST_ASSERT(array.size() == 2 && array.capacity() == capacity && state.live == 2);
     TEST_ASSERT(array.back().number == 2);
     state.reject_move := 0;
-    array.reserve(4);
+    array.reserve(capacity + 1);
     state.reject_move := 3;
     TRY {
       array.push_back(element(@state state, @number 3));
@@ -491,6 +605,29 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   TEST_ASSERT(moved.empty());
 }
 
+
+::container_ordered_move_only_values UNIT_TEST
+{
+  VAR records std::flat_map#[container_move_only_value:container_move_only_value];
+  VAR heap std::priority_queue#container_move_only_value;
+  LOOP VALUE(index I32) FROM(0) UNTIL(5) DO {
+    VAR key container_move_only_value :(@value 5 - index);
+    VAR input container_move_only_value :(@value index);
+    TEST_ASSERT(records.insert(@key MOVE(key), @value MOVE(input)));
+    TEST_ASSERT(key.value == -1 && input.value == -1);
+  }
+  VAR key container_move_only_value :(@value 2);
+  VAR duplicate container_move_only_value :(@value 15);
+  TEST_ASSERT(records.insert(@key MOVE(key), @value MOVE(duplicate)) == FALSE);
+  TEST_ASSERT(key.value == 2 && duplicate.value == 15);
+  LOOP INDEX(index) VALUE(value) IN(records) DO {
+    TEST_ASSERT(index.value + value.value == 5);
+    heap.push(MOVE(value));
+  }
+  LOOP VALUE(position I32) FROM(0) UNTIL(5) DO {
+    TEST_ASSERT(heap.pop().value == 4 - position);
+  }
+}
 
 ::container_dynarr_move_only_relocation UNIT_TEST
 {

@@ -21,8 +21,18 @@ statements in the module sources.
 | Logical module | Source directory | Role | Status |
 | --- | --- | --- | --- |
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
-| `io` | `io` | Paths, files, directories, descriptors and asynchronous I/O | Target-restricted |
-| [`process`](../standard-modules/process/index.md) | `process` | Subprocesses, pipes, pipelines and asynchronous waits | Linux, macOS, FreeBSD, OpenBSD and Windows |
+| `io` | `io` | Paths, files, mappings, locks, terminal dimensions and asynchronous I/O | Target-restricted |
+| [`process`](../standard-modules/process/index.md) | `process` | Arguments, read-only environment access, process information, subprocesses and pipes | Linux, macOS, FreeBSD, OpenBSD and Windows |
+| [`base64`](../standard-modules/base64/index.md) | `base64` | Standard and URL-safe Base64 | All test bundle targets |
+| [`random`](../standard-modules/random/index.md) | `random` | Seeded pseudorandom generators and distributions | All test bundle targets |
+| [`uuid`](../standard-modules/uuid/index.md) | `uuid` | UUID text and binary conversion and v4 and v7 creation | Operating-system entropy on Linux, macOS, FreeBSD, OpenBSD and Windows |
+| [`uri`](../standard-modules/uri/index.md) | `uri` | Generic URI references, resolution and escaping | All test bundle targets |
+| [`cli`](../standard-modules/cli/index.md) | `cli` | Typed command-line parsing and help text | All test bundle targets |
+| [`csv`](../standard-modules/csv/index.md) | `csv` | Streaming delimited records | All test bundle targets |
+| [`unicode`](../standard-modules/unicode/index.md) | `unicode` | Unicode 18.0.0 data, normalization, case mapping and segmentation | All test bundle targets |
+| [`time`](../standard-modules/time/index.md) | `time` | Clocks, calendars, durations and TZif conversion | Portable calendar and zone calculations. Native clocks on Linux, macOS, FreeBSD, OpenBSD and Windows. |
+| [`toml`](../standard-modules/toml/index.md) | `toml` | Typed configuration document parsing and serialization | All test bundle targets |
+| [`terminal`](../standard-modules/terminal/index.md) | `terminal` | Terminal modes, key decoding and style sequences | Portable encoding and decoding. Native modes on Linux, macOS, FreeBSD, OpenBSD and Windows |
 | [`compress`](../standard-modules/compress/index.md) | `compress` | gzip and zlib encoding, CRC-32 checksums | Fixed Huffman DEFLATE on all test bundle targets |
 | [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
 | [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
@@ -52,14 +62,11 @@ not build.
 
 | Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM | Behavior on other targets |
 | --- | --- | --- | --- | --- | --- | --- |
-| `std::args::count` | Yes | Yes | Yes | Yes | Yes | Compilation fails with `std::args is not supported on this platform.` |
-| `std::args::at` | Yes | Yes | Yes | Yes | Yes | Same compilation error |
-| `std::args::address_at` | Yes | Yes | Yes | Yes | No | Same compilation error |
-| `std::env::count`, `std::env::at` | Yes | No | Yes | No | No | Compilation fails with `std::env is not supported on this platform.` |
 | `std::thread` | Linux static and Linux glibc | Yes | Yes | Yes | No | Compilation fails with `std::thread is not supported on this target.` |
 | `std::thin_mutex` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
 | `std::ordering_mutex` | Linux static and Linux glibc on x64 | Yes | Yes | x64 | No | The operations reach `UNIMPLEMENTED`. |
 | `std::condition_variable` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
+| `std::latch`, `std::barrier` and `std::reader_writer_mutex` | Yes | Yes | Yes | Yes | No | The types require runtime wait and wake operations. |
 | `std::semaphore` | Yes | Yes | Yes | Yes | No | The operations reach `UNIMPLEMENTED`. |
 | `std::thread_pool_cort_runtime` and thread-pool coroutine launch | Where `std::thread` is available | Yes | Yes | Yes | No | The runtime stores `std::thread` workers. |
 | `std::java_string_from_string`, `std::string_from_java_string` | No | No | No | No | Yes | The declarations do not exist. |
@@ -92,10 +99,11 @@ compile.
 
 | Area | Source files |
 | --- | --- |
-| Algorithms | `algorithm_buffered.qxs`, `algorithm_iterators.qxs`, `algorithm_ordering.qxs`, `algorithm_ranges.qxs`, `algorithm_search.qxs`, `algorithm_transfer.qxs` |
-| Sequences | `dynarr.qxs`, `list.qxs`, `geometric_array.qxs`, `cord.qxs`, `synchronized_pointer_queue.qxs` |
-| Associative containers | `avl_tree.qxs`, `ordered_containers.qxs`, `hadix_map.qxs`, `default_hasher.qxs` |
-| Text and numbers | `format.qxs`, `byte_regex.qxs`, `big_integer.qxs`, `math.qxs` |
+| Algorithms | `algorithm_buffered.qxs`, `algorithm_iterators.qxs`, `algorithm_numeric.qxs`, `algorithm_ordering.qxs`, `algorithm_ranges.qxs`, `algorithm_search.qxs`, `algorithm_transfer.qxs` |
+| Sequences | `dynarr.qxs`, `inline_dynarr.qxs`, `span.qxs`, `bitset.qxs`, `priority_queue.qxs`, `ring_buffer.qxs`, `list.qxs`, `geometric_array.qxs`, `cord.qxs`, `synchronized_pointer_queue.qxs` |
+| Associative containers | `avl_tree.qxs`, `ordered_containers.qxs`, `hadix_map.qxs`, `unordered_set.qxs`, `flat_containers.qxs`, `default_hasher.qxs` |
+| Text | `string_view.qxs`, `ascii.qxs`, `format.qxs`, `byte_regex.qxs` |
+| Numbers | `big_integer.qxs`, `math.qxs`, `integer.qxs`, `floating.qxs`, `exponential.qxs`, `trigonometry.qxs`, `parse.qxs`, `parse_float.qxs` |
 | Ownership and optional values | `optional.qxs`, `unique_ptr.qxs`, `shared_ptr.qxs`, `container_error.qxs` |
 | Coroutine support | `coroutine.qxs`, `cpp_coroutine.qxs`, `future.qxs`, `thread_pool_coroutine.qxs` |
 
@@ -110,7 +118,10 @@ mark them as broken on a JVM target; see
 | Facility | Linux | macOS | FreeBSD and OpenBSD | Windows | JVM |
 | --- | --- | --- | --- | --- | --- |
 | [`io::print`, `io::println`, `io::printf`, `io::printfln`](../standard-modules/io/print.md) | Yes | Yes | Yes | Yes | Yes |
-| [`io::standard_output`, `io::standard_input`](../standard-modules/io/buffered-io.md) | Yes | Yes | Yes | Yes | No |
+| [`io::eprint`, `io::eprintln`, `io::eprintf`, `io::eprintfln`](../standard-modules/io/print.md) | Yes | Yes | Yes | Yes | Yes |
+| [`io::mapped_region`, `io::file_lock`, `io::range_lock`, `io::read_scattered`, `io::write_gathered`](../standard-modules/io/mappings.md) | Yes | Yes | Yes | Yes | No |
+| [`io::is_terminal`, `io::terminal_size`](../standard-modules/io/buffered-io.md#terminal-detection) | Yes | Yes | Yes | Yes | No |
+| [`io::standard_output`, `io::standard_input`, `io::standard_error`](../standard-modules/io/buffered-io.md) | Yes | Yes | Yes | Yes | No |
 | `io::file_ref`, `io::file` (synchronous read, write, close) | Yes | Yes | Yes | Yes | Yes |
 | `io::open_read`, `io::open_read_write`, `io::open_replace` | Yes | Yes | Yes | Yes | Yes |
 | `io::runtime_pool`, `io::timer_queue` | Yes | Yes | Yes | Yes | No |
@@ -155,6 +166,8 @@ has unit tests on its target. The `io::async_runtime` unit tests cover Linux,
 FreeBSD, OpenBSD, macOS and Windows.
 
 ## Module `process`
+
+The [argument and environment interfaces](../standard-modules/process/arguments.md) support the native targets below. Raw environment addresses are available on Unix targets. The JVM supports `process::arguments::count` and `process::arguments::at`.
 
 The [`process` module](../standard-modules/process/index.md) defines
 `process::supported` for every target. The constant is true for the systems
@@ -243,7 +256,7 @@ specifies the required declarations.
 | Command-line arguments of a unit-test suite | Linux, FreeBSD, OpenBSD, macOS, Windows, and the JVM |
 | Diagnostic output (`write`) | Linux, FreeBSD, OpenBSD, macOS, Windows, and the JVM. Other targets produce the compilation error `Not implemented` |
 
-The unit-test driver and `std::args` share the runtime's native argument
+The unit-test driver and `process::arguments` share the runtime's native argument
 storage. On Windows the runtime converts the parsed command line to UTF-8.
 
 On a JVM target the unit-test driver invokes each test without a `TRY` block.

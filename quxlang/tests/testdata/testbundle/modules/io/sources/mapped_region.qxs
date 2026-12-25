@@ -1,0 +1,253 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+::mapping_access ENUM [read_only DEFAULT, read_write, copy_on_write];
+::mapping_error ENUM [invalid_range, read_only, not_shared, allocation_failed];
+
+PRIVATE(MODULE)
+{
+  ::mapping_granularity INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) FUNCTION(): SZ
+  {
+    STATIC_IF(OS_IS_WINDOWS) {
+      VAR information system::windows::system_information;
+      system::windows::get_system_information(@information information<-);
+      RETURN information.allocation_granularity AS SZ;
+    } STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
+      RETURN RUNTIME_MODULE::linux_auxiliary_page_size;
+    } STATIC_ELSE {
+      RETURN native_posix_calls::mapping_page_size() AS ASSUME SZ;
+    }
+  }
+
+  ::map_range INCLUDE_IF(OS_IS_WINDOWS)
+    FUNCTION(@file:reference file_ref, @offset U64, @size SZ, @access mapping_access): ADDRESS
+  {
+    VAR protection U32 := 2; // PAGE_READONLY
+    VAR rights U32 := 4; // FILE_MAP_READ
+    IF (access == mapping_access::read_write) {
+      protection := 4; // PAGE_READWRITE
+      rights := 2; // FILE_MAP_WRITE
+    } ELSE IF (access == mapping_access::copy_on_write) {
+      rights := 1; // FILE_MAP_COPY
+    }
+    VAR handle := system::windows::create_file_mapping(@file reference.descriptor.native_handle(), @attributes NULL,
+      @protection protection, @size_high 0, @size_low 0, @name NULL);
+    IF (handle!?) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    DEFER {
+      system::windows::close_handle(@handle handle);
+    }
+    VAR address := system::windows::map_view_of_file(@mapping handle, @access rights,
+      @offset_high (offset #-- 32) AS ASSUME U32, @offset_low offset AS PARTIAL U32, @size size);
+    IF (address!?) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    RETURN address;
+  }
+
+  ::map_range INCLUDE_IF(OS_IS_LINUX)
+    FUNCTION(@file:reference file_ref, @offset U64, @size SZ, @access mapping_access): ADDRESS
+  {
+    VAR protection := system::linux::prot_flags::read;
+    VAR flags := system::linux::mmap_flags::private;
+    IF (access != mapping_access::read_only) {
+      protection #||= system::linux::prot_flags::write;
+    }
+    IF (access == mapping_access::read_write) {
+      flags := system::linux::mmap_flags::shared;
+    }
+    STATIC_IF(SIZEOF(UINTPTR) == 4) {
+      // The mmap2 ABI counts 4096-byte units, including on larger pages.
+      offset /= 4096;
+      IF (offset > 4294967295) {
+        THROW mapping_error::invalid_range;
+      }
+    }
+    VAR address := system::linux::mmap(@addr NULL, @len size, @prot protection,
+      @flags flags, @fd reference.descriptor.native_handle(), @off offset AS ASSUME SZ);
+    IF (address >= (NULL AS ADDRESS) - (4095 AS SZ)) {
+      THROW filesystem_failure(@code ((NULL AS ADDRESS) - address) AS PARTIAL U32);
+    }
+    RETURN address;
+  }
+
+  ::map_range INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD)
+    FUNCTION(@file:reference file_ref, @offset U64, @size SZ, @access mapping_access): ADDRESS
+  {
+    VAR protection I32 := 1; // PROT_READ
+    VAR flags I32 := 2; // MAP_PRIVATE
+    IF (access != mapping_access::read_only) {
+      protection := 3; // PROT_READ | PROT_WRITE
+    }
+    IF (access == mapping_access::read_write) {
+      flags := 1; // MAP_SHARED
+    }
+    VAR address := native_posix_calls::mmap(@address NULL, @size size, @protection protection,
+      @flags flags, @descriptor reference.descriptor.native_handle(), @offset offset AS CHECKED I64);
+    IF (address == (NULL AS ADDRESS) - (1 AS SZ)) {
+      THROW filesystem_failure(@code native_posix_calls::errno_location()-> AS ASSUME U32);
+    }
+    RETURN address;
+  }
+}
+
+DOC <$ A view of a regular file or private zero-filled pages. The file may
+  close after construction. Its mapped range must stay within the file. $>
+::mapped_region INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) STRUCT MOVE_ONLY
+{
+  PRIVATE(CLASS)
+  {
+    .base VAR ADDRESS;
+    .extent VAR SZ;
+    .prefix VAR SZ;
+    .access VAR mapping_access;
+    .anonymous INCLUDE_IF(OS_IS_WINDOWS) VAR BOOL;
+
+    .swap FUNCTION(@ARG:other MUT& mapped_region) MUT
+    {
+      .base <-> other.base;
+      .extent <-> other.extent;
+      .prefix <-> other.prefix;
+      .access <-> other.access;
+      STATIC_IF(OS_IS_WINDOWS) {
+        .anonymous <-> other.anonymous;
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  DOC <$ The optional byte count defaults to the remainder of the file.
+    The exposed range starts at offset even for unaligned requests. $>
+  .CONSTRUCTOR FUNCTION(@file:reference file_ref, @offset U64 DEFAULT(0), @size std::optional#SZ DEFAULT(NULL),
+    @access mapping_access DEFAULT(mapping_access::read_only))
+  {
+    VAR status := reference.information();
+    IF (status.is_regular_file() == FALSE || offset > status.size) {
+      THROW mapping_error::invalid_range;
+    }
+    VAR length := status.size - offset;
+    IF (size.has_value()) {
+      IF ((size.value() AS U64) > length) {
+        THROW mapping_error::invalid_range;
+      }
+      length := size.value() AS U64;
+    }
+    .access := access;
+    IF (length == 0) {
+      RETURN;
+    }
+    VAR granularity := mapping_granularity();
+    VAR prefix := (offset % (granularity AS U64)) AS ASSUME SZ;
+    IF (length > ((((0 AS SZ) #!!) - prefix) AS U64)) {
+      THROW mapping_error::invalid_range;
+    }
+    VAR extent := prefix + (length AS ASSUME SZ);
+    .base := map_range(@file reference, @offset offset - (prefix AS U64), @size extent, @access access);
+    .prefix := prefix;
+    .extent := extent;
+  }
+
+  DOC <$ Anonymous storage is private, writable and initially zero. $>
+  .CONSTRUCTOR FUNCTION(@size SZ)
+  {
+    .access := mapping_access::copy_on_write;
+    IF (size == 0) {
+      RETURN;
+    }
+    STATIC_IF(OS_IS_WINDOWS) {
+      .base := system::windows::virtual_alloc(@address NULL, @size size, @allocation_type 12288, @protect 4);
+      IF (.base!?) {
+        THROW filesystem_failure(@code system::windows::get_last_error());
+      }
+      .anonymous := TRUE;
+    } STATIC_ELSE {
+      .base := native_posix_calls::mmap_anonymous_private(@size size);
+      IF (.base!?) {
+        THROW mapping_error::allocation_failed;
+      }
+    }
+    .extent := size;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& mapped_region)
+  {
+    .swap(OTHER);
+  }
+
+  .OPERATOR:= FUNCTION(@OTHER TEMP& mapped_region) MUT
+  {
+    VAR incoming mapped_region := MOVE(OTHER);
+    .swap(incoming);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    IF (.extent != 0) {
+      STATIC_IF(OS_IS_WINDOWS) {
+        IF (.anonymous) {
+          system::windows::virtual_free(@address .base, @size 0, @free_type 32768);
+        } ELSE {
+          system::windows::unmap_view_of_file(@address .base);
+        }
+      } STATIC_ELSE STATIC_IF(OS_IS_LINUX) {
+        system::linux::munmap(@addr .base, @len .extent);
+      } STATIC_ELSE {
+        native_posix_calls::munmap(@address .base, @size .extent);
+      }
+    }
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .extent - .prefix;
+  }
+
+  .bytes FUNCTION() CONST: buffer_const_ref
+  {
+    IF (.extent == 0) {
+      RETURN buffer_const_ref();
+    }
+    VAR first := ADDRESS_LAUNDER_DISCOVER_EXISTING (.base + .prefix) TO CONST=>>BYTE;
+    RETURN buffer_const_ref(@data first, @size .size());
+  }
+
+  .writable FUNCTION() MUT: buffer_ref
+  {
+    IF (.access == mapping_access::read_only) {
+      THROW mapping_error::read_only;
+    }
+    IF (.extent == 0) {
+      RETURN buffer_ref(@data NULL, @size 0);
+    }
+    VAR first := ADDRESS_LAUNDER_DISCOVER_EXISTING (.base + .prefix) TO MUT=>>BYTE;
+    RETURN buffer_ref(@data first, @size .size());
+  }
+
+  DOC <$ Requests writeback of the shared view. File metadata and storage
+    device caches are covered separately by file_ref.synchronize(). $>
+  .flush FUNCTION() CONST
+  {
+    IF (.access != mapping_access::read_write) {
+      THROW mapping_error::not_shared;
+    }
+    IF (.extent == 0) {
+      RETURN;
+    }
+    STATIC_IF(OS_IS_WINDOWS) {
+      IF (system::windows::flush_view_of_file(@address .base, @size .extent) == 0) {
+        THROW filesystem_failure(@code system::windows::get_last_error());
+      }
+    } STATIC_ELSE {
+      VAR status := native_posix_calls::synchronize_mapping(@address .base, @size .extent);
+      IF (status < 0) {
+        THROW filesystem_failure(@code posix_error_number(@result status) AS ASSUME U32);
+      }
+    }
+  }
+}

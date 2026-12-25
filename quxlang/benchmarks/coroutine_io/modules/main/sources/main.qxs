@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT process;
 IMPORT io;
 IMPORT net;
 IMPORT std;
@@ -225,14 +226,14 @@ DOC <$ Establishes the TCP fleet and starts every peer before releasing the clie
 DOC <$ Runs one sample and prints its backend, worker count, and measured duration in nanoseconds. $>
 ::main FUNCTION(): I32
 {
-  IF (std::args::count() != 5)
+  IF (process::arguments::count() != 5)
   { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Expected workload, concurrency, iterations, and fixture path."); }
-  VAR workload std::string := std::args::at(@index 1);
+  VAR workload std::string := process::arguments::at(@index 1);
   VAR parser RUNTIME_MODULE::DEFAULT_PARSER;
   VAR concurrency SZ;
   VAR iterations SZ;
-  parser.PARSE#SZ(@INPUT std::args::at(@index 2), @OUTPUT concurrency);
-  parser.PARSE#SZ(@INPUT std::args::at(@index 3), @OUTPUT iterations);
+  parser.PARSE#SZ(@INPUT process::arguments::at(@index 2), @OUTPUT concurrency);
+  parser.PARSE#SZ(@INPUT process::arguments::at(@index 3), @OUTPUT iterations);
   IF (concurrency == 0 || iterations == 0)
   { RUNTIME_MODULE::BENCHMARK_ERROR(@MESSAGE "Invalid concurrency or iteration count."); }
 
@@ -249,7 +250,7 @@ DOC <$ Runs one sample and prints its backend, worker count, and measured durati
   }
   ELSE
   {
-    VAR path std::string := std::args::at(@index 4);
+    VAR path std::string := process::arguments::at(@index 4);
     VAR file io::file;
     VAR writing BOOL := workload == "file-write";
     IF (writing) { file := io::open_read_write(@path path); }

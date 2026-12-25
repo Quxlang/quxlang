@@ -1,0 +1,197 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+DOC <$ The URL-safe alphabet uses minus and underscore for digits 62 and 63. $>
+::alphabet ENUM [standard, url_safe];
+
+DOC <$ The input contains an invalid digit, an incomplete group, misplaced
+  padding or nonzero bits after the final byte. $>
+::invalid_encoding STRUCT
+{
+}
+
+DOC <$ An encoder retains up to four input bits between writes. $>
+::encoder STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .digits VAR io::buffer_const_ref;
+    .padded VAR BOOL;
+    .bits VAR U32;
+    .available VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION(@alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE))
+  {
+    IF (variant == alphabet::standard) {
+      .digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    } ELSE {
+      .digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    }
+    .padded := padding;
+  }
+
+  DOC <$ Writes every complete six-bit digit to output in input order. $>
+  .update FUNCTION(@input io::buffer_const_ref, @output MUT& AUTO) MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      .bits := (.bits #++ 8) #|| (input.data[index] AS U8 AS U32);
+      .available += 8;
+      LOOP WHILE (.available >= 6) DO {
+        .available -= 6;
+        VAR digit := ((.bits #-- .available) #&& 63) AS ASSUME SZ;
+        output.write_byte(.digits.data[digit]);
+      }
+    }
+  }
+
+  DOC <$ Writes the final digit and optional padding, then resets the encoder. $>
+  .finish FUNCTION(@output MUT& AUTO) MUT
+  {
+    IF (.available != 0) {
+      VAR digit := ((.bits #++ (6 - .available)) #&& 63) AS ASSUME SZ;
+      output.write_byte(.digits.data[digit]);
+      IF (.padded) {
+        IF (.available == 2) {
+          output.write_byte('=');
+        }
+        output.write_byte('=');
+      }
+      .available := 0;
+      .bits := 0;
+    }
+  }
+}
+
+DOC <$ The decoder enforces one alphabet and one padding convention for the entire input. $>
+::decoder STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .digit62 VAR BYTE;
+    .digit63 VAR BYTE;
+    .padded VAR BOOL;
+    .bits VAR U32;
+    .available VAR SZ;
+    .padding_count VAR SZ;
+
+    .digit FUNCTION(@ARG:character BYTE) CONST: U32
+    {
+      VAR value := character AS U8 AS U32;
+      IF (character >= 'A' && character <= 'Z') {
+        RETURN value - 65;
+      }
+      IF (character >= 'a' && character <= 'z') {
+        RETURN value - 97 + 26;
+      }
+      IF (character >= '0' && character <= '9') {
+        RETURN value - 48 + 52;
+      }
+      IF (character == .digit62) {
+        RETURN 62;
+      }
+      IF (character == .digit63) {
+        RETURN 63;
+      }
+      THROW invalid_encoding();
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE))
+  {
+    IF (variant == alphabet::standard) {
+      .digit62 := '+';
+      .digit63 := '/';
+    } ELSE {
+      .digit62 := '-';
+      .digit63 := '_';
+    }
+    .padded := padding;
+  }
+
+  DOC <$ Writes complete bytes as they become available. Validation of the
+    trailing group requires finish even when the last chunk is empty. $>
+  .update FUNCTION(@input io::buffer_const_ref, @output MUT& AUTO) MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(input.size) DO {
+      VAR character := input.data[index];
+      IF (character == '=') {
+        .padding_count++;
+        IF (.padded == FALSE || .padding_count > 2 || .available < .padding_count * 2) {
+          THROW invalid_encoding();
+        }
+        CONTINUE;
+      }
+      IF (.padding_count != 0) {
+        THROW invalid_encoding();
+      }
+      .bits := (.bits #++ 6) #|| .digit(character);
+      .available += 6;
+      IF (.available >= 8) {
+        .available -= 8;
+        output.write_byte((.bits #-- .available) AS PARTIAL U8 AS BYTE);
+        .bits #&&= ((1 AS U32) #++ .available) - 1;
+      }
+    }
+  }
+
+  DOC <$ Checks the length, padding and unused bits, then resets the decoder. $>
+  .finish FUNCTION() MUT
+  {
+    IF (.bits != 0 || .available == 6 || (.padded && .available != .padding_count * 2)) {
+      THROW invalid_encoding();
+    }
+    .available := 0;
+    .padding_count := 0;
+  }
+}
+
+DOC <$ Encodes a complete byte sequence into the destination. $>
+::encode FUNCTION(@input io::buffer_const_ref, @output MUT& AUTO,
+  @alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE))
+{
+  VAR state encoder :(@alphabet variant, @padding padding);
+  state.update(@input input, @output output);
+  state.finish(@output output);
+}
+
+DOC <$ Returns an owning string containing the encoded bytes. $>
+::encode FUNCTION(@ARG:input io::buffer_const_ref,
+  @alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE)): std::string
+{
+  VAR output std::string_writer;
+  VAR size := (input.size / 3) *? 4;
+  VAR tail := input.size % 3;
+  IF (tail != 0) {
+    IF (padding) {
+      size +=? 4;
+    } ELSE {
+      size +=? tail + 1;
+    }
+  }
+  output.text.reserve(size);
+  encode(@input input, @output output, @alphabet variant, @padding padding);
+  VAR result MUT& std::string := output.text;
+  RETURN MOVE(result);
+}
+
+DOC <$ Decodes a complete byte sequence and validates the last group. $>
+::decode FUNCTION(@input io::buffer_const_ref, @output MUT& AUTO,
+  @alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE))
+{
+  VAR state decoder :(@alphabet variant, @padding padding);
+  state.update(@input input, @output output);
+  state.finish();
+}
+
+DOC <$ Returns the decoded bytes in independent storage. $>
+::decode FUNCTION(@ARG:input io::buffer_const_ref,
+  @alphabet:variant alphabet DEFAULT(alphabet::standard), @padding BOOL DEFAULT(TRUE)): io::buffer
+{
+  VAR output io::byte_writer;
+  output.reserve((input.size / 4) * 3 + 2);
+  decode(@input input, @output output, @alphabet variant, @padding padding);
+  RETURN output.take();
+}

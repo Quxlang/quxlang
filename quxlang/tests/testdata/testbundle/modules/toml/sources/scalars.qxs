@@ -1,0 +1,178 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT time;
+
+PRIVATE(MODULE)
+{
+  ::two_digits FUNCTION(@text std::string_view, @offset SZ): U8
+  {
+    VAR tens := std::ascii::digit_value(text[offset]);
+    VAR units := std::ascii::digit_value(text[offset + 1]);
+    IF (tens >= 10 || units >= 10) {
+      THROW time::invalid_calendar();
+    }
+    RETURN tens * 10 + units;
+  }
+
+  ::parse_date_time FUNCTION(@ARG:text std::string_view): date_time
+  {
+    VAR result date_time;
+    VAR position SZ;
+    IF (text.size() >= 10 && text[4] == '-') {
+      result.date := time::calendar::parse_date(text.substring(@offset 0, @size 10));
+      IF (text.size() == 10) {
+        result.type := kind::date;
+        RETURN result;
+      }
+      IF (text[10] != 'T' && text[10] != 't' && text[10] != ' ') {
+        THROW time::invalid_calendar();
+      }
+      result.type := kind::local_date_time;
+      position := 11;
+    } ELSE {
+      result.type := kind::local_time;
+    }
+    IF (text.size() - position < 5 || text[position + 2] != ':') {
+      THROW time::invalid_calendar();
+    }
+    result.time.hour := two_digits(@text text, @offset position);
+    result.time.minute := two_digits(@text text, @offset position + 3);
+    position += 5;
+    IF (text.size() - position >= 3 && text[position] == ':') {
+      result.time.second := two_digits(@text text, @offset position + 1);
+      position += 3;
+      IF (position < text.size() && text[position] == '.') {
+        position++;
+        VAR begin := position;
+        VAR fraction U32;
+        VAR weight U32 := 100000000;
+        LOOP WHILE (position < text.size() && std::ascii::is_digit(text[position])) DO {
+          fraction += weight * (std::ascii::digit_value(text[position]) AS U32);
+          weight /= 10;
+          position++;
+        }
+        IF (position == begin) {
+          THROW time::invalid_calendar();
+        }
+        result.time.microsecond := fraction / 1000;
+        result.nanosecond_remainder := (fraction % 1000) AS ASSUME U16;
+      }
+    }
+    IF (result.time.valid() == FALSE) {
+      THROW time::invalid_calendar();
+    }
+    IF (position < text.size()) {
+      IF (result.type == kind::local_time) {
+        THROW time::invalid_calendar();
+      }
+      result.type := kind::offset_date_time;
+      VAR sign := text[position];
+      IF (text.size() - position == 6 && (sign == '+' || sign == '-') && text[position + 3] == ':') {
+        VAR hours := two_digits(@text text, @offset position + 1);
+        VAR minutes := two_digits(@text text, @offset position + 4);
+        IF (hours >= 24 || minutes >= 60) {
+          THROW time::invalid_calendar();
+        }
+        result.offset_minutes := (hours AS I16) * 60 + (minutes AS I16);
+        IF (sign == '-') {
+          result.offset_minutes := 0 - result.offset_minutes;
+          result.unknown_offset := result.offset_minutes == 0;
+        }
+      } ELSE IF (text.size() - position != 1 || (sign != 'Z' && sign != 'z')) {
+        THROW time::invalid_calendar();
+      }
+    }
+    RETURN result;
+  }
+
+  ::number FUNCTION(@ARG:text std::string_view): value
+  {
+    VAR base U8 := 10;
+    IF (text.starts_with("0x")) {
+      base := 16;
+    } ELSE IF (text.starts_with("0o")) {
+      base := 8;
+    } ELSE IF (text.starts_with("0b")) {
+      base := 2;
+    }
+    VAR begin SZ;
+    IF (base != 10) {
+      text := text.substring(@offset 2);
+    } ELSE {
+      IF (text[0] == '+' || text[0] == '-') {
+        begin++;
+      }
+      VAR magnitude := text.substring(@offset begin);
+      IF (magnitude == "inf" || magnitude == "nan") {
+        VAR bits U64 := 9218868437227405312;
+        IF (magnitude == "nan") {
+          bits := 9221120237041090560;
+        }
+        IF (text[0] == '-') {
+          bits #||= 9223372036854775808;
+        }
+        RETURN value(@floating std::binary64::decode(bits));
+      }
+    }
+    IF (begin == text.size() || std::ascii::digit_value(text[begin]) >= base) {
+      THROW std::parse_error::invalid_input;
+    }
+    VAR cleaned std::string;
+    VAR floating BOOL;
+    LOOP VALUE(index SZ) FROM(begin) UNTIL(text.size()) DO {
+      VAR byte := text[index];
+      IF (byte == '_') {
+        IF (std::ascii::digit_value(text[index - 1]) >= base || index + 1 == text.size()
+          || std::ascii::digit_value(text[index + 1]) >= base) {
+          THROW std::parse_error::invalid_input;
+        }
+        IF (cleaned.empty()) {
+          cleaned.reserve(text.size());
+          cleaned.append(text.substring(@offset 0, @size index));
+        }
+      } ELSE {
+        IF (base == 10 && (byte == '.' || byte == 'e' || byte == 'E')) {
+          IF (byte == '.' && (index + 1 == text.size() || std::ascii::is_digit(text[index + 1]) == FALSE)) {
+            THROW std::parse_error::invalid_input;
+          }
+          floating := TRUE;
+        }
+        IF (cleaned.empty() == FALSE) {
+          cleaned.push_back(byte);
+        }
+      }
+    }
+    IF (cleaned.empty() == FALSE) {
+      text := cleaned.view();
+    }
+    IF (base == 10 && text[begin] == '0' && text.size() - begin > 1 && std::ascii::is_digit(text[begin + 1])) {
+      THROW std::parse_error::invalid_input;
+    }
+    IF (floating) {
+      RETURN value(@floating std::parse_float(text));
+    }
+    RETURN value(@integer std::parse_integer#I64(@ARG text, @base base));
+  }
+
+  ::scalar FUNCTION(@input MUT& source): value
+  {
+    VAR token := input.token();
+    IF (token == "true" || token == "false") {
+      RETURN value(@boolean token == "true");
+    }
+    TRY {
+      IF ((token.size() >= 10 && token[4] == '-' && token[7] == '-') || (token.size() > 2 && token[2] == ':')) {
+        RETURN value(@date_time parse_date_time(token));
+      }
+      RETURN number(token);
+    } CATCH problem CONST& time::invalid_calendar {
+      THROW input.failure(error_code::invalid_date_time);
+    } CATCH problem CONST& std::parse_error {
+      IF (problem == std::parse_error::overflow || problem == std::parse_error::underflow) {
+        THROW input.failure(error_code::out_of_range);
+      }
+      THROW input.failure(error_code::invalid_number);
+    }
+  }
+}

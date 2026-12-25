@@ -4,6 +4,13 @@ The `process` module starts child programs, connects their standard streams
 and collects their exit status. A source file imports the module with
 `IMPORT process;`.
 
+The `arguments` namespace provides indexed command-line arguments.
+`environment::get(name)` returns an optional string. An absent name gives
+an empty optional and an empty value gives an engaged optional.
+`environment::entries()` copies the named entries into an array.
+`id()`, `parent_id()`, `working_directory()` and `usage()` describe the
+calling process.
+
 A `command` stores the executable path and its literal arguments. In this
 example, `report_path` names a program that accepts a `--summary` argument.
 

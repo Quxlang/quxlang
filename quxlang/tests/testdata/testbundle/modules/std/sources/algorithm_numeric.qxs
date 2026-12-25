@@ -1,0 +1,154 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Writes each inclusive prefix sum. The first sum is the first input
+  value. The input and output can begin at the same position. $>
+::partial_sum FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @output AUTO(output_iterator)) AUTOASYNC:
+  algorithm_in_out#(@in input_iterator, @out output_iterator)::RETURN_TYPE
+{
+  IF (first != last) {
+    VAR accumulator := first->;
+    output-> := accumulator;
+    first++;
+    output++;
+    LOOP WHILE (first != last) DO {
+      accumulator := accumulator + first->;
+      output-> := accumulator;
+      first++;
+      output++;
+    }
+  }
+  RETURN algorithm_in_out(@in first, @out output);
+}
+
+::partial_sum FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
+  algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
+{
+  PACK arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
+  RETURN FORWARD PACK(arguments) TO partial_sum;
+}
+
+::partial_sum FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
+{
+  COMPILATION_ERROR "Algorithm range arguments must be lvalues.";
+}
+
+DOC <$ Copies the first element and writes each subsequent element minus its
+  predecessor. The current value is saved before an in-place assignment. $>
+::adjacent_difference FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @output AUTO(output_iterator)) AUTOASYNC:
+  algorithm_in_out#(@in input_iterator, @out output_iterator)::RETURN_TYPE
+{
+  IF (first != last) {
+    VAR previous := first->;
+    output-> := previous;
+    first++;
+    output++;
+    LOOP WHILE (first != last) DO {
+      VAR current := first->;
+      output-> := current - previous;
+      previous := MOVE(current);
+      first++;
+      output++;
+    }
+  }
+  RETURN algorithm_in_out(@in first, @out output);
+}
+
+::adjacent_difference FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
+  algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
+{
+  PACK arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
+  RETURN FORWARD PACK(arguments) TO adjacent_difference;
+}
+
+::adjacent_difference FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
+{
+  COMPILATION_ERROR "Algorithm range arguments must be lvalues.";
+}
+
+DOC <$ Scans from left to right. The operation receives the accumulated value
+  and the current input. Computing the next value before writing to the output
+  permits exact in-place scans. $>
+PRIVATE(MODULE) ::scan_elements TEMPLATE(@inclusive VALUE BOOL)
+  FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @output AUTO(output_iterator),
+    @initial AUTO(accumulator_type), @operation TT(operation_type)) AUTOASYNC:
+    algorithm_in_out#(@in input_iterator, @out output_iterator)::RETURN_TYPE
+{
+  LOOP WHILE (first != last) DO {
+    STATIC_IF(inclusive) {
+      initial := operation(@accumulator MOVE(initial), @value first->);
+      output-> := initial;
+    } STATIC_ELSE {
+      VAR next accumulator_type := operation(@accumulator initial, @value first->);
+      output-> := MOVE(initial);
+      initial := MOVE(next);
+    }
+    first++;
+    output++;
+  }
+  RETURN algorithm_in_out(@in first, @out output);
+}
+
+DOC <$ Writes the accumulated value after incorporating each input element. $>
+::inclusive_scan FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @output AUTO(output_iterator),
+  @initial AUTO(accumulator_type), @operation TT(operation_type)) AUTOASYNC:
+  algorithm_in_out#(@in input_iterator, @out output_iterator)::RETURN_TYPE
+{
+  RETURN scan_elements#(@inclusive TRUE)(@first first, @last last, @output output,
+    @initial MOVE(initial), @operation operation);
+}
+
+::inclusive_scan FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
+  algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
+{
+  PACK arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
+  RETURN FORWARD PACK(arguments) TO inclusive_scan;
+}
+
+::inclusive_scan FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
+{
+  COMPILATION_ERROR "Algorithm range arguments must be lvalues.";
+}
+
+DOC <$ Writes the accumulated value before incorporating each input element. $>
+::exclusive_scan FUNCTION(@first AUTO(input_iterator), @last AUTO(sentinel_type), @output AUTO(output_iterator),
+  @initial AUTO(accumulator_type), @operation TT(operation_type)) AUTOASYNC:
+  algorithm_in_out#(@in input_iterator, @out output_iterator)::RETURN_TYPE
+{
+  RETURN scan_elements#(@inclusive FALSE)(@first first, @last last, @output output,
+    @initial MOVE(initial), @operation operation);
+}
+
+::exclusive_scan FUNCTION(@range AUTO& AUTO, @KWARGS:options ...) AUTOASYNC:
+  algorithm_in_out#(@in algorithm_range_iterator#DECLTYPE(range), @out PACK_FIELD_TYPE(options, "output"))::RETURN_TYPE
+{
+  PACK arguments FUSE(...{ .first = range.BEGIN(); .last = range.END(); }, options);
+  RETURN FORWARD PACK(arguments) TO exclusive_scan;
+}
+
+::exclusive_scan FUNCTION(@range TEMP& AUTO, @KWARGS ...) AUTOASYNC
+{
+  COMPILATION_ERROR "Algorithm range arguments must be lvalues.";
+}
+
+DOC <$ Adds pairwise products to initial in input order, stopping when
+  either input reaches its sentinel. $>
+::inner_product FUNCTION(@first1 AUTO(iterator1), @last1 AUTO(sentinel1), @first2 AUTO(iterator2),
+  @last2 AUTO(sentinel2), @initial AUTO(accumulator_type)) AUTOASYNC: accumulator_type
+{
+  LOOP WHILE (first1 != last1 && first2 != last2) DO {
+    initial := initial + (first1-> * first2->);
+    first1++;
+    first2++;
+  }
+  RETURN initial;
+}
+
+::inner_product FUNCTION(@range1 AUTO& AUTO(range1_type), @range2 AUTO& AUTO(range2_type),
+  @initial AUTO(accumulator_type)) AUTOASYNC: accumulator_type
+{
+  STATIC_IF(SAME_TYPES(DECLTYPE(range1), TEMP& range1_type) || SAME_TYPES(DECLTYPE(range2), TEMP& range2_type)) {
+    COMPILATION_ERROR "Algorithm range arguments must be lvalues.";
+  }
+  RETURN inner_product(@first1 range1.BEGIN(), @last1 range1.END(), @first2 range2.BEGIN(),
+    @last2 range2.END(), @initial MOVE(initial));
+}

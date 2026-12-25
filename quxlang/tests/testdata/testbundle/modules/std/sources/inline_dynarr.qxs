@@ -1,0 +1,312 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The array holds its first capacity elements in the object. Growth
+  beyond that capacity transfers the sequence to a dynamic array. Clearing
+  the sequence retains the active storage. Element destructors must not throw. $>
+::inline_dynarr TEMPLATE(@T TYPE AUTO, @capacity:extent VALUE SZ) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::array_type ALIAS inline_dynarr#(@T T, @capacity extent);
+    ::local_storage ALIAS [extent]TYPED_STORAGE(T);
+    ::heap_storage ALIAS dynarr#T;
+
+    .storage VAR TYPED_STORAGE(local_storage, heap_storage);
+    DOC <$ A count above the inline capacity selects the dynamic array. $>
+    .local_count VAR SZ;
+
+    .heap FUNCTION(@THIS AUTO& THISTYPE): AUTO& heap_storage
+    {
+      RETURN PUN .storage AS heap_storage;
+    }
+
+    .release FUNCTION() MUT
+    {
+      IF (.local_count <= extent) {
+        .clear();
+        DESTROY AT(.storage) local_storage;
+      } ELSE {
+        DESTROY AT(.storage) heap_storage;
+      }
+    }
+
+    DOC <$ Installs source in an empty inline array. Each successful move
+      publishes one more live element before the next move can throw. $>
+    .take FUNCTION(@source MUT& array_type) MUT
+    {
+      IF (source.local_count > extent) {
+        DESTROY AT(.storage) local_storage;
+        VAR heap MUT& heap_storage := source.heap();
+        PLACE AT(.storage) heap_storage := MOVE(heap);
+        .local_count := extent + 1;
+        DESTROY AT(source.storage) heap_storage;
+        PLACE AT(source.storage) local_storage;
+        source.local_count := 0;
+      } ELSE {
+        LOOP WHILE (.local_count < source.local_count) DO {
+          VAR item MUT& T := source[.local_count];
+          PLACE AT((PUN .storage AS local_storage)[.local_count]) T := MOVE(item);
+          .local_count++;
+        }
+        source.clear();
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+    PLACE AT(.storage) local_storage;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& array_type)
+  {
+    IF (OTHER.local_count > extent) {
+      PLACE AT(.storage) heap_storage := OTHER.heap();
+      .local_count := extent + 1;
+    } ELSE {
+      PLACE AT(.storage) local_storage;
+      TRY {
+        LOOP WHILE (.local_count < OTHER.local_count) DO {
+          PLACE AT((PUN .storage AS local_storage)[.local_count]) T := OTHER[.local_count];
+          .local_count++;
+        }
+      } CATCH DEFAULT {
+        .release();
+        RETHROW;
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& array_type)
+  {
+    PLACE AT(.storage) local_storage;
+    TRY {
+      .take(@source OTHER AS MUT& array_type);
+    } CATCH DEFAULT {
+      .release();
+      RETHROW;
+    }
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    .release();
+  }
+
+  .OPERATOR<-> FUNCTION(@OTHER MUT& array_type) MUT
+  {
+    IF (THIS<- == OTHER<-) {
+      RETURN;
+    }
+    IF (.local_count > extent && OTHER.local_count > extent) {
+      .heap() <-> OTHER.heap();
+      RETURN;
+    }
+    VAR self MUT& array_type := THIS;
+    VAR saved array_type := MOVE(self);
+    .take(@source OTHER);
+    OTHER.take(@source saved);
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    IF (.local_count <= extent) {
+      RETURN .local_count;
+    }
+    RETURN .heap().size();
+  }
+
+  .capacity FUNCTION() CONST: SZ
+  {
+    IF (.local_count <= extent) {
+      RETURN extent;
+    }
+    RETURN .heap().capacity();
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .size() == 0;
+  }
+
+  .is_inline FUNCTION() CONST: BOOL
+  {
+    RETURN .local_count <= extent;
+  }
+
+  DOC <$ Growth uses the capacity of the active storage, including the first heap allocation. $>
+  .reserve FUNCTION(@ARG:capacity SZ) MUT
+  {
+    IF (.local_count > extent) {
+      .heap().reserve(capacity);
+    } ELSE IF (capacity > extent) {
+      VAR replacement heap_storage;
+      replacement.reserve(growth_capacity#T(@current extent, @minimum capacity));
+      LOOP VALUE(index SZ) FROM(0) UNTIL(.local_count) DO {
+        VAR item MUT& T := THIS[index];
+        replacement.emplace_back(@OTHER MOVE(item));
+      }
+      .release();
+      PLACE AT(.storage) heap_storage := MOVE(replacement);
+      .local_count := extent + 1;
+    }
+  }
+
+  .push_back FUNCTION(@ARG:value T) MUT
+  {
+    IF (.local_count == extent) {
+      .reserve(extent +? 1);
+    }
+    IF (.local_count < extent) {
+      PLACE AT((PUN .storage AS local_storage)[.local_count]) T := MOVE(value);
+      .local_count++;
+    } ELSE {
+      .heap().emplace_back(@OTHER MOVE(value));
+    }
+  }
+
+  .emplace_back FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    IF (.local_count < extent) {
+      VAR item := PLACE AT((PUN .storage AS local_storage)[.local_count]) T :(
+        ...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+      .local_count++;
+      RETURN item->;
+    }
+    IF (.local_count == extent) {
+      VAR staged T :(...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+      .reserve(extent +? 1);
+      RETURN .heap().emplace_back(@OTHER MOVE(staged));
+    }
+    RETURN .heap().emplace_back(...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+  }
+
+  .pop_back FUNCTION() MUT
+  {
+    ASSERT(.empty() == FALSE);
+    IF (.local_count <= extent) {
+      .local_count--;
+      DESTROY AT((PUN .storage AS local_storage)[.local_count]) T;
+    } ELSE {
+      .heap().pop_back();
+    }
+  }
+
+  .clear FUNCTION() MUT
+  {
+    IF (.local_count > extent) {
+      .heap().clear();
+    } ELSE {
+      LOOP WHILE (.local_count != 0) DO {
+        .pop_back();
+      }
+    }
+  }
+
+  .resize FUNCTION(@ARG:length SZ) MUT
+  {
+    IF (.local_count <= extent && length > extent) {
+      .reserve(length);
+    }
+    IF (.local_count > extent) {
+      .heap().resize(length);
+    } ELSE {
+      LOOP WHILE (.local_count < length) DO {
+        PLACE AT((PUN .storage AS local_storage)[.local_count]) T;
+        .local_count++;
+      }
+      LOOP WHILE (.local_count > length) DO {
+        .pop_back();
+      }
+    }
+  }
+
+  .insert FUNCTION(@index SZ, @value T) MUT
+  {
+    ASSERT(index <= .size());
+    VAR position := .size();
+    .push_back(MOVE(value));
+    LOOP WHILE (position > index) DO {
+      THIS[position] <-> THIS[position - 1];
+      position--;
+    }
+  }
+
+  .erase FUNCTION(@index SZ) MUT
+  {
+    ASSERT(index < .size());
+    VAR limit := .size() - 1;
+    LOOP WHILE (index < limit) DO {
+      THIS[index] <-> THIS[index + 1];
+      index++;
+    }
+    .pop_back();
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ, @THIS AUTO& THISTYPE): AUTO& T
+  {
+    ASSERT(index < .size());
+    IF (.local_count <= extent) {
+      RETURN PUN (PUN .storage AS local_storage)[index] AS T;
+    }
+    RETURN .heap()[index];
+  }
+
+  .front FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[0];
+  }
+
+  .back FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[.size() - 1];
+  }
+
+  .OPERATOR[&] FUNCTION(%index SZ) MUT: MUT=>>T
+  {
+    ASSERT(index <= .size());
+    IF (.local_count > extent) {
+      RETURN .heap()[&index];
+    }
+    IF (.local_count == 0) {
+      RETURN NULL;
+    }
+    VAR elements MUT=>>T := PUN (PUN .storage AS local_storage)[&0] AS T;
+    RETURN elements[&index];
+  }
+
+  .BEGIN FUNCTION() MUT: MUT=>>T
+  {
+    RETURN THIS[&0];
+  }
+
+  .END FUNCTION() MUT: MUT=>>T
+  {
+    VAR count := .size();
+    RETURN THIS[&count];
+  }
+
+  .OPERATOR[&] FUNCTION(%index SZ) CONST: CONST=>>T
+  {
+    ASSERT(index <= .size());
+    IF (.local_count > extent) {
+      RETURN .heap()[&index];
+    }
+    IF (.local_count == 0) {
+      RETURN NULL;
+    }
+    VAR elements CONST=>>T := PUN (PUN .storage AS local_storage)[&0] AS T;
+    RETURN elements[&index];
+  }
+
+  .BEGIN FUNCTION() CONST: CONST=>>T
+  {
+    RETURN THIS[&0];
+  }
+
+  .END FUNCTION() CONST: CONST=>>T
+  {
+    VAR count := .size();
+    RETURN THIS[&count];
+  }
+}

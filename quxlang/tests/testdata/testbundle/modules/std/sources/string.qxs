@@ -24,6 +24,11 @@ LANGUAGE QUXLANG EN 0.0;
       RETURN .inline_length_or_capacity <= inline_capacity;
     }
 
+    .capacity FUNCTION() CONST: SZ
+    {
+      RETURN max(@left inline_capacity, @right .inline_length_or_capacity);
+    }
+
     .length FUNCTION(@THIS AUTO& THISTYPE): AUTO& SZ
     {
       IF (.is_inline()) {
@@ -76,18 +81,6 @@ LANGUAGE QUXLANG EN 0.0;
       .length() += length;
     }
 
-    DOC <$ Ends the lifetime of every byte and retains the current capacity. $>
-    .clear FUNCTION() MUT
-    {
-      VAR slots MUT=>>TYPED_STORAGE(BYTE) := .slots();
-      VAR length SZ := .size();
-      LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO
-      {
-        DESTROY AT(slots[index]) BYTE;
-      }
-      .length() := 0;
-    }
-
     .destroy_storage FUNCTION() MUT
     {
       .clear();
@@ -134,6 +127,19 @@ LANGUAGE QUXLANG EN 0.0;
     VAR length SZ := (OTHER.END() - OTHER.BEGIN()) AS ASSUME SZ;
     .initialize(@capacity length);
     .append_range(@source OTHER.BEGIN(), @length length);
+  }
+
+  DOC <$ Copies the bytes of a view, including embedded zero bytes. $>
+  .CONSTRUCTOR FUNCTION(@view string_view)
+  {
+    .initialize(@capacity view.size());
+    .append_range(@source view.data(), @length view.size());
+  }
+
+  DOC <$ The view refers to the current storage and expires on mutation or destruction. $>
+  .view FUNCTION() CONST: string_view
+  {
+    RETURN string_view(@data .bytes(), @size .size());
   }
 
   .CONSTRUCTOR FUNCTION(@OTHER CONST& string)
@@ -189,8 +195,8 @@ LANGUAGE QUXLANG EN 0.0;
   .push_back FUNCTION(@ARG:value BYTE)
   {
     VAR length SZ := .size();
-    IF (length >= inline_capacity && length == .inline_length_or_capacity) {
-      .reserve(length * 2);
+    IF (length == .capacity()) {
+      .reserve(length +? 1);
     }
     PLACE AT(.slots()[length]) BYTE := value;
     .length()++;
@@ -201,11 +207,29 @@ LANGUAGE QUXLANG EN 0.0;
     RETURN .length();
   }
 
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .size() == 0;
+  }
+
+  DOC <$ Ends the lifetime of every byte and retains the current capacity. $>
+  .clear FUNCTION() MUT
+  {
+    VAR slots MUT=>>TYPED_STORAGE(BYTE) := .slots();
+    VAR length SZ := .size();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+      DESTROY AT(slots[index]) BYTE;
+    }
+    .length() := 0;
+  }
+
   .reserve FUNCTION(@ARG:capacity SZ)
   {
-    IF (capacity <= inline_capacity || capacity <= .inline_length_or_capacity) {
+    VAR current := .capacity();
+    IF (capacity <= current) {
       RETURN;
     }
+    capacity := growth_capacity#BYTE(@current current, @minimum capacity);
     VAR replacement allocation;
     replacement.data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(BYTE)::MULTI_ALLOC(@COUNT capacity);
     replacement.length := .size();
@@ -219,6 +243,22 @@ LANGUAGE QUXLANG EN 0.0;
     .inline_length_or_capacity := capacity;
   }
 
+  DOC <$ Appends a byte range that may refer to the current string. $>
+  .append FUNCTION(@ARG:text string_view) MUT
+  {
+    VAR length := .size() +? text.size();
+    VAR current := .capacity();
+    IF (length > current) {
+      VAR replacement string;
+      replacement.reserve(growth_capacity#BYTE(@current current, @minimum length));
+      replacement.append_range(@source .bytes(), @length .size());
+      replacement.append_range(@source text.data(), @length text.size());
+      THIS <-> replacement;
+    } ELSE {
+      .append_range(@source text.data(), @length text.size());
+    }
+  }
+
   .pop_back FUNCTION()
   {
     .length()--;
@@ -230,7 +270,7 @@ LANGUAGE QUXLANG EN 0.0;
     VAR result string;
     VAR left_length SZ := .size();
     VAR right_length SZ := OTHER.size();
-    result.reserve(left_length + right_length);
+    result.reserve(left_length +? right_length);
     result.append_range(@source .bytes(), @length left_length);
     result.append_range(@source OTHER.bytes(), @length right_length);
     RETURN result;

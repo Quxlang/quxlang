@@ -1,0 +1,342 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A contiguous range of bytes with no ownership or terminator requirement.
+  The source storage must outlive every use of the view and its subranges. $>
+::string_view STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .source VAR CONST=>>BYTE;
+    .length VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
+  {
+    .source := data;
+    .length := size;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
+  {
+    .source := OTHER.BEGIN();
+    .length := (OTHER.END() - OTHER.BEGIN()) AS CHECKED SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& string)
+  {
+    .source := OTHER.view().data();
+    .length := OTHER.size();
+  }
+
+  .data FUNCTION() CONST: CONST=>>BYTE
+  {
+    RETURN .source;
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .length;
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .length == 0;
+  }
+
+  .BEGIN FUNCTION() CONST: CONST=>>BYTE
+  {
+    RETURN .source;
+  }
+
+  .END FUNCTION() CONST: CONST=>>BYTE
+  {
+    IF (.length == 0) {
+      RETURN .source;
+    }
+    VAR length := .length;
+    RETURN .source[&length];
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ) CONST: BYTE
+  {
+    ASSERT(index < .length);
+    RETURN .source[index];
+  }
+
+  .OPERATOR== FUNCTION(@OTHER string_view) CONST: BOOL
+  {
+    IF (.length != OTHER.length) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.length) DO {
+      IF (.source[index] != OTHER.source[index]) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  .OPERATOR<=> FUNCTION(@OTHER string_view) CONST: ORDER
+  {
+    VAR index SZ;
+    LOOP WHILE (index < .length && index < OTHER.length) DO {
+      RETURN_UNEQUAL (.source[index] AS U8) <=> (OTHER.source[index] AS U8);
+      index++;
+    }
+    RETURN .length <=> OTHER.length;
+  }
+
+  DOC <$ Both endpoints must lie in the source range or at its end. $>
+  .substring FUNCTION(@offset SZ, @size SZ) CONST: string_view
+  {
+    ASSERT(offset <= .length && size <= .length - offset);
+    VAR first := .source;
+    IF (offset != 0) {
+      first := .source[&offset];
+    }
+    RETURN string_view(@data first, @size size);
+  }
+
+  .substring FUNCTION(@offset SZ) CONST: string_view
+  {
+    ASSERT(offset <= .length);
+    RETURN .substring(@offset offset, @size .length - offset);
+  }
+
+  .starts_with FUNCTION(@ARG:prefix string_view) CONST: BOOL
+  {
+    RETURN prefix.length <= .length && .substring(@offset 0, @size prefix.length) == prefix;
+  }
+
+  .ends_with FUNCTION(@ARG:suffix string_view) CONST: BOOL
+  {
+    RETURN suffix.length <= .length && .substring(@offset .length - suffix.length) == suffix;
+  }
+
+  DOC <$ Returns the byte offset of the first match at or after offset.
+    An empty pattern matches at every valid offset, including the end. $>
+  .find FUNCTION(@ARG:pattern string_view, @offset SZ DEFAULT(0)) CONST: optional#SZ
+  {
+    IF (offset > .length || pattern.length > .length - offset) {
+      RETURN NULL;
+    }
+    IF (pattern.length == 0) {
+      RETURN offset;
+    }
+    IF (pattern.length == 1) {
+      LOOP VALUE(index SZ) FROM(offset) UNTIL(.length) DO {
+        IF (.source[index] == pattern.source[0]) {
+          RETURN index;
+        }
+      }
+      RETURN NULL;
+    }
+
+    // Two-Way search uses the later maximal suffix in the two byte orders.
+    // Its start divides the pattern at a critical position.
+    VAR suffix maximal_suffix :(@pattern pattern, @reverse FALSE);
+    VAR reverse maximal_suffix :(@pattern pattern, @reverse TRUE);
+    IF (reverse.start > suffix.start) {
+      suffix := reverse;
+    }
+    VAR cut := suffix.start;
+    VAR shift := suffix.period;
+    VAR overlap SZ;
+    IF (pattern.substring(@offset 0, @size cut) == pattern.substring(@offset shift, @size cut)) {
+      overlap := pattern.length - shift;
+    } ELSE {
+      // The suffix period does not extend through the prefix. A full
+      // occurrence must then be farther away than either part is long.
+      shift := max(@left cut, @right pattern.length - cut) + 1;
+    }
+
+    VAR position := offset;
+    VAR known SZ;
+    LOOP WHILE (position <= .length - pattern.length) DO {
+      VAR right := max(@left cut, @right known);
+      LOOP WHILE (right < pattern.length && pattern.source[right] == .source[position + right]) DO {
+        right++;
+      }
+      IF (right != pattern.length) {
+        position += right - cut + 1;
+        known := 0;
+        CONTINUE;
+      }
+      VAR left := cut;
+      LOOP WHILE (left > known && pattern.source[left - 1] == .source[position + left - 1]) DO {
+        left--;
+      }
+      IF (left <= known) {
+        RETURN position;
+      }
+      position += shift;
+      known := overlap;
+    }
+    RETURN NULL;
+  }
+
+  .contains FUNCTION(@ARG:pattern string_view) CONST: BOOL
+  {
+    RETURN .find(pattern).has_value();
+  }
+
+  DOC <$ Excludes leading and trailing ASCII whitespace. $>
+  .trim FUNCTION() CONST: string_view
+  {
+    VAR first SZ;
+    VAR last := .length;
+    LOOP WHILE (first < last && ascii::is_space(.source[first])) DO {
+      first++;
+    }
+    LOOP WHILE (last > first && ascii::is_space(.source[last - 1])) DO {
+      last--;
+    }
+    RETURN .substring(@offset first, @size last - first);
+  }
+
+  DOC <$ A split view visits the fields between nonoverlapping matches of
+    the separator. The input and separator storage must outlive iteration. $>
+  .split FUNCTION(@ARG:separator string_view) CONST: split_view
+  {
+    RETURN split_view(@input THIS, @separator separator);
+  }
+}
+
+DOC <$ Computes the lexicographically greatest suffix and its period.
+  The comparison uses either ascending or descending unsigned bytes.
+  A complete matching period advances the candidate by that period. $>
+PRIVATE(MODULE) ::maximal_suffix STRUCT
+{
+  .start VAR SZ;
+  .period VAR SZ;
+
+  .CONSTRUCTOR FUNCTION(@pattern string_view, @reverse BOOL)
+  {
+    .period := 1;
+    VAR candidate SZ := 1;
+    VAR common SZ;
+    LOOP WHILE (common < pattern.size() - candidate) DO {
+      VAR current := pattern[.start + common] AS U8;
+      VAR next := pattern[candidate + common] AS U8;
+      IF (current == next) {
+        common++;
+        IF (common == .period) {
+          candidate += .period;
+          common := 0;
+        }
+      } ELSE IF ((current < next) != reverse) {
+        .start := candidate;
+        candidate++;
+        .period := 1;
+        common := 0;
+      } ELSE {
+        candidate += common + 1;
+        .period := candidate - .start;
+        common := 0;
+      }
+    }
+  }
+}
+
+DOC <$ A range of string views. Each iterator locates one field at a time.
+  Adjacent and trailing separators produce empty fields. $>
+::split_view STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .input VAR string_view;
+    .separator VAR string_view;
+  }
+
+  ::iterator STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .remaining VAR string_view;
+      .separator VAR string_view;
+      .field_size VAR SZ;
+
+      .locate_field FUNCTION() MUT
+      {
+        VAR found := .remaining.find(.separator);
+        IF (found.has_value()) {
+          .field_size := found.value();
+        } ELSE {
+          .field_size := .remaining.size();
+        }
+      }
+    }
+
+    DOC <$ An empty separator identifies the end position. The remaining
+      input can be empty at a live position after a trailing separator. $>
+    .CONSTRUCTOR FUNCTION()
+    {
+    }
+
+    .CONSTRUCTOR FUNCTION(@input string_view, @separator string_view)
+    {
+      ASSERT(separator.empty() == FALSE);
+      .remaining := input;
+      .separator := separator;
+      .locate_field();
+    }
+
+    .OPERATOR== FUNCTION(@OTHER CONST& iterator) CONST: BOOL
+    {
+      IF (.separator.empty() || OTHER.separator.empty()) {
+        RETURN .separator.empty() == OTHER.separator.empty();
+      }
+      RETURN .remaining.data() == OTHER.remaining.data() && .remaining.size() == OTHER.remaining.size();
+    }
+
+    .OPERATOR-> FUNCTION() CONST: string_view
+    {
+      ASSERT(.separator.empty() == FALSE);
+      RETURN .remaining.substring(@offset 0, @size .field_size);
+    }
+
+    .OPERATOR++ FUNCTION() MUT: iterator
+    {
+      ASSERT(.separator.empty() == FALSE);
+      VAR previous := THIS;
+      IF (.field_size == .remaining.size()) {
+        .separator := string_view();
+      } ELSE {
+        .remaining := .remaining.substring(@offset .field_size + .separator.size());
+        .locate_field();
+      }
+      RETURN previous;
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@input string_view, @separator string_view)
+  {
+    ASSERT(separator.empty() == FALSE);
+    .input := input;
+    .separator := separator;
+  }
+
+  .BEGIN FUNCTION() CONST: iterator
+  {
+    RETURN iterator(@input .input, @separator .separator);
+  }
+
+  .END FUNCTION() CONST: iterator
+  {
+    RETURN iterator();
+  }
+
+  DOC <$ Collects the views into an indexed array. The source owns the bytes. $>
+  .to_dynarr FUNCTION() CONST: dynarr#string_view
+  {
+    VAR fields dynarr#string_view;
+    LOOP ITEM(field) IN(THIS) DO {
+      fields.push_back(field);
+    }
+    RETURN MOVE(fields);
+  }
+}

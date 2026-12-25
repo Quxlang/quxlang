@@ -1,0 +1,350 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE)
+{
+  DOC <$ Binary search inspects keys through a projection. Mutations keep
+    the records contiguous. A throwing relocation can change a key before
+    the element constructor exits. Such a failure clears the affected table
+    so no lookup can observe an invalid ordering. $>
+  ::flat_table TEMPLATE(@record TYPE AUTO, @key_type TYPE AUTO, @projection TYPE AUTO) STRUCT
+  {
+    .entries VAR dynarr#record;
+
+    .position FUNCTION(@ARG:key CONST& key_type) CONST: SZ
+    {
+      VAR project projection;
+      VAR cursor := lower_bound(@range .entries, @value key, @projection project);
+      RETURN (cursor - .entries.BEGIN()) AS ASSUME SZ;
+    }
+
+    .matches FUNCTION(@index SZ, @key CONST& key_type) CONST: BOOL
+    {
+      VAR project projection;
+      RETURN index < .entries.size() && (project(.entries[index]) <=> key) == ORDER::EQUAL;
+    }
+
+    .reserve FUNCTION(@ARG:capacity SZ) MUT
+    {
+      TRY {
+        .entries.reserve(capacity);
+      } CATCH DEFAULT {
+        STATIC_IF(IS_NOEXCEPT_MOVABLE(record) == FALSE) {
+          .entries.clear();
+        }
+        RETHROW;
+      }
+    }
+
+    .insert_at FUNCTION(@index SZ, @value TEMP& record) MUT
+    {
+      TRY {
+        .entries.insert(@index index, @value FORWARD(value));
+      } CATCH DEFAULT {
+        STATIC_IF(IS_NOEXCEPT_MOVABLE(record) == FALSE) {
+          .entries.clear();
+        }
+        RETHROW;
+      }
+    }
+
+    .erase FUNCTION(@ARG:key CONST& key_type) MUT: BOOL
+    {
+      VAR index := .position(key);
+      IF (.matches(@index index, @key key) == FALSE) {
+        RETURN FALSE;
+      }
+      TRY {
+        .entries.erase(@index index);
+      } CATCH DEFAULT {
+        .entries.clear();
+        RETHROW;
+      }
+      RETURN TRUE;
+    }
+  }
+
+  ::flat_key TEMPLATE(@INDEX TYPE AUTO, @VALUE TYPE AUTO) STRUCT
+  {
+    .OPERATOR() FUNCTION(@ARG:item CONST& ordered_map_entry#[INDEX:VALUE]) CONST: CONST& INDEX
+    {
+      RETURN item.key;
+    }
+  }
+
+  ::flat_item_iterator TEMPLATE(@cursor TYPE AUTO, @reference TYPE AUTO) STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      ::iterator_type ALIAS flat_item_iterator#(@cursor cursor, @reference reference);
+      .position VAR cursor;
+    }
+
+    .CONSTRUCTOR FUNCTION(@position cursor) :> .position:(@OTHER position)
+    {
+    }
+
+    .OPERATOR== FUNCTION(@OTHER CONST& iterator_type) CONST: BOOL
+    {
+      RETURN .position == OTHER.position;
+    }
+
+    .OPERATOR++ FUNCTION() MUT: iterator_type
+    {
+      RETURN iterator_type(@position .position++);
+    }
+
+    .OPERATOR-- FUNCTION() MUT: iterator_type
+    {
+      RETURN iterator_type(@position .position--);
+    }
+
+    .OPERATOR-> FUNCTION() CONST: reference
+    {
+      RETURN reference(@key .position->.key, @value .position->.value);
+    }
+  }
+}
+
+DOC <$ A flat set stores unique values in increasing order. The iterators
+  expose immutable elements. Insertion and erasure can move later values. $>
+::flat_set TEMPLATE(@T TYPE AUTO) STRUCT
+{
+  ::iterator ALIAS dynarr#(T)::const_iterator;
+  PRIVATE(CLASS) .table VAR flat_table#(@record T, @key_type T, @projection identity);
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .table.entries.size();
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .table.entries.empty();
+  }
+
+  .capacity FUNCTION() CONST: SZ
+  {
+    RETURN .table.entries.capacity();
+  }
+
+  .reserve FUNCTION(@ARG:capacity SZ) MUT
+  {
+    .table.reserve(capacity);
+  }
+
+  .clear FUNCTION() MUT
+  {
+    .table.entries.clear();
+  }
+
+  .contains FUNCTION(@key CONST& T) CONST: BOOL
+  {
+    RETURN .table.matches(@index .table.position(key), @key key);
+  }
+
+  .erase FUNCTION(@key CONST& T) MUT: BOOL
+  {
+    RETURN .table.erase(key);
+  }
+
+  .insert FUNCTION(@ARG:key AUTO& T) MUT: BOOL
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      RETURN FALSE;
+    }
+    VAR staged T := FORWARD(key);
+    .table.insert_at(@index index, @value MOVE(staged));
+    RETURN TRUE;
+  }
+
+  .insert FUNCTION(@ARG:key T) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .insert(MOVE(key));
+  }
+
+  .find FUNCTION(@key CONST& T) CONST: iterator
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      RETURN .BEGIN() + index;
+    }
+    RETURN .END();
+  }
+
+  .lower_bound FUNCTION(@key CONST& T) CONST: iterator
+  {
+    RETURN .BEGIN() + .table.position(key);
+  }
+
+  .BEGIN FUNCTION() CONST: iterator
+  {
+    RETURN .table.entries.BEGIN();
+  }
+
+  .END FUNCTION() CONST: iterator
+  {
+    RETURN .table.entries.END();
+  }
+}
+
+DOC <$ A flat map stores key and value pairs in increasing key order.
+  The key is immutable through every public access path. $>
+::flat_map TEMPLATE(@INDEX TYPE AUTO, @VALUE TYPE AUTO) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::record ALIAS ordered_map_entry#[INDEX:VALUE];
+    .table VAR flat_table#(@record record, @key_type INDEX, @projection flat_key#[INDEX:VALUE]);
+  }
+
+  ::iterator ALIAS flat_item_iterator#(@cursor dynarr#(record)::iterator, @reference map#[INDEX:VALUE]::item_ref);
+  ::const_iterator ALIAS flat_item_iterator#(@cursor dynarr#(record)::const_iterator, @reference map#[INDEX:VALUE]::const_item_ref);
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .table.entries.size();
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .table.entries.empty();
+  }
+
+  .capacity FUNCTION() CONST: SZ
+  {
+    RETURN .table.entries.capacity();
+  }
+
+  .reserve FUNCTION(@ARG:capacity SZ) MUT
+  {
+    .table.reserve(capacity);
+  }
+
+  .clear FUNCTION() MUT
+  {
+    .table.entries.clear();
+  }
+
+  .contains FUNCTION(@key CONST& INDEX) CONST: BOOL
+  {
+    RETURN .table.matches(@index .table.position(key), @key key);
+  }
+
+  .erase FUNCTION(@key CONST& INDEX) MUT: BOOL
+  {
+    RETURN .table.erase(key);
+  }
+
+  .insert FUNCTION(@key AUTO& INDEX, @value AUTO& VALUE) MUT: BOOL
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      RETURN FALSE;
+    }
+    .table.insert_at(@index index, @value record(@key FORWARD(key), @value FORWARD(value)));
+    RETURN TRUE;
+  }
+
+  .insert FUNCTION(@key INDEX, @value VALUE) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .insert(@key MOVE(key), @value MOVE(value));
+  }
+
+  .insert_or_assign FUNCTION(@key AUTO& INDEX, @value AUTO& VALUE) MUT: BOOL
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      .table.entries[index].value := FORWARD(value);
+      RETURN FALSE;
+    }
+    .table.insert_at(@index index, @value record(@key FORWARD(key), @value FORWARD(value)));
+    RETURN TRUE;
+  }
+
+  .insert_or_assign FUNCTION(@key INDEX, @value VALUE) MUT PRIORITY(-1): BOOL
+  {
+    RETURN .insert_or_assign(@key MOVE(key), @value MOVE(value));
+  }
+
+  .at FUNCTION(@key CONST& INDEX, @THIS AUTO& THISTYPE): AUTO& VALUE
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key) == FALSE) {
+      THROW container_error::missing_key;
+    }
+    RETURN .table.entries[index].value;
+  }
+
+  .OPERATOR[] FUNCTION(%key AUTO& INDEX) MUT: MUT& VALUE
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key) == FALSE) {
+      .table.insert_at(@index index, @value record(@key FORWARD(key)));
+    }
+    RETURN .table.entries[index].value;
+  }
+
+  .OPERATOR[] FUNCTION(%key INDEX) MUT PRIORITY(-1): MUT& VALUE
+  {
+    RETURN THIS[MOVE(key)];
+  }
+
+  .find FUNCTION(@key CONST& INDEX) MUT: iterator
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      RETURN iterator(@position .table.entries.BEGIN() + index);
+    }
+    RETURN .END();
+  }
+
+  .lower_bound FUNCTION(@key CONST& INDEX) MUT: iterator
+  {
+    RETURN iterator(@position .table.entries.BEGIN() + .table.position(key));
+  }
+
+  .BEGIN FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@position .table.entries.BEGIN());
+  }
+
+  .END FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@position .table.entries.END());
+  }
+
+  .find FUNCTION(@key CONST& INDEX) CONST: const_iterator
+  {
+    VAR index := .table.position(key);
+    IF (.table.matches(@index index, @key key)) {
+      RETURN const_iterator(@position .table.entries.BEGIN() + index);
+    }
+    RETURN .END();
+  }
+
+  .lower_bound FUNCTION(@key CONST& INDEX) CONST: const_iterator
+  {
+    RETURN const_iterator(@position .table.entries.BEGIN() + .table.position(key));
+  }
+
+  .BEGIN FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@position .table.entries.BEGIN());
+  }
+
+  .END FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@position .table.entries.END());
+  }
+
+  .items FUNCTION(@THIS AUTO& THISTYPE): AUTO& THISTYPE
+  {
+    RETURN THIS;
+  }
+
+  .IV_PAIRS FUNCTION(@THIS AUTO& THISTYPE): AUTO& THISTYPE
+  {
+    RETURN THIS;
+  }
+}

@@ -1,0 +1,280 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ The extent is part of the type and all words reside in the object. $>
+::bitset TEMPLATE(@T:extent VALUE SZ) ALIAS bit_sequence#(@fixed TRUE, @extent extent);
+
+DOC <$ A resizable sequence of bits with dynamic storage. $>
+::dynamic_bitset ALIAS bit_sequence#(@fixed FALSE, @extent 0);
+
+PRIVATE(MODULE) ::bit_sequence TEMPLATE(@fixed VALUE BOOL, @extent VALUE SZ) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::sequence ALIAS bit_sequence#(@fixed fixed, @extent extent);
+    ::ones STATIC U64 := (0 AS U64) #!!;
+
+    ::word_count FUNCTION(@ARG:length SZ): SZ
+    {
+      VAR count := length #-- 6;
+      IF ((length #&& 63) != 0) {
+        count++;
+      }
+      RETURN count;
+    }
+
+    .words INCLUDE_IF(fixed) VAR [word_count(extent)]U64;
+    .words INCLUDE_IF(fixed == FALSE) VAR dynarr#U64;
+    .length INCLUDE_IF(fixed == FALSE) VAR SZ;
+
+    DOC <$ Every unused high bit in the final word is zero. $>
+    .mask_padding FUNCTION() MUT
+    {
+      VAR used := .size() #&& 63;
+      IF (used != 0) {
+        .words[.size() #-- 6] #&&= ((1 AS U64) #++ used) - 1;
+      }
+    }
+
+    .next_set_bit FUNCTION(@start SZ) CONST: optional#SZ
+    {
+      IF (start >= .size()) {
+        RETURN NULL;
+      }
+      VAR index := start #-- 6;
+      VAR word := .words[index] #&& (ones #++ (start #&& 63));
+      VAR limit := word_count(.size());
+      LOOP WHILE (word == 0) DO {
+        index++;
+        IF (index == limit) {
+          RETURN NULL;
+        }
+        word := .words[index];
+      }
+      RETURN (index #++ 6) + count_trailing_zeros(word);
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(fixed == FALSE) FUNCTION(@size SZ, @value BOOL DEFAULT(FALSE))
+  {
+    .resize(@ARG size, @value value);
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(fixed == FALSE) FUNCTION(@OTHER TEMP& sequence)
+  {
+    .words <-> OTHER.words;
+    .length <-> OTHER.length;
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    STATIC_IF(fixed) {
+      RETURN extent;
+    } STATIC_ELSE {
+      RETURN .length;
+    }
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .size() == 0;
+  }
+
+  DOC <$ Shrinking discards removed bits. Growth initializes every newly
+    exposed position to value, including positions inside an existing word. $>
+  .resize INCLUDE_IF(fixed == FALSE) FUNCTION(@ARG:length SZ, @value BOOL DEFAULT(FALSE)) MUT
+  {
+    VAR old := .length;
+    VAR count := word_count(length);
+    .words.resize(count);
+    .length := length;
+    IF (length > old && value) {
+      VAR first := old #-- 6;
+      .words[first] #||= ones #++ (old #&& 63);
+      LOOP VALUE(index SZ) FROM(first + 1) UNTIL(count) DO {
+        .words[index] := ones;
+      }
+    }
+    .mask_padding();
+  }
+
+  .push_back INCLUDE_IF(fixed == FALSE) FUNCTION(@ARG:value BOOL) MUT
+  {
+    .resize(@ARG .length +? 1, @value value);
+  }
+
+  .pop_back INCLUDE_IF(fixed == FALSE) FUNCTION() MUT
+  {
+    ASSERT(.length > 0);
+    .resize(.length - 1);
+  }
+
+  .test FUNCTION(@ARG:index SZ) CONST: BOOL
+  {
+    ASSERT(index < .size());
+    RETURN (.words[index #-- 6] #&& ((1 AS U64) #++ (index #&& 63))) != 0;
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ) CONST: BOOL
+  {
+    RETURN .test(index);
+  }
+
+  .OPERATOR[]:= FUNCTION(%index SZ, @OTHER BOOL) MUT
+  {
+    IF (OTHER) {
+      .set(index);
+    } ELSE {
+      .reset(index);
+    }
+  }
+
+  .set FUNCTION(@ARG:index SZ) MUT
+  {
+    ASSERT(index < .size());
+    .words[index #-- 6] #||= (1 AS U64) #++ (index #&& 63);
+  }
+
+  .reset FUNCTION(@ARG:index SZ) MUT
+  {
+    ASSERT(index < .size());
+    .words[index #-- 6] #&&= ((1 AS U64) #++ (index #&& 63)) #!!;
+  }
+
+  .flip FUNCTION(@ARG:index SZ) MUT
+  {
+    ASSERT(index < .size());
+    .words[index #-- 6] #^^= (1 AS U64) #++ (index #&& 63);
+  }
+
+  .set FUNCTION() MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] := ones;
+    }
+    .mask_padding();
+  }
+
+  .reset FUNCTION() MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] := 0;
+    }
+  }
+
+  .flip FUNCTION() MUT
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] #^^= ones;
+    }
+    .mask_padding();
+  }
+
+  .count FUNCTION() CONST: SZ
+  {
+    VAR total SZ;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      total += population_count(.words[index]);
+    }
+    RETURN total;
+  }
+
+  .any FUNCTION() CONST: BOOL
+  {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      IF (.words[index] != 0) {
+        RETURN TRUE;
+      }
+    }
+    RETURN FALSE;
+  }
+
+  .none FUNCTION() CONST: BOOL
+  {
+    RETURN .any() == FALSE;
+  }
+
+  .all FUNCTION() CONST: BOOL
+  {
+    RETURN .count() == .size();
+  }
+
+  .find_first FUNCTION() CONST: optional#SZ
+  {
+    RETURN .next_set_bit(@start 0);
+  }
+
+  .find_next FUNCTION(@ARG:index SZ) CONST: optional#SZ
+  {
+    ASSERT(index < .size());
+    RETURN .next_set_bit(@start index + 1);
+  }
+
+  .OPERATOR== FUNCTION(@OTHER CONST& sequence) CONST: BOOL
+  {
+    IF (.size() != OTHER.size()) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      IF (.words[index] != OTHER.words[index]) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  .OPERATOR#&&= FUNCTION(@OTHER CONST& sequence) MUT
+  {
+    ASSERT(.size() == OTHER.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] #&&= OTHER.words[index];
+    }
+  }
+
+  .OPERATOR#&& FUNCTION(@OTHER CONST& sequence) CONST: sequence
+  {
+    VAR result sequence := THIS;
+    result #&&= OTHER;
+    RETURN MOVE(result);
+  }
+
+  .OPERATOR#||= FUNCTION(@OTHER CONST& sequence) MUT
+  {
+    ASSERT(.size() == OTHER.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] #||= OTHER.words[index];
+    }
+  }
+
+  .OPERATOR#|| FUNCTION(@OTHER CONST& sequence) CONST: sequence
+  {
+    VAR result sequence := THIS;
+    result #||= OTHER;
+    RETURN MOVE(result);
+  }
+
+  .OPERATOR#^^= FUNCTION(@OTHER CONST& sequence) MUT
+  {
+    ASSERT(.size() == OTHER.size());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(word_count(.size())) DO {
+      .words[index] #^^= OTHER.words[index];
+    }
+  }
+
+  .OPERATOR#^^ FUNCTION(@OTHER CONST& sequence) CONST: sequence
+  {
+    VAR result sequence := THIS;
+    result #^^= OTHER;
+    RETURN MOVE(result);
+  }
+
+  .OPERATOR#!! FUNCTION() CONST: sequence
+  {
+    VAR result sequence := THIS;
+    result.flip();
+    RETURN MOVE(result);
+  }
+}

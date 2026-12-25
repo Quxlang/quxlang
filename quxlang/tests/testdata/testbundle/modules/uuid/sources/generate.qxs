@@ -1,0 +1,58 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT crypto;
+IMPORT io;
+IMPORT time;
+
+PRIVATE(MODULE) ::set_layout FUNCTION(@value MUT& uuid, @version U8)
+{
+  value.bytes[6] := (((value.bytes[6] AS U8) #&& 15) #|| (version #++ 4)) AS BYTE;
+  value.bytes[8] := (((value.bytes[8] AS U8) #&& 63) #|| 128) AS BYTE;
+}
+
+DOC <$ Sets the version and variant fields of 16 caller-supplied random bytes. $>
+::v4 FUNCTION(@random_bytes [16]BYTE): uuid
+{
+  VAR result uuid;
+  result.bytes := random_bytes;
+  set_layout(@value result, @version 4);
+  RETURN result;
+}
+
+DOC <$ Places a 48-bit Unix millisecond count before 74 bits of randomness. $>
+::v7 FUNCTION(@unix_milliseconds U64, @random_bytes [10]BYTE): uuid
+{
+  IF (unix_milliseconds >= ((1 AS U64) #++ 48)) {
+    THROW error::timestamp_out_of_range;
+  }
+  VAR result uuid;
+  LOOP VALUE(index SZ) FROM(0) UNTIL(6) DO {
+    result.bytes[index] := (unix_milliseconds #-- ((5 - index) * 8)) AS PARTIAL U8 AS BYTE;
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(10) DO {
+    result.bytes[6 + index] := random_bytes[index];
+  }
+  set_layout(@value result, @version 7);
+  RETURN result;
+}
+
+DOC <$ Obtains all random bits from the operating system. $>
+::v4 INCLUDE_IF(crypto::secure_random_supported) FUNCTION(): uuid
+{
+  VAR bytes [16]BYTE;
+  crypto::secure_random(@output io::buffer_ref(@data bytes[&0], @size 16));
+  RETURN v4(@random_bytes bytes);
+}
+
+DOC <$ Uses the current system clock. Values within a millisecond have random order. $>
+::v7 INCLUDE_IF(crypto::secure_random_supported) FUNCTION(): uuid
+{
+  VAR epoch time::system::instant := time::unix::instant(@seconds 0);
+  VAR elapsed := time::system::now() - epoch;
+  IF (elapsed.total_nanoseconds() < 0 || elapsed.total_milliseconds() > 281474976710655) {
+    THROW error::timestamp_out_of_range;
+  }
+  VAR bytes [10]BYTE;
+  crypto::secure_random(@output io::buffer_ref(@data bytes[&0], @size 10));
+  RETURN v7(@unix_milliseconds elapsed.total_milliseconds() AS ASSUME U64, @random_bytes bytes);
+}

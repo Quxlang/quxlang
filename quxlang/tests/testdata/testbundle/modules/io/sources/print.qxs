@@ -2,71 +2,74 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
-DOC <$
-  Writes a compile-time-validated brace format to standard output and flushes
-  before returning. The positional pack and KWARGS must match the format fields.
-  Output failures throw. No newline is appended.
-  $>
+DOC <$ Writes text to standard output and flushes. $>
+::print FUNCTION(@ARG:text std::string_view)
+{
+  AUTO output := open_standard_writer#(@diagnostics FALSE)();
+  std::format_value(@output output, @value text);
+  output.flush();
+}
+
+DOC <$ Writes text followed by a newline to standard output and flushes. $>
+::println FUNCTION(@ARG:text std::string_view DEFAULT(std::string_view()))
+{
+  AUTO output := open_standard_writer#(@diagnostics FALSE)();
+  std::format_value(@output output, @value text);
+  output.write_byte('\n');
+  output.flush();
+}
+
+DOC <$ Writes a compile-time-validated format to standard output and flushes. $>
 ::printf TEMPLATE(@T:text VALUE STRING_CONSTANT)
   FUNCTION(%...args CONST& AUTO, @KWARGS ...)
 {
-  AUTO output := open_standard_output_writer();
+  AUTO output := open_standard_writer#(@diagnostics FALSE)();
   std::format_arguments#text(% [output], ...FORWARD PACK(args), ...FORWARD PACK(KWARGS));
   output.flush();
 }
 
-DOC <$
-  Writes a compile-time-validated brace format followed by a newline to
-  standard output and flushes before returning. The positional pack and
-  KWARGS must match the format fields. Output failures throw.
-  $>
+DOC <$ Writes a compile-time-validated format followed by a newline to standard output and flushes. $>
 ::printfln TEMPLATE(@T:text VALUE STRING_CONSTANT)
   FUNCTION(%...args CONST& AUTO, @KWARGS ...)
 {
-  AUTO output := open_standard_output_writer();
+  AUTO output := open_standard_writer#(@diagnostics FALSE)();
   std::format_arguments#text(% [output], ...FORWARD PACK(args), ...FORWARD PACK(KWARGS));
   output.write_byte('\n');
   output.flush();
 }
 
-DOC <$ Writes a string constant to standard output without appending a newline. Output failures throw. $>
-::print FUNCTION(@ARG:text STRING_CONSTANT)
+DOC <$ Writes text to standard error and flushes. $>
+::eprint FUNCTION(@ARG:text std::string_view)
 {
-  AUTO output := open_standard_output_writer();
+  AUTO output := open_standard_writer#(@diagnostics TRUE)();
   std::format_value(@output output, @value text);
   output.flush();
 }
 
-DOC <$ Writes an owned string to standard output without appending a newline. Output failures throw. $>
-::print FUNCTION(@ARG:text CONST& AUTO(text_type)) ENABLE_IF(SAME_TYPES(text_type, std::string))
+DOC <$ Writes text followed by a newline to standard error and flushes. $>
+::eprintln FUNCTION(@ARG:text std::string_view DEFAULT(std::string_view()))
 {
-  AUTO output := open_standard_output_writer();
-  std::format_value(@output output, @value text);
-  output.flush();
-}
-
-DOC <$ Writes a newline to standard output. Output failures throw. $>
-::println FUNCTION()
-{
-  AUTO output := open_standard_output_writer();
-  output.write_byte('\n');
-  output.flush();
-}
-
-DOC <$ Writes a string constant followed by a newline to standard output. Output failures throw. $>
-::println FUNCTION(@ARG:text STRING_CONSTANT)
-{
-  AUTO output := open_standard_output_writer();
+  AUTO output := open_standard_writer#(@diagnostics TRUE)();
   std::format_value(@output output, @value text);
   output.write_byte('\n');
   output.flush();
 }
 
-DOC <$ Writes an owned string followed by a newline to standard output. Output failures throw. $>
-::println FUNCTION(@ARG:text CONST& AUTO(text_type)) ENABLE_IF(SAME_TYPES(text_type, std::string))
+DOC <$ Writes a compile-time-validated format to standard error and flushes. $>
+::eprintf TEMPLATE(@T:text VALUE STRING_CONSTANT)
+  FUNCTION(%...args CONST& AUTO, @KWARGS ...)
 {
-  AUTO output := open_standard_output_writer();
-  std::format_value(@output output, @value text);
+  AUTO output := open_standard_writer#(@diagnostics TRUE)();
+  std::format_arguments#text(% [output], ...FORWARD PACK(args), ...FORWARD PACK(KWARGS));
+  output.flush();
+}
+
+DOC <$ Writes a compile-time-validated format followed by a newline to standard error and flushes. $>
+::eprintfln TEMPLATE(@T:text VALUE STRING_CONSTANT)
+  FUNCTION(%...args CONST& AUTO, @KWARGS ...)
+{
+  AUTO output := open_standard_writer#(@diagnostics TRUE)();
+  std::format_arguments#text(% [output], ...FORWARD PACK(args), ...FORWARD PACK(KWARGS));
   output.write_byte('\n');
   output.flush();
 }

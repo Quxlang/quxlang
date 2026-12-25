@@ -1,0 +1,181 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::scanner STRUCT
+{
+  .active VAR CONST->parser;
+  .parsed VAR result;
+  .seen VAR std::dynamic_bitset;
+  .pending VAR std::optional#SZ;
+  .index VAR SZ;
+  .next_positional VAR SZ;
+  .terminated VAR BOOL;
+
+  .CONSTRUCTOR FUNCTION(@root CONST& parser)
+  {
+    .active := root<-;
+    .seen.resize(root.entries.size());
+  }
+
+  .check_required FUNCTION() CONST
+  {
+    LOOP VALUE(slot SZ) FROM(0) UNTIL(.active->.entries.size()) DO {
+      VAR entry CONST& declaration := .active->.entries[slot];
+      IF (entry.required && .seen[slot] == FALSE) {
+        THROW error(@code error_code::required_argument, @name entry.name, @index .index);
+      }
+    }
+  }
+
+  .select_command FUNCTION(@name std::string_view) MUT
+  {
+    LOOP ITEM(child) IN(.active->.children) DO {
+      IF (child.program.view() == name) {
+        .check_required();
+        .parsed.commands.push_back(child.program);
+        .active := child<-;
+        .seen.reset();
+        .seen.resize(child.entries.size());
+        .terminated := FALSE;
+        RETURN;
+      }
+    }
+    THROW error(@code error_code::unknown_command, @name name, @index .index);
+  }
+
+  .record FUNCTION(@slot SZ, @text std::string_view, @index SZ) MUT
+  {
+    VAR spec CONST& declaration := .active->.entries[slot];
+    IF (spec.kind == kind::help) {
+      .parsed.help.emplace(@OTHER .active->.help());
+      RETURN;
+    }
+    IF (.seen[slot] && spec.repeatable == FALSE) {
+      THROW error(@code error_code::repeated_argument, @name spec.name, @index index);
+    }
+    VAR entry argument;
+    entry.name := spec.name;
+    entry.value := spec.convert(@text text, @index index);
+    entry.positional := spec.positional;
+    entry.index := index;
+    entry.depth := .parsed.commands.size();
+    .parsed.arguments.push_back(MOVE(entry));
+    .seen.set(slot);
+  }
+
+  .operand FUNCTION(@text std::string_view) MUT
+  {
+    IF (.active->.children.empty() == FALSE) {
+      .select_command(@name text);
+      RETURN;
+    }
+    LOOP WHILE (.next_positional < .active->.entries.size()) DO {
+      VAR spec CONST& declaration := .active->.entries[.next_positional];
+      IF (spec.positional) {
+        .record(@slot .next_positional, @text text, @index .index);
+        IF (spec.repeatable == FALSE) {
+          .next_positional++;
+        }
+        RETURN;
+      }
+      .next_positional++;
+    }
+    THROW error(@code error_code::unexpected_argument, @name text, @index .index);
+  }
+
+  .long_option FUNCTION(@text std::string_view) MUT
+  {
+    VAR separator := text.find("=");
+    VAR name := text;
+    IF (separator.has_value()) {
+      name := text.substring(@offset 0, @size separator.value());
+    }
+    LOOP VALUE(slot SZ) FROM(0) UNTIL(.active->.entries.size()) DO {
+      VAR spec CONST& declaration := .active->.entries[slot];
+      IF (spec.positional || spec.name.view() != name) {
+        CONTINUE;
+      }
+      IF (separator.has_value()) {
+        IF (spec.takes_value() == FALSE) {
+          THROW error(@code error_code::unexpected_value, @name name, @index .index);
+        }
+        .record(@slot slot, @text text.substring(@offset separator.value() + 1), @index .index);
+      } ELSE IF (spec.takes_value()) {
+        .pending.emplace(@OTHER slot);
+      } ELSE {
+        .record(@slot slot, @text "", @index .index);
+      }
+      RETURN;
+    }
+    THROW error(@code error_code::unknown_option, @name name, @index .index);
+  }
+
+  .short_options FUNCTION(@text std::string_view) MUT
+  {
+    VAR position SZ := 1;
+    LOOP WHILE (position < text.size()) DO {
+      VAR slot SZ;
+      LOOP WHILE (slot < .active->.entries.size()) DO {
+        VAR letter := .active->.entries[slot].short_name;
+        IF (letter != 0 && letter == text[position]) {
+          BREAK;
+        }
+        slot++;
+      }
+      IF (slot == .active->.entries.size()) {
+        THROW error(@code error_code::unknown_option,
+          @name text.substring(@offset position, @size 1), @index .index);
+      }
+      position++;
+      IF (.active->.entries[slot].takes_value()) {
+        IF (position == text.size()) {
+          .pending.emplace(@OTHER slot);
+        } ELSE {
+          IF (text[position] == '=') {
+            position++;
+          }
+          .record(@slot slot, @text text.substring(@offset position), @index .index);
+        }
+        RETURN;
+      }
+      .record(@slot slot, @text "", @index .index);
+      IF (.parsed.help.has_value()) {
+        RETURN;
+      }
+    }
+  }
+
+  .consume FUNCTION(@text std::string_view) MUT
+  {
+    IF (.pending.has_value()) {
+      .record(@slot .pending.value(), @text text, @index .index - 1);
+      .pending.reset();
+    } ELSE IF (.terminated || text.size() < 2 || text[0] != '-') {
+      .operand(@text text);
+    } ELSE IF (text == "--") {
+      .terminated := TRUE;
+    } ELSE IF (text[1] == '-') {
+      .long_option(@text text.substring(@offset 2));
+    } ELSE {
+      .short_options(@text text);
+    }
+    .index++;
+  }
+
+  .finish FUNCTION() MUT: result
+  {
+    IF (.parsed.help.has_value() == FALSE) {
+      IF (.pending.has_value()) {
+        VAR name := .active->.entries[.pending.value()].name.view();
+        THROW error(@code error_code::missing_value, @name name, @index .index - 1);
+      }
+      .check_required();
+      IF (.active->.children.empty() == FALSE) {
+        THROW error(@code error_code::required_command, @name .active->.program, @index .index);
+      }
+    }
+    VAR output MUT& result := .parsed;
+    RETURN MOVE(output);
+  }
+}

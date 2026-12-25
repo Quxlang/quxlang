@@ -96,6 +96,14 @@ LANGUAGE QUXLANG EN 0.0;
     RET
   }
 
+  ::device_control INCLUDE_IF(ARCH_IS_ARM64 == FALSE && ARCH_IS_X64 == FALSE)
+    FUNCTION(@descriptor I32, @request SZ, @argument SZ) NOEXCEPT: I32
+  {
+    STATIC number SZ := filesystem_number(@generic 29, @x64 16, @x86 54, @arm 54, @powerpc 54, @sparc 54, @z_arch 54);
+    RETURN filesystem_call(@number number, @first descriptor AS PARTIAL U32 AS SZ, @second request,
+      @third argument, @fourth 0, @fifth 0);
+  }
+
   ::device_control ASM_PROCEDURE ARM64
     CALLABLE CALLCONV CCALL(@descriptor I32, @request SZ, @argument SZ; RETURN I32)
   {

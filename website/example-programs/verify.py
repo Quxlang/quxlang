@@ -21,8 +21,9 @@ import subprocess
 import sys
 
 STANDARD_MODULES = [
-    "runtime", "system", "posix", "std", "time", "io", "process", "compress", "net", "crypto",
-    "tls", "quic", "http", "json", "xml",
+    "runtime", "system", "posix", "std", "time", "io", "process", "base64", "random", "uuid",
+    "uri", "cli", "csv", "unicode", "toml", "terminal", "compress", "net", "crypto", "tls",
+    "quic", "http", "json", "xml",
 ]
 LOGICAL_MODULE_NAMES = {"runtime": "RUNTIME"}
 

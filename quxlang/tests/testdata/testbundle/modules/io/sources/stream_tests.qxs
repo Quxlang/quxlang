@@ -1,0 +1,113 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::stream_tests NAMESPACE
+{
+  ::field_limits DUAL_TEST
+  {
+    VAR input byte_reader :(@input ",abc,def\nxy");
+    VAR field std::string;
+    TEST_ASSERT(input.read_until(@ARG field, @delimiter ',', @max_bytes 0) && field.empty());
+    TEST_ASSERT(input.read_until(@ARG field, @delimiter ',', @max_bytes 3) && field == "abc");
+    TRY {
+      input.read_line(@ARG field, @max_bytes 2);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& read_limit_exceeded {
+      TEST_ASSERT(field == "de");
+    }
+    VAR next BYTE;
+    TEST_ASSERT(input.peek_byte(next) && next == 'f');
+    TEST_ASSERT(input.read_line(field) && field == "f");
+    TEST_ASSERT(input.read_line(@ARG field, @max_bytes 2) && field == "xy");
+    TEST_ASSERT(input.read_line(field) == FALSE && field.empty());
+  }
+
+  ::fragmented_input STRUCT
+  {
+    .bytes VAR byte_reader;
+
+    .CONSTRUCTOR FUNCTION(@input buffer_const_ref) :> .bytes:(@input input)
+    {
+    }
+
+    .read FUNCTION(@buffer:destination buffer_ref) MUT: SZ
+    {
+      destination.size := std::min(@left destination.size, @right 2);
+      RETURN .bytes.read(@buffer destination);
+    }
+  }
+
+  ::partial_transfers UNIT_TEST
+  {
+    VAR input fragmented_input :(@input "abcdefgh");
+    VAR output byte_writer;
+    VAR block [3]BYTE;
+    VAR scratch buffer_ref :(@data block[&0], @size block.SIZE());
+    TEST_ASSERT(copy_stream(@input input, @output output, @scratch scratch, @max_bytes 3) == 3);
+    TEST_ASSERT(output.bytes().content_equals("abc"));
+    TEST_ASSERT(read_all(@input input, @max_bytes 0).empty());
+    VAR rest := read_all(@input input);
+    TEST_ASSERT(buffer_const_ref(@buffer rest).content_equals("defgh"));
+    TEST_ASSERT(copy_stream(@input input, @output output) == 0);
+  }
+
+  ::buffer_boundaries INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    VAR text std::string;
+    text.reserve(16389);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(16382) DO {
+      text.push_back('a');
+    }
+    text.append("bcde\nxy");
+    write_file(@path path, @buffer_ref text);
+    VAR source := open_read(@path path);
+    VAR input buffered_reader := source.reference() AS buffered_reader;
+    VAR first BYTE;
+    TEST_ASSERT(input.peek_byte(first) && first == 'a');
+    TEST_ASSERT(input.skip(16382) == 16382);
+    VAR line buffer;
+    TEST_ASSERT(input.read_line(@ARG line, @max_bytes 4) && buffer_const_ref(@buffer line).content_equals("bcde"));
+    VAR output byte_writer;
+    TEST_ASSERT(copy_stream(@input input, @output output, @max_bytes 1) == 1);
+    TEST_ASSERT(output.bytes().content_equals("x"));
+    TEST_ASSERT(input.skip(8) == 1 && input.peek_byte(first) == FALSE && first == 0);
+    VAR prefix := read_file(@path path, @max_bytes 16383);
+    TEST_ASSERT(prefix.size() == 16383 && prefix[16382] == 'b');
+  }
+
+  ::disjoint_buffers INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    {
+      VAR output := open_replace(@path path);
+      VAR sources std::dynarr#buffer_const_ref;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(17) DO {
+        sources.emplace_back(@OTHER "ab");
+      }
+      sources.emplace_back();
+      sources.emplace_back(@OTHER "xyz");
+      TEST_ASSERT(write_gathered(@file output.reference(), @buffers std::const_span#buffer_const_ref(@array sources)) == 37);
+    }
+    VAR input := open_read(@path path);
+    VAR head [33]BYTE;
+    VAR tail [5]BYTE;
+    tail[4] := '!';
+    VAR targets std::dynarr#buffer_ref;
+    targets.emplace_back(@data head[&0], @size head.SIZE());
+    targets.emplace_back(@data NULL, @size 0);
+    targets.emplace_back(@data tail[&0], @size tail.SIZE());
+    VAR views std::const_span#buffer_ref :(@array targets);
+    TEST_ASSERT(read_scattered(@file input.reference(), @buffers views) == 37);
+    TEST_ASSERT(head[0] == 'a' && head[1] == 'b' && head[32] == 'a');
+    TEST_ASSERT(targets[2].content_equals("bxyz!"));
+    TEST_ASSERT(read_scattered(@file input.reference(), @buffers views) == 0);
+  }
+}

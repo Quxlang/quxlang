@@ -448,10 +448,7 @@ DOC <$
 }
 
 
-DOC <$
-  A process-local counting semaphore. acquire consumes one permit, try_acquire
-  never blocks, and release publishes one or more permits.
-  $>
+DOC <$ A counting semaphore consumes each requested group of permits atomically. $>
 ::semaphore STRUCT ROOTED
 {
   PRIVATE(CLASS)
@@ -459,6 +456,7 @@ DOC <$
     .mtx VAR ordering_mutex;
     .condition VAR condition_variable;
     .count VAR SZ;
+    .group_waiters VAR SZ;
   }
 
   DOC <$ Creates a semaphore containing initial_count permits. $>
@@ -467,48 +465,52 @@ DOC <$
     .count := initial_count;
   }
 
-  DOC <$ Blocks until one permit is available and consumes it. $>
-  .acquire FUNCTION()
+  DOC <$ Waits until the complete request is available before consuming it. $>
+  .acquire FUNCTION(@count SZ DEFAULT(1))
   {
+    ASSERT(count != 0);
     .mtx.lock();
-    LOOP WHILE (.count == 0) DO
-    {
+    LOOP WHILE (.count < count) DO {
+      IF (count > 1) {
+        .group_waiters++;
+      }
       .condition.wait(@locked_mutex .mtx);
+      IF (count > 1) {
+        .group_waiters--;
+      }
     }
-    .count--;
+    .count -= count;
     .mtx.unlock();
   }
 
-  DOC <$ Consumes one available permit without blocking. $>
-  .try_acquire FUNCTION(): BOOL
+  DOC <$ Tests availability under the mutex. Failure consumes no permits. $>
+  .try_acquire FUNCTION(@count SZ DEFAULT(1)): BOOL
   {
+    ASSERT(count != 0);
     .mtx.lock();
-    IF (.count == 0)
-    {
+    IF (.count < count) {
       .mtx.unlock();
       RETURN FALSE;
     }
-    .count--;
+    .count -= count;
     .mtx.unlock();
     RETURN TRUE;
   }
 
-  DOC <$ Adds count permits and wakes blocked acquirers. $>
+  DOC <$ A group request may require more permits than the current release
+    supplies. Each waiting request must then recheck its own predicate. $>
   .release FUNCTION(@count SZ DEFAULT(1))
   {
     ASSERT(count != 0, "Semaphore release count must be nonzero.");
     .mtx.lock();
-    ASSERT(.count <= ((0 AS SZ) #!!) - count,
-      "Semaphore count overflow.");
+    ASSERT(.count <= ((0 AS SZ) #!!) - count, "Semaphore count overflow.");
     .count += count;
-    .mtx.unlock();
-    IF (count == 1)
-    {
+    // A new group waiter must not intercept a single notification.
+    IF (count == 1 && .group_waiters == 0) {
       .condition.notify_one();
-    }
-    ELSE
-    {
+    } ELSE {
       .condition.notify_all();
     }
+    .mtx.unlock();
   }
 }

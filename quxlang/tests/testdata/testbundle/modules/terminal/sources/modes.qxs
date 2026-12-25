@@ -1,0 +1,92 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT system;
+
+PRIVATE(MODULE) ::require_terminal_success INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD)
+  FUNCTION(@ARG:result I32)
+{
+  IF (result < 0) {
+    STATIC_IF(OS_IS_LINUX) {
+      THROW io::filesystem_failure(@code (0 - result) AS ASSUME U32);
+    } STATIC_ELSE {
+      THROW io::filesystem_failure(@code system::native_posix::errno_location()-> AS ASSUME U32);
+    }
+  }
+}
+
+DOC <$ Enables byte-oriented input and disables local echo and line editing
+  for the lifetime of the guard. The file must outlive the guard. $>
+::raw_mode INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS scoped_mode#(@input TRUE);
+
+DOC <$ Enables virtual terminal processing on a Windows console. POSIX
+  terminals accept control sequences through ordinary writes. $>
+::output_mode INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS scoped_mode#(@input FALSE);
+
+PRIVATE(MODULE) ::scoped_mode INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  TEMPLATE(@input VALUE BOOL) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(CLASS)
+  {
+    .descriptor VAR io::io_descriptor_ref;
+    .previous INCLUDE_IF(OS_IS_WINDOWS) VAR U32;
+    .previous INCLUDE_IF(OS_IS_WINDOWS == FALSE && input) VAR system::terminal_settings;
+  }
+
+  .CONSTRUCTOR FUNCTION(@file:reference io::file_ref)
+  {
+    VAR handle := reference.descriptor.native_handle();
+    STATIC_IF(OS_IS_WINDOWS) {
+      IF (system::windows::get_console_mode(@handle handle, @mode .previous<-) == 0) {
+        THROW io::filesystem_failure(@code system::windows::get_last_error());
+      }
+      VAR mode := .previous;
+      STATIC_IF(input) {
+        VAR pending U32;
+        IF (system::windows::get_console_input_count(@handle handle, @count pending<-) == 0) {
+          THROW io::filesystem_failure(@code system::windows::get_last_error());
+        }
+        // Disable processed, line and echo input and select VT key sequences.
+        mode := (mode #&& ((7 AS U32) #!!)) #|| 512;
+      } STATIC_ELSE {
+        io::terminal_size(@file reference);
+        mode #||= 5; // ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING
+      }
+      IF (system::windows::set_console_mode(@handle handle, @mode mode) == 0) {
+        THROW io::filesystem_failure(@code system::windows::get_last_error());
+      }
+    } STATIC_ELSE STATIC_IF(input) {
+      require_terminal_success(system::native_posix::get_terminal_settings(@descriptor handle, @settings .previous<-));
+      VAR settings := .previous;
+      system::native_posix::configure_raw_terminal(@settings settings<-);
+      require_terminal_success(system::native_posix::set_terminal_settings(@descriptor handle, @settings settings<-));
+    } STATIC_ELSE {
+      VAR settings system::terminal_settings;
+      require_terminal_success(system::native_posix::get_terminal_settings(@descriptor handle, @settings settings<-));
+    }
+    .descriptor := reference.descriptor;
+  }
+
+  DOC <$ A successful restore disarms the guard. An explicit restore reports errors. $>
+  .restore FUNCTION() MUT
+  {
+    IF (.descriptor.is_valid() == FALSE) {
+      RETURN;
+    }
+    STATIC_IF(OS_IS_WINDOWS) {
+      IF (system::windows::set_console_mode(@handle .descriptor.native_handle(), @mode .previous) == 0) {
+        THROW io::filesystem_failure(@code system::windows::get_last_error());
+      }
+    } STATIC_ELSE STATIC_IF(input) {
+      require_terminal_success(system::native_posix::set_terminal_settings(@descriptor .descriptor.native_handle(), @settings .previous<-));
+    }
+    .descriptor := io::io_descriptor_ref();
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    TRY {
+      .restore();
+    } CATCH DEFAULT {}
+  }
+}

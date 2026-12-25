@@ -10,8 +10,8 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
     literal argument after CreateProcess and CommandLineToArgvW. $>
   ::windows_pipe_child UNIT_TEST
   {
-    IF (std::args::count() == 3 && std::args::at(@index 2) == "--test-filter=windows_pipe_child") {
-      TEST_ASSERT(std::args::at(@index 1) == "--test-filter=a b\\\"c\\");
+    IF (arguments::count() == 3 && arguments::at(@index 2) == "--test-filter=windows_pipe_child") {
+      TEST_ASSERT(arguments::at(@index 1) == "--test-filter=a b\\\"c\\");
       VAR name := io::terminated_utf16("PROCESS_TEST_MESSAGE");
       VAR value [6]U16;
       TEST_ASSERT(system::windows::get_environment_variable(@name name[&0], @value value[&0], @size 6) == 5);
@@ -29,7 +29,7 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 
   ::program FUNCTION(): command
   {
-    VAR child command :(@executable std::args::at(@index 0));
+    VAR child command :(@executable arguments::at(@index 0));
     child.argument("--test-filter=a b\\\"c\\");
     child.argument("--test-filter=windows_pipe_child");
     child.environment.emplace();
@@ -122,7 +122,7 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
       IF (index == 2) {
         before := handle_count();
       }
-      VAR program command :(@executable std::args::at(@index 0));
+      VAR program command :(@executable arguments::at(@index 0));
       program.argument("--help");
       TEST_ASSERT(program.output(@combined TRUE).status.success());
       VAR missing command :(@executable program.executable + "\\does-not-exist.exe");
@@ -215,7 +215,7 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 
   ::capture_output UNIT_TEST
   {
-    VAR invocation command :(@executable std::args::at(@index 0));
+    VAR invocation command :(@executable arguments::at(@index 0));
     invocation.argument("--help");
     VAR direct := invocation.output();
     TEST_ASSERT(direct.status.success() && direct.bytes.size() > 0);
@@ -228,7 +228,7 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 
   ::direct_pipeline UNIT_TEST
   {
-    VAR producer command :(@executable std::args::at(@index 0));
+    VAR producer command :(@executable arguments::at(@index 0));
     producer.argument("--help");
     VAR consumer := program();
     VAR channel pipeline;
@@ -244,7 +244,7 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 
   ::concurrent_launches UNIT_TEST
   {
-    VAR invocation command :(@executable std::args::at(@index 0));
+    VAR invocation command :(@executable arguments::at(@index 0));
     invocation.argument("--help");
     VAR runtime io::async_runtime :(@workers 2, @file_workers 4);
     VAR jobs std::dynarr#(std::future#captured_output);

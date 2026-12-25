@@ -6,10 +6,11 @@ asynchronous file operations. A target that uses this module declares
 
 `io::print` and `io::println` write literal text to standard output.
 `io::printf` and `io::printfln` use the format string and argument rules of
-`std::fmt`. The `ln` variants append a newline. All four functions flush
-standard output before returning.
+`std::fmt`. The `eprint`, `eprintln`, `eprintf` and `eprintfln` functions write
+to standard error. The `ln` variants append a newline. Every call flushes the
+selected stream before returning.
 
-`io::standard_input()` and `io::standard_output()` return non-owning file
+`io::standard_input()`, `io::standard_output()` and `io::standard_error()` return non-owning file
 references on native targets. `io::buffered_reader` and `io::buffered_writer`
 buffer transfers through file references.
 
@@ -35,6 +36,15 @@ the last symbolic link and `io::link_information` reports the entry itself.
 `file.information()` queries an open object. `file.truncate(@size length)`
 changes its length. `file.synchronize()` requests synchronization of that object.
 `io::native_path` selects the target’s path syntax.
+
+`io::is_terminal` tests a file reference for terminal support and
+`io::terminal_size` reports the visible grid. `io::read_all` and `io::copy_stream`
+support bounded stream transfers. Buffered readers accept bounded fields and
+lines, lookahead and skipping.
+
+`io::mapped_region` owns private anonymous pages or a file view.
+`io::file_lock` and `io::range_lock` release locks at scope exit.
+`io::read_scattered` and `io::write_gathered` transfer disjoint byte ranges.
 
 `io::directory_iterator` traverses one directory. `io::recursive_directory_iterator`
 visits each directory before its children. Both work as single-pass ranges in

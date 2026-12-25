@@ -1,0 +1,210 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A one-shot countdown. The final decrement publishes all preceding
+  arrivals to threads that observe the open latch. $>
+::latch STRUCT ROOTED
+{
+  PRIVATE(CLASS) .remaining VAR ATOMIC#I32;
+
+  .CONSTRUCTOR FUNCTION(@count I32)
+  {
+    ASSERT(count >= 0);
+    .remaining.STORE#ATOMIC_RELAXED(count);
+  }
+
+  .count_down FUNCTION(@count I32 DEFAULT(1)) MUT
+  {
+    ASSERT(count > 0);
+    VAR previous := .remaining.FETCH_SUBTRACT#ATOMIC_ACQREL(count);
+    ASSERT(previous >= count);
+    IF (previous == count) {
+      wake_all_atomic_waiters(@state .remaining<-);
+    }
+  }
+
+  .try_wait FUNCTION() CONST: BOOL
+  {
+    RETURN .remaining.LOAD#ATOMIC_ACQUIRE() == 0;
+  }
+
+  .wait FUNCTION() MUT
+  {
+    LOOP DO {
+      VAR count := .remaining.LOAD#ATOMIC_ACQUIRE();
+      IF (count == 0) {
+        RETURN;
+      }
+      RUNTIME_MODULE::wait_at_u32_address(@address IBC_GETADDR(@PTR .remaining<-),
+        @expected count AS PARTIAL U32);
+    }
+  }
+
+  .arrive_and_wait FUNCTION(@count I32 DEFAULT(1)) MUT
+  {
+    .count_down(@count count);
+    .wait();
+  }
+}
+
+DOC <$ A reusable rendezvous. The final arrival starts the next phase and
+  wakes every participant in the completed phase. A participant that drops
+  counts as one arrival in the current phase only. $>
+::barrier STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .mutex VAR thin_mutex;
+    .completed VAR condition_variable;
+    .expected VAR SZ;
+    .remaining VAR SZ;
+    .phase VAR U64;
+
+    .record FUNCTION(@count SZ) MUT
+    {
+      ASSERT(count != 0 && count <= .remaining);
+      .remaining -= count;
+      IF (.remaining == 0) {
+        .remaining := .expected;
+        .phase++;
+        .completed.notify_all();
+      }
+    }
+
+    .await_phase FUNCTION(@phase U64) MUT
+    {
+      LOOP WHILE (.phase == phase) DO {
+        .completed.wait(@locked_mutex .mutex);
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@count SZ)
+  {
+    ASSERT(count != 0);
+    .expected := count;
+    .remaining := count;
+  }
+
+  DOC <$ Returns the phase identifier for a later wait. $>
+  .arrive FUNCTION(@count SZ DEFAULT(1)) MUT: U64
+  {
+    .mutex.lock();
+    VAR phase := .phase;
+    .record(@count count);
+    .mutex.unlock();
+    RETURN phase;
+  }
+
+  .wait FUNCTION(@phase U64) MUT
+  {
+    .mutex.lock();
+    .await_phase(@phase phase);
+    .mutex.unlock();
+  }
+
+  .arrive_and_wait FUNCTION() MUT
+  {
+    .mutex.lock();
+    VAR phase := .phase;
+    .record(@count 1);
+    .await_phase(@phase phase);
+    .mutex.unlock();
+  }
+
+  .arrive_and_drop FUNCTION() MUT
+  {
+    .mutex.lock();
+    ASSERT(.expected != 0);
+    .expected--;
+    .record(@count 1);
+    .mutex.unlock();
+  }
+}
+
+DOC <$ Multiple readers can hold shared ownership. A waiting writer blocks
+  new shared acquisitions until no writer holds or awaits exclusive access.
+  Every acquisition requires a thread that does not already own the mutex. $>
+::reader_writer_mutex STRUCT ROOTED
+{
+  PRIVATE(CLASS)
+  {
+    .mutex VAR thin_mutex;
+    .readable VAR condition_variable;
+    .writable VAR condition_variable;
+    .readers VAR SZ;
+    .writers_waiting VAR SZ;
+    .writing VAR BOOL;
+  }
+
+  .lock FUNCTION() MUT
+  {
+    .mutex.lock();
+    .writers_waiting++;
+    LOOP WHILE (.writing || .readers != 0) DO {
+      .writable.wait(@locked_mutex .mutex);
+    }
+    .writers_waiting--;
+    .writing := TRUE;
+    .mutex.unlock();
+  }
+
+  .try_lock FUNCTION() MUT: BOOL
+  {
+    IF (.mutex.try_lock() == FALSE) {
+      RETURN FALSE;
+    }
+    VAR acquired := .writing == FALSE && .readers == 0 && .writers_waiting == 0;
+    IF (acquired) {
+      .writing := TRUE;
+    }
+    .mutex.unlock();
+    RETURN acquired;
+  }
+
+  .unlock FUNCTION() MUT
+  {
+    .mutex.lock();
+    ASSERT(.writing);
+    .writing := FALSE;
+    IF (.writers_waiting != 0) {
+      .writable.notify_one();
+    } ELSE {
+      .readable.notify_all();
+    }
+    .mutex.unlock();
+  }
+
+  .lock_shared FUNCTION() MUT
+  {
+    .mutex.lock();
+    LOOP WHILE (.writing || .writers_waiting != 0) DO {
+      .readable.wait(@locked_mutex .mutex);
+    }
+    .readers++;
+    .mutex.unlock();
+  }
+
+  .try_lock_shared FUNCTION() MUT: BOOL
+  {
+    IF (.mutex.try_lock() == FALSE) {
+      RETURN FALSE;
+    }
+    VAR acquired := .writing == FALSE && .writers_waiting == 0;
+    IF (acquired) {
+      .readers++;
+    }
+    .mutex.unlock();
+    RETURN acquired;
+  }
+
+  .unlock_shared FUNCTION() MUT
+  {
+    .mutex.lock();
+    ASSERT(.readers > 0);
+    .readers--;
+    IF (.readers == 0 && .writers_waiting != 0) {
+      .writable.notify_one();
+    }
+    .mutex.unlock();
+  }
+}

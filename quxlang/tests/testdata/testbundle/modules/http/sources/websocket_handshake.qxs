@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT base64;
 IMPORT crypto;
 IMPORT io;
 
@@ -47,10 +48,10 @@ PRIVATE(MODULE)
       THROW error::bad_request;
     }
     TRY {
-      IF (crypto::decode_base64(key).size() != 16) {
+      IF (base64::decode(key).size() != 16) {
         THROW error::bad_request;
       }
-    } CATCH invalid CONST& crypto::invalid_encoding {
+    } CATCH invalid CONST& base64::invalid_encoding {
       THROW error::bad_request;
     }
     IF (supported == FALSE) {
@@ -64,7 +65,7 @@ PRIVATE(MODULE)
     checksum.update("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     VAR digest := checksum.digest();
     VAR accept io::byte_writer;
-    crypto::write_base64(@input io::buffer_const_ref(@data digest[&0], @size 20), @output accept);
+    base64::encode(@input io::buffer_const_ref(@data digest[&0], @size 20), @output accept);
     reply.add_header(@name "Sec-WebSocket-Accept", @value accept.bytes());
     reply.status := 101;
     reply.websocket := handler;

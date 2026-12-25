@@ -13,6 +13,8 @@ appends gzip members and zlib streams to a byte writer.
 ::byte_reader STRUCT
 .CONSTRUCTOR FUNCTION(@input buffer_const_ref)
 .remaining FUNCTION() CONST: SZ
+.peek_byte FUNCTION(@ARG:value WRITE& BYTE) CONST: BOOL
+.read_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
 .read FUNCTION(@buffer buffer_ref) MUT: SZ
 .take FUNCTION(@ARG:count SZ) MUT: buffer_const_ref
 .number FUNCTION(@ARG:width SZ) MUT: U64
@@ -24,6 +26,7 @@ The source storage must outlive the reader and all returned views.
 and the destination size. It advances by the number of bytes copied and
 returns that count. Zero indicates the end of input. An empty destination
 throws `io::invalid_transfer_size`.
+`peek_byte(value)` and `read_byte(value)` supply the next byte and return `TRUE`. Only `read_byte` advances the cursor. At end of input both supply zero and return `FALSE`.
 `remaining()` reports the unread byte count. `take(count)` advances by
 `count` and returns the selected subrange. It throws `io::unexpected_eof`
 before advancing if the field is incomplete.
@@ -32,7 +35,17 @@ before advancing if the field is incomplete.
 reads a length of that width followed by the specified bytes. When the
 length exceeds the remaining input, the reader throws `io::unexpected_eof`
 after consuming the length prefix. This includes lengths that exceed the
-range of `SZ`. All operations have constant cost.
+range of `SZ`. Byte access, subranges and fixed-width decoding have constant cost. Copying into a destination takes linear time in the number of bytes copied.
+
+The methods `skip(count)`, `read_until(@ARG field, @delimiter byte, @max_bytes limit)` and `read_line(@ARG line, @max_bytes limit)` follow the [buffered reader contracts](buffered-io.md#reader-position). The optional bound excludes the delimiter. The first byte beyond the bound is available after `io::read_limit_exceeded`.
+
+## Stream transfers
+
+`io::read_all(@input reader, @max_bytes limit)` returns an owning `io::buffer`. The function stops at EOF or after reading the optional `SZ` limit. It never consumes an extra byte to test for EOF at the limit. `io::read_file` uses the same transfer for a path.
+
+`io::copy_stream(@input reader, @output writer, @max_bytes limit)` returns the `U64` count of bytes copied. The optional `U64` limit defaults to the largest representable count. The function uses 16,384 bytes of automatic storage by default. The overload with `@scratch storage` uses a caller-provided `io::buffer_ref`. An empty scratch range raises `io::invalid_transfer_size`.
+
+Both operations accept readers with `read(@buffer destination)` or `read_bytes_partial(@buffer_ref destination, @read_count count)`. Each read returns a byte count and zero indicates EOF. A short nonzero read permits further reads. The destination of a copy provides `write_bytes(@buffer_ref bytes)` or `write(bytes)` and completes each block or raises an exception. A failure can leave the input ahead of the output. Files, connected streams, pipes and in-memory byte readers and writers can participate directly. Both functions support synchronous and asynchronous calls when their arguments support those calls.
 
 ## `io::byte_writer`
 
@@ -40,6 +53,7 @@ range of `SZ`. All operations have constant cost.
 | --- | --- |
 | `size()` | Returns the number of initialized output bytes as `SZ`. |
 | `reserve(capacity)` | Provides space for at least the requested number of bytes. |
+| `take()` | The operation transfers the initialized prefix to an owning `io::buffer` and resets the writer to empty storage. It invalidates views into the writer. |
 | `clear()`, `truncate(size)` | Sets the output length to zero or discards a suffix. Neither operation erases discarded storage. |
 | `bytes()`, `writable()` | Returns a `buffer_const_ref` or `buffer_ref` covering the output. |
 | `extend(count)` | Appends zero bytes and returns a mutable view of the new region. |
@@ -67,7 +81,7 @@ the current output.
 
 ```quxlang
 ::read_utf8 FUNCTION(@input buffer_const_ref, @position MUT& SZ): U32
-::write_utf8 FUNCTION(@scalar U32, @output MUT& byte_writer)
+::write_utf8 FUNCTION(@scalar U32, @output MUT& AUTO)
 ```
 
 `read_utf8` reads one complete Unicode scalar and updates the cursor on

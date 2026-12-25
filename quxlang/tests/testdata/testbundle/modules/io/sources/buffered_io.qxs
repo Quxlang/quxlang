@@ -31,6 +31,17 @@ DOC <$ Returns the process standard input handle. $>
   RETURN file_ref(@descriptor io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -10)));
 }
 
+DOC <$ Returns a file reference to the process standard error stream. $>
+::standard_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) FUNCTION(): file_ref
+{
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle 2));
+}
+
+::standard_error INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(): file_ref
+{
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -12)));
+}
+
 DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports write failures by exception. $>
 ::buffered_writer STRUCT MOVE_ONLY
 {
@@ -44,7 +55,10 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
   }
 
   DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
-  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref) { .file := file; }
+  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref)
+  {
+    .file := file;
+  }
 
   DOC <$
     Writes all pending bytes, including partial native writes, or throws on
@@ -169,48 +183,109 @@ DOC <$ Reads bytes and lines from a file managed by the caller using bounded rea
     .bytes VAR [16384]BYTE;
     .position VAR SZ;
     .available VAR SZ;
+
+    .refill FUNCTION() MUT: BOOL
+    {
+      IF (.position == .available) {
+        VAR bytes buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
+        VAR count SZ;
+        .file.read_bytes_partial(@buffer_ref bytes, @read_count count);
+        .available := count;
+        .position := 0;
+      }
+      RETURN .available != 0;
+    }
   }
 
   DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
-  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref) { .file := file; }
-
-  DOC <$ Supplies the next byte and returns true, or supplies zero and returns false at end of file. Read failures throw. $>
-  .read_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
+  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref)
   {
-    IF (.position == .available)
-    {
-      VAR buffer buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
-      .file.read_bytes_partial(@buffer_ref buffer, @read_count .available);
-      .position := 0;
-      IF (.available == 0) { value := 0; RETURN FALSE; }
+    .file := file;
+  }
+
+  DOC <$ Counts bytes that can be read without another file operation. $>
+  .buffered FUNCTION() CONST: SZ
+  {
+    RETURN .available - .position;
+  }
+
+  DOC <$ Supplies the next byte without consuming it. End of input supplies zero. $>
+  .peek_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
+  {
+    IF (.refill() == FALSE) {
+      value := 0;
+      RETURN FALSE;
     }
     value := .bytes[.position];
+    RETURN TRUE;
+  }
+
+  .read_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
+  {
+    IF (.peek_byte(value) == FALSE) {
+      RETURN FALSE;
+    }
     .position++;
     RETURN TRUE;
   }
 
-  DOC <$ Replaces line with bytes preceding the next linefeed. Returns false only when end of file precedes any bytes. $>
-  .read_line FUNCTION(@ARG:line MUT& std::dynarr#BYTE) MUT: BOOL
+  DOC <$ Reads one available prefix. Large reads with no pending data go
+    directly to the caller's destination. Zero indicates end of input. $>
+  .read FUNCTION(@buffer:destination buffer_ref) MUT: SZ
   {
-    line.clear();
-    LOOP DO
-    {
-      VAR value BYTE;
-      IF (.read_byte(value) == FALSE) { RETURN line.size() != 0; }
-      IF (value == 10) { RETURN TRUE; }
-      line.push_back(value);
+    IF (destination.size == 0) {
+      THROW invalid_transfer_size();
     }
+    IF (.position == .available && destination.size >= .bytes.SIZE()) {
+      VAR count SZ;
+      RETURN .file.read_bytes_partial(@buffer_ref destination, @read_count count);
+    }
+    IF (.refill() == FALSE) {
+      RETURN 0;
+    }
+    VAR count := std::min(@left destination.size, @right .buffered());
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      destination.data[index] := .bytes[.position + index];
+    }
+    .position += count;
+    RETURN count;
+  }
+
+  DOC <$ Discards up to count bytes and returns the number consumed. $>
+  .skip FUNCTION(@ARG:count SZ) MUT: SZ
+  {
+    VAR total SZ;
+    LOOP WHILE (total < count && .refill()) DO {
+      VAR amount := std::min(@left count - total, @right .buffered());
+      .position += amount;
+      total += amount;
+    }
+    RETURN total;
+  }
+
+  DOC <$ A delimiter is consumed and excluded from the returned bytes.
+    On a limit error, the next data byte is available to the caller. $>
+  .read_until FUNCTION(@ARG:result MUT& AUTO, @delimiter BYTE, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) MUT: BOOL
+  {
+    RETURN read_delimited(@input THIS, @output result, @delimiter delimiter, @max_bytes max_bytes);
+  }
+
+  DOC <$ Replaces line with the bytes preceding the next line feed. $>
+  .read_line FUNCTION(@ARG:line MUT& AUTO, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) MUT: BOOL
+  {
+    RETURN .read_until(@ARG line, @delimiter 10, @max_bytes max_bytes);
   }
 }
 
 PRIVATE(MODULE)
 {
-  DOC <$
-    Opens a buffered byte writer for the native standard output interface.
-    $>
-  ::open_standard_output_writer INCLUDE_IF(ARCH_IS_JVM == FALSE) FUNCTION(): buffered_writer
+  ::open_standard_writer INCLUDE_IF(ARCH_IS_JVM == FALSE) TEMPLATE(@diagnostics VALUE BOOL) FUNCTION(): buffered_writer
   {
-    RETURN standard_output() AS buffered_writer;
+    STATIC_IF(diagnostics) {
+      RETURN standard_error() AS buffered_writer;
+    } STATIC_ELSE {
+      RETURN standard_output() AS buffered_writer;
+    }
   }
 
   ::jvm_output_error INCLUDE_IF(ARCH_IS_JVM)
@@ -218,14 +293,16 @@ PRIVATE(MODULE)
     CALLABLE CALLCONV JVM_VIRTUAL(@THIS ~> RUNTIME_MODULE::java_print_stream; RETURN BOOL);
 
   DOC <$
-    References Java standard output through the byte-writer interface.
+    References a Java print stream through the byte-writer interface.
     $>
-  ::jvm_standard_output_writer INCLUDE_IF(ARCH_IS_JVM) STRUCT
+  ::jvm_standard_writer INCLUDE_IF(ARCH_IS_JVM) STRUCT
   {
     .stream VAR ~> RUNTIME_MODULE::java_print_stream;
 
-    DOC <$ Captures the current Java standard output stream. $>
-    .CONSTRUCTOR FUNCTION() { .stream := RUNTIME_MODULE::jvm_system_out(); }
+    .CONSTRUCTOR FUNCTION(@stream ~> RUNTIME_MODULE::java_print_stream)
+    {
+      .stream := stream;
+    }
 
     DOC <$ Writes one byte without character-set conversion. $>
     .write_byte FUNCTION(@ARG:value BYTE) MUT
@@ -237,15 +314,18 @@ PRIVATE(MODULE)
     .flush FUNCTION() MUT
     {
       RUNTIME_MODULE::jvm_printstream_flush(@THIS .stream);
-      IF (jvm_output_error(@THIS .stream)) { THROW (1 AS I32); }
+      IF (jvm_output_error(@THIS .stream)) {
+        THROW (1 AS I32);
+      }
     }
   }
 
-  DOC <$
-    Opens a byte writer for the Java standard output interface.
-    $>
-  ::open_standard_output_writer INCLUDE_IF(ARCH_IS_JVM) FUNCTION(): jvm_standard_output_writer
+  ::open_standard_writer INCLUDE_IF(ARCH_IS_JVM) TEMPLATE(@diagnostics VALUE BOOL) FUNCTION(): jvm_standard_writer
   {
-    RETURN jvm_standard_output_writer();
+    STATIC_IF(diagnostics) {
+      RETURN jvm_standard_writer(@stream RUNTIME_MODULE::jvm_system_err());
+    } STATIC_ELSE {
+      RETURN jvm_standard_writer(@stream RUNTIME_MODULE::jvm_system_out());
+    }
   }
 }

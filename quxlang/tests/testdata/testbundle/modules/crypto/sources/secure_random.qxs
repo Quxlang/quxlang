@@ -10,6 +10,9 @@ PRIVATE(MODULE)
   ::native_libc INCLUDE_IF(OS_IS_OPENBSD) ALIAS system::openbsd;
 }
 
+DOC <$ Indicates that the target supplies an operating-system source of random bytes. $>
+::secure_random_supported STATIC BOOL := OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS;
+
 DOC <$ Reports failure of the operating system's cryptographic random source. $>
 ::entropy_failure STRUCT
 {

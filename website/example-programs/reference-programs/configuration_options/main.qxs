@@ -1,0 +1,38 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT cli;
+IMPORT io;
+IMPORT std;
+IMPORT time;
+IMPORT toml;
+
+::main FUNCTION(): I32
+{
+  VAR tool cli::parser :(@program "convert");
+  tool.add_option(@name "jobs", @short_name 'j', @kind cli::kind::integer);
+  VAR options cli::result;
+  TRY {
+    options := tool.parse();
+  } CATCH failure CONST& cli::error {
+    io::eprintfln#("Invalid argument at position {position}.")(@position failure.index + 1);
+    io::eprint(tool.help());
+    RETURN 1;
+  }
+  IF (options.help.has_value()) {
+    io::print(options.help.value());
+    RETURN 0;
+  }
+
+  VAR settings := toml::parse("jobs = 4\ntimeout = '750ms'\n");
+  VAR jobs := settings.at(@key "jobs").get#I64();
+  IF (options.count("jobs") != 0) {
+    jobs := options.get#I64("jobs");
+  }
+  IF (jobs < 1) {
+    io::eprintln("The job count must be positive.");
+    RETURN 1;
+  }
+  VAR timeout := time::parse_duration(settings.at(@key "timeout").get#std::string());
+  io::printfln#("Worker count {jobs}, timeout {duration}")(@jobs jobs, @duration time::format_duration(timeout));
+  RETURN 0;
+}

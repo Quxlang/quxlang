@@ -1,0 +1,67 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Locale-independent operations on single bytes in the ASCII repertoire. $>
+::ascii NAMESPACE
+{
+  ::is_space FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN value == 32 || (value >= 9 && value <= 13);
+  }
+
+  ::is_digit FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN value >= '0' && value <= '9';
+  }
+
+  ::is_letter FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z');
+  }
+
+  ::to_lower FUNCTION(@ARG:value BYTE): BYTE
+  {
+    IF (value >= 'A' && value <= 'Z') {
+      RETURN ((value AS U8) + 32) AS BYTE;
+    }
+    RETURN value;
+  }
+
+  ::to_upper FUNCTION(@ARG:value BYTE): BYTE
+  {
+    IF (value >= 'a' && value <= 'z') {
+      RETURN ((value AS U8) - 32) AS BYTE;
+    }
+    RETURN value;
+  }
+
+  DOC <$ Decimal digits and letters give values from 0 to 35. Every other
+    byte gives 255, so a single comparison with the radix validates a digit. $>
+  ::digit_value FUNCTION(@ARG:value BYTE): U8
+  {
+    IF (is_digit(value)) {
+      RETURN (value AS U8) - 48;
+    }
+    VAR lower := to_lower(value);
+    IF (lower >= 'a' && lower <= 'z') {
+      RETURN (lower AS U8) - 87;
+    }
+    RETURN 255;
+  }
+
+  ::is_hex_digit FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN digit_value(value) < 16;
+  }
+
+  ::digit_character FUNCTION(@ARG:value U8, @uppercase BOOL DEFAULT(FALSE)): BYTE
+  {
+    ASSERT(value < 36);
+    IF (value < 10) {
+      RETURN (value + 48) AS BYTE;
+    }
+    IF (uppercase) {
+      RETURN (value + 55) AS BYTE;
+    }
+    RETURN (value + 87) AS BYTE;
+  }
+}

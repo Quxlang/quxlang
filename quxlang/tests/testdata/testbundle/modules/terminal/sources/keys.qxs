@@ -1,0 +1,264 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+::key ENUM [unknown DEFAULT, character, escape, enter, tab, backspace, up, down, left, right,
+  home, end, insert, delete, page_up, page_down, function, paste_begin, paste_end];
+
+DOC <$ A character carries its Unicode scalar. Function keys carry their
+  number from one through twelve. Modifiers describe the encoded sequence. $>
+::key_event STRUCT
+{
+  .key VAR key;
+  .scalar VAR U32;
+  .function_number VAR U8;
+  .shift VAR BOOL;
+  .alt VAR BOOL;
+  .control VAR BOOL;
+}
+
+PRIVATE(MODULE)
+{
+  ::state ENUM [start DEFAULT, escape, utf8, control_sequence, application];
+
+  ::ascii_event FUNCTION(@byte BYTE, @alt BOOL): key_event
+  {
+    VAR event key_event;
+    event.alt := alt;
+    IF (byte == 27) {
+      event.key := key::escape;
+    } ELSE IF (byte == 10 || byte == 13) {
+      event.key := key::enter;
+    } ELSE IF (byte == 9) {
+      event.key := key::tab;
+    } ELSE IF (byte == 8 || byte == 127) {
+      event.key := key::backspace;
+    } ELSE {
+      event.key := key::character;
+      event.scalar := byte AS U8 AS U32;
+      IF (event.scalar < 32) {
+        event.control := TRUE;
+        IF (event.scalar == 0) {
+          event.scalar := 32;
+        } ELSE IF (event.scalar <= 26) {
+          event.scalar += 96;
+        } ELSE {
+          event.scalar += 64;
+        }
+      }
+    }
+    RETURN event;
+  }
+
+  ::numbered_key FUNCTION(@number U16, @event MUT& key_event)
+  {
+    IF (number == 1 || number == 7) {
+      event.key := key::home;
+    } ELSE IF (number == 2) {
+      event.key := key::insert;
+    } ELSE IF (number == 3) {
+      event.key := key::delete;
+    } ELSE IF (number == 4 || number == 8) {
+      event.key := key::end;
+    } ELSE IF (number == 5) {
+      event.key := key::page_up;
+    } ELSE IF (number == 6) {
+      event.key := key::page_down;
+    } ELSE IF (number >= 11 && number <= 15) {
+      event.key := key::function;
+      event.function_number := (number - 10) AS ASSUME U8;
+    } ELSE IF (number >= 17 && number <= 21) {
+      event.key := key::function;
+      event.function_number := (number - 11) AS ASSUME U8;
+    } ELSE IF (number == 23 || number == 24) {
+      event.key := key::function;
+      event.function_number := (number - 12) AS ASSUME U8;
+    } ELSE IF (number == 200) {
+      event.key := key::paste_begin;
+    } ELSE IF (number == 201) {
+      event.key := key::paste_end;
+    }
+  }
+
+  ::sequence_event FUNCTION(@final BYTE, @number U16, @modifier U16): key_event
+  {
+    VAR event key_event;
+    IF (modifier > 8 || modifier == 0 || (final != '~' && number > 1)) {
+      RETURN event;
+    }
+    VAR flags := modifier - 1;
+    event.shift := (flags #&& 1) != 0;
+    event.alt := (flags #&& 2) != 0;
+    event.control := (flags #&& 4) != 0;
+    IF (final == 'A') {
+      event.key := key::up;
+    } ELSE IF (final == 'B') {
+      event.key := key::down;
+    } ELSE IF (final == 'C') {
+      event.key := key::right;
+    } ELSE IF (final == 'D') {
+      event.key := key::left;
+    } ELSE IF (final == 'H') {
+      event.key := key::home;
+    } ELSE IF (final == 'F') {
+      event.key := key::end;
+    } ELSE IF (final == 'Z') {
+      event.key := key::tab;
+      event.shift := TRUE;
+    } ELSE IF (final >= 'P' && final <= 'S') {
+      event.key := key::function;
+      event.function_number := (final AS U8) - 79;
+    } ELSE IF (final == '~') {
+      numbered_key(@number number, @event event);
+    }
+    RETURN event;
+  }
+}
+
+DOC <$ An incremental decoder accepts one byte at a time and retains a
+  partial key between calls. The caller selects any escape-key timeout. $>
+::key_decoder STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .phase VAR state;
+    .encoded VAR [4]BYTE;
+    .used VAR SZ;
+    .length VAR SZ;
+    .alt VAR BOOL;
+    .parameter VAR U16;
+    .first VAR U16;
+    .has_modifier VAR BOOL;
+    .unsupported VAR BOOL;
+
+    .sequence FUNCTION(@ARG:byte BYTE) MUT: std::optional#key_event
+    {
+      VAR code := byte AS U8;
+      IF (code >= 64 && code <= 126) {
+        .phase := state::start;
+        IF (.unsupported) {
+          RETURN key_event();
+        }
+        IF (.has_modifier) {
+          RETURN sequence_event(@final byte, @number .first, @modifier .parameter);
+        }
+        RETURN sequence_event(@final byte, @number .parameter, @modifier 1);
+      }
+      IF (code < 32 || code > 126) {
+        .phase := state::start;
+        RETURN key_event();
+      }
+      IF (.phase == state::application) {
+        .unsupported := TRUE;
+      } ELSE IF (std::ascii::is_digit(byte) && .parameter <= 999) {
+        .parameter := .parameter * 10 + (std::ascii::digit_value(byte) AS U16);
+      } ELSE IF (byte == ';' && .has_modifier == FALSE) {
+        .has_modifier := TRUE;
+        .first := .parameter;
+        .parameter := 0;
+      } ELSE {
+        .unsupported := TRUE;
+      }
+      RETURN NULL;
+    }
+  }
+
+  .pending FUNCTION() CONST: BOOL
+  {
+    RETURN .phase != state::start;
+  }
+
+  .feed FUNCTION(@ARG:byte BYTE) MUT: std::optional#key_event
+  {
+    IF (.phase == state::control_sequence || .phase == state::application) {
+      RETURN .sequence(byte);
+    }
+    VAR code := byte AS U8;
+    IF (.phase == state::utf8) {
+      IF (code < 128 || code > 191) {
+        .phase := state::start;
+        THROW io::invalid_unicode();
+      }
+      .encoded[.used] := byte;
+      .used++;
+      IF (.used < .length) {
+        RETURN NULL;
+      }
+      .phase := state::start;
+      VAR bytes io::buffer_const_ref :(@data .encoded[&0], @size .length);
+      VAR offset SZ;
+      VAR event key_event;
+      event.key := key::character;
+      event.scalar := io::read_utf8(@input bytes, @position offset);
+      event.alt := .alt;
+      RETURN event;
+    }
+    IF (.phase == state::start && byte == 27) {
+      .phase := state::escape;
+      RETURN NULL;
+    }
+    IF (.phase == state::escape && (byte == '[' || byte == 'O')) {
+      .phase := state::control_sequence;
+      IF (byte == 'O') {
+        .phase := state::application;
+      }
+      .parameter := 0;
+      .has_modifier := FALSE;
+      .unsupported := FALSE;
+      RETURN NULL;
+    }
+    .alt := .phase == state::escape;
+    .phase := state::start;
+    IF (code < 128) {
+      RETURN ascii_event(@byte byte, @alt .alt);
+    }
+    IF (code < 194 || code > 244) {
+      THROW io::invalid_unicode();
+    }
+    .phase := state::utf8;
+    .encoded[0] := byte;
+    .used := 1;
+    IF (code < 224) {
+      .length := 2;
+    } ELSE IF (code < 240) {
+      .length := 3;
+    } ELSE {
+      .length := 4;
+    }
+    RETURN NULL;
+  }
+
+  DOC <$ Ends a byte sequence at EOF or an application-selected timeout.
+    A lone escape yields an escape key. Incomplete control sequences
+    yield an unknown key. Truncated UTF-8 raises invalid_unicode. $>
+  .finish FUNCTION() MUT: std::optional#key_event
+  {
+    VAR phase := .phase;
+    .phase := state::start;
+    IF (phase == state::start) {
+      RETURN NULL;
+    }
+    IF (phase == state::utf8) {
+      THROW io::invalid_unicode();
+    }
+    VAR event key_event;
+    IF (phase == state::escape) {
+      event.key := key::escape;
+    }
+    RETURN event;
+  }
+
+  DOC <$ Waits for a complete key or end of input on a byte reader. $>
+  .read FUNCTION(@input MUT& AUTO) MUT: std::optional#key_event
+  {
+    VAR byte BYTE;
+    LOOP WHILE (input.read_byte(byte)) DO {
+      VAR next := .feed(byte);
+      IF (next.has_value()) {
+        RETURN MOVE(next);
+      }
+    }
+    RETURN .finish();
+  }
+}

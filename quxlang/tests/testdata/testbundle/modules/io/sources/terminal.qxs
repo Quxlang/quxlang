@@ -1,0 +1,54 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT system;
+
+DOC <$ Tests whether the file supports terminal or console modes.
+  An invalid reference or failed query returns false. $>
+::is_terminal INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref): BOOL
+{
+  STATIC_IF(OS_IS_WINDOWS) {
+    VAR mode U32;
+    RETURN system::windows::get_console_mode(@handle reference.descriptor.native_handle(), @mode mode<-) != 0;
+  } STATIC_ELSE {
+    VAR settings system::terminal_settings;
+    RETURN native_posix_calls::get_terminal_settings(@descriptor reference.descriptor.native_handle(), @settings settings<-) == 0;
+  }
+}
+
+DOC <$ Character cell dimensions of the visible terminal window. Pixel
+  dimensions are zero when the terminal does not report them. $>
+::terminal_dimensions STRUCT
+{
+  .rows VAR U16;
+  .columns VAR U16;
+  .pixel_width VAR U16;
+  .pixel_height VAR U16;
+}
+
+DOC <$ Queries the visible character grid of an output terminal. $>
+::terminal_size INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref DEFAULT(standard_output())): terminal_dimensions
+{
+  VAR result terminal_dimensions;
+  VAR handle := reference.descriptor.native_handle();
+  STATIC_IF(OS_IS_WINDOWS) {
+    VAR information system::windows::console_buffer_information;
+    IF (system::windows::get_console_buffer_information(@handle handle, @information information<-) == 0) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    result.columns := ((information.right AS I32) - (information.left AS I32) + 1) AS ASSUME U16;
+    result.rows := ((information.bottom AS I32) - (information.top AS I32) + 1) AS ASSUME U16;
+  } STATIC_ELSE {
+    VAR window system::terminal_window;
+    VAR status := native_posix_calls::get_terminal_window(@descriptor handle, @window window<-);
+    IF (status < 0) {
+      THROW filesystem_failure(@code posix_error_number(@result status) AS ASSUME U32);
+    }
+    result.columns := window.columns;
+    result.rows := window.rows;
+    result.pixel_width := window.pixel_width;
+    result.pixel_height := window.pixel_height;
+  }
+  RETURN result;
+}

@@ -50,7 +50,7 @@ def tcp_descriptor_limit(concurrencies):
 
 def build_binaries(qxc, work_dir, bundle, target_os, cpu):
     standard_modules = REPOSITORY / "quxlang/tests/testdata/testbundle/modules"
-    for name in ("system", "posix", "runtime", "std", "io", "net"):
+    for name in ("system", "posix", "runtime", "std", "io", "process", "net"):
         shutil.copytree(standard_modules / name, bundle / "modules" / name)
     shutil.copytree(ROOT / "modules/main", bundle / "modules/main")
     config = (ROOT / "qxcbuild.yml").read_text()

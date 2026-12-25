@@ -85,6 +85,7 @@ policy defaults for each build type.
 
 | Member | Description |
 | --- | --- |
+| [`emplace_back`](#emplace_back) | Constructs one element and returns a reference to it. |
 | [`push_back`](#push_back) | Appends one element. |
 | [`insert`](#insert) | Inserts one element before an index. |
 | [`erase`](#erase) | Removes the element at an index. |
@@ -177,12 +178,14 @@ Capacity and allocation identity have no effect on the result.
 .reserve FUNCTION(@ARG:capacity SZ) MUT: VOID
 ```
 
-`reserve` ensures that the allocation holds at least `capacity` elements. The
-function has no effect when `capacity` does not exceed the current capacity.
-Otherwise the function allocates storage for exactly `capacity` elements,
-move-constructs every element into the new storage in index order, destroys the
-moved-from elements, and releases the previous allocation. The size of the
-array does not change.
+`reserve` ensures space for at least `capacity` elements without changing
+the size. Requests within the current capacity have no effect. Growth is
+geometric. The array chooses the larger of the requested minimum and twice
+the current capacity. If doubling would overflow the allocation size, the
+array uses the requested minimum.
+
+The function move-constructs every element into the new storage in index
+order, destroys the moved-from elements, and releases the previous allocation.
 
 **Exceptions**: If an element move throws, the function destroys the elements
 constructed in the replacement allocation and releases that allocation.
@@ -213,10 +216,25 @@ not change. A completed reallocation takes effect.
 than the maximum `SZ` value.
 
 **Complexity**: Constant when the capacity suffices. A reallocation is linear in
-`size()`. Capacity growth doubles the capacity, starting from one element.
+`size()`. The first insertion into an unallocated array requests one element.
+Subsequent growth follows the [reservation policy](#reserve).
 
 **Iterator and reference validity**: A reallocation invalidates every pointer,
 reference, and iterator into the array.
+
+### `emplace_back`
+
+```quxlang
+.emplace_back FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+```
+
+The function forwards the positional and named arguments to the element constructor
+and returns a reference to the appended element. When capacity permits, construction
+takes place in the final slot. When the array must grow, the function constructs
+a temporary before relocation and moves it into the new storage. Arguments can
+therefore refer to existing elements. Reallocation invalidates references and iterators.
+An exception during construction leaves the size unchanged. A throwing move during
+relocation can modify source elements.
 
 ### `insert`
 

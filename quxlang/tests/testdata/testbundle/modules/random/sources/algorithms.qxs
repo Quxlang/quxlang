@@ -1,0 +1,36 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Fisher-Yates permutation of a mutable random-access range. $>
+::shuffle FUNCTION(@engine MUT& AUTO, @range MUT& AUTO) AUTOASYNC
+{
+  VAR first := range.BEGIN();
+  VAR count := (range.END() - first) AS ASSUME SZ;
+  LOOP WHILE (count > 1) DO {
+    VAR selected := below(@engine engine, @limit count AS U64) AS ASSUME SZ;
+    count--;
+    IF (selected != count) {
+      VAR left := first + selected;
+      VAR right := first + count;
+      left-> <-> right->;
+    }
+  }
+}
+
+DOC <$ Samples without replacement from a sized range. The output receives
+  the selected values in input order and the return value follows the last write. $>
+::sample FUNCTION(@engine MUT& AUTO, @range CONST& AUTO, @count SZ, @output AUTO(output_iterator))
+  AUTOASYNC: output_iterator
+{
+  VAR current := range.BEGIN();
+  VAR remaining := (range.END() - current) AS ASSUME SZ;
+  LOOP WHILE (remaining != 0 && count != 0) DO {
+    IF (remaining <= count || below(@engine engine, @limit remaining AS U64) < (count AS U64)) {
+      output-> := current->;
+      output++;
+      count--;
+    }
+    current++;
+    remaining--;
+  }
+  RETURN output;
+}

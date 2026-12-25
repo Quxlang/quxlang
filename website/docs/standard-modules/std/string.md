@@ -56,6 +56,7 @@ policy defaults for each build type.
 | Member | Description |
 | --- | --- |
 | [`size`](#size) | Returns the number of bytes. |
+| [`empty()`](#empty) | Tests for zero length. |
 | [`reserve`](#reserve) | Ensures a minimum capacity. |
 
 **Element access**
@@ -68,6 +69,8 @@ policy defaults for each build type.
 
 | Member | Description |
 | --- | --- |
+| [`clear()`](#clear) | Destroys all live bytes and retains capacity. |
+| [`view()` and `append`](views.md) | Accesses or appends a byte range. |
 | [`push_back`](#push_back) | Appends one byte. |
 | [`pop_back`](#pop_back) | Removes the final byte. |
 
@@ -126,6 +129,14 @@ The destructor destroys the stored bytes and releases any allocation.
 
 **Return value**: The number of bytes in the string.
 
+### `empty`
+
+`empty()` returns `TRUE` exactly when `size()` is zero. The operation takes constant time.
+
+### `clear`
+
+`clear()` destroys all bytes and sets the size to zero. The operation retains any allocated storage and invalidates existing views. The operation takes at most linear time in the previous length.
+
 ### `reserve`
 
 ```quxlang
@@ -133,9 +144,9 @@ The destructor destroys the stored bytes and releases any allocation.
 ```
 
 `reserve` ensures that the string can hold at least `capacity` bytes.
-Requests up to the current capacity have no effect. A larger request
-allocates exactly `capacity` bytes, copies the stored bytes, and releases
-any previous allocation. The size does not change.
+Requests up to the current capacity have no effect. A larger request grows
+the storage geometrically to at least the requested number of bytes, copies
+the stored bytes, and releases any previous allocation. The size does not change.
 
 **Complexity**: Linear in `size()` when a reallocation occurs.
 
@@ -146,8 +157,9 @@ any previous allocation. The size does not change.
 ```
 
 `push_back` appends `value`. When the size equals the capacity, the function
-first doubles the capacity. On a 64-bit native target, appending a seventeenth
-byte to an inline string allocates space for 32 bytes.
+reserves space for one additional byte. On a 64-bit native target, appending a
+seventeenth byte to an inline string allocates space for 32 bytes. A length
+that exceeds the range of `SZ` raises `ARITHMETIC_OVERFLOW`.
 
 **Complexity**: Constant when the capacity suffices. A reallocation is linear
 in `size()`.
@@ -169,7 +181,7 @@ in `size()`.
 ```
 
 **Return value**: A new string that contains the bytes of the left operand
-followed by the bytes of `OTHER`. Neither operand is modified.
+followed by the bytes of `OTHER`. An unrepresentable combined size raises `ARITHMETIC_OVERFLOW`.
 
 **Complexity**: Linear in the combined size.
 

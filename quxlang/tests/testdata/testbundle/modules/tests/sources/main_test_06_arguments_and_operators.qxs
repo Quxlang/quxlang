@@ -1,9 +1,11 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT process;
+
 ::jvm_command_line_synthetic_argument_test INCLUDE_IF(ARCH_IS_JVM) UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
 {
-  TEST_ASSERT(std::args::count() == 1);
-  VAR launcher std::string := std::args::at(@index 0);
+  TEST_ASSERT(process::arguments::count() == 1);
+  VAR launcher std::string := process::arguments::at(@index 0);
   TEST_ASSERT(launcher == "quxlang");
 }
 

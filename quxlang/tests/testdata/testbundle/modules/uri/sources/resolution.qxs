@@ -1,0 +1,99 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Removes literal dot segments following RFC 3986 section 5.2.4.
+  Encoded dots, repeated slashes and ordinary trailing slashes are significant. $>
+::remove_dot_segments FUNCTION(@ARG:path std::string_view): std::string
+{
+  VAR output std::string;
+  output.reserve(path.size());
+  LOOP WHILE (path.empty() == FALSE) DO {
+    IF (path.starts_with("../")) {
+      path := path.substring(@offset 3);
+    } ELSE IF (path.starts_with("./")) {
+      path := path.substring(@offset 2);
+    } ELSE IF (path.starts_with("/./")) {
+      path := path.substring(@offset 2);
+    } ELSE IF (path == "/.") {
+      output.push_back('/');
+      BREAK;
+    } ELSE IF (path.starts_with("/../") || path == "/..") {
+      LOOP WHILE (output.size() != 0) DO {
+        VAR last := output[output.size() - 1];
+        output.pop_back();
+        IF (last == '/') {
+          BREAK;
+        }
+      }
+      IF (path.size() == 3) {
+        output.push_back('/');
+        BREAK;
+      }
+      path := path.substring(@offset 3);
+    } ELSE IF (path == "." || path == "..") {
+      BREAK;
+    } ELSE {
+      VAR length SZ := 1;
+      LOOP WHILE (length < path.size() && path[length] != '/') DO {
+        length++;
+      }
+      output.append(path.substring(@offset 0, @size length));
+      path := path.substring(@offset length);
+    }
+  }
+  RETURN MOVE(output);
+}
+
+PRIVATE(MODULE) ::merge_path FUNCTION(@base CONST& reference, @path std::string_view): std::string
+{
+  VAR merged std::string;
+  IF (base.authority.has_value() && base.path.empty()) {
+    merged.push_back('/');
+  } ELSE {
+    VAR length := base.path.size();
+    LOOP WHILE (length != 0 && base.path[length - 1] != '/') DO {
+      length--;
+    }
+    merged.append(base.path.substring(@offset 0, @size length));
+  }
+  merged.append(path);
+  RETURN MOVE(merged);
+}
+
+DOC <$ Resolves a relative or absolute reference against an absolute base.
+  Scheme equality has no effect on the treatment of an explicit scheme. $>
+::resolve FUNCTION(@base std::string_view, @reference:text std::string_view): std::string
+{
+  VAR origin := parse(base);
+  IF (origin.scheme.empty()) {
+    THROW error::relative_base;
+  }
+  VAR target := parse(text);
+  VAR normalized std::string;
+  IF (target.scheme.empty() == FALSE) {
+    normalized := remove_dot_segments(target.path);
+  } ELSE {
+    target.scheme := origin.scheme;
+    IF (target.authority.has_value()) {
+      normalized := remove_dot_segments(target.path);
+    } ELSE {
+      target.authority := origin.authority;
+      IF (target.path.empty()) {
+        target.path := origin.path;
+        IF (target.query.has_value() == FALSE) {
+          target.query := origin.query;
+        }
+        RETURN target.to_string();
+      }
+      IF (target.path[0] == '/') {
+        normalized := remove_dot_segments(target.path);
+      } ELSE {
+        VAR merged := merge_path(@base origin, @path target.path);
+        normalized := remove_dot_segments(merged);
+      }
+    }
+  }
+  target.path := normalized.view();
+  RETURN target.to_string();
+}

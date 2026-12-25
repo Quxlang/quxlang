@@ -1,0 +1,173 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::color_kind ENUM [inherited DEFAULT, indexed, rgb];
+
+DOC <$ A default color selects the terminal default. An index selects
+  one of 256 palette entries. RGB components range from zero through 255. $>
+::color STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .kind VAR color_kind;
+    .first VAR U8;
+    .green VAR U8;
+    .blue VAR U8;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@index U8)
+  {
+    .kind := color_kind::indexed;
+    .first := index;
+  }
+
+  .CONSTRUCTOR FUNCTION(@red U8, @green U8, @blue U8)
+  {
+    .kind := color_kind::rgb;
+    .first := red;
+    .green := green;
+    .blue := blue;
+  }
+
+  PRIVATE(MODULE) .select FUNCTION(@output MUT& AUTO, @background BOOL) CONST
+  {
+    IF (.kind == color_kind::inherited) {
+      RETURN;
+    }
+    IF (background) {
+      std::format_value(@output output, @value ";48");
+    } ELSE {
+      std::format_value(@output output, @value ";38");
+    }
+    IF (.kind == color_kind::indexed) {
+      std::format_arguments#(";5;{}")(% [output, .first]);
+    } ELSE {
+      std::format_arguments#(";2;{};{};{}")(% [output, .first, .green, .blue]);
+    }
+  }
+}
+
+DOC <$ A style describes the complete graphic rendition. Applying it
+  resets any previous attributes before selecting the requested ones. $>
+::style STRUCT
+{
+  .foreground VAR color;
+  .background VAR color;
+  .bold VAR BOOL;
+  .faint VAR BOOL;
+  .italic VAR BOOL;
+  .underline VAR BOOL;
+  .inverse VAR BOOL;
+  .strikethrough VAR BOOL;
+
+  .apply FUNCTION(@output MUT& AUTO) CONST
+  {
+    output.write_byte(27);
+    std::format_value(@output output, @value "[0");
+    IF (.bold) {
+      std::format_value(@output output, @value ";1");
+    }
+    IF (.faint) {
+      std::format_value(@output output, @value ";2");
+    }
+    IF (.italic) {
+      std::format_value(@output output, @value ";3");
+    }
+    IF (.underline) {
+      std::format_value(@output output, @value ";4");
+    }
+    IF (.inverse) {
+      std::format_value(@output output, @value ";7");
+    }
+    IF (.strikethrough) {
+      std::format_value(@output output, @value ";9");
+    }
+    .foreground.select(@output output, @background FALSE);
+    .background.select(@output output, @background TRUE);
+    output.write_byte('m');
+  }
+}
+
+::reset_style FUNCTION(@output MUT& AUTO)
+{
+  output.write_byte(27);
+  std::format_value(@output output, @value "[0m");
+}
+
+DOC <$ Row and column start at one in the upper left corner. $>
+::cursor_to FUNCTION(@output MUT& AUTO, @row U16, @column U16)
+{
+  ASSERT(row != 0 && column != 0);
+  output.write_byte(27);
+  std::format_arguments#("[{};{}H")(% [output, row, column]);
+}
+
+DOC <$ Positive distances move down and to the right. $>
+::move_cursor FUNCTION(@output MUT& AUTO, @rows I32 DEFAULT(0), @columns I32 DEFAULT(0))
+{
+  IF (rows != 0) {
+    output.write_byte(27);
+    std::format_arguments#("[{}")(% [output, std::abs(rows AS I64)]);
+    IF (rows > 0) {
+      output.write_byte('B');
+    } ELSE {
+      output.write_byte('A');
+    }
+  }
+  IF (columns != 0) {
+    output.write_byte(27);
+    std::format_arguments#("[{}")(% [output, std::abs(columns AS I64)]);
+    IF (columns > 0) {
+      output.write_byte('C');
+    } ELSE {
+      output.write_byte('D');
+    }
+  }
+}
+
+::clear_line FUNCTION(@output MUT& AUTO)
+{
+  output.write_byte(27);
+  std::format_value(@output output, @value "[2K");
+}
+
+::clear_screen FUNCTION(@output MUT& AUTO)
+{
+  output.write_byte(27);
+  std::format_value(@output output, @value "[2J");
+}
+
+::show_cursor FUNCTION(@output MUT& AUTO, @visible BOOL)
+{
+  output.write_byte(27);
+  IF (visible) {
+    std::format_value(@output output, @value "[?25h");
+  } ELSE {
+    std::format_value(@output output, @value "[?25l");
+  }
+}
+
+::alternate_screen FUNCTION(@output MUT& AUTO, @enabled BOOL)
+{
+  output.write_byte(27);
+  IF (enabled) {
+    std::format_value(@output output, @value "[?1049h");
+  } ELSE {
+    std::format_value(@output output, @value "[?1049l");
+  }
+}
+
+::bracketed_paste FUNCTION(@output MUT& AUTO, @enabled BOOL)
+{
+  output.write_byte(27);
+  IF (enabled) {
+    std::format_value(@output output, @value "[?2004h");
+  } ELSE {
+    std::format_value(@output output, @value "[?2004l");
+  }
+}

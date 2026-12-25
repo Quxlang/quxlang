@@ -1,0 +1,126 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::error ENUM [invalid_scheme, invalid_authority, invalid_path, invalid_query, invalid_fragment, invalid_escape, relative_base];
+
+DOC <$ A data component escapes every reserved byte. The other choices
+  admit the delimiters that have structural meaning in that component. $>
+::component ENUM [data, user_info, registered_name, path_segment, path, query, fragment, form];
+
+PRIVATE(MODULE)
+{
+  ::unreserved FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN std::ascii::is_letter(value) || std::ascii::is_digit(value)
+      || value == '-' || value == '.' || value == '_' || value == '~';
+  }
+
+  ::sub_delimiter FUNCTION(@ARG:value BYTE): BOOL
+  {
+    RETURN value == '!' || value == '$' || value == '&' || value == 39 || value == '('
+      || value == ')' || value == '*' || value == '+' || value == ',' || value == ';' || value == '=';
+  }
+
+  ::literal FUNCTION(@value BYTE, @part component): BOOL
+  {
+    IF (part == component::form) {
+      RETURN std::ascii::is_letter(value) || std::ascii::is_digit(value)
+        || value == '*' || value == '-' || value == '.' || value == '_';
+    }
+    IF (unreserved(value)) {
+      RETURN TRUE;
+    }
+    IF (part == component::data) {
+      RETURN FALSE;
+    }
+    IF (sub_delimiter(value)) {
+      RETURN TRUE;
+    }
+    IF (part == component::registered_name) {
+      RETURN FALSE;
+    }
+    IF (value == ':') {
+      RETURN TRUE;
+    }
+    IF (part == component::user_info) {
+      RETURN FALSE;
+    }
+    IF (value == '@') {
+      RETURN TRUE;
+    }
+    IF (value == '/') {
+      RETURN part != component::path_segment;
+    }
+    RETURN value == '?' && (part == component::query || part == component::fragment);
+  }
+
+  ::valid_component FUNCTION(@text std::string_view, @part component): BOOL
+  {
+    VAR position SZ;
+    LOOP WHILE (position < text.size()) DO {
+      IF (text[position] == '%') {
+        IF (text.size() - position < 3 || std::ascii::is_hex_digit(text[position + 1]) == FALSE
+          || std::ascii::is_hex_digit(text[position + 2]) == FALSE) {
+          RETURN FALSE;
+        }
+        position += 3;
+      } ELSE {
+        IF (literal(@value text[position], @part part) == FALSE) {
+          RETURN FALSE;
+        }
+        position++;
+      }
+    }
+    RETURN TRUE;
+  }
+}
+
+DOC <$ Encodes individual bytes. An existing percent sign represents data. $>
+::percent_encode FUNCTION(@ARG:text std::string_view, @component:part component DEFAULT(component::data)): std::string
+{
+  VAR output std::string;
+  output.reserve(text.size());
+  LOOP VALUE(index SZ) FROM(0) UNTIL(text.size()) DO {
+    VAR value := text[index];
+    IF (literal(@value value, @part part)) {
+      output.push_back(value);
+    } ELSE IF (part == component::form && value == ' ') {
+      output.push_back('+');
+    } ELSE {
+      output.push_back('%');
+      output.push_back(std::ascii::digit_character(@ARG (value AS U8) #-- 4, @uppercase TRUE));
+      output.push_back(std::ascii::digit_character(@ARG (value AS U8) #&& 15, @uppercase TRUE));
+    }
+  }
+  RETURN MOVE(output);
+}
+
+DOC <$ Decodes exactly one layer of escapes. Only form decoding interprets
+  a literal plus as a space. The result can contain arbitrary bytes. $>
+::percent_decode FUNCTION(@ARG:text std::string_view, @form BOOL DEFAULT(FALSE)): std::string
+{
+  VAR output std::string;
+  output.reserve(text.size());
+  VAR position SZ;
+  LOOP WHILE (position < text.size()) DO {
+    VAR value := text[position];
+    position++;
+    IF (value == '%') {
+      IF (text.size() - position < 2) {
+        THROW error::invalid_escape;
+      }
+      VAR high := std::ascii::digit_value(text[position]);
+      VAR low := std::ascii::digit_value(text[position + 1]);
+      IF (high >= 16 || low >= 16) {
+        THROW error::invalid_escape;
+      }
+      value := ((high #++ 4) #|| low) AS BYTE;
+      position += 2;
+    } ELSE IF (value == '+' && form) {
+      value := ' ';
+    }
+    output.push_back(value);
+  }
+  RETURN MOVE(output);
+}

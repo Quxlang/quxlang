@@ -8,7 +8,7 @@ a fixed buffer of 16,384 bytes that is stored inside the buffering object.
 large transfers, and `io::buffered_reader` reads ahead from the file and
 supplies single bytes and lines. Both types reference an
 [`io::file_ref`](file-ref.md) and never close the file. The functions
-`io::standard_output` and `io::standard_input` return file references for
+`io::standard_output`, `io::standard_input` and `io::standard_error` return file references for
 the standard streams of the process. [`io::printf`](print.md) provides
 formatted output without an explicit writer object.
 
@@ -17,11 +17,18 @@ formatted output without an explicit writer object.
 | Entity | Description |
 | --- | --- |
 | [`standard_output`](#standard_output) | Returns a file reference for the standard output of the process. |
+| [`standard_error`](#standard_error) | Returns a file reference for the standard error stream. |
 | [`standard_input`](#standard_input) | Returns a file reference for the standard input of the process. |
 | [`buffered_writer`](#buffered_writer) | Buffers output bytes for a file managed by the caller. |
 | [`buffered_reader`](#buffered_reader) | Reads bytes and lines from a file managed by the caller. |
 
 File transfers propagate `io::operation_cancelled` on native cancellation and `io::transfer_failure` on other native failures. A nonempty write that makes zero progress throws `io::incomplete_write`.
+
+## Terminal detection
+
+`io::is_terminal(@file reference)` checks whether an [`io::file_ref`](file-ref.md) supports terminal settings. A failed query returns `FALSE`. The [`terminal` module](../terminal/index.md) supplies modes, key decoding and control sequences.
+
+`io::terminal_size(@file reference)` reports the visible grid of an output terminal. The file defaults to `io::standard_output()`. The result is an `io::terminal_dimensions` with `U16` fields `rows`, `columns`, `pixel_width` and `pixel_height`. A terminal without pixel information reports zero in both pixel fields. A failed query raises `io::filesystem_failure`.
 
 ## Standard stream functions
 
@@ -62,6 +69,10 @@ targets.
 
 **Target restrictions**: The restrictions of
 [`standard_output`](#standard_output) apply.
+
+### `standard_error`
+
+`io::standard_error()` returns a non-owning [`io::file_ref`](file-ref.md) for descriptor 2 on POSIX targets or for the Windows handle from `system::windows::get_std_handle(@kind -12)`. The target restrictions of [`standard_output`](#standard_output) apply.
 
 ## `io::buffered_writer` { #buffered_writer }
 
@@ -208,6 +219,8 @@ more bytes from the file only when the buffer is exhausted.
 | Member | Description |
 | --- | --- |
 | [`CONSTRUCTOR`](#buffered_reader-constructor) | References a file. |
+| [`buffered`, `peek_byte`, `read` and `skip`](#reader-position) | Inspect and transfer a prefix of the stream. |
+| [`read_until`](#read_until) | Reads through a chosen delimiter. |
 | [`read_byte`](#read_byte) | Supplies the next byte. |
 | [`read_line`](#read_line) | Supplies the bytes that precede the next linefeed. |
 
@@ -241,32 +254,33 @@ which is a successful transfer of zero bytes.
 
 The function propagates the file transfer exception when a refill fails.
 
+### Reader position { #reader-position }
+
+`buffered()` returns the count of unread bytes in the read-ahead buffer. `peek_byte(value)` has the output and EOF conventions of `read_byte` and leaves the logical position unchanged.
+
+`read(@buffer destination)` copies one available prefix into a nonempty `io::buffer_ref`. It returns the number of bytes delivered, or zero at EOF. An empty destination raises `io::invalid_transfer_size`. The reader can bypass its internal buffer when it holds no unread data and the destination can hold at least 16,384 bytes.
+
+`skip(count)` consumes up to `count` bytes and returns the number consumed. A short count indicates EOF.
+
+### `read_until`
+
+`read_until(@ARG field, @delimiter byte, @max_bytes limit)` clears the output, appends bytes preceding the delimiter and consumes the delimiter. The output supplies `clear()`, `size()` and `push_back(byte)`. A delimiter or a nonempty final field returns `TRUE`. An immediate EOF returns `FALSE`.
+
+The optional `SZ` limit bounds the number of data bytes and defaults to the maximum value of `SZ`. A field exactly at the limit can end with the delimiter or EOF. An additional data byte raises `io::read_limit_exceeded`. The output contains the complete prefix through the limit and the next byte is available to a subsequent read.
+
 ### `read_line`
 
 ```quxlang
-.read_line FUNCTION(@ARG:line MUT& std::dynarr#BYTE) MUT: BOOL
+.read_line FUNCTION(@ARG:line MUT& AUTO, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) MUT: BOOL
 ```
 
-The function clears `line` and then appends the bytes that precede the next
-linefeed (byte value 10). The linefeed is consumed and is not stored. Any
-other byte, including a carriage return, is stored unchanged.
-
-**Parameters**: `line` is a [`std::dynarr#BYTE`](../std/dynarr.md) that receives the
-line. Its previous contents are discarded, and its allocation is reused.
-
-**Return value**: `TRUE` when a linefeed terminated the line, or when end of
-file terminated a line that contains at least one byte. `FALSE` when end of
-file was reached before any byte was read; `line` is then empty. An empty line
-that is terminated by a linefeed yields `TRUE` with an empty `line`.
-
-**Exceptions**: The function propagates the exception of
-[`read_byte`](#read_byte).
+The operation follows [`read_until`](#read_until) with a line feed as delimiter. The destination can be a `std::string` or an `io::buffer`. A carriage return is ordinary data. An empty line terminated by a line feed returns `TRUE` with an empty destination.
 
 ## Target restrictions
 
 `buffered_writer` and `buffered_reader` carry no `INCLUDE_IF` condition; both
 types depend on the `read` and `write` member functions of
-[`io::file_ref`](file-ref.md) for the target. `standard_output` and
+[`io::file_ref`](file-ref.md) for the target. `standard_output`, `standard_error` and
 `standard_input` are declared only for Linux, BSD, macOS, and Windows targets. The
 unit test of partial-transfer recovery in `buffered_writer` runs only on macOS
 targets.
@@ -293,5 +307,3 @@ Output:
 - [`io::io_descriptor_ref`](io-descriptor-ref.md)
 - [Target Availability](../../reference/availability-and-targets.md)
 - [Exception Handling](../../reference/exceptions.md)
-
-The reader fills its read-ahead storage through `read_bytes_partial` with an explicit output count. A short available prefix is sufficient to continue parsing. EOF remains a normal false result from `read_byte` and from an empty `read_line`.

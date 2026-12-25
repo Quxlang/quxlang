@@ -1,5 +1,17 @@
 LANGUAGE QUXLANG EN 0.0;
 
+DOC <$ For a minimum above the current capacity, double the capacity when
+  the allocation fits in SZ. A larger request takes precedence. $>
+PRIVATE(MODULE) ::growth_capacity TEMPLATE(@T TYPE AUTO)
+  FUNCTION(@current SZ, @minimum SZ): SZ
+{
+  STATIC stride SZ := STATIC_CHOOSE(ARCH_IS_LAYOUTLESS, 1 AS SZ, CELLSIZEOF(T));
+  STATIC maximum SZ := ((0 AS SZ) #!!) / max(@left stride, @right 1);
+  IF (current > maximum / 2) {
+    RETURN minimum;
+  }
+  RETURN max(@left minimum, @right current * 2);
+}
 
 DOC <$
   Owns a contiguous, allocator-backed sequence of T values. Growth preserves
@@ -492,37 +504,6 @@ DOC <$
     .length VAR SZ;
     .allocated_count VAR SZ;
 
-    DOC <$
-      Grows geometrically until at least minimum elements fit without changing
-      the logical size.
-      $>
-    .ensure_capacity FUNCTION(@minimum SZ) MUT: VOID
-    {
-      IF (.allocated_count >= minimum)
-      {
-        RETURN;
-      }
-
-      VAR maximum SZ := (0 AS SZ) #!!;
-      VAR next_capacity SZ := .allocated_count;
-      IF (next_capacity == 0)
-      {
-        next_capacity := 1;
-      }
-      LOOP WHILE (next_capacity < minimum) DO
-      {
-        IF (next_capacity > maximum / (2 AS SZ))
-        {
-          next_capacity := minimum;
-        }
-        ELSE
-        {
-          next_capacity *= 2;
-        }
-      }
-      .reserve(next_capacity);
-    }
-
     DOC <$ A failed shift leaves one vacant slot between two live ranges.
       The array retains the prefix and destroys the suffix without further moves. $>
     .discard_suffix_after_gap FUNCTION(@gap SZ, @end SZ) MUT
@@ -537,7 +518,7 @@ DOC <$
     DOC <$ Moves the vacant slot from the end to index before placing the staged value. $>
     .insert_staged FUNCTION(@index SZ, @value MUT& T) MUT
     {
-      .ensure_capacity(@minimum .length + 1);
+      .reserve(.length + 1);
       VAR gap := .length;
       TRY {
         LOOP WHILE (gap > index) DO {
@@ -625,13 +606,14 @@ DOC <$
     RETURN TRUE;
   }
 
-  DOC <$ Ensures capacity elements fit without changing the logical size. $>
+  DOC <$ Grows geometrically to fit at least capacity elements without changing the size. $>
   .reserve FUNCTION(@ARG:capacity SZ) MUT: VOID
   {
     IF (capacity <= .allocated_count) {
       RETURN;
     }
 
+    capacity := growth_capacity#T(@current .allocated_count, @minimum capacity);
     VAR replacement dynarr#T;
     replacement.data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_ALLOC(@COUNT capacity);
     replacement.allocated_count := capacity;
@@ -656,18 +638,33 @@ DOC <$
     Each copied element becomes live before the next copy starts. $>
   .append FUNCTION(@source CONST=>>T, @count SZ) MUT
   {
-    .ensure_capacity(@minimum .length +? count);
+    .reserve(.length +? count);
     LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
       PLACE AT(.data[.length]) T := source[index];
       .length++;
     }
   }
 
+  DOC <$ Constructs the final element in place when capacity permits. A full
+    array stages the value before growth so arguments can name live elements. $>
+  .emplace_back FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    IF (.length == .allocated_count) {
+      VAR staged T :(...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+      .reserve(.length +? 1);
+      PLACE AT(.data[.length]) T := MOVE(staged);
+    } ELSE {
+      PLACE AT(.data[.length]) T :(...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+    }
+    .length++;
+    RETURN .back();
+  }
+
   DOC <$ Takes ownership of value before growth and moves it into the array. $>
   .push_back FUNCTION(@ARG:value T) MUT: VOID
   {
     ASSERT(.length != ((0 AS SZ) #!!), "Dynamic-array size overflow.");
-    .ensure_capacity(@minimum .length + 1);
+    .reserve(.length + 1);
     PLACE AT(.data[.length]) T := MOVE(value);
     .length++;
   }
@@ -722,7 +719,7 @@ DOC <$
     }
     IF (.length < size)
     {
-      .ensure_capacity(@minimum size);
+      .reserve(size);
       LOOP WHILE (.length < size) DO
       {
         PLACE AT(.data[.length]) T;

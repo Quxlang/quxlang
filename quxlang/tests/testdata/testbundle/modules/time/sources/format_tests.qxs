@@ -1,0 +1,50 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::format_tests NAMESPACE
+{
+  ::calendar_fields DUAL_TEST
+  {
+    VAR date := calendar::parse_date("2021-01-01");
+    VAR week := calendar::iso_week(date);
+    TEST_ASSERT(week.year == 2020 && week.week == 53 && week.weekday == 5);
+    TEST_ASSERT(calendar::format_date(week.to_date()) == "2021-01-01");
+    TEST_ASSERT(calendar::format_time(calendar::parse_time("01:02:03.4")) == "01:02:03.400000");
+    TRY {
+      calendar::parse_date("2100-02-29");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& invalid_calendar {}
+  }
+
+  ::timestamp DUAL_TEST
+  {
+    VAR value := parse_rfc3339("1970-01-01t05:29:59.999999999+05:30");
+    VAR epoch system::instant := unix::instant(@seconds 0);
+    TEST_ASSERT((value - epoch).total_nanoseconds() == -1);
+    TEST_ASSERT(format_rfc3339(value) == "1969-12-31T23:59:59.999999999Z");
+    TEST_ASSERT(format_rfc3339(@ARG value, @offset_seconds -1800) == "1969-12-31T23:29:59.999999999-00:30");
+    TEST_ASSERT(parse_rfc3339("1970-01-01T00:00:00.0000000000Z") == epoch);
+    TRY {
+      parse_rfc3339("1970-01-01T00:00:00.0000000001Z");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& inexact_time {}
+  }
+
+  ::interval_text UNIT_TEST
+  {
+    VAR interval := parse_duration("-1h2m3.004005006s");
+    TEST_ASSERT(interval.total_nanoseconds() == -3723004005006);
+    TEST_ASSERT(format_duration(interval) == "-1h2m3.004005006s");
+    TEST_ASSERT(parse_duration("1.5m3ms2us") == monotonic::microseconds(90003002));
+    VAR minimum := monotonic::nanoseconds(-9223372036854775808);
+    TEST_ASSERT(parse_duration(format_duration(minimum)) == minimum);
+    TEST_ASSERT(format_duration(unix::days(2)) == "48h");
+    TEST_ASSERT(format_duration(system::nanoseconds(0)) == "0s");
+    TRY {
+      parse_duration("0.1ns");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& inexact_time {}
+    VAR watch stopwatch;
+    TEST_ASSERT(watch.elapsed() >= monotonic::nanoseconds(0));
+    TEST_ASSERT(watch.restart() >= monotonic::nanoseconds(0));
+  }
+}

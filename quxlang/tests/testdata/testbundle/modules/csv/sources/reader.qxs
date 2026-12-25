@@ -1,0 +1,117 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::phase ENUM [initial DEFAULT, unquoted, quoted, after_quote];
+
+DOC <$ Reads complete records, including quoted fields that cross physical
+  lines and buffer boundaries. The caller owns the byte source. $>
+::reader STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    .format VAR layout;
+    .max_record_bytes VAR SZ;
+    .max_fields VAR SZ;
+    .offset VAR U64;
+
+    .start_field FUNCTION(@fields MUT& row, @index SZ) MUT
+    {
+      IF (index == .max_fields) {
+        THROW error(@code error_code::too_many_fields, @record .format.record, @field index, @offset .offset);
+      }
+      IF (index < fields.size()) {
+        fields[index].clear();
+      } ELSE {
+        fields.emplace_back();
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@delimiter BYTE DEFAULT(','), @strict_width BOOL DEFAULT(TRUE),
+    @max_record_bytes SZ DEFAULT((0 AS SZ) #!!), @max_fields SZ DEFAULT((0 AS SZ) #!!))
+    :> .format:(@delimiter delimiter, @strict_width strict_width),
+      .max_record_bytes:(@OTHER max_record_bytes), .max_fields:(@OTHER max_fields)
+  {
+  }
+
+  DOC <$ Reuses the destination fields. End of input before the first byte
+    returns false and preserves the last row. An error can leave a partial row. $>
+  .read FUNCTION(@input MUT& AUTO, @row:fields MUT& row) MUT: BOOL
+  {
+    VAR byte BYTE;
+    IF (input.read_byte(byte) == FALSE) {
+      RETURN FALSE;
+    }
+    VAR start := .offset;
+    VAR index SZ;
+    .start_field(@fields fields, @index index);
+    VAR state phase;
+    LOOP DO {
+      IF (state != phase::quoted && (byte == '\n' || byte == '\r')) {
+        .offset++;
+        IF (byte == '\r') {
+          IF (input.read_byte(byte) == FALSE || byte != '\n') {
+            THROW error(@code error_code::invalid_line_ending, @record .format.record, @field index, @offset .offset - 1);
+          }
+          .offset++;
+        }
+        BREAK;
+      }
+      IF (.offset - start == (.max_record_bytes AS U64)) {
+        THROW error(@code error_code::record_too_large, @record .format.record, @field index, @offset .offset);
+      }
+      .offset++;
+      IF (state == phase::quoted) {
+        IF (byte == '"') {
+          state := phase::after_quote;
+        } ELSE {
+          fields[index].push_back(byte);
+        }
+      } ELSE IF (byte == .format.delimiter) {
+        index++;
+        .start_field(@fields fields, @index index);
+        state := phase::initial;
+      } ELSE IF (byte == '"') {
+        IF (state == phase::unquoted) {
+          THROW error(@code error_code::misplaced_quote, @record .format.record, @field index, @offset .offset - 1);
+        }
+        IF (state == phase::after_quote) {
+          fields[index].push_back(byte);
+        }
+        state := phase::quoted;
+      } ELSE {
+        IF (state == phase::after_quote) {
+          THROW error(@code error_code::trailing_data, @record .format.record, @field index, @offset .offset - 1);
+        }
+        fields[index].push_back(byte);
+        state := phase::unquoted;
+      }
+      IF (input.read_byte(byte) == FALSE) {
+        IF (state == phase::quoted) {
+          THROW error(@code error_code::unterminated_quote, @record .format.record, @field index, @offset .offset);
+        }
+        BREAK;
+      }
+    }
+    VAR count := index + 1;
+    .format.check_width(@count count, @offset .offset);
+    fields.resize(count);
+    .format.complete(@count count);
+    RETURN TRUE;
+  }
+}
+
+DOC <$ Parses a complete in-memory byte range into independently owned rows. $>
+::parse FUNCTION(@ARG:input io::buffer_const_ref, @KWARGS:options ...): table
+{
+  VAR source io::byte_reader :(@input input);
+  VAR parser reader :(...FORWARD PACK(options));
+  VAR rows table;
+  VAR fields row;
+  LOOP WHILE (parser.read(@input source, @row fields)) DO {
+    rows.push_back(MOVE(fields));
+  }
+  RETURN MOVE(rows);
+}

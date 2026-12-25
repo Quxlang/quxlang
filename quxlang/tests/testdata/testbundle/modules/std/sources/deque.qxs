@@ -1,0 +1,214 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Segments give constant-time indexing and preserve element addresses
+  when either end grows. Only the ring of segment owners moves during
+  reallocation. Each element destructor must complete without throwing. $>
+::deque TEMPLATE(@T TYPE AUTO, @block_size:extent VALUE SZ) ENABLE_IF(extent > 0) STRUCT
+{
+  PRIVATE(CLASS)
+  {
+    ::array_type ALIAS deque#(@T T, @block_size extent);
+
+    DOC <$ The segment owns raw slots. The deque manages element lifetimes. $>
+    ::segment STRUCT MOVE_ONLY
+    {
+      .slots VAR MUT=>>TYPED_STORAGE(T);
+
+      .CONSTRUCTOR FUNCTION()
+      {
+        .slots := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_ALLOC(@COUNT extent);
+      }
+
+      .CONSTRUCTOR FUNCTION(@OTHER TEMP& segment) NOEXCEPT
+      {
+        .slots <-> OTHER.slots;
+      }
+
+      .DESTRUCTOR FUNCTION()
+      {
+        IF (.slots??) {
+          RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_DEALLOC(@PTR .slots, @COUNT extent);
+        }
+      }
+    }
+
+    .blocks VAR ring_buffer#segment;
+    .first VAR SZ;
+    .length VAR SZ;
+  }
+
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& array_type)
+  {
+    VAR copy array_type;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(OTHER.length) DO {
+      copy.emplace_back(@OTHER OTHER[index]);
+    }
+    THIS <-> copy;
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& array_type)
+  {
+    .blocks <-> OTHER.blocks;
+    .first <-> OTHER.first;
+    .length <-> OTHER.length;
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    .clear();
+  }
+
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .length;
+  }
+
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .length == 0;
+  }
+
+  .emplace_front FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    IF (.first == 0) {
+      .blocks.reserve(.blocks.size() +? 1);
+      .blocks.emplace_front();
+      .first := extent;
+    }
+    DEFER {
+      IF (.first == extent) {
+        .blocks.pop_front();
+        .first := 0;
+      }
+    }
+    VAR item := PLACE AT(.blocks.front().slots[.first - 1]) T :(
+      ...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+    .first--;
+    .length++;
+    RETURN item->;
+  }
+
+  .emplace_back FUNCTION(%...values TT, @KWARGS ...) MUT: MUT& T
+  {
+    VAR offset := (.first + .length) % extent;
+    IF (offset == 0) {
+      .blocks.reserve(.blocks.size() +? 1);
+      .blocks.emplace_back();
+    }
+    VAR pending := offset == 0;
+    DEFER {
+      IF (pending) {
+        .blocks.pop_back();
+      }
+    }
+    VAR item := PLACE AT(.blocks.back().slots[offset]) T :(
+      ...FORWARD PACK(values), ...FORWARD PACK(KWARGS));
+    .length++;
+    pending := FALSE;
+    RETURN item->;
+  }
+
+  .push_front FUNCTION(@ARG:value AUTO& T) MUT
+  {
+    .emplace_front(@OTHER FORWARD(value));
+  }
+
+  .push_front FUNCTION(@ARG:value T) MUT PRIORITY(-1)
+  {
+    .push_front(MOVE(value));
+  }
+
+  .push_back FUNCTION(@ARG:value AUTO& T) MUT
+  {
+    .emplace_back(@OTHER FORWARD(value));
+  }
+
+  .push_back FUNCTION(@ARG:value T) MUT PRIORITY(-1)
+  {
+    .push_back(MOVE(value));
+  }
+
+  .pop_front FUNCTION() MUT
+  {
+    ASSERT(.length > 0);
+    DESTROY AT(.blocks.front().slots[.first]) T;
+    .length--;
+    .first++;
+    IF (.first == extent || .length == 0) {
+      .blocks.pop_front();
+      .first := 0;
+    }
+  }
+
+  .pop_back FUNCTION() MUT
+  {
+    ASSERT(.length > 0);
+    .length--;
+    VAR offset := (.first + .length) % extent;
+    DESTROY AT(.blocks.back().slots[offset]) T;
+    IF (offset == 0 || .length == 0) {
+      .blocks.pop_back();
+    }
+    IF (.length == 0) {
+      .first := 0;
+    }
+  }
+
+  .clear FUNCTION() MUT
+  {
+    LOOP WHILE (.length != 0) DO {
+      .pop_back();
+    }
+  }
+
+  .OPERATOR[] FUNCTION(%index SZ, @THIS AUTO& THISTYPE): AUTO& T
+  {
+    ASSERT(index < .length);
+    VAR offset := .first + index;
+    RETURN PUN .blocks[offset / extent].slots[offset % extent] AS T;
+  }
+
+  .front FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[0];
+  }
+
+  .back FUNCTION(@THIS AUTO& THISTYPE): AUTO& T
+  {
+    RETURN THIS[.length - 1];
+  }
+
+  ::iterator ALIAS indexed_iterator#(@owner array_type, @T T, @writable TRUE);
+
+  .BEGIN FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@sequence THIS<-, @position 0);
+  }
+
+  .END FUNCTION() MUT: iterator
+  {
+    RETURN iterator(@sequence THIS<-, @position .length);
+  }
+
+  ::const_iterator ALIAS indexed_iterator#(@owner array_type, @T T, @writable FALSE);
+
+  .BEGIN FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@sequence THIS<-, @position 0);
+  }
+
+  .END FUNCTION() CONST: const_iterator
+  {
+    RETURN const_iterator(@sequence THIS<-, @position .length);
+  }
+}
+
+DOC <$ The default segment holds up to 512 bytes of elements, or a
+  single element for larger types. $>
+::deque TEMPLATE(@T TYPE AUTO)
+  ALIAS deque#(@T T, @block_size STATIC_CHOOSE(ARCH_IS_LAYOUTLESS, 32 AS SZ,
+    STATIC_CHOOSE(SIZEOF(T) == 0 || SIZEOF(T) > 512, 1 AS SZ, (512 AS SZ) / SIZEOF(T))));

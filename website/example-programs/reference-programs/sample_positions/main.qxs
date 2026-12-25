@@ -1,0 +1,18 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT random;
+
+::main FUNCTION(): I32
+{
+  VAR engine random::splitmix64 :(@seed 42);
+  VAR records [6]I32 :[1, 2, 3, 4, 5, 6];
+  VAR selected [3]I32;
+  VAR end := random::sample(@engine engine, @range records, @count selected.SIZE(), @output selected[&0]);
+  VAR current := selected[&0];
+  LOOP WHILE (current != end) DO {
+    io::printfln#("record {number}")(@number current->);
+    current++;
+  }
+  RETURN 0;
+}

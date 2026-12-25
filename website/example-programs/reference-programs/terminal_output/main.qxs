@@ -1,0 +1,25 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT terminal;
+
+::main FUNCTION(): I32
+{
+  VAR destination := io::standard_output();
+  IF (io::is_terminal(@file destination) == FALSE) {
+    io::println("Build summary");
+    RETURN 0;
+  }
+
+  VAR mode terminal::output_mode :(@file destination);
+  VAR writer io::buffered_writer := destination AS io::buffered_writer;
+  VAR title terminal::style;
+  title.bold := TRUE;
+  title.foreground := terminal::color(@index 33);
+  title.apply(@output writer);
+  writer.write("Build summary");
+  terminal::reset_style(@output writer);
+  writer.write_byte('\n');
+  writer.flush();
+  RETURN 0;
+}

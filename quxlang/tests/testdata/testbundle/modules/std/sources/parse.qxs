@@ -1,0 +1,59 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ A malformed token, an unsupported radix and a numeric range failure
+  identify distinct errors in a whole-string conversion. $>
+::parse_error ENUM [invalid_input, invalid_base, overflow, underflow];
+
+PRIVATE(MODULE)
+{
+  ::accumulate_integer TEMPLATE(@T TYPE AUTO)
+    FUNCTION(@text string_view, @position SZ, @base U8, @negative BOOL): T
+  {
+    VAR value T;
+    VAR radix := base AS ASSUME T;
+    LOOP WHILE (position < text.size()) DO {
+      VAR digit := ascii::digit_value(text[position]);
+      IF (digit >= base) {
+        THROW parse_error::invalid_input;
+      }
+      value *=? radix;
+      IF (negative) {
+        value -=? digit AS ASSUME T;
+      } ELSE {
+        value +=? digit AS ASSUME T;
+      }
+      position++;
+    }
+    RETURN value;
+  }
+}
+
+DOC <$ Parses a complete integer token with a radix from 2 through 36.
+  A leading plus is optional. Only signed types accept a minus sign. $>
+::parse_integer TEMPLATE(@T TYPE AUTO) ENABLE_IF(IS_INTEGRAL(T))
+  FUNCTION(@ARG:text string_view, @base U8 DEFAULT(10)): T
+{
+  IF (base < 2 || base > 36) {
+    THROW parse_error::invalid_base;
+  }
+  IF (text.empty()) {
+    THROW parse_error::invalid_input;
+  }
+  VAR negative := text[0] == '-';
+  VAR position SZ;
+  IF (negative || text[0] == '+') {
+    IF (text.size() == 1 || (negative && IS_SIGNED(T) == FALSE)) {
+      THROW parse_error::invalid_input;
+    }
+    position++;
+  }
+  TRY {
+    STATIC_IF(BITS(T) < 8) {
+      RETURN accumulate_integer#I16(@text text, @position position, @base base, @negative negative) AS CHECKED T;
+    } STATIC_ELSE {
+      RETURN accumulate_integer#T(@text text, @position position, @base base, @negative negative);
+    }
+  } CATCH failure CONST& ARITHMETIC_OVERFLOW {
+    THROW parse_error::overflow;
+  }
+}

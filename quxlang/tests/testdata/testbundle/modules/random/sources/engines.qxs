@@ -1,0 +1,88 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ SplitMix64 by Sebastiano Vigna. Every seed selects a starting
+  position in the same full-period sequence of 64-bit words. $>
+::splitmix64 STRUCT
+{
+  PRIVATE(CLASS) .state VAR U64;
+
+  .CONSTRUCTOR FUNCTION(@seed U64)
+  {
+    .state := seed;
+  }
+
+  .next FUNCTION() MUT: U64
+  {
+    .state += 11400714819323198485;
+    VAR value := .state;
+    value := (value #^^ (value #-- 30)) * 13787848793156543929;
+    value := (value #^^ (value #-- 27)) * 10723151780598845931;
+    RETURN value #^^ (value #-- 31);
+  }
+}
+
+DOC <$ The xoshiro256** 1.0 generator by David Blackman and Sebastiano Vigna.
+  Four successive SplitMix64 outputs initialize the state, including for seed zero. $>
+::xoshiro256 STRUCT
+{
+  PRIVATE(CLASS) .state VAR [4]U64;
+
+  .CONSTRUCTOR FUNCTION(@seed U64)
+  {
+    VAR initial splitmix64 :(@seed seed);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      .state[index] := initial.next();
+    }
+  }
+
+  .next FUNCTION() MUT: U64
+  {
+    VAR result := ((.state[1] * 5) #+% 7) * 9;
+    VAR shifted := .state[1] #++ 17;
+    .state[2] #^^= .state[0];
+    .state[3] #^^= .state[1];
+    .state[1] #^^= .state[2];
+    .state[0] #^^= .state[3];
+    .state[2] #^^= shifted;
+    .state[3] #+%= 45;
+    RETURN result;
+  }
+
+  DOC <$ Advances by 2^128 steps to partition a sequence into independent work ranges. $>
+  .jump FUNCTION() MUT
+  {
+    VAR polynomial [4]U64 :[1733541517147835066, 15395012609548302636, 12202545078643706282, 4155657270789760540];
+    VAR result [4]U64;
+    LOOP ITEM(word) IN(polynomial) DO {
+      LOOP VALUE(bit SZ) FROM(0) UNTIL(64) DO {
+        IF (((word #-- bit) #&& 1) != 0) {
+          LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+            result[index] #^^= .state[index];
+          }
+        }
+        .next();
+      }
+    }
+    .state := result;
+  }
+}
+
+DOC <$ Writes complete words in low-byte-first order. A partial last
+  word consumes one draw and discards its unused high bytes. $>
+::fill_bytes FUNCTION(@engine MUT& AUTO, @output std::span#BYTE)
+{
+  VAR position SZ;
+  LOOP WHILE (position < output.size()) DO {
+    VAR word U64 := engine.next();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      output[position] := word AS PARTIAL U8 AS BYTE;
+      position++;
+      IF (position == output.size()) {
+        RETURN;
+      }
+      word #--= 8;
+    }
+  }
+}

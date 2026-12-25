@@ -1,0 +1,229 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT system;
+
+::lock_mode ENUM [shared, exclusive DEFAULT];
+
+DOC <$ Each guard references an open file. The caller keeps the file open
+  and coordinates operations on the same lock through the guard. $>
+::file_lock INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS lock_guard#(@ranged FALSE);
+
+DOC <$ A nonempty byte range may extend beyond the current end of the file. $>
+::range_lock INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) ALIAS lock_guard#(@ranged TRUE);
+
+PRIVATE(MODULE) ::lock_guard INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  TEMPLATE(@ranged VALUE BOOL) STRUCT MOVE_ONLY
+{
+  PRIVATE(MODULE)
+  {
+    ::guard_type ALIAS lock_guard#(@ranged ranged);
+    .descriptor VAR io_descriptor_ref;
+    .event INCLUDE_IF(OS_IS_WINDOWS) VAR ADDRESS;
+    .offset INCLUDE_IF(ranged) VAR U64;
+    .length INCLUDE_IF(ranged) VAR U64;
+
+    .range INCLUDE_IF(ranged) FUNCTION(@offset U64, @size U64) MUT
+    {
+      IF (size == 0 || size > 9223372036854775807 || offset > 9223372036854775808 - size) {
+        THROW invalid_transfer_size();
+      }
+      .offset := offset;
+      .length := size;
+    }
+
+    .change INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@unlock VALUE BOOL)
+      FUNCTION(@file io_descriptor_ref, @mode lock_mode, @wait BOOL) MUT: U32
+    {
+      STATIC_IF(unlock == FALSE) {
+        .event := system::windows::create_event(@attributes NULL, @manual_reset 1, @initial_state 0, @name NULL);
+        IF (.event!?) {
+          RETURN system::windows::get_last_error();
+        }
+      }
+      VAR request system::windows::overlapped;
+      // The low bit suppresses completion-port delivery for this operation.
+      request.event := .event + (1 AS SZ);
+      VAR length U64 := (0 AS U64) #!!;
+      STATIC_IF(ranged) {
+        length := .length;
+        request.offset := .offset AS PARTIAL U32;
+        request.offset_high := (.offset #-- 32) AS ASSUME U32;
+      }
+      VAR handle := file.native_handle();
+      VAR transferred U32;
+      VAR accepted I32;
+      STATIC_IF(unlock) {
+        accepted := system::windows::unlock_file(@handle handle, @reserved 0,
+          @length_low length AS PARTIAL U32, @length_high (length #-- 32) AS ASSUME U32, @overlapped request<-);
+      } STATIC_ELSE {
+        VAR flags U32;
+        IF (mode == lock_mode::exclusive) {
+          flags := 2; // LOCKFILE_EXCLUSIVE_LOCK
+        }
+        IF (wait == FALSE) {
+          flags #||= 1; // LOCKFILE_FAIL_IMMEDIATELY
+        }
+        accepted := system::windows::lock_file(@handle handle, @flags flags, @reserved 0,
+          @length_low length AS PARTIAL U32, @length_high (length #-- 32) AS ASSUME U32, @overlapped request<-);
+      }
+      VAR code := complete_file_call(@accepted accepted, @handle handle, @request request, @transferred transferred);
+      IF (unlock || code != 0) {
+        system::windows::close_handle(@handle .event);
+        .event := NULL;
+      }
+      RETURN code;
+    }
+
+    .change INCLUDE_IF(OS_IS_WINDOWS == FALSE) TEMPLATE(@unlock VALUE BOOL)
+      FUNCTION(@file io_descriptor_ref, @mode lock_mode, @wait BOOL) MUT: U32
+    {
+      LOOP DO {
+        VAR result I32;
+        STATIC_IF(ranged) {
+          VAR record system::file_lock_record;
+          record.offset := .offset AS ASSUME I64;
+          record.length := .length AS ASSUME I64;
+          VAR command := native_posix_calls::set_record_lock;
+          STATIC_IF(unlock) {
+            record.type := native_posix_calls::unlock_record;
+          } STATIC_ELSE {
+            IF (mode == lock_mode::exclusive) {
+              record.type := native_posix_calls::exclusive_record;
+            } ELSE {
+              record.type := native_posix_calls::shared_record;
+            }
+            IF (wait) {
+              command := native_posix_calls::wait_record_lock;
+            }
+          }
+          result := native_posix_calls::control_record_lock(@descriptor file.native_handle(), @command command, @record record<-);
+        } STATIC_ELSE {
+          VAR operation I32 := 8; // LOCK_UN
+          STATIC_IF(unlock == FALSE) {
+            operation := 1; // LOCK_SH
+            IF (mode == lock_mode::exclusive) {
+              operation := 2; // LOCK_EX
+            }
+            IF (wait == FALSE) {
+              operation #||= 4; // LOCK_NB
+            }
+          }
+          result := native_posix_calls::lock_file(@descriptor file.native_handle(), @operation operation);
+        }
+        IF (result == 0) {
+          RETURN 0;
+        }
+        VAR code := posix_error_number(@result result);
+        IF (code != 4) { // EINTR
+          RETURN code AS ASSUME U32;
+        }
+      }
+    }
+
+    .acquire FUNCTION(@file:reference file_ref, @mode lock_mode, @wait BOOL) MUT: BOOL
+    {
+      VAR code := THIS.change#(@unlock FALSE)(@file reference.descriptor, @mode mode, @wait wait);
+      IF (code != 0) {
+        STATIC would_block U32 := STATIC_CHOOSE(OS_IS_WINDOWS, 33 AS U32,
+          STATIC_CHOOSE(OS_IS_LINUX, 11 AS U32, 35 AS U32));
+        IF (wait == FALSE && (code == would_block || (ranged && OS_IS_BSD && code == 13))) {
+          RETURN FALSE;
+        }
+        THROW filesystem_failure(@code code);
+      }
+      .descriptor := reference.descriptor;
+      RETURN TRUE;
+    }
+
+    .release FUNCTION() MUT: U32
+    {
+      IF (.descriptor.is_valid() == FALSE) {
+        RETURN 0;
+      }
+      VAR code := THIS.change#(@unlock TRUE)(@file .descriptor, @mode lock_mode::exclusive, @wait FALSE);
+      .descriptor := io_descriptor_ref();
+      RETURN code;
+    }
+
+    .swap FUNCTION(@ARG:other MUT& guard_type) MUT
+    {
+      .descriptor <-> other.descriptor;
+      STATIC_IF(OS_IS_WINDOWS) {
+        .event <-> other.event;
+      }
+      STATIC_IF(ranged) {
+        .offset <-> other.offset;
+        .length <-> other.length;
+      }
+    }
+
+    .CONSTRUCTOR FUNCTION()
+    {
+    }
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(ranged == FALSE) FUNCTION(@file:reference file_ref, @mode lock_mode DEFAULT(lock_mode::exclusive))
+  {
+    .acquire(@file reference, @mode mode, @wait TRUE);
+  }
+
+  .CONSTRUCTOR INCLUDE_IF(ranged)
+    FUNCTION(@file:reference file_ref, @offset U64, @size U64, @mode lock_mode DEFAULT(lock_mode::exclusive))
+  {
+    .range(@offset offset, @size size);
+    .acquire(@file reference, @mode mode, @wait TRUE);
+  }
+
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& guard_type)
+  {
+    .swap(OTHER);
+  }
+
+  .OPERATOR:= FUNCTION(@OTHER TEMP& guard_type) MUT
+  {
+    VAR incoming guard_type := MOVE(OTHER);
+    .swap(incoming);
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    .release();
+  }
+
+  .owns_lock FUNCTION() CONST: BOOL
+  {
+    RETURN .descriptor.is_valid();
+  }
+
+  DOC <$ Releases the lock and reports native failures. $>
+  .unlock FUNCTION() MUT
+  {
+    VAR code := .release();
+    IF (code != 0) {
+      THROW filesystem_failure(@code code);
+    }
+  }
+}
+
+DOC <$ An empty result denotes contention. Other failures raise filesystem_failure. $>
+::try_file_lock INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref, @mode lock_mode DEFAULT(lock_mode::exclusive)): std::optional#file_lock
+{
+  VAR guard file_lock;
+  IF (guard.acquire(@file reference, @mode mode, @wait FALSE)) {
+    RETURN MOVE(guard);
+  }
+  RETURN NULL;
+}
+
+::try_range_lock INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
+  FUNCTION(@file:reference file_ref, @offset U64, @size U64, @mode lock_mode DEFAULT(lock_mode::exclusive)): std::optional#range_lock
+{
+  VAR guard range_lock;
+  guard.range(@offset offset, @size size);
+  IF (guard.acquire(@file reference, @mode mode, @wait FALSE)) {
+    RETURN MOVE(guard);
+  }
+  RETURN NULL;
+}

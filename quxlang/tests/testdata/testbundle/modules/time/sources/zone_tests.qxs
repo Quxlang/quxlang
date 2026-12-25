@@ -1,0 +1,67 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::zone_tests NAMESPACE
+{
+  ::transition_boundaries UNIT_TEST
+  {
+    VAR eastern time_zone :(@posix "EST5EDT,M3.2.0,M11.1.0");
+    VAR spring := parse_rfc3339("2024-03-10T07:00:00Z") AS CHECKED unix::instant;
+    TEST_ASSERT(eastern.info_at(spring - unix::seconds(1)).offset_seconds == -18000);
+    TEST_ASSERT(eastern.info_at(spring).offset_seconds == -14400 && eastern.info_at(spring).daylight);
+    TEST_ASSERT(calendar::format_iso8601(eastern.to_local(spring)) == "2024-03-10T03:00:00");
+    TRY {
+      eastern.to_unix(calendar::parse_iso8601("2024-03-10T02:30:00"));
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& zone_error {
+      TEST_ASSERT(failure == zone_error::nonexistent_time);
+    }
+    VAR fold := calendar::parse_iso8601("2024-11-03T01:30:00");
+    TRY {
+      eastern.to_unix(fold);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& zone_error {
+      TEST_ASSERT(failure == zone_error::ambiguous_time);
+    }
+    VAR before := eastern.to_unix(@ARG fold, @choose ambiguity::earliest);
+    VAR after := eastern.to_unix(@ARG fold, @choose ambiguity::latest);
+    TEST_ASSERT((after - before) == unix::hours(1));
+    TEST_ASSERT(eastern.info_at(before).abbreviation == "EDT" && eastern.info_at(after).abbreviation == "EST");
+  }
+
+  ::recurrence_rules UNIT_TEST
+  {
+    VAR summer := parse_rfc3339("2056-01-01T12:00:00Z") AS CHECKED unix::instant;
+    VAR winter := parse_rfc3339("2056-07-01T12:00:00Z") AS CHECKED unix::instant;
+    VAR southern time_zone :(@posix "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0");
+    TEST_ASSERT(southern.info_at(summer).offset_seconds == 39600);
+    TEST_ASSERT(southern.info_at(winter).offset_seconds == 37800);
+    VAR julian time_zone :(@posix "STD0DST,J60/0,300/2");
+    VAR leap := parse_rfc3339("2024-02-29T12:00:00Z") AS CHECKED unix::instant;
+    TEST_ASSERT(julian.info_at(leap).daylight == FALSE && julian.info_at(leap + unix::days(1)).daylight);
+    VAR constant time_zone :(@offset_seconds 20700);
+    TEST_ASSERT(constant.to_unix(constant.to_local(summer)) == summer);
+  }
+
+  ::binary_zone UNIT_TEST
+  {
+    VAR bytes std::string := "TZif";
+    LOOP VALUE(index SZ) FROM(0) UNTIL(35) DO {
+      bytes.push_back(0);
+    }
+    bytes.push_back(1);
+    bytes.append("\0\0\0");
+    bytes.push_back(4);
+    bytes.append("\0\0\0\0\0\0UTC\0");
+    VAR zone time_zone :(@tzif bytes);
+    bytes.clear();
+    TEST_ASSERT(zone.info_at(unix::instant(@seconds -1)).abbreviation == "UTC");
+    TRY {
+      VAR short time_zone :(@tzif "TZif");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& zone_error {
+      TEST_ASSERT(failure == zone_error::invalid_data);
+    }
+  }
+}

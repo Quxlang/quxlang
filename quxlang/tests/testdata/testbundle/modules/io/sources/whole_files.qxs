@@ -109,25 +109,7 @@ DOC <$ The result contains the file prefix through the first EOF or max_bytes,
   FUNCTION(@path CONST& std::string, @max_bytes SZ DEFAULT((0 AS SZ) #!!)): buffer
 {
   VAR input := open_read(@path path);
-  VAR bytes buffer;
-  VAR block SZ := 8192;
-  LOOP WHILE (bytes.size() < max_bytes) DO {
-    VAR offset := bytes.size();
-    IF (block > max_bytes - offset) {
-      block := max_bytes - offset;
-    }
-    bytes.resize(offset + block);
-    VAR count SZ;
-    input.read_bytes(@buffer_ref buffer_ref(@data bytes[&offset], @size block), @read_count count);
-    IF (count < block) {
-      bytes.resize(offset + count);
-      BREAK;
-    }
-    IF (block < 65536) {
-      block *= 2;
-    }
-  }
-  RETURN MOVE(bytes);
+  RETURN read_all(@input input, @max_bytes max_bytes);
 }
 
 DOC <$ The function creates or truncates the destination, writes the complete view and checks the final close. $>
@@ -178,20 +160,7 @@ DOC <$ The destination must be absent. The copy transfers file contents in bound
 {
   VAR input := open_read(@path source);
   VAR output := open_create_new(@path destination);
-  VAR block buffer;
-  block.resize(65536);
-  VAR total U64;
-  LOOP DO {
-    VAR count SZ;
-    input.read_bytes(@buffer_ref buffer_ref(@buffer block), @read_count count);
-    IF (count != 0) {
-      output.write_bytes(@buffer_ref buffer_const_ref(@data block[&0], @size count));
-      total += count AS U64;
-    }
-    IF (count != block.size()) {
-      BREAK;
-    }
-  }
+  VAR total := copy_stream(@input input, @output output);
   close_output(@output output);
   RETURN total;
 }

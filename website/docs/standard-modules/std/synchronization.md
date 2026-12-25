@@ -1,10 +1,9 @@
 # Synchronization primitives
 
-Module `std` · source file `synchronization.qxs`
+Module `std` · source files `synchronization.qxs` and `coordination.qxs`
 
-The source file `synchronization.qxs` declares the blocking synchronization
-primitives of module `std`: three mutex types, a condition variable, and a
-counting semaphore. Every primitive is process-local and blocks the calling
+Module `std` provides mutexes, a condition variable, a counting semaphore,
+a latch and a reusable barrier. Every primitive is process-local and blocks the calling
 native thread. The primitives coordinate threads created by
 [`std::thread`](thread.md) and are the basis of
 [`std::synchronized_pointer_queue`](synchronized-pointer-queue.md),
@@ -22,10 +21,13 @@ single objects is provided by the language-level
 | [`std::unfair_mutex`](mutexes.md#stdunfair_mutex) | `ALIAS` | The process-local mutex of the runtime module, shared with the allocator. |
 | [`std::condition_variable`](condition-variable.md) | `STRUCT ROOTED` | A condition variable that operates with any type that supplies `lock` and `unlock`. |
 | [`std::semaphore`](semaphore.md) | `STRUCT ROOTED` | A counting semaphore composed of an `ordering_mutex` and a `condition_variable`. |
+| [`std::latch`](coordination.md#stdlatch) | `STRUCT ROOTED` | A countdown that opens once. |
+| [`std::barrier`](coordination.md#stdbarrier) | `STRUCT ROOTED` | A reusable rendezvous for a group of threads. |
+| [`std::reader_writer_mutex`](coordination.md#stdreader_writer_mutex) | `STRUCT ROOTED` | A lock that grants shared or exclusive access. |
 
 ## Common properties
 
-Every structure in this file is declared `ROOTED`. A `ROOTED` structure has
+Every structure in these files is declared `ROOTED`. A `ROOTED` structure has
 neither a copy constructor nor a move constructor, so an object of one of these
 types remains at the address at which it was constructed. A declaration that
 copies or moves one of these objects is rejected at compile time. The blocking

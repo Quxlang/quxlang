@@ -1,0 +1,76 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE) ::argument_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) NAMESPACE
+{
+  DOC <$ Each copied argument has the same bytes as its stable null-terminated process view. $>
+  ::native_views UNIT_TEST
+  {
+    VAR count := arguments::count();
+    TEST_ASSERT(count > 0);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR address := arguments::address_at(@index index);
+      VAR value := arguments::at(@index index);
+      TEST_ASSERT(address?? && address == arguments::address_at(@index index));
+      VAR bytes := RUNTIME_MODULE::command_argument_bytes(@index index);
+      LOOP VALUE(position SZ) FROM(0) UNTIL(value.size()) DO {
+        TEST_ASSERT(value[position] == bytes[position]);
+      }
+      TEST_ASSERT(bytes[value.size()] == 0);
+    }
+  }
+
+  ::environment_lookup UNIT_TEST
+  {
+    VAR child command :(@executable arguments::at(@index 0));
+    child.argument("--test-filter=child_environment_marker");
+    child.argument("--test-filter=environment_child");
+    child.environment.emplace();
+    child.environment.value().push_back("QUXLANG_TEST_EMPTY=");
+    child.environment.value().push_back("QUXLANG_TEST_NAME=a=b");
+    TEST_ASSERT(child.run().success());
+    TRY {
+      environment::get("INVALID=NAME");
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code != 0);
+    }
+  }
+
+  ::environment_child UNIT_TEST
+  {
+    IF (arguments::count() == 3 && arguments::at(@index 1) == "--test-filter=child_environment_marker") {
+      VAR snapshot := environment::entries();
+      TEST_ASSERT(environment::get("QUXLANG_TEST_EMPTY").value().size() == 0);
+      TEST_ASSERT(environment::get("QUXLANG_TEST_NAME").value() == "a=b");
+      TEST_ASSERT(environment::get("QUXLANG_TEST").has_value() == FALSE);
+      VAR found BOOL;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(snapshot.size()) DO {
+        IF (snapshot[index] == "QUXLANG_TEST_NAME=a=b") {
+          snapshot[index] := "QUXLANG_TEST_NAME=changed";
+          found := TRUE;
+        }
+      }
+      TEST_ASSERT(found && environment::get("QUXLANG_TEST_NAME").value() == "a=b");
+    }
+  }
+
+  DOC <$ The count excludes the terminating null pointer even when the environment is empty. $>
+  ::environment_views INCLUDE_IF(OS_IS_LINUX || OS_IS_BSD) UNIT_TEST
+  {
+    VAR entries IBC CONST=>>ADDRESS;
+    STATIC_IF(OS_IS_BSD) {
+      entries := RUNTIME_MODULE::bsd_environment;
+    } STATIC_ELSE {
+      entries := RUNTIME_MODULE::linux_environment;
+    }
+    VAR count := environment::count();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+      VAR entry := environment::at(@index index);
+      TEST_ASSERT(entry?? && entry == entries[index]);
+    }
+    TEST_ASSERT(entries[count]!?);
+    TEST_ASSERT(environment::count() == count);
+  }
+}

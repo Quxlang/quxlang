@@ -1,0 +1,105 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+
+PRIVATE(MODULE) ::casing ENUM [lower, upper, fold];
+
+PRIVATE(MODULE)
+{
+  DOC <$ The common ASCII range requires no table access. $>
+  ::simple TEMPLATE(@mode VALUE casing) FUNCTION(@ARG:scalar U32): U32
+  {
+    IF (scalar < 128) {
+      VAR byte := scalar AS ASSUME U8 AS BYTE;
+      STATIC_IF(mode == casing::upper) {
+        RETURN std::ascii::to_upper(byte) AS U8 AS U32;
+      } STATIC_ELSE {
+        RETURN std::ascii::to_lower(byte) AS U8 AS U32;
+      }
+    }
+    IF (is_scalar(scalar) == FALSE) {
+      THROW io::invalid_unicode();
+    }
+    VAR result U32;
+    STATIC_IF(mode == casing::lower) {
+      result := tables::lookup#(@key_size 4)(@source tables::lower, @count tables::lower_count, @key scalar AS U64);
+    } STATIC_ELSE STATIC_IF(mode == casing::upper) {
+      result := tables::lookup#(@key_size 4)(@source tables::upper, @count tables::upper_count, @key scalar AS U64);
+    } STATIC_ELSE {
+      result := tables::lookup#(@key_size 4)(@source tables::fold, @count tables::fold_count, @key scalar AS U64);
+    }
+    IF (result == 0) {
+      RETURN scalar;
+    }
+    RETURN result;
+  }
+
+  ::full TEMPLATE(@mode VALUE casing) FUNCTION(@ARG:scalar U32): U32
+  {
+    VAR result U32;
+    IF (scalar >= 128) {
+      STATIC_IF(mode == casing::lower) {
+        result := tables::lookup#(@key_size 4)(@source tables::full_lower, @count tables::full_lower_count, @key scalar AS U64);
+      } STATIC_ELSE STATIC_IF(mode == casing::upper) {
+        result := tables::lookup#(@key_size 4)(@source tables::full_upper, @count tables::full_upper_count, @key scalar AS U64);
+      } STATIC_ELSE {
+        result := tables::lookup#(@key_size 4)(@source tables::full_fold, @count tables::full_fold_count, @key scalar AS U64);
+      }
+    }
+    IF (result == 0) {
+      RETURN simple#(@mode mode)(scalar);
+    }
+    RETURN result;
+  }
+
+  DOC <$ The final-sigma rule skips case-ignorable scalars on either side. $>
+  ::followed_by_cased FUNCTION(@input io::buffer_const_ref, @position SZ): BOOL
+  {
+    LOOP WHILE (position < input.size) DO {
+      VAR point := io::read_utf8(@input input, @position position);
+      VAR properties := tables::properties(point);
+      IF ((properties #&& tables::case_ignorable_mask) == 0) {
+        RETURN (properties #&& tables::cased_mask) != 0;
+      }
+    }
+    RETURN FALSE;
+  }
+
+  ::convert_case TEMPLATE(@mode VALUE casing) FUNCTION(@ARG:input io::buffer_const_ref): std::string
+  {
+    VAR output std::string_writer;
+    output.text.reserve(input.size);
+    VAR position SZ;
+    VAR preceded_by_cased BOOL;
+    LOOP WHILE (position < input.size) DO {
+      VAR scalar := io::read_utf8(@input input, @position position);
+      VAR value := full#(@mode mode)(scalar);
+      STATIC_IF(mode == casing::lower) {
+        IF (scalar == 931 && preceded_by_cased && followed_by_cased(@input input, @position position) == FALSE) {
+          value := 962;
+        }
+        VAR properties := tables::properties(scalar);
+        IF ((properties #&& tables::case_ignorable_mask) == 0) {
+          preceded_by_cased := (properties #&& tables::cased_mask) != 0;
+        }
+      }
+      VAR mapped tables::mapping :(@value value);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(mapped.count) DO {
+        io::write_utf8(@scalar mapped[index], @output output);
+      }
+    }
+    VAR result MUT& std::string := output.text;
+    RETURN MOVE(result);
+  }
+}
+
+DOC <$ Each simple mapping converts one scalar to one scalar. $>
+::to_lower ALIAS simple#(@mode casing::lower);
+::to_upper ALIAS simple#(@mode casing::upper);
+::simple_case_fold ALIAS simple#(@mode casing::fold);
+
+DOC <$ Full Unicode casing can expand a single scalar into several scalars. $>
+::lowercase ALIAS convert_case#(@mode casing::lower);
+::uppercase ALIAS convert_case#(@mode casing::upper);
+::case_fold ALIAS convert_case#(@mode casing::fold);

@@ -1,0 +1,162 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::invalid_duration STRUCT
+{
+}
+
+PRIVATE(MODULE)
+{
+  ::nanoseconds_per_unit FUNCTION(@ARG:unit std::string_view): I128
+  {
+    IF (unit == "ns") {
+      RETURN 1;
+    }
+    IF (unit == "us" || unit == "µs") {
+      RETURN 1000;
+    }
+    IF (unit == "ms") {
+      RETURN 1000000;
+    }
+    IF (unit == "s") {
+      RETURN 1000000000;
+    }
+    IF (unit == "m") {
+      RETURN 60000000000;
+    }
+    IF (unit == "h") {
+      RETURN 3600000000000;
+    }
+    IF (unit == "d") {
+      RETURN 86400000000000;
+    }
+    THROW invalid_duration();
+  }
+
+  DOC <$ Each supported unit contains fewer than 10^14 nanoseconds.
+    Multiplication by a decimal fraction of up to 18 digits fits I128. $>
+  ::duration_part FUNCTION(@text std::string_view, @position MUT& SZ): I128
+  {
+    VAR start := position;
+    VAR whole I128;
+    LOOP WHILE (position < text.size() && std::ascii::is_digit(text[position])) DO {
+      whole := whole *? 10 +? (std::ascii::digit_value(text[position]) AS I128);
+      position++;
+    }
+    VAR present := position != start;
+    VAR fraction I128;
+    VAR divisor I128 := 1;
+    IF (position < text.size() && text[position] == '.') {
+      position++;
+      LOOP WHILE (position < text.size() && std::ascii::is_digit(text[position])) DO {
+        present := TRUE;
+        IF (divisor < 1000000000000000000) {
+          fraction := fraction * 10 + (std::ascii::digit_value(text[position]) AS I128);
+          divisor *= 10;
+        } ELSE IF (text[position] != '0') {
+          THROW inexact_time();
+        }
+        position++;
+      }
+    }
+    IF (present == FALSE) {
+      THROW invalid_duration();
+    }
+    VAR unit_start := position;
+    LOOP WHILE (position < text.size() && text[position] != '.' && std::ascii::is_digit(text[position]) == FALSE) DO {
+      position++;
+    }
+    VAR scale := nanoseconds_per_unit(text.substring(@offset unit_start, @size position - unit_start));
+    VAR partial := fraction * scale;
+    IF (partial % divisor != 0) {
+      THROW inexact_time();
+    }
+    RETURN (whole *? scale) +? (partial / divisor);
+  }
+}
+
+DOC <$ A single leading sign applies to every part. Each part consists
+  of a decimal magnitude and an explicit unit. $>
+::parse_duration FUNCTION(@ARG:text std::string_view): monotonic::duration
+{
+  IF (text.empty()) {
+    THROW invalid_duration();
+  }
+  VAR negative := text[0] == '-';
+  VAR position SZ;
+  IF (negative || text[0] == '+') {
+    position++;
+  }
+  IF (position == text.size()) {
+    THROW invalid_duration();
+  }
+  IF (text.size() - position == 1 && text[position] == '0') {
+    RETURN monotonic::nanoseconds(0);
+  }
+  VAR total I128;
+  LOOP WHILE (position < text.size()) DO {
+    total +=? duration_part(@text text, @position position);
+  }
+  IF (negative) {
+    total := 0 - total;
+  }
+  RETURN monotonic::nanoseconds(total AS CHECKED I64);
+}
+
+DOC <$ Produces an exact duration in hours, minutes and seconds with
+  one leading sign and up to nine fractional digits. $>
+::format_duration FUNCTION(@ARG:value AUTO(duration_type)): std::string
+{
+  VAR count I128;
+  STATIC_IF(SAME_TYPES(duration_type, unix::duration)) {
+    count := (value.total_seconds() AS I128) * 1000000000;
+  } STATIC_ELSE {
+    count := value.total_nanoseconds();
+  }
+  VAR result std::string;
+  VAR magnitude U128 := count AS PARTIAL U128;
+  IF (count < 0) {
+    magnitude := 0 - magnitude;
+    result.push_back('-');
+  }
+  VAR hours := magnitude / 3600000000000;
+  VAR minutes := (magnitude / 60000000000) % 60;
+  VAR seconds := (magnitude / 1000000000) % 60;
+  VAR fraction := (magnitude % 1000000000) AS ASSUME U32;
+  IF (hours != 0) {
+    result.append(std::fmt#("{}h")(% [hours]));
+  }
+  IF (minutes != 0) {
+    result.append(std::fmt#("{}m")(% [minutes]));
+  }
+  IF (seconds != 0 || fraction != 0 || magnitude == 0) {
+    result.append(std::fmt#("{}")(% [seconds]));
+    append_fraction(@text result, @nanoseconds fraction);
+    result.push_back('s');
+  }
+  RETURN MOVE(result);
+}
+
+DOC <$ Measures intervals on the monotonic clock. $>
+::stopwatch INCLUDE_IF(IS_FUNCTUM_CALLABLE_WITH(monotonic::now)) STRUCT
+{
+  PRIVATE(CLASS) .start VAR monotonic::instant;
+
+  .CONSTRUCTOR FUNCTION() :> .start:(@OTHER monotonic::now())
+  {
+  }
+
+  .elapsed FUNCTION() CONST: monotonic::duration
+  {
+    RETURN monotonic::now() - .start;
+  }
+
+  .restart FUNCTION() MUT: monotonic::duration
+  {
+    VAR next := monotonic::now();
+    VAR elapsed := next - .start;
+    .start := next;
+    RETURN elapsed;
+  }
+}

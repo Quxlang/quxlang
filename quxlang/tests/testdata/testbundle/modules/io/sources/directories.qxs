@@ -22,6 +22,19 @@ DOC <$ A directory entry owns a single filename. A filesystem may report an unkn
 
 ::directory_entries ALIAS std::dynarr#directory_entry;
 
+DOC <$ Decodes a range of UTF-16 code units supplied by the Windows API.
+  An unpaired surrogate raises invalid_unicode. $>
+::string_from_utf16 INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@data CONST=>>U16, @size SZ): std::string
+{
+  IF (size == 0) {
+    RETURN std::string();
+  }
+  VAR bytes buffer;
+  bytes.resize(size *? 3);
+  VAR length := convert_windows_spelling(@data data, @size size, @output bytes[&0], @capacity bytes.size());
+  RETURN std::string(@view std::string_view(@data bytes[&0], @size length));
+}
+
 PRIVATE(MODULE)
 {
   ::path_bytes INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
@@ -49,17 +62,6 @@ PRIVATE(MODULE)
       THROW filesystem_failure(@code code);
     }
     RETURN length AS ASSUME SZ;
-  }
-
-  ::windows_spelling INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@data CONST=>>U16, @size SZ): std::string
-  {
-    IF (size == 0) {
-      RETURN std::string();
-    }
-    VAR bytes buffer;
-    bytes.resize(size *? 3);
-    VAR length := convert_windows_spelling(@data data, @size size, @output bytes[&0], @capacity bytes.size());
-    RETURN path_bytes(@data bytes[&0], @size length);
   }
 
   ::set_directory_entry INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS)
@@ -358,7 +360,7 @@ DOC <$ The returned path names the process working directory at the time of the 
       THROW filesystem_failure(@code system::windows::get_last_error());
     }
     IF ((length AS SZ) < units.size()) {
-      RETURN native_path(windows_spelling(@data units[&0], @size length AS SZ));
+      RETURN native_path(string_from_utf16(@data units[&0], @size length AS SZ));
     }
     units.resize(length AS SZ);
   }

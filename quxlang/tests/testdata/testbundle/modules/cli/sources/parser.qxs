@@ -1,0 +1,201 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT process;
+IMPORT std;
+
+PRIVATE(MODULE) ::valid_name FUNCTION(@ARG:name std::string_view): BOOL
+{
+  IF (name.empty() || name[0] == '-') {
+    RETURN FALSE;
+  }
+  LOOP VALUE(index SZ) FROM(0) UNTIL(name.size()) DO {
+    VAR value := name[index];
+    IF (std::ascii::is_letter(value) == FALSE && std::ascii::is_digit(value) == FALSE
+      && value != '-' && value != '_') {
+      RETURN FALSE;
+    }
+  }
+  RETURN TRUE;
+}
+
+DOC <$ Owns the declarations for one command. Options and positional
+  arguments share a namespace. A command with subcommands routes its
+  first operand to a child parser. $>
+::parser STRUCT
+{
+  PRIVATE(MODULE)
+  {
+    .program VAR std::string;
+    .description VAR std::string;
+    .entries VAR std::dynarr#declaration;
+    .children VAR std::dynarr#parser;
+
+    .check_name FUNCTION(@name std::string_view, @short_name BYTE) CONST
+    {
+      IF (valid_name(name) == FALSE ||
+        (short_name != 0 && std::ascii::is_letter(short_name) == FALSE && std::ascii::is_digit(short_name) == FALSE)) {
+        THROW error(@code error_code::invalid_declaration, @name name);
+      }
+      LOOP ITEM(existing) IN(.entries) DO {
+        IF (existing.name.view() == name || (short_name != 0 && existing.short_name == short_name)) {
+          THROW error(@code error_code::duplicate_name, @name name);
+        }
+      }
+    }
+  }
+
+  .CONSTRUCTOR FUNCTION(@program std::string, @description std::string DEFAULT(std::string()),
+    @automatic_help BOOL DEFAULT(TRUE))
+    :> .program:(@OTHER MOVE(program)), .description:(@OTHER MOVE(description))
+  {
+    IF (automatic_help) {
+      .add_option(@name "help", @short_name 'h', @kind kind::help, @description "Show this help.");
+    }
+  }
+
+  .add_option FUNCTION(@name std::string, @kind:type kind DEFAULT(kind::flag),
+    @short_name BYTE DEFAULT(0), @required BOOL DEFAULT(FALSE), @repeatable BOOL DEFAULT(FALSE),
+    @description std::string DEFAULT(std::string())) MUT
+  {
+    .check_name(@name name, @short_name short_name);
+    IF (type == kind::help && (required || repeatable)) {
+      THROW error(@code error_code::invalid_declaration, @name name);
+    }
+    VAR entry declaration;
+    entry.name := MOVE(name);
+    entry.kind := type;
+    entry.short_name := short_name;
+    entry.required := required;
+    entry.repeatable := repeatable;
+    entry.description := MOVE(description);
+    .entries.push_back(MOVE(entry));
+  }
+
+  .add_positional FUNCTION(@name std::string, @kind:type kind DEFAULT(kind::text),
+    @required BOOL DEFAULT(TRUE), @repeatable BOOL DEFAULT(FALSE),
+    @description std::string DEFAULT(std::string())) MUT
+  {
+    .check_name(@name name, @short_name 0);
+    IF (type == kind::flag || type == kind::help || .children.empty() == FALSE) {
+      THROW error(@code error_code::invalid_declaration, @name name);
+    }
+    LOOP ITEM(existing) IN(.entries) DO {
+      IF (existing.positional && (existing.repeatable || (required && existing.required == FALSE))) {
+        THROW error(@code error_code::invalid_declaration, @name name);
+      }
+    }
+    VAR entry declaration;
+    entry.name := MOVE(name);
+    entry.kind := type;
+    entry.required := required;
+    entry.repeatable := repeatable;
+    entry.positional := TRUE;
+    entry.description := MOVE(description);
+    .entries.push_back(MOVE(entry));
+  }
+
+  .add_command FUNCTION(@ARG:child parser) MUT
+  {
+    IF (valid_name(child.program) == FALSE) {
+      THROW error(@code error_code::invalid_declaration, @name child.program);
+    }
+    LOOP ITEM(entry) IN(.entries) DO {
+      IF (entry.positional) {
+        THROW error(@code error_code::invalid_declaration, @name child.program);
+      }
+    }
+    LOOP ITEM(existing) IN(.children) DO {
+      IF (existing.program == child.program) {
+        THROW error(@code error_code::duplicate_name, @name child.program);
+      }
+    }
+    .children.push_back(MOVE(child));
+  }
+
+  DOC <$ Produces help text without writing to a standard stream. $>
+  .help FUNCTION() CONST: std::string
+  {
+    VAR output std::string := "Usage: ";
+    output.append(.program);
+    LOOP ITEM(entry) IN(.entries) DO {
+      IF (entry.positional == FALSE) {
+        output.append(" [options]");
+        BREAK;
+      }
+    }
+    IF (.children.empty() == FALSE) {
+      output.append(" <command>");
+    }
+    LOOP ITEM(entry) IN(.entries) DO {
+      IF (entry.positional) {
+        IF (entry.required) {
+          output.append(" <");
+        } ELSE {
+          output.append(" [");
+        }
+        output.append(entry.name);
+        IF (entry.repeatable) {
+          output.append("...");
+        }
+        IF (entry.required) {
+          output.push_back('>');
+        } ELSE {
+          output.push_back(']');
+        }
+      }
+    }
+    output.push_back(10);
+    IF (.description.empty() == FALSE) {
+      output.append(.description);
+      output.push_back(10);
+    }
+    LOOP ITEM(entry) IN(.entries) DO {
+      entry.write_description(@output output);
+    }
+    IF (.children.empty() == FALSE) {
+      output.append("Commands\n");
+      LOOP ITEM(child) IN(.children) DO {
+        output.append("  ");
+        output.append(child.program);
+        output.append("  ");
+        output.append(child.description);
+        output.push_back(10);
+      }
+    }
+    RETURN MOVE(output);
+  }
+
+  DOC <$ The explicit range starts with the first user argument. $>
+  .parse FUNCTION(@arguments CONST& AUTO) CONST: result
+  {
+    VAR state scanner :(@root THIS);
+    LOOP ITEM(token) IN(arguments) DO {
+      state.consume(@text token);
+      IF (state.parsed.help.has_value()) {
+        BREAK;
+      }
+    }
+    RETURN state.finish();
+  }
+
+  DOC <$ Command argument zero identifies the launcher and is excluded. $>
+  .parse FUNCTION() CONST: result
+  {
+    VAR state scanner :(@root THIS);
+    VAR index SZ := 1;
+    VAR count := process::arguments::count();
+    LOOP WHILE (index < count) DO {
+      STATIC_IF(ARCH_IS_JVM) {
+        VAR token := process::arguments::at(@index index);
+        state.consume(@text token);
+      } STATIC_ELSE {
+        state.consume(@text process::arguments::view_at(@index index));
+      }
+      IF (state.parsed.help.has_value()) {
+        BREAK;
+      }
+      index++;
+    }
+    RETURN state.finish();
+  }
+}

@@ -139,6 +139,8 @@ authentication tags uses [`crypto::equal_bytes`](../crypto/index.md).
 .CONSTRUCTOR FUNCTION()
 .CONSTRUCTOR FUNCTION(@buffer:bytes CONST& buffer)
 .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
+.CONSTRUCTOR FUNCTION(@OTHER CONST& std::string)
+.CONSTRUCTOR FUNCTION(@OTHER std::string_view)
 .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
 .CONSTRUCTOR FUNCTION(@OTHER CONST& buffer_ref)
 .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
@@ -151,7 +153,7 @@ pointer-and-size constructor,
 default initialization, and subrange operations have the same range, lifetime,
 and bounds contracts as `buffer_ref`. Subranges retain constant access.
 The `STRING_CONSTANT` constructor references the entire literal, including
-embedded zeros. The [content comparison](#content_equals) accepts a literal
+embedded zeros. The string and string-view constructors reference the complete current byte range without copying it. The source storage must outlive the reference. The [content comparison](#content_equals) accepts a literal
 through this conversion.
 
 The converting constructor copies the range from a mutable `buffer_ref`. The

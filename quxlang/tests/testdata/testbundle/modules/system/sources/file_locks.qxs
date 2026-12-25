@@ -1,0 +1,110 @@
+LANGUAGE QUXLANG EN 0.0;
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::lock_file FUNCTION(@descriptor I32, @operation I32): I32
+  {
+    STATIC number SZ := filesystem_number(@generic 32, @x64 73, @x86 143, @arm 143, @powerpc 143, @sparc 131, @z_arch 143);
+    RETURN filesystem_call(@number number, @first descriptor AS PARTIAL U32 AS SZ,
+      @second operation AS ASSUME SZ, @third 0, @fourth 0, @fifth 0);
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::lock_file EXTERN_PROCEDURE["/usr/lib/libSystem.B.dylib":"flock"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation I32; RETURN I32);
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::lock_file EXTERN_PROCEDURE["libc":"flock"]
+    CALLABLE CALLCONV CCALL(@descriptor I32, @operation I32; RETURN I32);
+}
+
+::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
+{
+  ::lock_file EXTERN_PROCEDURE["kernel32":"LockFileEx"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @flags U32, @reserved U32,
+      @length_low U32, @length_high U32, @overlapped MUT->overlapped; RETURN I32);
+
+  ::unlock_file EXTERN_PROCEDURE["kernel32":"UnlockFileEx"]
+    CALLABLE CALLCONV CCALL(@handle ADDRESS, @reserved U32,
+      @length_low U32, @length_high U32, @overlapped MUT->overlapped; RETURN I32);
+}
+
+DOC <$ POSIX range locks use signed 64-bit positions relative to the
+  beginning of the file. Their native record layout follows fcntl. $>
+::file_lock_record INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) IBC_STRUCT
+{
+  .type INCLUDE_IF(OS_IS_LINUX) VAR I16;
+  .whence INCLUDE_IF(OS_IS_LINUX) VAR I16;
+  .offset VAR I64;
+  .length VAR I64;
+  .process VAR I32;
+  .type INCLUDE_IF(OS_IS_LINUX == FALSE) VAR I16;
+  .whence INCLUDE_IF(OS_IS_LINUX == FALSE) VAR I16;
+  .system_id INCLUDE_IF(OS_IS_FREEBSD) VAR I32;
+}
+
+::linux INCLUDE_IF(OS_IS_LINUX) NAMESPACE
+{
+  ::shared_record STATIC I16 := STATIC_CHOOSE(ARCH_IS_SPARC64, 1 AS I16, 0 AS I16);
+  ::exclusive_record STATIC I16 := STATIC_CHOOSE(ARCH_IS_SPARC64, 2 AS I16, 1 AS I16);
+  ::unlock_record STATIC I16 := STATIC_CHOOSE(ARCH_IS_SPARC64, 3 AS I16, 2 AS I16);
+  ::set_record_lock STATIC I32 := 37; // F_OFD_SETLK
+  ::wait_record_lock STATIC I32 := 38; // F_OFD_SETLKW
+
+  ::control_record_lock FUNCTION(@descriptor I32, @command I32, @record MUT->file_lock_record): I32
+  {
+    STATIC number SZ := filesystem_number(@generic 25, @x64 72, @x86 221, @arm 221, @powerpc 55, @sparc 92, @z_arch 55);
+    RETURN filesystem_call(@number number, @first descriptor AS PARTIAL U32 AS SZ, @second command AS ASSUME SZ,
+      @third (IBC_GETADDR(@PTR record) - NULL) AS SZ, @fourth 0, @fifth 0);
+  }
+}
+
+::macos INCLUDE_IF(OS_IS_MACOS) NAMESPACE
+{
+  ::shared_record STATIC I16 := 1;
+  ::exclusive_record STATIC I16 := 3;
+  ::unlock_record STATIC I16 := 2;
+  ::set_record_lock STATIC I32 := 90; // F_OFD_SETLK
+  ::wait_record_lock STATIC I32 := 91; // F_OFD_SETLKW
+
+  DOC <$ The variadic argument to fcntl is a pointer to the lock record. $>
+  ::control_record_lock ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @command I32, @record MUT->file_lock_record; RETURN I32)
+  {
+    SUB SP, SP, 32
+    STP X29, X30, [SP, 16]
+    ADD X29, SP, 16
+    STR X2, [SP]
+    BL PROCEDURE_REF("CCALL", fcntl_variadic!$[0])
+    LDP X29, X30, [SP, 16]
+    ADD SP, SP, 32
+    RET
+  }
+
+  ::control_record_lock ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @command I32, @record MUT->file_lock_record; RETURN I32)
+  {
+    XOR EAX, EAX
+    JMP PROCEDURE_REF("CCALL", fcntl_variadic!$[0])
+  }
+}
+
+PRIVATE(MODULE) ::bsd_bindings INCLUDE_IF(OS_IS_BSD) NAMESPACE
+{
+  ::shared_record STATIC I16 := 1;
+  ::exclusive_record STATIC I16 := 3;
+  ::unlock_record STATIC I16 := 2;
+  ::set_record_lock STATIC I32 := STATIC_CHOOSE(OS_IS_FREEBSD, 12 AS I32, 8 AS I32);
+  ::wait_record_lock STATIC I32 := STATIC_CHOOSE(OS_IS_FREEBSD, 13 AS I32, 9 AS I32);
+
+  ::control_record_lock ASM_PROCEDURE X64
+    CALLABLE CALLCONV CCALL(@descriptor I32, @command I32, @record MUT->file_lock_record; RETURN I32)
+  {
+    XOR EAX, EAX
+    JMP PROCEDURE_REF("CCALL", fcntl_variadic!$[0])
+  }
+}

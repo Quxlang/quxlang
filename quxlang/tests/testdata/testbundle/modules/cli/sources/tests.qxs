@@ -1,0 +1,84 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT process;
+IMPORT std;
+
+PRIVATE(MODULE) ::parser_tests NAMESPACE
+{
+  ::typed_options UNIT_TEST
+  {
+    VAR program parser :(@program "tool", @description "Test program");
+    program.add_option(@name "verbose", @short_name 'v', @repeatable TRUE);
+    program.add_option(@name "threads", @short_name 'j', @kind kind::unsigned_integer, @required TRUE);
+    program.add_option(@name "gain", @kind kind::real);
+    program.add_option(@name "offset", @kind kind::integer);
+    program.add_option(@name "label", @kind kind::text);
+    program.add_positional(@name "files", @repeatable TRUE);
+    VAR tokens [8]std::string_view :["-vvj3", "--gain=1.25", "--offset", "-10", "--label=", "input", "--", "-output"];
+    VAR options := program.parse(@arguments tokens);
+    TEST_ASSERT(options.count("verbose") == 2 && options.get#BOOL("verbose"));
+    TEST_ASSERT(options.get#U64("threads") == 3 && options.get#I64("offset") == -10);
+    TEST_ASSERT(options.get#F64("gain") == 1.25 && options.get#std::string("label").empty());
+    TEST_ASSERT(options.get#std::string(@ARG "files", @occurrence 1) == "-output");
+    TEST_ASSERT(options.count("absent") == 0 && options.arguments[4].index == 2);
+  }
+
+  ::commands UNIT_TEST
+  {
+    VAR tool parser :(@program "tool");
+    VAR launch parser :(@program "launch");
+    launch.add_option(@name "target", @kind kind::text, @required TRUE);
+    tool.add_option(@name "verbose");
+    tool.add_command(MOVE(launch));
+    VAR tokens [3]std::string :["--verbose", "launch", "--target=arm"];
+    VAR options := tool.parse(@arguments tokens);
+    tokens[2].clear();
+    TEST_ASSERT(options.commands[0] == "launch" && options.arguments[1].depth == 1);
+    TEST_ASSERT(options.get#std::string("target") == "arm");
+    VAR help [2]std::string_view :["launch", "-h"];
+    VAR request := tool.parse(@arguments help);
+    TEST_ASSERT(request.help.value().view().contains("--target TEXT"));
+  }
+
+  ::diagnostics UNIT_TEST
+  {
+    VAR tool parser :(@program "tool");
+    tool.add_option(@name "count", @short_name 'c', @kind kind::integer, @required TRUE);
+    VAR tokens [1]std::string_view :["--count"];
+    TRY {
+      tool.parse(@arguments tokens);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == error_code::missing_value && failure.name == "count" && failure.index == 0);
+    }
+    tokens[0] := "-c9223372036854775808";
+    TRY {
+      tool.parse(@arguments tokens);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == error_code::out_of_range);
+    }
+    tokens[0] := "--unknown";
+    TRY {
+      tool.parse(@arguments tokens);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == error_code::unknown_option);
+    }
+    TRY {
+      tool.add_option(@name "other", @short_name 'c');
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& error {
+      TEST_ASSERT(failure.code == error_code::duplicate_name);
+    }
+  }
+
+  ::launcher_excluded UNIT_TEST
+  {
+    VAR tool parser :(@program "tool");
+    tool.add_positional(@name "files", @repeatable TRUE, @required FALSE);
+    IF (process::arguments::count() == 1) {
+      TEST_ASSERT(tool.parse().arguments.empty());
+    }
+  }
+}

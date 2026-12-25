@@ -1,0 +1,193 @@
+LANGUAGE QUXLANG EN 0.0;
+
+PRIVATE(MODULE) ::floating NAMESPACE
+{
+  // The leading part has 32 fractional bits. Multiplication by an integer
+  // binary64 exponent is exact, including at the subnormal boundary.
+  ::ln2_high STATIC F64 := 0.69314718036912381649017333984375;
+  ::ln2_low STATIC F64 := 0.0000000001908214929270587816144265680755001343602552541206 AS APPROXIMATE F64;
+
+  DOC <$ The reduced exponent lies within half of ln(2) of zero.
+    Horner evaluation uses the reciprocal factorials through degree fifteen. $>
+  ::reduced_exp FUNCTION(@ARG:value F64): F64
+  {
+    VAR polynomial F64 := ((1.0 AS F64) / 1307674368000.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 87178291200.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 6227020800.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 479001600.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 39916800.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 3628800.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 362880.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 40320.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 5040.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 720.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 120.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 24.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 6.0);
+    polynomial := polynomial * value + ((1.0 AS F64) / 2.0);
+    polynomial := polynomial * value + 1.0;
+    polynomial := polynomial * value + 1.0;
+    RETURN polynomial;
+  }
+
+  DOC <$ Normalizes a positive finite input to a significand between
+    1/sqrt(2) and sqrt(2). The odd logarithm series then has |z| < 0.172. $>
+  ::logarithm STRUCT
+  {
+    .power VAR I32;
+    .remainder VAR F64;
+
+    .CONSTRUCTOR FUNCTION(@value F64)
+    {
+      VAR bits := binary64::encode(value);
+      IF ((bits #-- 52) == 0) {
+        bits := binary64::encode(value * 18014398509481984.0);
+        .power := -54;
+      }
+      .power += ((bits #-- 52) AS ASSUME I32) - 1023;
+      VAR normalized := binary64::decode((bits #&& fraction) #|| 4607182418800017408);
+      IF (normalized > numbers::sqrt2) {
+        normalized *= 0.5;
+        .power++;
+      }
+      VAR ratio := (normalized - 1.0) / (normalized + 1.0);
+      VAR square := ratio * ratio;
+      VAR polynomial F64 := ((1.0 AS F64) / 21.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 19.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 17.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 15.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 13.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 11.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 9.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 7.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 5.0);
+      polynomial := polynomial * square + ((1.0 AS F64) / 3.0);
+      polynomial := polynomial * square + 1.0;
+      .remainder := (2.0 * ratio) * polynomial;
+    }
+  }
+
+  ::log_boundary FUNCTION(@ARG:value F64): F64
+  {
+    IF (value == 0.0) {
+      RETURN binary64::decode(infinity #|| sign);
+    }
+    IF (value < 0.0) {
+      RETURN binary64::decode(nan);
+    }
+    RETURN value;
+  }
+}
+
+DOC <$ Computes exp(value) as 2^k times an exponential on a small interval. $>
+::exp FUNCTION(@ARG:value F64): F64
+{
+  IF (is_nan(value)) {
+    RETURN value;
+  }
+  IF (value > 710.0) {
+    RETURN binary64::decode(floating::infinity);
+  }
+  IF (value < -746.0) {
+    RETURN 0.0;
+  }
+  VAR power := floating::nearest_integer(value / numbers::ln2);
+  VAR multiplier := power AS APPROXIMATE F64;
+  VAR reduced := (value - multiplier * floating::ln2_high) - multiplier * floating::ln2_low;
+  RETURN floating::scale(@value floating::reduced_exp(reduced), @exponent power);
+}
+
+::exp2 FUNCTION(@ARG:value F64): F64
+{
+  IF (is_nan(value)) {
+    RETURN value;
+  }
+  IF (value >= 1024.0) {
+    RETURN binary64::decode(floating::infinity);
+  }
+  IF (value <= -1075.0) {
+    RETURN 0.0;
+  }
+  VAR power := floating::nearest_integer(value);
+  VAR reduced := (value - (power AS APPROXIMATE F64)) * numbers::ln2;
+  RETURN floating::scale(@value floating::reduced_exp(reduced), @exponent power);
+}
+
+DOC <$ Returns the natural logarithm. Zero gives negative infinity.
+  Negative inputs give a quiet NaN. $>
+::log FUNCTION(@ARG:value F64): F64
+{
+  IF (value <= 0.0 || is_finite(value) == FALSE) {
+    RETURN floating::log_boundary(value);
+  }
+  VAR parts floating::logarithm :(@value value);
+  VAR exponent := parts.power AS APPROXIMATE F64;
+  RETURN exponent * floating::ln2_high + (parts.remainder + exponent * floating::ln2_low);
+}
+
+::log2 FUNCTION(@ARG:value F64): F64
+{
+  IF (value <= 0.0 || is_finite(value) == FALSE) {
+    RETURN floating::log_boundary(value);
+  }
+  VAR parts floating::logarithm :(@value value);
+  RETURN (parts.power AS APPROXIMATE F64) + (parts.remainder / numbers::ln2);
+}
+
+::log10 FUNCTION(@ARG:value F64): F64
+{
+  RETURN log(value) / numbers::ln10;
+}
+
+DOC <$ Raises base to exponent. A finite negative base requires an integral
+  exponent. Integral powers of modest size use exponentiation by squaring. $>
+::pow FUNCTION(@base F64, @exponent F64): F64
+{
+  IF (exponent == 0.0 || base == 1.0) {
+    RETURN 1.0;
+  }
+  IF (is_nan(base) || is_nan(exponent)) {
+    RETURN binary64::decode(floating::nan);
+  }
+  VAR magnitude := abs(base);
+  IF (is_infinite(exponent)) {
+    IF (magnitude == 1.0) {
+      RETURN 1.0;
+    }
+    IF ((magnitude > 1.0) == (exponent > 0.0)) {
+      RETURN binary64::decode(floating::infinity);
+    }
+    RETURN 0.0;
+  }
+  VAR integral := trunc(exponent) == exponent;
+  VAR odd := integral && trunc(exponent * 0.5) != exponent * 0.5;
+  VAR result F64;
+  IF (magnitude == 0.0 || is_infinite(magnitude)) {
+    IF ((magnitude == 0.0) == (exponent < 0.0)) {
+      result := binary64::decode(floating::infinity);
+    }
+  } ELSE IF (base < 0.0 && integral == FALSE) {
+    RETURN binary64::decode(floating::nan);
+  } ELSE IF (integral && abs(exponent) <= 1024.0) {
+    VAR count := floating::nearest_integer(abs(exponent));
+    result := 1.0;
+    IF (exponent < 0.0) {
+      magnitude := 1.0 / magnitude;
+    }
+    LOOP WHILE (count != 0) DO {
+      IF ((count #&& 1) != 0) {
+        result *= magnitude;
+      }
+      count #--= 1;
+      IF (count != 0) {
+        magnitude *= magnitude;
+      }
+    }
+  } ELSE {
+    result := exp(exponent * log(magnitude));
+  }
+  IF (sign_bit(base) && odd) {
+    RETURN copy_sign(@magnitude result, @sign base);
+  }
+  RETURN result;
+}

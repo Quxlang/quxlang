@@ -94,6 +94,8 @@ Output:
 
 ## See also
 
+- [Numeric functions](numeric-functions.md)
+- [Numeric conversions](numeric-conversions.md)
 - [`std::big_integer`](big-integer.md)
 - [`std::fmt`](format.md) and [standard output](../io/print.md)
 - [Runtime Module Contracts: square root](../../reference/runtime-module-contracts.md#square-root)

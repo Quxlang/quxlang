@@ -1,0 +1,69 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+PRIVATE(MODULE) ::codec_tests NAMESPACE
+{
+  ::standard DUAL_TEST
+  {
+    TEST_ASSERT(encode("").empty());
+    TEST_ASSERT(encode("f") == "Zg==");
+    TEST_ASSERT(encode("fo") == "Zm8=");
+    TEST_ASSERT(encode("foo") == "Zm9v");
+    TEST_ASSERT(encode("foobar") == "Zm9vYmFy");
+    VAR result := decode("Zm8=");
+    TEST_ASSERT(io::buffer_const_ref(@buffer result).content_equals("fo"));
+    VAR bytes [2]BYTE :[251, 255];
+    VAR source io::buffer_const_ref :(@data bytes[&0], @size 2);
+    TEST_ASSERT(encode(source) == "+/8=");
+    VAR text := encode(@ARG source, @alphabet alphabet::url_safe, @padding FALSE);
+    TEST_ASSERT(text == "-_8");
+    VAR decoded := decode(@ARG text, @alphabet alphabet::url_safe, @padding FALSE);
+    TEST_ASSERT(io::buffer_const_ref(@buffer decoded).content_equals(source));
+  }
+
+  ::invalid FUNCTION(@ARG:text io::buffer_const_ref, @padding BOOL DEFAULT(TRUE))
+  {
+    TRY {
+      decode(@ARG text, @padding padding);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& invalid_encoding {}
+  }
+
+  ::strict DUAL_TEST
+  {
+    invalid("Zh==");
+    invalid("Zm9=");
+    invalid("Zg");
+    invalid("A===");
+    invalid("Z=g=");
+    invalid("Zg==A");
+    invalid("Zm 9v");
+    invalid("-_8=");
+    invalid(@ARG "A", @padding FALSE);
+    invalid(@ARG "Zh", @padding FALSE);
+    invalid(@ARG "Zg==", @padding FALSE);
+  }
+
+  ::chunk_boundaries DUAL_TEST
+  {
+    VAR write encoder;
+    VAR read decoder;
+    VAR output io::byte_writer;
+    write.update(@input "f", @output output);
+    write.update(@input "oob", @output output);
+    write.update(@input "a", @output output);
+    write.finish(@output output);
+    TEST_ASSERT(output.bytes().content_equals("Zm9vYmE="));
+    VAR encoded := output.take();
+    VAR source io::buffer_const_ref :(@buffer encoded);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
+      read.update(@input source.subrange(@offset index, @size 1), @output output);
+    }
+    read.finish();
+    read.update(@input "cg=", @output output);
+    read.update(@input "=", @output output);
+    read.finish();
+    TEST_ASSERT(output.bytes().content_equals("foobar"));
+  }
+}

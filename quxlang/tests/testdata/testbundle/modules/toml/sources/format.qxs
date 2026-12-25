@@ -1,0 +1,248 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT io;
+IMPORT time;
+
+PRIVATE(MODULE)
+{
+  ::write_string FUNCTION(@text std::string_view, @output MUT& AUTO)
+  {
+    VAR validator io::utf8_validator;
+    TRY {
+      validator.update(text);
+      validator.finish();
+    } CATCH problem CONST& io::invalid_unicode {
+      THROW error(@code error_code::invalid_unicode);
+    }
+    output.write_byte(34);
+    LOOP ITEM(byte) IN(text) DO {
+      IF (byte == 34 || byte == 92) {
+        output.write_byte(92);
+        output.write_byte(byte);
+      } ELSE IF (byte == 9 || byte == 10 || byte == 13) {
+        output.write_byte(92);
+        IF (byte == 9) {
+          output.write_byte('t');
+        } ELSE IF (byte == 10) {
+          output.write_byte('n');
+        } ELSE {
+          output.write_byte('r');
+        }
+      } ELSE IF (forbidden_control(byte)) {
+        std::format_value(@output output, @value "\\u00");
+        output.write_byte(std::ascii::digit_character((byte AS U8) / 16));
+        output.write_byte(std::ascii::digit_character((byte AS U8) % 16));
+      } ELSE {
+        output.write_byte(byte);
+      }
+    }
+    output.write_byte(34);
+  }
+
+  ::write_key FUNCTION(@text std::string_view, @output MUT& AUTO)
+  {
+    VAR bare := text.empty() == FALSE;
+    LOOP ITEM(byte) IN(text) DO {
+      IF (bare_key_byte(byte) == FALSE) {
+        bare := FALSE;
+        BREAK;
+      }
+    }
+    IF (bare) {
+      std::format_value(@output output, @value text);
+    } ELSE {
+      write_string(@text text, @output output);
+    }
+  }
+
+  ::write_pair FUNCTION(@number U16, @output MUT& AUTO)
+  {
+    output.write_byte(((number / 10) + 48) AS ASSUME U8 AS BYTE);
+    output.write_byte(((number % 10) + 48) AS ASSUME U8 AS BYTE);
+  }
+
+  ::write_date_time FUNCTION(@fields CONST& date_time, @output MUT& AUTO)
+  {
+    IF (fields.valid() == FALSE) {
+      THROW error(@code error_code::invalid_date_time);
+    }
+    IF (fields.type != kind::local_time) {
+      VAR year := fields.date.year AS ASSUME U16;
+      write_pair(@number year / 100, @output output);
+      write_pair(@number year % 100, @output output);
+      output.write_byte('-');
+      write_pair(@number fields.date.month AS U16, @output output);
+      output.write_byte('-');
+      write_pair(@number fields.date.day AS U16, @output output);
+      IF (fields.type == kind::date) {
+        RETURN;
+      }
+      output.write_byte('T');
+    }
+    write_pair(@number fields.time.hour AS U16, @output output);
+    output.write_byte(':');
+    write_pair(@number fields.time.minute AS U16, @output output);
+    output.write_byte(':');
+    write_pair(@number fields.time.second AS U16, @output output);
+    VAR fraction := fields.time.microsecond * 1000 + (fields.nanosecond_remainder AS U32);
+    IF (fraction != 0) {
+      output.write_byte('.');
+      VAR weight U32 := 100000000;
+      LOOP WHILE (fraction != 0) DO {
+        output.write_byte(((fraction / weight) + 48) AS ASSUME U8 AS BYTE);
+        fraction %= weight;
+        weight /= 10;
+      }
+    }
+    IF (fields.type == kind::offset_date_time) {
+      IF (fields.offset_minutes == 0 && fields.unknown_offset == FALSE) {
+        output.write_byte('Z');
+        RETURN;
+      }
+      IF (fields.offset_minutes < 0 || fields.unknown_offset) {
+        output.write_byte('-');
+      } ELSE {
+        output.write_byte('+');
+      }
+      VAR offset := std::abs(fields.offset_minutes) AS ASSUME U16;
+      write_pair(@number offset / 60, @output output);
+      output.write_byte(':');
+      write_pair(@number offset % 60, @output output);
+    }
+  }
+
+  ::write_literal FUNCTION(@item CONST& value, @output MUT& AUTO, @remaining SZ)
+  {
+    MATCH item.data AS data {
+      TYPE table {
+        IF (remaining == 0) {
+          THROW error(@code error_code::depth_limit);
+        }
+        output.write_byte('{');
+        VAR first BOOL := TRUE;
+        LOOP INDEX(key) VALUE(child) IN(data) DO {
+          IF (first == FALSE) {
+            std::format_value(@output output, @value ", ");
+          }
+          first := FALSE;
+          write_key(@text key, @output output);
+          std::format_value(@output output, @value " = ");
+          write_literal(@item child, @output output, @remaining remaining - 1);
+        }
+        output.write_byte('}');
+      }
+      TYPE array {
+        IF (remaining == 0) {
+          THROW error(@code error_code::depth_limit);
+        }
+        output.write_byte('[');
+        LOOP VALUE(index SZ) FROM(0) UNTIL(data.size()) DO {
+          IF (index != 0) {
+            std::format_value(@output output, @value ", ");
+          }
+          write_literal(@item data[index], @output output, @remaining remaining - 1);
+        }
+        output.write_byte(']');
+      }
+      TYPE std::string {
+        write_string(@text data, @output output);
+      }
+      TYPE I64 {
+        std::format_arguments#("{}")(% [output, data]);
+      }
+      TYPE F64 {
+        std::format_arguments#("{:.16e}")(% [output, data]);
+      }
+      TYPE BOOL {
+        std::format_arguments#("{}")(% [output, data]);
+      }
+      TYPE date_time {
+        write_date_time(@fields data, @output output);
+      }
+    }
+  }
+
+  ::table_array FUNCTION(@ARG:item CONST& value): BOOL
+  {
+    IF (item.type() != kind::array) {
+      RETURN FALSE;
+    }
+    VAR items CONST& array := item.get#array();
+    LOOP ITEM(element) IN(items) DO {
+      IF (element.type() != kind::table) {
+        RETURN FALSE;
+      }
+    }
+    RETURN items.empty() == FALSE;
+  }
+
+  ::write_header FUNCTION(@path CONST& std::dynarr#std::string_view, @sequence BOOL, @output MUT& AUTO)
+  {
+    output.write_byte('[');
+    IF (sequence) {
+      output.write_byte('[');
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(path.size()) DO {
+      IF (index != 0) {
+        output.write_byte('.');
+      }
+      write_key(@text path[index], @output output);
+    }
+    IF (sequence) {
+      output.write_byte(']');
+    }
+    output.write_byte(']');
+    output.write_byte(10);
+  }
+
+  ::write_table FUNCTION(@fields CONST& table, @path MUT& std::dynarr#std::string_view, @output MUT& AUTO, @remaining SZ)
+  {
+    LOOP INDEX(key) VALUE(item) IN(fields) DO {
+      IF (item.type() != kind::table && table_array(item) == FALSE) {
+        write_key(@text key, @output output);
+        std::format_value(@output output, @value " = ");
+        write_literal(@item item, @output output, @remaining remaining);
+        output.write_byte(10);
+      }
+    }
+    LOOP INDEX(key) VALUE(item) IN(fields) DO {
+      IF (item.type() == kind::table) {
+        IF (remaining == 0) {
+          THROW error(@code error_code::depth_limit);
+        }
+        path.push_back(key.view());
+        write_header(@path path, @sequence FALSE, @output output);
+        write_table(@fields item.get#table(), @path path, @output output, @remaining remaining - 1);
+        path.pop_back();
+      } ELSE IF (table_array(item)) {
+        IF (remaining < 2) {
+          THROW error(@code error_code::depth_limit);
+        }
+        path.push_back(key.view());
+        LOOP ITEM(element) IN(item.get#array()) DO {
+          write_header(@path path, @sequence TRUE, @output output);
+          write_table(@fields element.get#table(), @path path, @output output, @remaining remaining - 2);
+        }
+        path.pop_back();
+      }
+    }
+  }
+}
+
+DOC <$ Emits a TOML document through write_byte. Each table emits its
+  key-value pairs before its child tables, in lexical key order. $>
+::write FUNCTION(@document CONST& table, @output MUT& AUTO, @max_depth SZ DEFAULT(128))
+{
+  VAR path std::dynarr#std::string_view;
+  write_table(@fields document, @path path, @output output, @remaining max_depth);
+}
+
+DOC <$ Formats a document as an owned UTF-8 string. $>
+::format FUNCTION(@ARG:document CONST& table, @max_depth SZ DEFAULT(128)): std::string
+{
+  VAR output std::string_writer;
+  write(@document document, @output output, @max_depth max_depth);
+  VAR text MUT& std::string := output.text;
+  RETURN MOVE(text);
+}

@@ -1,0 +1,18 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT base64;
+IMPORT io;
+IMPORT std;
+IMPORT uri;
+IMPORT uuid;
+
+::main FUNCTION(): I32
+{
+  VAR identifier := uuid::parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f");
+  VAR bytes std::string_view :(@data identifier.bytes[&0], @size identifier.bytes.SIZE());
+  VAR token := base64::encode(@ARG bytes, @alphabet base64::alphabet::url_safe, @padding FALSE);
+  VAR title := uri::percent_encode("Q4 report");
+  VAR link := std::fmt#("../documents/{token}?title={title}")(@token token, @title title);
+  io::println(uri::resolve(@base "https://example.org/reports/latest/", @reference link));
+  RETURN 0;
+}

@@ -208,7 +208,7 @@ PRIVATE(MODULE) ::floor_divide FUNCTION(@value I128, @by I128): I128
     RETURN unix::instant(@seconds seconds AS CHECKED I64);
   }
 
-  PRIVATE(MODULE) ::digits FUNCTION(@text CONST& std::string, @start SZ, @count SZ): U32
+  PRIVATE(MODULE) ::digits FUNCTION(@text std::string_view, @start SZ, @count SZ): U32
   {
     VAR result U32;
     LOOP VALUE(index SZ) FROM(start) UNTIL(start + count) DO {
@@ -221,33 +221,54 @@ PRIVATE(MODULE) ::floor_divide FUNCTION(@value I128, @by I128): I128
     RETURN result;
   }
 
-  ::parse_iso8601 FUNCTION(@ARG:text CONST& std::string): date_time
+  ::parse_date FUNCTION(@ARG:text std::string_view): date
   {
-    VAR size := text.size();
-    IF (size < 19 || size > 26 || size == 20
-      || text[4] != '-' || text[7] != '-' || text[10] != 'T'
-      || text[13] != ':' || text[16] != ':') {
+    IF (text.size() != 10 || text[4] != '-' || text[7] != '-') {
       THROW invalid_calendar();
     }
-    VAR result date_time;
-    result.date.year := digits(@text text, @start 0, @count 4) AS I64;
-    result.date.month := digits(@text text, @start 5, @count 2) AS CHECKED U8;
-    result.date.day := digits(@text text, @start 8, @count 2) AS CHECKED U8;
-    result.time.hour := digits(@text text, @start 11, @count 2) AS CHECKED U8;
-    result.time.minute := digits(@text text, @start 14, @count 2) AS CHECKED U8;
-    result.time.second := digits(@text text, @start 17, @count 2) AS CHECKED U8;
-    IF (size > 19) {
-      IF (text[19] != '.') {
+    VAR result date;
+    result.year := digits(@text text, @start 0, @count 4) AS I64;
+    result.month := digits(@text text, @start 5, @count 2) AS ASSUME U8;
+    result.day := digits(@text text, @start 8, @count 2) AS ASSUME U8;
+    IF (result.valid() == FALSE) {
+      THROW invalid_calendar();
+    }
+    RETURN result;
+  }
+
+  ::parse_time FUNCTION(@ARG:text std::string_view): time_of_day
+  {
+    VAR size := text.size();
+    IF (size < 8 || size == 9 || size > 15 || text[2] != ':' || text[5] != ':') {
+      THROW invalid_calendar();
+    }
+    VAR result time_of_day;
+    result.hour := digits(@text text, @start 0, @count 2) AS ASSUME U8;
+    result.minute := digits(@text text, @start 3, @count 2) AS ASSUME U8;
+    result.second := digits(@text text, @start 6, @count 2) AS ASSUME U8;
+    IF (size > 8) {
+      IF (text[8] != '.') {
         THROW invalid_calendar();
       }
-      result.time.microsecond := digits(@text text, @start 20, @count size - 20);
-      LOOP VALUE(index SZ) FROM(size) UNTIL(26) DO {
-        result.time.microsecond *= 10;
+      result.microsecond := digits(@text text, @start 9, @count size - 9);
+      LOOP VALUE(index SZ) FROM(size) UNTIL(15) DO {
+        result.microsecond *= 10;
       }
     }
     IF (result.valid() == FALSE) {
       THROW invalid_calendar();
     }
+    RETURN result;
+  }
+
+  ::parse_iso8601 FUNCTION(@ARG:text std::string_view): date_time
+  {
+    IF (text.size() < 19 || text[10] != 'T') {
+      THROW invalid_calendar();
+    }
+    VAR result date_time;
+    result.date := parse_date(text.substring(@offset 0, @size 10));
+    result.time := parse_time(text.substring(@offset 11));
     RETURN result;
   }
 
@@ -259,28 +280,89 @@ PRIVATE(MODULE) ::floor_divide FUNCTION(@value I128, @by I128): I128
     }
   }
 
-  ::format_iso8601 FUNCTION(@ARG:value date_time): std::string
+  PRIVATE(MODULE) ::append_date FUNCTION(@text MUT& std::string, @value date)
   {
-    IF (value.valid() == FALSE || value.date.year < 0 || value.date.year > 9999) {
+    IF (value.valid() == FALSE || value.year < 0 || value.year > 9999) {
       THROW invalid_calendar();
     }
+    append_digits(@text text, @value value.year AS ASSUME U32, @divisor 1000);
+    text.push_back('-');
+    append_digits(@text text, @value value.month AS U32, @divisor 10);
+    text.push_back('-');
+    append_digits(@text text, @value value.day AS U32, @divisor 10);
+  }
+
+  PRIVATE(MODULE) ::append_time FUNCTION(@text MUT& std::string, @value time_of_day)
+  {
+    IF (value.valid() == FALSE) {
+      THROW invalid_calendar();
+    }
+    append_digits(@text text, @value value.hour AS U32, @divisor 10);
+    text.push_back(':');
+    append_digits(@text text, @value value.minute AS U32, @divisor 10);
+    text.push_back(':');
+    append_digits(@text text, @value value.second AS U32, @divisor 10);
+    IF (value.microsecond != 0) {
+      text.push_back('.');
+      append_digits(@text text, @value value.microsecond, @divisor 100000);
+    }
+  }
+
+  ::format_date FUNCTION(@ARG:value date): std::string
+  {
+    VAR text std::string;
+    append_date(@text text, @value value);
+    RETURN MOVE(text);
+  }
+
+  ::format_time FUNCTION(@ARG:value time_of_day): std::string
+  {
+    VAR text std::string;
+    append_time(@text text, @value value);
+    RETURN MOVE(text);
+  }
+
+  ::format_iso8601 FUNCTION(@ARG:value date_time): std::string
+  {
     VAR text std::string;
     text.reserve(26);
-    append_digits(@text text, @value value.date.year AS CHECKED U32, @divisor 1000);
-    text.push_back('-');
-    append_digits(@text text, @value value.date.month AS U32, @divisor 10);
-    text.push_back('-');
-    append_digits(@text text, @value value.date.day AS U32, @divisor 10);
+    append_date(@text text, @value value.date);
     text.push_back('T');
-    append_digits(@text text, @value value.time.hour AS U32, @divisor 10);
-    text.push_back(':');
-    append_digits(@text text, @value value.time.minute AS U32, @divisor 10);
-    text.push_back(':');
-    append_digits(@text text, @value value.time.second AS U32, @divisor 10);
-    IF (value.time.microsecond != 0) {
-      text.push_back('.');
-      append_digits(@text text, @value value.time.microsecond, @divisor 100000);
+    append_time(@text text, @value value.time);
+    RETURN MOVE(text);
+  }
+
+  DOC <$ ISO week one contains January 4. Weekday one is Monday. $>
+  ::week_date STRUCT
+  {
+    .year VAR I64;
+    .week VAR U8;
+    .weekday VAR U8;
+
+    .to_date FUNCTION() CONST: date
+    {
+      IF (.week < 1 || .week > 53 || .weekday < 1 || .weekday > 7) {
+        THROW invalid_calendar();
+      }
+      VAR fourth date;
+      fourth.year := .year;
+      fourth.month := 1;
+      fourth.day := 4;
+      VAR result := fourth.add_days(((.week AS I64) - 1) * 7 + (.weekday AS I64) - (fourth.day_of_week() AS I64));
+      IF (.week == 53 && result.add_days(4 - (.weekday AS I64)).year != .year) {
+        THROW invalid_calendar();
+      }
+      RETURN result;
     }
-    RETURN text;
+  }
+
+  ::iso_week FUNCTION(@ARG:value date): week_date
+  {
+    VAR result week_date;
+    result.weekday := value.day_of_week();
+    VAR thursday := value.add_days(4 - (result.weekday AS I64));
+    result.year := thursday.year;
+    result.week := (1 + ((thursday.day_of_year() - 1) / 7)) AS ASSUME U8;
+    RETURN result;
   }
 }

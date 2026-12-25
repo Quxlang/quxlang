@@ -1,0 +1,183 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  ::zone_header STRUCT
+  {
+    .version VAR BYTE;
+    .universal_count VAR SZ;
+    .standard_count VAR SZ;
+    .leap_count VAR SZ;
+    .transition_count VAR SZ;
+    .type_count VAR SZ;
+    .name_bytes VAR SZ;
+
+    DOC <$ Every count originates in a 32-bit field. A 64-bit length
+      calculation detects oversized sections before narrowing to SZ. $>
+    .block_size FUNCTION(@width SZ) CONST: U64
+    {
+      RETURN (.transition_count AS U64) * ((width AS U64) + 1)
+        + (.type_count AS U64) * 6 + (.name_bytes AS U64)
+        + (.leap_count AS U64) * ((width AS U64) + 4)
+        + (.standard_count AS U64) + (.universal_count AS U64);
+    }
+  }
+
+  DOC <$ The TZif byte order is independent of the target architecture.
+    All byte ranges refer to the input until decoding completes. $>
+  ::zone_reader STRUCT
+  {
+    .bytes VAR std::string_view;
+    .position VAR SZ;
+
+    .take FUNCTION(@ARG:count SZ) MUT: std::string_view
+    {
+      IF (count > .bytes.size() - .position) {
+        THROW zone_error::invalid_data;
+      }
+      VAR result := .bytes.substring(@offset .position, @size count);
+      .position += count;
+      RETURN result;
+    }
+
+    .number FUNCTION(@ARG:width SZ) MUT: U64
+    {
+      VAR field := .take(width);
+      VAR value U64;
+      LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+        value := (value #++ 8) #|| (field[index] AS U8 AS U64);
+      }
+      RETURN value;
+    }
+
+    .header FUNCTION(@width SZ) MUT: zone_header
+    {
+      IF (.take(4) != "TZif") {
+        THROW zone_error::invalid_data;
+      }
+      VAR header zone_header;
+      header.version := .take(1)[0];
+      IF (header.version != 0 && header.version != '2' && header.version != '3' && header.version != '4') {
+        THROW zone_error::invalid_data;
+      }
+      .take(15);
+      header.universal_count := .number(4) AS ASSUME SZ;
+      header.standard_count := .number(4) AS ASSUME SZ;
+      header.leap_count := .number(4) AS ASSUME SZ;
+      header.transition_count := .number(4) AS ASSUME SZ;
+      header.type_count := .number(4) AS ASSUME SZ;
+      header.name_bytes := .number(4) AS ASSUME SZ;
+      IF (header.type_count == 0 || header.type_count > 256 || header.name_bytes == 0
+        || (header.universal_count != 0 && header.universal_count != header.type_count)
+        || (header.standard_count != 0 && header.standard_count != header.type_count)
+        || header.block_size(@width width) > ((.bytes.size() - .position) AS U64)) {
+        THROW zone_error::invalid_data;
+      }
+      RETURN header;
+    }
+
+    .read_transitions FUNCTION(@header zone_header, @width SZ, @result MUT& zone_data) MUT
+    {
+      result.transitions.reserve(header.transition_count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(header.transition_count) DO {
+        VAR transition zone_transition;
+        VAR number := .number(width);
+        IF (width == 4) {
+          transition.instant := number AS PARTIAL I32 AS I64;
+        } ELSE {
+          transition.instant := number AS PARTIAL I64;
+        }
+        IF (index != 0 && transition.instant <= result.transitions.back().instant) {
+          THROW zone_error::invalid_data;
+        }
+        result.transitions.push_back(transition);
+      }
+      VAR indices := .take(header.transition_count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(header.transition_count) DO {
+        VAR selected := indices[index] AS U8 AS SZ;
+        IF (selected >= header.type_count) {
+          THROW zone_error::invalid_data;
+        }
+        result.transitions[index].type_index := selected;
+      }
+    }
+
+    .read_types FUNCTION(@header zone_header, @result MUT& zone_data) MUT
+    {
+      VAR names := .bytes.substring(@offset .position + header.type_count * 6, @size header.name_bytes);
+      IF (names[names.size() - 1] != 0) {
+        THROW zone_error::invalid_data;
+      }
+      result.types.reserve(header.type_count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(header.type_count) DO {
+        VAR info zone_info;
+        info.offset_seconds := .number(4) AS PARTIAL I32;
+        VAR daylight := .number(1);
+        VAR start := .number(1) AS ASSUME SZ;
+        IF (daylight > 1 || start >= header.name_bytes || info.offset_seconds == -2147483648) {
+          THROW zone_error::invalid_data;
+        }
+        info.daylight := daylight == 1;
+        VAR end := start;
+        LOOP WHILE (names[end] != 0) DO {
+          end++;
+        }
+        info.abbreviation := std::string(@view names.substring(@offset start, @size end - start));
+        result.types.push_back(MOVE(info));
+      }
+      .position += header.name_bytes;
+    }
+
+    .read_indicators FUNCTION(@header zone_header) MUT
+    {
+      VAR standard := .take(header.standard_count);
+      VAR universal := .take(header.universal_count);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(standard.size()) DO {
+        IF (standard[index] > 1) {
+          THROW zone_error::invalid_data;
+        }
+      }
+      LOOP VALUE(index SZ) FROM(0) UNTIL(universal.size()) DO {
+        IF (universal[index] > 1 || (universal[index] == 1 && (standard.empty() || standard[index] != 1))) {
+          THROW zone_error::invalid_data;
+        }
+      }
+    }
+
+    .decode FUNCTION(@result MUT& zone_data) MUT
+    {
+      VAR width SZ := 4;
+      VAR header := .header(@width width);
+      VAR version := header.version;
+      IF (version != 0) {
+        .position += header.block_size(@width width) AS ASSUME SZ;
+        width := 8;
+        header := .header(@width width);
+        IF (header.version != version) {
+          THROW zone_error::invalid_data;
+        }
+      }
+      IF (header.leap_count != 0) {
+        THROW zone_error::leap_adjusted_data;
+      }
+      .read_transitions(@header header, @width width, @result result);
+      .read_types(@header header, @result result);
+      .read_indicators(@header header);
+      IF (version == 0) {
+        IF (.position != .bytes.size()) {
+          THROW zone_error::invalid_data;
+        }
+        RETURN;
+      }
+      VAR suffix := .bytes.substring(@offset .position);
+      IF (suffix.size() < 2 || suffix[0] != 10 || suffix[suffix.size() - 1] != 10) {
+        THROW zone_error::invalid_data;
+      }
+      IF (suffix.size() != 2) {
+        result.set_rule(suffix.substring(@offset 1, @size suffix.size() - 2));
+      }
+    }
+  }
+}

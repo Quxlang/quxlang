@@ -1,0 +1,98 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+IMPORT time;
+
+PRIVATE(MODULE) ::document_tests NAMESPACE
+{
+  ::value_ownership UNIT_TEST
+  {
+    VAR options table;
+    VAR enabled std::string := "enabled";
+    TEST_ASSERT(options.insert(@key enabled, @value value(@boolean TRUE)));
+    VAR labels array;
+    labels.emplace_back(@string "first");
+    labels.emplace_back(@integer 7);
+    VAR key std::string := "labels";
+    TEST_ASSERT(options.insert(@key key, @value value(@array MOVE(labels))));
+    VAR root value :(@table MOVE(options));
+    VAR copy := root;
+    copy.get#table().at(@key "labels").get#array()[0].get#std::string().push_back('!');
+    TEST_ASSERT(root.get#table().at(@key "enabled").get#BOOL());
+    TEST_ASSERT(root.get#table().at(@key "labels").get#array()[0].get#std::string() == "first");
+    TEST_ASSERT(copy.get#table().at(@key "labels").get#array()[1].type() == kind::integer);
+  }
+
+  ::table_sequences UNIT_TEST
+  {
+    VAR fields := parse("[[service]]\nname = 'web'\n[service.tls]\nenabled = true\n[[service]]\nname = 'mail'\nports = [ 25, 0x1_d1, 587, ]\nconfig = { timeout = 1.2e-3, meta.author = \"a\\tb\" }");
+    VAR services CONST& array := fields.at(@key "service").get#array();
+    TEST_ASSERT(services.size() == 2);
+    TEST_ASSERT(services[0].get#table().at(@key "tls").get#table().at(@key "enabled").get#BOOL());
+    VAR mail CONST& table := services[1].get#table();
+    TEST_ASSERT(mail.contains(@key "tls") == FALSE);
+    TEST_ASSERT(mail.at(@key "ports").get#array()[1].get#I64() == 465);
+    VAR config CONST& table := mail.at(@key "config").get#table();
+    TEST_ASSERT(config.at(@key "timeout").get#F64() == (0.0012 AS APPROXIMATE F64));
+    TEST_ASSERT(config.at(@key "meta").get#table().at(@key "author").get#std::string() == "a\tb");
+  }
+
+  ::round_trip UNIT_TEST
+  {
+    VAR document := parse("# π\n\"π\" = \"\\u03C0\\e\\x00\"\nwhen = 1970-01-01 00:29:59.9999999999+00:30\nn = 123e-7\nlist = [{x=1}, 2]");
+    VAR result := parse(format(document));
+    VAR label CONST& std::string := result.at(@key "π").get#std::string();
+    TEST_ASSERT(label.size() == 4 && label[2] == 27 && label[3] == 0);
+    VAR date := result.at(@key "when").get#date_time();
+    VAR epoch time::system::instant := time::unix::instant(@seconds 0);
+    TEST_ASSERT(date.type == kind::offset_date_time && date.offset_minutes == 30);
+    TEST_ASSERT((date.instant() - epoch).total_nanoseconds() == -1);
+    TEST_ASSERT(result.at(@key "n").get#F64() == (0.0000123 AS APPROXIMATE F64));
+    TEST_ASSERT(result.at(@key "list").get#array()[0].get#table().at(@key "x").get#I64() == 1);
+  }
+
+  ::invalid_document FUNCTION(@ARG:text std::string_view, @reason error_code)
+  {
+    TRY {
+      parse(text);
+      TEST_ASSERT(FALSE);
+    } CATCH problem CONST& error {
+      TEST_ASSERT(problem.code == reason);
+    }
+  }
+
+  ::invalid_inputs UNIT_TEST
+  {
+    invalid_document(@ARG "x.y = 1\n[x]", @reason error_code::conflicting_table);
+    invalid_document(@ARG "x = {y = 1}\nx.z = 2", @reason error_code::conflicting_table);
+    invalid_document(@ARG "x = []\n[[x]]", @reason error_code::conflicting_table);
+    invalid_document(@ARG "x = 0_1", @reason error_code::invalid_number);
+    invalid_document(@ARG "x = 9223372036854775808", @reason error_code::out_of_range);
+    invalid_document(@ARG "x = \"\\uD800\"", @reason error_code::invalid_escape);
+    invalid_document(@ARG "x = 2025-02-29", @reason error_code::invalid_date_time);
+    TRY {
+      parse("x = 1\r\nx = 2");
+      TEST_ASSERT(FALSE);
+    } CATCH problem CONST& error {
+      TEST_ASSERT(problem.code == error_code::duplicate_key && problem.line == 2);
+      TEST_ASSERT(problem.column == 6 && problem.offset == 12);
+    }
+  }
+
+  ::depth_limit UNIT_TEST
+  {
+    VAR fields := parse(@ARG "[[section]]\nkey = [{value = 1}]", @max_depth 4);
+    TRY {
+      format(@ARG fields, @max_depth 3);
+      TEST_ASSERT(FALSE);
+    } CATCH problem CONST& error {
+      TEST_ASSERT(problem.code == error_code::depth_limit);
+    }
+    TRY {
+      parse(@ARG "a.b = [{value = 0}]", @max_depth 2);
+      TEST_ASSERT(FALSE);
+    } CATCH problem CONST& error {
+      TEST_ASSERT(problem.code == error_code::depth_limit);
+    }
+  }
+}

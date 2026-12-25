@@ -52,20 +52,6 @@ PRIVATE(MODULE) ::vectors NAMESPACE
     TEST_ASSERT(hash.digest() == hex#(@count 20)("84983e441c3bd26ebaae4aa1f95129e5e54670f1"));
   }
 
-  ::base64_padding UNIT_TEST
-  {
-    VAR output io::byte_writer;
-    write_base64(@input "f", @output output);
-    TEST_ASSERT(output.bytes().content_equals("Zg=="));
-    VAR decoded := decode_base64("Zm8=");
-    TEST_ASSERT(io::buffer_const_ref(@buffer decoded).content_equals("fo"));
-    TRY {
-      decode_base64("Zh==");
-      TEST_ASSERT(FALSE);
-    } CATCH invalid CONST& invalid_encoding {
-    }
-  }
-
   ::sha256_fragments UNIT_TEST
   {
     VAR hash sha256;

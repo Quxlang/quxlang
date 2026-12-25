@@ -12,7 +12,7 @@ import yaml
 DIRECTORY = Path(__file__).resolve().parent
 PROGRAMS = DIRECTORY.parent / "testdata/programs"
 SHARED_MODULES = DIRECTORY.parent / "testdata/testbundle/modules"
-MODULES = ("RUNTIME", "system", "posix", "std", "io", "compress", "png", "dynamic", "xdl", "offscreen")
+MODULES = ("RUNTIME", "system", "posix", "std", "io", "process", "compress", "png", "dynamic", "xdl", "offscreen")
 
 
 def prepare_bundle(source, configuration, selected):

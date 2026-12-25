@@ -40,8 +40,21 @@ DOC <$ Preserves an lvalue reference and owns an expiring argument. $>
 ::identity STRUCT
 {
   DOC <$ Preserves the projected reference or expiring value. $>
-  .OPERATOR() FUNCTION(@ARG:value AUTO& DECAY(result)) CONST: result
-  { RETURN FORWARD(value); }
+  .OPERATOR() FUNCTION(@ARG:value MUT& AUTO(value_type)) CONST: MUT& value_type
+  {
+    RETURN value;
+  }
+
+  .OPERATOR() FUNCTION(@ARG:value CONST& AUTO(value_type)) CONST: CONST& value_type
+  {
+    RETURN value;
+  }
+
+  DOC <$ An expiring argument supplies an independent result. $>
+  .OPERATOR() FUNCTION(@ARG:value TEMP& AUTO(value_type)) CONST: value_type
+  {
+    RETURN FORWARD(value);
+  }
 }
 
 DOC <$ Compares two values through their equality operator. $>
