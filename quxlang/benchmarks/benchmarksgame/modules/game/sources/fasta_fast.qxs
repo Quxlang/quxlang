@@ -18,7 +18,7 @@ IMPORT std;
 
 ::fasta_lookup STRUCT
 {
-  ::repeat_sequence FUNCTION(@length SZ, @output MUT& std::buffered_writer)
+  ::repeat_sequence FUNCTION(@length SZ, @output MUT& io::buffered_writer)
   {
     VAR alu STRING_CONSTANT := "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA";
     VAR buffer [17507]BYTE;
@@ -36,7 +36,7 @@ IMPORT std;
   }
 
   ::random_sequence FUNCTION(@letters STRING_CONSTANT, @probabilities CONST& std::dynarr#F32,
-    @seed MUT& U32, @length SZ, @output MUT& std::buffered_writer)
+    @seed MUT& U32, @length SZ, @output MUT& io::buffered_writer)
   {
     VAR lookup std::dynarr#BYTE;
     lookup.resize(139968);
@@ -75,7 +75,7 @@ IMPORT std;
 
 ::fasta_fast BENCHMARK(@n SZ) ONESHOT
 {
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write(">ONE Homo sapiens alu\n");
   fasta_lookup::repeat_sequence(@length n *? 2, @output output);
   VAR probabilities std::dynarr#F32;

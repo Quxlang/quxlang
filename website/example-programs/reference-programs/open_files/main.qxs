@@ -12,15 +12,15 @@ IMPORT std;
   VAR path std::string := "/dev/null";
   VAR writable io::file := io::open_read_write(@path path);
   transfer := writable.write_bytes(@buffer_ref buffer);
-  std::printf#("read-write open, write: {size}\n")(@size transfer);
+  io::printf#("read-write open, write: {size}\n")(@size transfer);
 
   VAR readable io::file := io::open_read(@path path);
   readable.read_bytes(@buffer_ref buffer, @read_count transfer);
-  std::printf#("read-only open, read: {size}\n")(@size transfer);
+  io::printf#("read-only open, read: {size}\n")(@size transfer);
   TRY { transfer := readable.write_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure
   {
-    std::printf#("read-only write failed with code {code}\n")(@code failure.code);
+    io::printf#("read-only write failed with code {code}\n")(@code failure.code);
   }
 
   VAR missing std::string := "/dev/null/missing";
@@ -30,7 +30,7 @@ IMPORT std;
   }
   CATCH failure CONST& I32
   {
-    std::printf#("open failure is negative: {negative}\n")(@negative failure < 0);
+    io::printf#("open failure is negative: {negative}\n")(@negative failure < 0);
   }
 
   path.push_back(0);
@@ -41,7 +41,7 @@ IMPORT std;
   }
   CATCH failure CONST& I32
   {
-    std::printf#("embedded null byte: {failure}\n")(@failure failure);
+    io::printf#("embedded null byte: {failure}\n")(@failure failure);
   }
   RETURN 0;
 }

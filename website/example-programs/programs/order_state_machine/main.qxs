@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::order_state ENUM BITS(8) [received DEFAULT, paid, packed, shipped, delivered, cancelled = 100]
 {
@@ -51,21 +51,21 @@ IMPORT std;
   VAR events [6]order_event :[order_event::payment, order_event::dispatch, order_event::packing,
     order_event::dispatch, order_event::cancellation, order_event::arrival];
   VAR state order_state;
-  std::printf#("initial state {name}\n")(@name order_state::name(state));
+  io::printf#("initial state {name}\n")(@name order_state::name(state));
   LOOP ITEM(event) IN(events) DO
   {
     VAR next order_state := advance(@state state, @event event);
     IF (next == state)
     {
-      std::printf#("event ignored in state {name}\n")(@name order_state::name(state));
+      io::printf#("event ignored in state {name}\n")(@name order_state::name(state));
     }
     ELSE
     {
-      std::printf#("{previous} -> {next}\n")(
+      io::printf#("{previous} -> {next}\n")(
         @previous order_state::name(state), @next order_state::name(next));
       state := next;
     }
   }
-  std::printf#("final state {name}\n")(@name order_state::name(state));
+  io::printf#("final state {name}\n")(@name order_state::name(state));
   RETURN 0;
 }

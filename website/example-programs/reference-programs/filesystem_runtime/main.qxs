@@ -1,7 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT std;
 
 ::publish FUNCTION(@directory io::native_path) ASYNC: U64
 {
@@ -18,10 +17,10 @@ IMPORT std;
   VAR created := runtime.submit_create_temporary_directory();
   VAR directory := created.get();
   VAR result := ON(runtime) RUN publish(@directory directory);
-  std::printf#("The file contains {size} bytes.\n")(@size result.get());
+  io::printf#("The file contains {size} bytes.\n")(@size result.get());
   VAR listing := runtime.submit_read_directory(@path directory.string());
   VAR entries := listing.get();
-  std::printf#("The directory contains {count} entries.\n")(@count entries.size());
+  io::printf#("The directory contains {count} entries.\n")(@count entries.size());
   VAR removed := runtime.submit_remove_directory(@path directory.string());
   removed.get();
   RETURN 0;

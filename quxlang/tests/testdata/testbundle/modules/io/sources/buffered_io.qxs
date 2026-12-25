@@ -1,35 +1,34 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT io;
-
+IMPORT std;
 IMPORT system;
 
 DOC <$ Returns a file reference to the standard output descriptor. $>
 ::standard_output INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
-  FUNCTION(): io::file_ref
+  FUNCTION(): file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle 1));
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle 1));
 }
 
 DOC <$ Returns a file reference to the standard input descriptor. $>
 ::standard_input INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX)
-  FUNCTION(): io::file_ref
+  FUNCTION(): file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle 0));
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle 0));
 }
 
 DOC <$ Returns the process standard output handle. $>
 ::standard_output INCLUDE_IF(OS_IS_WINDOWS)
-  FUNCTION(): io::file_ref
+  FUNCTION(): file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -11)));
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -11)));
 }
 
 DOC <$ Returns the process standard input handle. $>
 ::standard_input INCLUDE_IF(OS_IS_WINDOWS)
-  FUNCTION(): io::file_ref
+  FUNCTION(): file_ref
 {
-  RETURN io::file_ref(@descriptor io::io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -10)));
+  RETURN file_ref(@descriptor io_descriptor_ref(@native_handle system::windows::get_std_handle(@kind -10)));
 }
 
 DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports write failures by exception. $>
@@ -37,7 +36,7 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
 {
   PRIVATE(CLASS)
   {
-    .file VAR io::file_ref;
+    .file VAR file_ref;
     .bytes VAR [16384]BYTE;
     .used VAR SZ;
     DOC <$ Counts the buffered prefix already transferred to the file. $>
@@ -45,7 +44,7 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
   }
 
   DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
-  .CONSTRUCTOR FUNCTION(@EXPLICIT:file io::file_ref) { .file := file; }
+  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref) { .file := file; }
 
   DOC <$
     Writes all pending bytes, including partial native writes, or throws on
@@ -57,9 +56,9 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
     LOOP WHILE (.flushed < .used) DO
     {
       VAR offset SZ := .flushed;
-      VAR buffer io::buffer_const_ref :(@data .bytes[&offset], @size .used - offset);
+      VAR buffer buffer_const_ref :(@data .bytes[&offset], @size .used - offset);
       VAR count := .file.write_bytes_partial(@buffer_ref buffer);
-      IF (count == 0) { THROW io::incomplete_write(); }
+      IF (count == 0) { THROW incomplete_write(); }
       .flushed += count;
     }
     .used := 0;
@@ -84,13 +83,13 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
   }
 
   DOC <$ Appends a dynamic array of bytes. $>
-  .write FUNCTION(@ARG:text CONST& dynarr#BYTE) MUT
+  .write FUNCTION(@ARG:text CONST& std::dynarr#BYTE) MUT
   {
     LOOP ITEM(value) IN(text) DO { .write_byte(value); }
   }
 
   DOC <$ Flushes pending bytes and writes a byte range, completing partial transfers or throwing on failure. $>
-  .write FUNCTION(@ARG:bytes CONST& io::buffer_const_ref) MUT
+  .write FUNCTION(@ARG:bytes CONST& buffer_const_ref) MUT
   {
     .flush();
     .file.write_bytes(@buffer_ref bytes);
@@ -125,7 +124,7 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
   DOC <$ Formats a finite value of magnitude below 2^64 with up to eighteen fractional digits, rounding halfway values away from zero. $>
   .write_fixed FUNCTION(@value F64, @precision SZ) MUT
   {
-    VAR magnitude U64 := binary64::encode(value) #&& 9223372036854775807;
+    VAR magnitude U64 := std::binary64::encode(value) #&& 9223372036854775807;
     // The binary64 encoding of 2^64 is below all infinity and NaN encodings.
     IF (precision > 18 || magnitude >= 4895412794951729152) { THROW (1 AS I32); }
     VAR encoded_exponent U64 := magnitude #-- 52;
@@ -166,21 +165,21 @@ DOC <$ Reads bytes and lines from a file managed by the caller using bounded rea
 {
   PRIVATE(CLASS)
   {
-    .file VAR io::file_ref;
+    .file VAR file_ref;
     .bytes VAR [16384]BYTE;
     .position VAR SZ;
     .available VAR SZ;
   }
 
   DOC <$ Stores a file reference. The caller retains responsibility for closing the file. $>
-  .CONSTRUCTOR FUNCTION(@EXPLICIT:file io::file_ref) { .file := file; }
+  .CONSTRUCTOR FUNCTION(@EXPLICIT:file file_ref) { .file := file; }
 
   DOC <$ Supplies the next byte and returns true, or supplies zero and returns false at end of file. Read failures throw. $>
   .read_byte FUNCTION(@ARG:value WRITE& BYTE) MUT: BOOL
   {
     IF (.position == .available)
     {
-      VAR buffer io::buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
+      VAR buffer buffer_ref :(@data .bytes[&0], @size .bytes.SIZE());
       .file.read_bytes_partial(@buffer_ref buffer, @read_count .available);
       .position := 0;
       IF (.available == 0) { value := 0; RETURN FALSE; }
@@ -191,7 +190,7 @@ DOC <$ Reads bytes and lines from a file managed by the caller using bounded rea
   }
 
   DOC <$ Replaces line with bytes preceding the next linefeed. Returns false only when end of file precedes any bytes. $>
-  .read_line FUNCTION(@ARG:line MUT& dynarr#BYTE) MUT: BOOL
+  .read_line FUNCTION(@ARG:line MUT& std::dynarr#BYTE) MUT: BOOL
   {
     line.clear();
     LOOP DO

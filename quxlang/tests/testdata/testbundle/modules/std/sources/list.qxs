@@ -179,12 +179,13 @@ DOC <$
   DOC <$ Copy-constructs each element from OTHER in sequence order. $>
   .CONSTRUCTOR FUNCTION(@OTHER CONST& list#(T))
   {
+    VAR copy list#T;
     VAR source MUT->list#(T)::node := OTHER.head;
-    LOOP WHILE (source??) DO
-    {
-      .push_back(source->.value AS CONST& T);
+    LOOP WHILE (source??) DO {
+      copy.push_back(source->.value AS CONST& T);
       source := source->.next;
     }
+    THIS <-> copy;
   }
 
   DOC <$ Transfers all nodes from OTHER in constant time. $>

@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::increment FUNCTION(@ARG:value I32): I32
@@ -29,11 +30,11 @@ IMPORT std;
 {
   VAR runtime std::thread_pool_cort_runtime:(@workers 2);
   VAR result := ON(runtime) RUN sum(4);
-  std::printf#("sum: {sum}\n")(@sum result.get());
+  io::printf#("sum: {sum}\n")(@sum result.get());
 
   VAR counter I32 := 0;
   ON(runtime) RUN count_twice(counter);
   runtime.drain();
-  std::printf#("counter: {counter}\n")(@counter counter);
+  io::printf#("counter: {counter}\n")(@counter counter);
   RETURN 0;
 }

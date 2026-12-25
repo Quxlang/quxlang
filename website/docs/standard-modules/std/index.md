@@ -28,9 +28,8 @@ declarations with the prefix `std::`.
 | --- | --- |
 | [`std::string`](string.md) | Owning byte string |
 | [`std::cord`](cord.md) | Balanced rope for large byte sequences |
-| [`std::fmt`, `std::printf`, and `std::print`](format.md) | Compile-time-validated formatting and output |
+| [`std::fmt`](format.md) | Compile-time-validated string formatting |
 | [`std::byte_regex`](byte-regex.md) | Byte-oriented regular expressions |
-| [`std::buffered_writer`, `std::buffered_reader`, and standard streams](buffered-io.md) | Buffered transfer and the standard input and output streams |
 
 **Ownership and optional values**
 

@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
@@ -9,11 +10,11 @@ IMPORT std;
   TRY
   {
     VAR rate std::big_integer := bytes.quotient(seconds);
-    std::printf#("{rate} bytes/s\n")(@rate rate.to_string());
+    io::printf#("{rate} bytes/s\n")(@rate rate.to_string());
   }
   CATCH error CONST& std::big_integer_error
   {
-    std::print("rate unavailable\n");
+    io::print("rate unavailable\n");
     RETURN 1;
   }
   RETURN 0;

@@ -1,7 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT std;
 
 ::count_nested FUNCTION(@root io::native_path) ASYNC: SZ
 {
@@ -43,7 +42,7 @@ IMPORT std;
   }
   VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
   VAR nested := ON(runtime) RUN count_nested(@root root);
-  std::printf#("The root has {direct} entries.\n")(@direct direct);
-  std::printf#("The traversal found {count} nested entry outside cache.\n")(@count nested.get());
+  io::printf#("The root has {direct} entries.\n")(@direct direct);
+  io::printf#("The traversal found {count} nested entry outside cache.\n")(@count nested.get());
   RETURN 0;
 }

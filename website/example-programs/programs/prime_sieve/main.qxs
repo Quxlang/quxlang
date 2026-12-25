@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::limit STATIC SZ := 60;
 
@@ -26,20 +26,20 @@ IMPORT std;
   }
 
   VAR prime_count I32 := 0;
-  std::print("primes:");
+  io::print("primes:");
   LOOP INDEX(number) IN(is_composite) FILTER(is_composite[number] == FALSE) DO
   {
-    std::printf#(" {number}")(@number number);
+    io::printf#(" {number}")(@number number);
     prime_count++;
   }
-  std::printf#("\n{count} primes below {limit}\n")(@count prime_count, @limit limit);
+  io::printf#("\n{count} primes below {limit}\n")(@count prime_count, @limit limit);
 
   VAR largest SZ := limit - 1;
   LOOP WHILE (is_composite[largest]) DO
   {
     largest--;
   }
-  std::printf#("largest prime below {limit}: {largest}\n")(@limit limit, @largest largest);
+  io::printf#("largest prime below {limit}: {largest}\n")(@limit limit, @largest largest);
 
   VAR target SZ := 56;
   LOOP :search VALUE(first SZ) FROM(2) UNTIL(limit) DO
@@ -52,7 +52,7 @@ IMPORT std;
     {
       IF (is_composite[second] == FALSE && first + second == target)
       {
-        std::printf#("{target} = {first} + {second}\n")(
+        io::printf#("{target} = {first} + {second}\n")(
           @target target, @first first, @second second);
         BREAK :search;
       }

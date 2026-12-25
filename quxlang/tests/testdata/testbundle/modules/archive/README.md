@@ -29,7 +29,7 @@ IMPORT std;
   VAR limits archive::read_limits :(@max_entries 10, @max_bytes 4096);
   VAR decoded := archive::read_zip(@input io::buffer_const_ref(@buffer input), @limits limits);
   LOOP VALUE(index SZ) FROM(0) UNTIL(decoded.size()) DO {
-    std::printfln#("{} ({} bytes)")(% [decoded[index].path, decoded[index].data.size()]);
+    io::printfln#("{} ({} bytes)")(% [decoded[index].path, decoded[index].data.size()]);
   }
   RETURN 0;
 }

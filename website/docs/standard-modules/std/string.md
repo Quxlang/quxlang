@@ -305,7 +305,7 @@ The program concatenates two strings, appends a byte, and inspects the result.
 - [`std::cord`](cord.md)
 - [`std::dynarr`](dynarr.md)
 - [`std::default_hasher`](default-hasher.md)
-- [`std::fmt`, `std::printf`, and `std::print`](format.md)
+- [`std::fmt`](format.md) and [standard output](../io/print.md)
 - [Stringlike Types](../../reference/stringlike-types.md)
 - [Serialization](../../reference/serialization.md)
 - [External Types](../../reference/external-types.md)

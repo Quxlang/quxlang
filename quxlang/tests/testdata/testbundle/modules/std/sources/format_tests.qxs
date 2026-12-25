@@ -109,12 +109,8 @@ LANGUAGE QUXLANG EN 0.0;
     TEST_ASSERT(SAME_TYPES(PUBLIC_FIELD_TYPE(named_record, name), I64));
   }
 
-  ::missing_name STATIC_TEST EXPECT_COMPILATION_FAILURE
-  { printf#("{missing}")(@present 3); }
   ::missing_position STATIC_TEST EXPECT_COMPILATION_FAILURE
   { AUTO text := fmt#("{}")(); }
-  ::unused_name STATIC_TEST EXPECT_COMPILATION_FAILURE
-  { printf#("text")(@unused 3); }
   ::unused_position STATIC_TEST EXPECT_COMPILATION_FAILURE
   { AUTO text := fmt#("")(% [1]); }
   ::unclosed_field STATIC_TEST EXPECT_COMPILATION_FAILURE
@@ -134,14 +130,10 @@ LANGUAGE QUXLANG EN 0.0;
     VAR text STRING_CONSTANT := "{value}";
     AUTO result := fmt#text(@value 1);
   }
-  ::printf_unsupported_value STATIC_TEST EXPECT_COMPILATION_FAILURE
-  { printf#("{value}")(@value :{ .member = 1; }); }
   ::unsupported_specification STATIC_TEST EXPECT_COMPILATION_FAILURE
   { AUTO text := fmt#("{:q}")(% [1]); }
   ::integer_with_float_modifier STATIC_TEST EXPECT_COMPILATION_FAILURE
   { AUTO text := fmt#("{:e}")(% [1 AS I32]); }
-  ::float_with_integer_modifier STATIC_TEST EXPECT_COMPILATION_FAILURE
-  { printf#("{value:x}")(@value 1.0 AS F64); }
   ::string_with_numeric_modifier STATIC_TEST EXPECT_COMPILATION_FAILURE
   { AUTO text := fmt#("{:d}")(% ["hello"]); }
   ::integer_precision STATIC_TEST EXPECT_COMPILATION_FAILURE
@@ -191,19 +183,5 @@ LANGUAGE QUXLANG EN 0.0;
   {
     TEST_ASSERT(fmt#("{:e}")(% [binary64::decode(1)]) == "4.940656e-324");
     TEST_ASSERT(fmt#("{:e}")(% [binary64::decode(9218868437227405311)]) == "1.797693e+308");
-  }
-
-
-  ::output UNIT_TEST
-  {
-    print("format output: ");
-    VAR text string := "owned ";
-    print(text);
-    printf#("{name}={}\n")(% [42], @name "value");
-    printf#("modifiers: {hex:X} {scientific:.2e}\n")(@hex -128 AS I8, @scientific 12.5 AS F64);
-    println("literal {braces}");
-    println(text);
-    println();
-    printfln#("{name}: {}")(% [42], @name "value");
   }
 }

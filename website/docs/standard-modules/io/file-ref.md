@@ -138,4 +138,4 @@ Output on macOS ARM64:
 - [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md)
 - [Path-based file opening](filesystem.md)
 - [`io::async_runtime`](async-runtime.md#file-call-interception)
-- [`std::buffered_writer` and `std::buffered_reader`](../std/buffered-io.md)
+- [`io::buffered_writer` and `io::buffered_reader`](buffered-io.md)

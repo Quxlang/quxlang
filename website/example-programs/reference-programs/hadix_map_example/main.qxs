@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
@@ -15,10 +16,10 @@ IMPORT std;
   {
     total += count;
   };
-  std::printf#("404: {missing}, 200: {found}, total {total}\n")(
+  io::printf#("404: {missing}, 200: {found}, total {total}\n")(
     @missing visits.at(page), @found visits.at(200 AS U64), @total total);
   visits.erase(page);
-  std::printf#("size {size}, contains 404: {present}\n")(
+  io::printf#("size {size}, contains 404: {present}\n")(
     @size visits.size(), @present visits.contains(page));
   RETURN 0;
 }

@@ -207,5 +207,5 @@ Output on macOS ARM64:
 - [`io::file_ref`](file-ref.md)
 - [`io::file`](file.md)
 - [`io::async_runtime`](async-runtime.md)
-- [`std::buffered_writer` and `std::buffered_reader`](../std/buffered-io.md)
+- [`io::buffered_writer` and `io::buffered_reader`](buffered-io.md)
 - [Pointers](../../reference/pointers.md)

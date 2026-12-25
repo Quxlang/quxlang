@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 ::conversion ALIAS CONST->PROCEDURE(@ARG I32: I32);
 
@@ -33,12 +33,12 @@ IMPORT std;
 
 ::print_converted FUNCTION(@label STRING_CONSTANT, @readings CONST& [4]I32, @convert conversion)
 {
-  std::print(label);
+  io::print(label);
   LOOP ITEM(reading) IN(readings) DO
   {
-    std::printf#(" {converted}")(@converted convert(reading));
+    io::printf#(" {converted}")(@converted convert(reading));
   }
-  std::print("\n");
+  io::print("\n");
 }
 
 ::main FUNCTION(): I32
@@ -51,7 +51,7 @@ IMPORT std;
 
   VAR total I32 := 0;
   for_each_reading(@readings readings, @action -< (@ARG:reading MUT& I32) { total += reading; });
-  std::printf#("calibrated total {total}\n")(@total total);
+  io::printf#("calibrated total {total}\n")(@total total);
 
   print_converted(@label "fahrenheit tenths:", @readings readings,
     @convert select_conversion(FALSE));

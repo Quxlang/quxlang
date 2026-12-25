@@ -10,14 +10,14 @@ IMPORT std;
   VAR file_reference io::file_ref := source.reference();
 
   VAR destination io::file := MOVE(source);
-  std::printf#("source open after move: {open}\n")(@open source.is_open());
-  std::printf#("destination open after move: {open}\n")(@open destination.is_open());
-  std::printf#("closing the closed source succeeds: {closed}\n")(@closed source.close());
+  io::printf#("source open after move: {open}\n")(@open source.is_open());
+  io::printf#("destination open after move: {open}\n")(@open destination.is_open());
+  io::printf#("closing the closed source succeeds: {closed}\n")(@closed source.close());
 
   VAR released io::file_ref := destination.release();
-  std::printf#("destination open after release: {open}\n")(@open destination.is_open());
-  std::printf#("released reference closes the descriptor: {closed}\n")(@closed released.close());
+  io::printf#("destination open after release: {open}\n")(@open destination.is_open());
+  io::printf#("released reference closes the descriptor: {closed}\n")(@closed released.close());
   // The earlier copy does not observe the close and still stores the closed descriptor value.
-  std::printf#("stale copy reports valid: {valid}\n")(@valid file_reference.is_valid());
+  io::printf#("stale copy reports valid: {valid}\n")(@valid file_reference.is_valid());
   RETURN 0;
 }

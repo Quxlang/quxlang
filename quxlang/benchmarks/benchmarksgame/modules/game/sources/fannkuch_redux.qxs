@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::fannkuch_result STRUCT
@@ -53,7 +54,7 @@ IMPORT std;
 {
   IF (n < 1 || n > 12) { THROW (1 AS I32); }
   VAR result fannkuch_result := fannkuch_result::compute(n);
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write_signed(result.checksum);
   output.write("\nPfannkuchen(");
   output.write_unsigned(n AS U64);

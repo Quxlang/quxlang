@@ -125,7 +125,7 @@ PRIVATE(MODULE)
       @limits options.limits, @version http::version::http2, @identity identity<-);
     VAR http3_server := ON(runtime) RUN http::serve_http3(@sockets udp, @pool pool, @handler routes,
       @limits options.limits, @identity identity, @timers timers);
-    std::printfln#("Listening {} {} {} {} {}")(% [plain.local_endpoint().port, secure.local_endpoint().port,
+    io::printfln#("Listening {} {} {} {} {}")(% [plain.local_endpoint().port, secure.local_endpoint().port,
       h2c.local_endpoint().port, h2.local_endpoint().port, udp.local_endpoint().port]);
     http_server.get();
     https_server.get();
@@ -141,7 +141,7 @@ DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. 
   VAR count := std::args::count();
   IF (count < 4 || count > 13 ||
     (count >= 11 && std::args::at(@index 10) != "public" && std::args::at(@index 10) != "local")) {
-    std::println("Usage: server certificate.pem private-key.pem dataset.json [http-port https-port h2c-port h2-h3-port workers partitions [local|public [static-directory [header-bytes]]]]");
+    io::println("Usage: server certificate.pem private-key.pem dataset.json [http-port https-port h2c-port h2-h3-port workers partitions [local|public [static-directory [header-bytes]]]]");
     RETURN 2;
   }
   TRY {
@@ -156,7 +156,7 @@ DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. 
     run(@options options, @identity identity, @routes routes);
     RETURN 0;
   } CATCH DEFAULT {
-    std::println("Server startup or listener failure.");
+    io::println("Server startup or listener failure.");
     RETURN 1;
   }
 }

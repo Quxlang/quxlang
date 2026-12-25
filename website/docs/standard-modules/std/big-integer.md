@@ -226,7 +226,7 @@ Output:
 - [`std::sqrt`](math.md)
 - [`std::dynarr`](dynarr.md)
 - [`std::string`](string.md)
-- [`std::fmt`, `std::printf`, and `std::print`](format.md)
+- [`std::fmt`](format.md) and [standard output](../io/print.md)
 - [Compute a large byte-rate quotient](../../examples/average-byte-rate.md)
 - [Exception Handling](../../reference/exceptions.md)
 - [Enums](../../reference/enums.md)

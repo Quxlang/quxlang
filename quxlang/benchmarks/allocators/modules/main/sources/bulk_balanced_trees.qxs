@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 DOC <$
   The key function maps consecutive insertion indices to distinct pseudo-random keys. Every step
@@ -135,7 +135,7 @@ DOC <$
       inserted_ticks += inserted - start;
       released_ticks += finished - inserted;
     }
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(inserted_ticks); output.write_byte(32);
     output.write_unsigned(released_ticks); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);

@@ -2,17 +2,16 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT compress;
 IMPORT io;
-IMPORT std;
 
 ::main FUNCTION(): I32
 {
   VAR input io::buffer_const_ref := "123456789";
   VAR output io::byte_writer;
-  std::printfln#("CRC-32 {}")(% [compress::crc32(input)]);
+  io::printfln#("CRC-32 {}")(% [compress::crc32(input)]);
   compress::write_gzip(@input input, @output output);
-  std::printfln#("gzip {} bytes")(% [output.size()]);
+  io::printfln#("gzip {} bytes")(% [output.size()]);
   output.clear();
   compress::write_zlib(@input input, @output output);
-  std::printfln#("zlib {} bytes")(% [output.size()]);
+  io::printfln#("zlib {} bytes")(% [output.size()]);
   RETURN 0;
 }

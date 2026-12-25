@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::is_vowel FUNCTION(@ARG:letter BYTE): BOOL
@@ -36,11 +37,11 @@ IMPORT std;
 
   VAR reversed_label std::string := reversed_copy(label);
   VAR reversed_extended std::string := reversed_copy(extended);
-  std::printf#("{text}: {size} bytes, {vowels} vowels\n")(
+  io::printf#("{text}: {size} bytes, {vowels} vowels\n")(
     @text extended, @size extended.size(), @vowels vowel_count);
-  std::printf#("{text} reversed is {reversed}, palindrome: {same}\n")(
+  io::printf#("{text} reversed is {reversed}, palindrome: {same}\n")(
     @text label, @reversed reversed_label, @same label == reversed_label);
-  std::printf#("{text} reversed is {reversed}, palindrome: {same}\n")(
+  io::printf#("{text} reversed is {reversed}, palindrome: {same}\n")(
     @text extended, @reversed reversed_extended, @same extended == reversed_extended);
   RETURN 0;
 }

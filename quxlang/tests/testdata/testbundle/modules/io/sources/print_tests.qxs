@@ -1,0 +1,39 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+::print_tests NAMESPACE
+{
+  ::missing_name STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    printf#("{missing}")(@present 3);
+  }
+
+  ::unused_name STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    printf#("text")(@unused 3);
+  }
+
+  ::printf_unsupported_value STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    printf#("{value}")(@value :{ .member = 1; });
+  }
+
+  ::float_with_integer_modifier STATIC_TEST EXPECT_COMPILATION_FAILURE
+  {
+    printf#("{value:x}")(@value 1.0 AS F64);
+  }
+
+  ::output UNIT_TEST
+  {
+    print("format output: ");
+    VAR text std::string := "owned ";
+    print(text);
+    printf#("{name}={}\n")(% [42], @name "value");
+    printf#("modifiers: {hex:X} {scientific:.2e}\n")(@hex -128 AS I8, @scientific 12.5 AS F64);
+    println("literal {braces}");
+    println(text);
+    println();
+    printfln#("{name}: {}")(% [42], @name "value");
+  }
+}

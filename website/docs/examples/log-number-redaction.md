@@ -22,7 +22,7 @@ The member functions of `std::byte_regex` operate on `std::dynarr#BYTE` sequence
 `bytes_of` copies a string constant into a [`std::string`](../standard-modules/std/string.md) and
 appends each byte of that string to a new array. The helper `print_line` performs the opposite
 conversion and writes the resulting string with
-[`std::print`](../standard-modules/std/format.md#print).
+[`io::print`](../standard-modules/io/print.md#print).
 
 The [constructor](../standard-modules/std/byte-regex.md#constructor) compiles a pattern that is
 supplied as a `std::string` through the argument named `EXPLICIT`. In the

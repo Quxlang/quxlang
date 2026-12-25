@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::reading STRUCT
@@ -28,12 +29,12 @@ IMPORT std;
   VAR match std::optional#reading := first_reading_above(@readings readings, @threshold threshold);
   IF (match.has_value())
   {
-    std::printf#("above {threshold}: station {station} at {temperature} degrees\n")(
+    io::printf#("above {threshold}: station {station} at {temperature} degrees\n")(
       @threshold threshold, @station match->.station, @temperature match->.temperature);
   }
   ELSE
   {
-    std::printf#("above {threshold}: no station\n")(@threshold threshold);
+    io::printf#("above {threshold}: no station\n")(@threshold threshold);
   }
 }
 
@@ -56,6 +57,6 @@ IMPORT std;
 
   VAR selection std::optional#reading := first_reading_above(@readings readings, @threshold 30);
   selection.reset();
-  std::printf#("selection retained after reset: {retained}\n")(@retained selection.has_value());
+  io::printf#("selection retained after reset: {retained}\n")(@retained selection.has_value());
   RETURN 0;
 }

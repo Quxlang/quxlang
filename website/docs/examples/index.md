@@ -28,7 +28,7 @@ runs it, and compares its standard output with the recorded output.
 
 | Example | Facilities |
 | --- | --- |
-| [Formatted inventory report](formatted-inventory-report.md) | `std::printf`, `std::fmt`, format styles |
+| [Formatted inventory report](formatted-inventory-report.md) | `io::printf`, `std::fmt`, format styles |
 | [Label reversal and vowel count](label-reversal-vowel-count.md) | `std::string` concatenation, indexing, comparison |
 | [Number redaction in a log line](log-number-redaction.md) | `std::byte_regex` counting and replacement |
 | [First matching record as an optional value](first-matching-record.md) | `std::dynarr`, `std::optional` |
@@ -42,7 +42,7 @@ runs it, and compares its standard output with the recorded output.
 | [Shared configuration lifetime](shared-configuration-lifetime.md) | `std::shared_ptr` reference counting |
 | [Large byte-rate quotient](average-byte-rate.md) | `std::big_integer` division, typed exceptions |
 | [Parallel event total under a mutex](parallel-event-total.md) | `std::thread`, `std::thin_mutex`, capture lists |
-| [Buffered measurement report on standard output](buffered-measurement-report.md) | `std::buffered_writer`, `io::file_ref`, `io::buffer_ref` |
+| [Buffered measurement report on standard output](buffered-measurement-report.md) | `io::buffered_writer`, `io::file_ref`, `io::buffer_ref` |
 
 ## Example bundle
 

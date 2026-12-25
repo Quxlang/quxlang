@@ -1,11 +1,10 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT std;
 
 ::main FUNCTION(): I32
 {
-  VAR standard_output io::file_ref := std::standard_output();
+  VAR standard_output io::file_ref := io::standard_output();
 
   VAR header [14]BYTE :['m', 'e', 'a', 's', 'u', 'r', 'e', 'm', 'e', 'n', 't', 's', ':', '\n'];
   VAR header_bytes io::buffer_ref :(@data header[&0], @size header.SIZE());
@@ -18,7 +17,7 @@ IMPORT std;
   CATCH failure CONST& io::transfer_failure { RETURN 1; }
 
   VAR offsets [3]I64 :[-40, 0, 125];
-  VAR writer std::buffered_writer :(@EXPLICIT standard_output);
+  VAR writer io::buffered_writer :(@EXPLICIT standard_output);
   LOOP VALUE(index) FROM(0 AS SZ) UNTIL(offsets.SIZE()) DO
   {
     writer.write("sample ");
@@ -31,6 +30,6 @@ IMPORT std;
   }
   writer.flush();
 
-  std::printf#("header bytes transferred directly: {size}\n")(@size header_size);
+  io::printf#("header bytes transferred directly: {size}\n")(@size header_size);
   RETURN 0;
 }

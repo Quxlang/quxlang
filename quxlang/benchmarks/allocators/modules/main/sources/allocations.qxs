@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::benchmark_barrier NAMESPACE
@@ -199,7 +200,7 @@ IMPORT std;
       allocate_batches(@n n, @batch batch);
       elapsed := benchmark_barrier::ticks() - start;
     }
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(elapsed); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency());
     output.write_byte(10); output.flush();

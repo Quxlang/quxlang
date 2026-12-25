@@ -182,6 +182,6 @@ Output:
 
 - [`std::dynarr`](dynarr.md)
 - [`std::string`](string.md)
-- [`std::buffered_writer` and standard streams](buffered-io.md)
+- [`io::buffered_writer` and standard streams](../io/buffered-io.md)
 - [Exception Handling](../../reference/exceptions.md)
 - [Stringlike Types](../../reference/stringlike-types.md)

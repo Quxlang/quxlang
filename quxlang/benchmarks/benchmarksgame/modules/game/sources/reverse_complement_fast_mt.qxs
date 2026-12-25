@@ -27,7 +27,7 @@ IMPORT std;
   .remaining VAR SZ;
   .assigned VAR SZ;
   .written VAR SZ;
-  .output VAR MUT->std::buffered_writer;
+  .output VAR MUT->io::buffered_writer;
 
   ::move_span FUNCTION(@destination MUT=>>BYTE, @source CONST=>>BYTE, @length SZ, @table CONST=>>U16)
   {
@@ -104,7 +104,7 @@ IMPORT std;
   }
 
   ::process FUNCTION(@bytes MUT=>>BYTE, @size SZ, @table CONST=>>U16,
-    @threads SZ, @output MUT& std::buffered_writer)
+    @threads SZ, @output MUT& io::buffered_writer)
   {
     VAR header SZ := 0;
     LOOP WHILE (bytes[header] != 10) DO { header++; }
@@ -147,8 +147,8 @@ IMPORT std;
     LOOP VALUE(low) FROM(0 AS SZ) UNTIL(256) DO
     { table[high * 256 + low] := (complement[high] AS U16) #|| ((complement[low] AS U16) #++ 8); }
   }
-  VAR input io::file_ref := std::standard_input();
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR input io::file_ref := io::standard_input();
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   VAR bytes std::dynarr#BYTE;
   VAR capacity SZ := 65536;
   bytes.resize(capacity);

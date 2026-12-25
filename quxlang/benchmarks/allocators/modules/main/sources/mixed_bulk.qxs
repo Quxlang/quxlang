@@ -1,6 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT std;
+IMPORT io;
 
 DOC <$ Stores separate pointer arrays for each compile-time allocation size. $>
 ::mixed_bulk_schedule STRUCT
@@ -349,7 +349,7 @@ DOC <$ Allocates the entire mixed-size live set before releasing any allocation.
         first_release_ticks := finished - release_start;
       }
     }
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(allocation_ticks); output.write_byte(32);
     output.write_unsigned(release_ticks); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);

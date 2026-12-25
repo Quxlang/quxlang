@@ -2,9 +2,9 @@
 
 The program writes a header to standard output with one direct write and then formats three
 measurements through a buffered writer. The program demonstrates
-[`std::standard_output`](../standard-modules/std/buffered-io.md#standard_output),
+[`io::standard_output`](../standard-modules/io/buffered-io.md#standard_output),
 [`io::file_ref`](../standard-modules/io/file-ref.md), [`io::buffer_ref`](../standard-modules/io/buffer-ref.md), and
-[`std::buffered_writer`](../standard-modules/std/buffered-io.md#buffered_writer).
+[`io::buffered_writer`](../standard-modules/io/buffered-io.md#buffered_writer).
 
 ```quxlang
 --8<-- "example-programs/programs/buffered_measurement_report/main.qxs"
@@ -18,7 +18,7 @@ The program prints the following output.
 
 ## Explanation
 
-`std::standard_output` returns a non-owning `io::file_ref` for the standard output of the
+`io::standard_output` returns a non-owning `io::file_ref` for the standard output of the
 process. The array `header` holds 14 `BYTE` values that the [positional
 initializer](../reference/arrays.md#positional-initialization) supplies as character literals. The
 `io::buffer_ref` object designates that storage through a pointer to the first element, which the
@@ -27,20 +27,20 @@ expression `header[&0]` produces, and through the element count that
 
 The program passes the header to `write_bytes` as a range view. It returns exit status 1 if the write transfers fewer than 14 bytes or throws `io::transfer_failure`. [File byte transfers](../standard-modules/io/file-ref.md#read_bytes-and-write_bytes)
 
-The [constructor](../standard-modules/std/buffered-io.md#buffered_writer-constructor) of
-`std::buffered_writer` stores the file reference passed as `EXPLICIT`. The caller owns the file. The writer appends bytes to an internal buffer of 16,384 bytes. Inside the [numeric sequence
+The [constructor](../standard-modules/io/buffered-io.md#buffered_writer-constructor) of
+`io::buffered_writer` stores the file reference passed as `EXPLICIT`. The caller owns the file. The writer appends bytes to an internal buffer of 16,384 bytes. Inside the [numeric sequence
 loop](../reference/loop-statements.md#numeric-sequence-loops),
-[`write`](../standard-modules/std/buffered-io.md#write) appends a string constant,
-[`write_unsigned`](../standard-modules/std/buffered-io.md#write_unsigned) and
-[`write_signed`](../standard-modules/std/buffered-io.md#write_signed) append decimal integers,
-[`write_fixed`](../standard-modules/std/buffered-io.md#write_fixed) appends an `F64` value with
+[`write`](../standard-modules/io/buffered-io.md#write) appends a string constant,
+[`write_unsigned`](../standard-modules/io/buffered-io.md#write_unsigned) and
+[`write_signed`](../standard-modules/io/buffered-io.md#write_signed) append decimal integers,
+[`write_fixed`](../standard-modules/io/buffered-io.md#write_fixed) appends an `F64` value with
 exactly three fractional digits, and
-[`write_byte`](../standard-modules/std/buffered-io.md#write_byte) appends the line terminator. The
+[`write_byte`](../standard-modules/io/buffered-io.md#write_byte) appends the line terminator. The
 [conversion](../reference/conversions.md#modes) `AS APPROXIMATE F64` converts each `I64` offset to a
 floating-point value and permits an inexact result.
 
-`std::buffered_writer` declares no destructor, and bytes that remain in the buffer when the writer
-is destroyed are discarded. The call to [`flush`](../standard-modules/std/buffered-io.md#flush)
+`io::buffered_writer` declares no destructor, and bytes that remain in the buffer when the writer
+is destroyed are discarded. The call to [`flush`](../standard-modules/io/buffered-io.md#flush)
 transfers the three buffered lines to the file. The final
-[`std::printf`](../standard-modules/std/format.md#printf) call writes its line after the flush, so
+[`io::printf`](../standard-modules/io/print.md#printf) call writes its line after the flush, so
 the output appears in the order of the program statements.

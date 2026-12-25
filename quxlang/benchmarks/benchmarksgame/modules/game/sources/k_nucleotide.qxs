@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::nucleotide_sequence STRUCT
@@ -33,7 +34,7 @@ IMPORT std;
     .count VAR U64;
   }
 
-  .write_frequencies FUNCTION(@width SZ, @output MUT& std::buffered_writer) CONST
+  .write_frequencies FUNCTION(@width SZ, @output MUT& io::buffered_writer) CONST
   {
     VAR counts nucleotide_sequence::counts := .count_nucleotides(width);
     VAR frequencies std::dynarr#frequency;
@@ -71,7 +72,7 @@ IMPORT std;
     output.write_byte(10);
   }
 
-  .write_count FUNCTION(@query CONST& std::string, @output MUT& std::buffered_writer) CONST
+  .write_count FUNCTION(@query CONST& std::string, @output MUT& io::buffered_writer) CONST
   {
     VAR counts nucleotide_sequence::counts := .count_nucleotides(query.size());
     VAR key U64 := 0;
@@ -90,7 +91,7 @@ IMPORT std;
     output.write_byte(10);
   }
 
-  .read FUNCTION(@ARG:input MUT& std::buffered_reader) MUT
+  .read FUNCTION(@ARG:input MUT& io::buffered_reader) MUT
   {
     VAR line std::dynarr#BYTE;
     VAR selected BOOL := FALSE;
@@ -121,10 +122,10 @@ IMPORT std;
 
 ::k_nucleotide BENCHMARK() ONESHOT
 {
-  VAR input std::buffered_reader :(@EXPLICIT std::standard_input());
+  VAR input io::buffered_reader :(@EXPLICIT io::standard_input());
   VAR sequence nucleotide_sequence;
   sequence.read(input);
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   sequence.write_frequencies(@width 1, @output output);
   sequence.write_frequencies(@width 2, @output output);
   VAR query std::string := "GGT";

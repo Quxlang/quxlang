@@ -19,14 +19,14 @@ IMPORT std;
 ::main FUNCTION(): I32
 {
   IF (std::args::count() == 2 && std::args::at(@index 1) == "--reply") {
-    std::print("ready");
+    io::print("ready");
     RETURN 0;
   }
 
   VAR runtime io::async_runtime :(@workers 1, @file_workers 1);
   VAR reply := ON(runtime) RUN read_reply(@executable std::args::at(@index 0));
   IF (reply.get()) {
-    std::println("The child replied successfully.");
+    io::println("The child replied successfully.");
     RETURN 0;
   }
   RETURN 1;

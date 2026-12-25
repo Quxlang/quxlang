@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::main FUNCTION(): I32
@@ -16,13 +17,13 @@ IMPORT std;
   published := 42;
   gate.release();
   worker.join();
-  std::printf#("observed: {observed}\n")(@observed observed);
+  io::printf#("observed: {observed}\n")(@observed observed);
 
   gate.release(@count 2);
   VAR first BOOL := gate.try_acquire();
   VAR second BOOL := gate.try_acquire();
   VAR third BOOL := gate.try_acquire();
-  std::printf#("permits: {first} {second} {third}\n")(
+  io::printf#("permits: {first} {second} {third}\n")(
     @first first, @second second, @third third);
   RETURN 0;
 }

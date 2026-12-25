@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::tree_node STRUCT MOVE_ONLY
@@ -26,7 +27,7 @@ IMPORT std;
   IF (n > 24) { THROW (1 AS I32); }
   VAR maximum SZ := n;
   IF (maximum < 6) { maximum := 6; }
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   {
     VAR stretch std::unique_ptr#tree_node :(@pointer NEW tree_node :(@EXPLICIT maximum + 1));
     output.write("stretch tree of depth ");

@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 DOC <$ Owns the pointer slots for one allocation size. $>
@@ -123,7 +124,7 @@ DOC <$ Times creation and joining of workers with pre-generated operations. $>
   shared.size_256.initialize(@count slots);
   VAR states std::dynarr#atomic_mixed_worker_state;
   states.resize(threads);
-  VAR input std::buffered_reader :(@EXPLICIT std::standard_input());
+  VAR input io::buffered_reader :(@EXPLICIT io::standard_input());
   VAR checksum U64 := 0;
   LOOP VALUE(worker_index) FROM(0 AS SZ) UNTIL(threads) DO
   {
@@ -179,7 +180,7 @@ DOC <$ Times creation and joining of workers with pre-generated operations. $>
     count := shared.size_256.release();
     live += count; live_bytes += count * 256;
   }
-  VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
   output.write_unsigned(elapsed); output.write_byte(32);
   output.write_unsigned(benchmark_barrier::frequency()); output.write_byte(32);
   output.write_unsigned(checksum); output.write_byte(32);

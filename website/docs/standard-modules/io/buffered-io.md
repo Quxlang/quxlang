@@ -1,15 +1,15 @@
-# `std::buffered_writer`, `std::buffered_reader`, and standard streams
+# `io::buffered_writer`, `io::buffered_reader`, and standard streams
 
-Module `std` · source file `buffered_io.qxs`
+Module `io` · source file `buffered_io.qxs`
 
 The buffered I/O facilities transfer bytes between a program and a file through
 a fixed buffer of 16,384 bytes that is stored inside the buffering object.
-`std::buffered_writer` collects output bytes and writes them to the file in
-large transfers, and `std::buffered_reader` reads ahead from the file and
+`io::buffered_writer` collects output bytes and writes them to the file in
+large transfers, and `io::buffered_reader` reads ahead from the file and
 supplies single bytes and lines. Both types reference an
-[`io::file_ref`](../io/file-ref.md) and never close the file. The functions
-`std::standard_output` and `std::standard_input` return file references for
-the standard streams of the process. [`std::printf`](format.md) provides
+[`io::file_ref`](file-ref.md) and never close the file. The functions
+`io::standard_output` and `io::standard_input` return file references for
+the standard streams of the process. [`io::printf`](print.md) provides
 formatted output without an explicit writer object.
 
 ## Summary
@@ -38,7 +38,7 @@ File transfers propagate `io::operation_cancelled` on native cancellation and `i
 2. Returns a file reference for the handle that
    `system::windows::get_std_handle(@kind -11)` returns.
 
-**Return value**: A non-owning [`io::file_ref`](../io/file-ref.md). The
+**Return value**: A non-owning [`io::file_ref`](file-ref.md). The
 reference does not close the stream when the reference is destroyed.
 
 **Target restrictions**: The function is declared only when `OS_IS_MACOS`,
@@ -58,12 +58,12 @@ targets.
 2. Returns a file reference for the handle that
    `system::windows::get_std_handle(@kind -10)` returns.
 
-**Return value**: A non-owning [`io::file_ref`](../io/file-ref.md).
+**Return value**: A non-owning [`io::file_ref`](file-ref.md).
 
 **Target restrictions**: The restrictions of
 [`standard_output`](#standard_output) apply.
 
-## `std::buffered_writer` { #buffered_writer }
+## `io::buffered_writer` { #buffered_writer }
 
 ```quxlang
 ::buffered_writer STRUCT MOVE_ONLY
@@ -97,8 +97,8 @@ the end of the lifetime of the writer to transfer them.
 The constructor stores `file` and creates an empty buffer. The writer does not
 assume responsibility for closing the file. The argument is named `EXPLICIT`:
 a writer is constructed with
-`VAR output std::buffered_writer :(@EXPLICIT std::standard_output());` or with
-the explicit conversion `file AS std::buffered_writer`.
+`VAR output io::buffered_writer :(@EXPLICIT io::standard_output());` or with
+the explicit conversion `file AS io::buffered_writer`.
 
 **Preconditions**: The file that `file` refers to remains open for as long as
 the writer transfers bytes to it.
@@ -133,19 +133,19 @@ flush that follows storage fails, `value` remains in the buffer.
 
 ```quxlang
 .write FUNCTION(@ARG:text STRING_CONSTANT) MUT           // (1)
-.write FUNCTION(@ARG:text CONST& dynarr#BYTE) MUT        // (2)
+.write FUNCTION(@ARG:text CONST& std::dynarr#BYTE) MUT        // (2)
 .write FUNCTION(@ARG:bytes CONST& io::buffer_const_ref) MUT    // (3)
 ```
 
 1. Appends every byte of a string constant with [`write_byte`](#write_byte).
-2. Appends every byte of a [`std::dynarr#BYTE`](dynarr.md) with
+2. Appends every byte of a [`std::dynarr#BYTE`](../std/dynarr.md) with
    [`write_byte`](#write_byte).
 3. Flushes the pending bytes and then writes the byte range that `bytes`
    designates directly to the file, without copying the range into the buffer.
    Partial transfers are continued until the complete range is written.
 
 **Parameters**: For (3), `bytes` is an
-[`io::buffer_const_ref`](../io/buffer-ref.md) whose storage remains alive during the
+[`io::buffer_const_ref`](buffer-ref.md) whose storage remains alive during the
 call.
 
 All three overloads propagate exceptions from `flush`. Overload (3) also propagates exceptions from writing the supplied range.
@@ -194,7 +194,7 @@ bytes when `precision` exceeds eighteen, when `value` is nonfinite, or when
 its magnitude is at least 2^64. The function also propagates the exception of
 [`flush`](#flush).
 
-## `std::buffered_reader` { #buffered_reader }
+## `io::buffered_reader` { #buffered_reader }
 
 ```quxlang
 ::buffered_reader STRUCT MOVE_ONLY
@@ -219,7 +219,7 @@ more bytes from the file only when the buffer is exhausted.
 
 The constructor stores `file` and creates an empty buffer. The reader does not
 assume responsibility for closing the file. A reader is constructed with
-`VAR input std::buffered_reader :(@EXPLICIT std::standard_input());`.
+`VAR input io::buffered_reader :(@EXPLICIT io::standard_input());`.
 
 **Preconditions**: The file that `file` refers to remains open for as long as
 the reader transfers bytes from it.
@@ -244,14 +244,14 @@ The function propagates the file transfer exception when a refill fails.
 ### `read_line`
 
 ```quxlang
-.read_line FUNCTION(@ARG:line MUT& dynarr#BYTE) MUT: BOOL
+.read_line FUNCTION(@ARG:line MUT& std::dynarr#BYTE) MUT: BOOL
 ```
 
 The function clears `line` and then appends the bytes that precede the next
 linefeed (byte value 10). The linefeed is consumed and is not stored. Any
 other byte, including a carriage return, is stored unchanged.
 
-**Parameters**: `line` is a [`std::dynarr#BYTE`](dynarr.md) that receives the
+**Parameters**: `line` is a [`std::dynarr#BYTE`](../std/dynarr.md) that receives the
 line. Its previous contents are discarded, and its allocation is reused.
 
 **Return value**: `TRUE` when a linefeed terminated the line, or when end of
@@ -266,8 +266,8 @@ that is terminated by a linefeed yields `TRUE` with an empty `line`.
 
 `buffered_writer` and `buffered_reader` carry no `INCLUDE_IF` condition; both
 types depend on the `read` and `write` member functions of
-[`io::file_ref`](../io/file-ref.md) for the target. `standard_output` and
-`standard_input` are declared only for Linux, macOS, and Windows targets. The
+[`io::file_ref`](file-ref.md) for the target. `standard_output` and
+`standard_input` are declared only for Linux, BSD, macOS, and Windows targets. The
 unit test of partial-transfer recovery in `buffered_writer` runs only on macOS
 targets.
 
@@ -285,12 +285,12 @@ Output:
 
 ## See also
 
-- [`std::fmt`, `std::printf`, and `std::print`](format.md)
-- [`std::dynarr`](dynarr.md)
-- [`std::byte_regex`](byte-regex.md)
-- [`io::file_ref`](../io/file-ref.md)
-- [`io::buffer_ref` and `io::transfer_result`](../io/buffer-ref.md)
-- [`io::io_descriptor_ref`](../io/io-descriptor-ref.md)
+- [`io::printf` and `io::print`](print.md)
+- [`std::dynarr`](../std/dynarr.md)
+- [`std::byte_regex`](../std/byte-regex.md)
+- [`io::file_ref`](file-ref.md)
+- [`io::buffer_ref` and `io::transfer_result`](buffer-ref.md)
+- [`io::io_descriptor_ref`](io-descriptor-ref.md)
 - [Target Availability](../../reference/availability-and-targets.md)
 - [Exception Handling](../../reference/exceptions.md)
 

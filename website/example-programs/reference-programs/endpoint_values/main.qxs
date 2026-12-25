@@ -1,7 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT net;
-IMPORT std;
 
 ::describe FUNCTION(@ARG:value CONST& net::endpoint)
 {
@@ -9,13 +9,13 @@ IMPORT std;
   {
     TYPE net::ipv4_address
     {
-      std::printf#("IPv4 {first}.{second}.{third}.{fourth} port {port}\n")(
+      io::printf#("IPv4 {first}.{second}.{third}.{fourth} port {port}\n")(
         @first address.data[0], @second address.data[1], @third address.data[2], @fourth address.data[3],
         @port value.port);
     }
     TYPE net::ipv6_address
     {
-      std::printf#("IPv6 last byte {last} port {port} scope {scope}\n")(
+      io::printf#("IPv6 last byte {last} port {port} scope {scope}\n")(
         @last address.data[15], @port value.port, @scope value.scope_id);
     }
   }
@@ -38,6 +38,6 @@ IMPORT std;
   loopback_6.data[15] := 1;
   local.address := net::ip_address(@OTHER loopback_6);
   describe(local);
-  std::printf#("holds IPv6: {result}\n")(@result local.address ISA net::ipv6_address);
+  io::printf#("holds IPv6: {result}\n")(@result local.address ISA net::ipv6_address);
   RETURN 0;
 }

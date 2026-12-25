@@ -2,9 +2,9 @@
 
 The program prints one inventory record with every argument-selection form and every style of the
 standard format strings. The program demonstrates
-[`std::printf`](../standard-modules/std/format.md#printf),
+[`io::printf`](../standard-modules/io/print.md#printf),
 [`std::fmt`](../standard-modules/std/format.md#fmt), and
-[`std::print`](../standard-modules/std/format.md#print).
+[`io::print`](../standard-modules/io/print.md#print).
 
 ```quxlang
 --8<-- "example-programs/programs/formatted_inventory_report/main.qxs"
@@ -21,7 +21,7 @@ The program prints the following output.
 The [format string](../standard-modules/std/format.md#format-string) is the template argument that
 follows `#`, and the compiler parses it during compilation. A field that selects no supplied
 argument, an argument that no field selects, and a style that does not apply to the type of its
-argument are compilation errors. The first three `std::printf` calls show the three forms of
+argument are compilation errors. The first three `io::printf` calls show the three forms of
 [argument selection](../standard-modules/std/format.md#argument-selection). An empty field `{}`
 selects the next argument of the [positional
 group](../reference/call-arguments.md#positional-groups) `% [...]`, a field such as `{1}` selects a
@@ -45,5 +45,5 @@ the numeric literal `0.50` is written with its exact decimal spelling.
 
 `std::fmt` formats with the same rules and returns the text as a
 [`std::string`](../standard-modules/std/string.md). The program prints the size of that string and
-the string itself through named fields. `std::print` writes a `std::string` or a string constant
+the string itself through named fields. `io::print` writes a `std::string` or a string constant
 without interpreting the text as a format string.

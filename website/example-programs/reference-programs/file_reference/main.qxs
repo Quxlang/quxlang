@@ -1,7 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
-IMPORT std;
 
 ::main FUNCTION(): I32
 {
@@ -17,14 +16,14 @@ IMPORT std;
   // Descriptor 1 is the standard output of a POSIX process. The reference does not own it.
   VAR output io::file_ref :(@descriptor io::io_descriptor_ref(@native_handle 1));
   VAR result SZ := output.write_bytes(@buffer_ref buffer);
-  std::printf#("valid: {valid}, size: {size}\n")(
+  io::printf#("valid: {valid}, size: {size}\n")(
     @valid output.is_valid(), @size result);
 
   VAR empty io::file_ref;
   TRY { result := empty.write_bytes(@buffer_ref buffer); }
   CATCH failure CONST& io::transfer_failure
   {
-    std::printf#("valid: {valid}, write failed with code {code}\n")(@valid empty.is_valid(), @code failure.code);
+    io::printf#("valid: {valid}, write failed with code {code}\n")(@valid empty.is_valid(), @code failure.code);
   }
   RETURN 0;
 }

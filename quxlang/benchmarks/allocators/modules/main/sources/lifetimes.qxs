@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 DOC <$ The benchmark measures bulk FIFO, bulk LIFO, and rolling retained-set allocation lifetimes. $>
@@ -177,7 +178,7 @@ DOC <$ The benchmark measures bulk FIFO, bulk LIFO, and rolling retained-set all
       checksum := allocate_batches(@n n, @batch batch, @pointers pointers);
       elapsed := benchmark_barrier::ticks() - start;
     }
-    VAR output std::buffered_writer :(@EXPLICIT std::standard_output());
+    VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
     output.write_unsigned(elapsed); output.write_byte(32);
     output.write_unsigned(benchmark_barrier::frequency());
     output.write_byte(32); output.write_unsigned(checksum);

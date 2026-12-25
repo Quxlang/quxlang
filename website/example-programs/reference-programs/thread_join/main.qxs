@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT io;
 IMPORT std;
 
 ::square_entry STRUCT
@@ -23,16 +24,16 @@ IMPORT std;
   entry.input := 7;
   entry.output := squares[1]<-;
   VAR second std::thread := std::thread(entry);
-  std::printf#("joinable before join: {state}\n")(@state first.joinable());
+  io::printf#("joinable before join: {state}\n")(@state first.joinable());
   first.join();
   second.join();
-  std::printf#("joinable after join: {state}\n")(@state first.joinable());
-  std::printf#("squares: {first} {second}\n")(@first squares[0], @second squares[1]);
+  io::printf#("joinable after join: {state}\n")(@state first.joinable());
+  io::printf#("squares: {first} {second}\n")(@first squares[0], @second squares[1]);
 
   VAR sum I32 := 0;
   {
     VAR adder std::thread := std::thread(-< [sum, squares] { sum := squares[0] + squares[1]; });
   }
-  std::printf#("sum: {sum}\n")(@sum sum);
+  io::printf#("sum: {sum}\n")(@sum sum);
   RETURN 0;
 }

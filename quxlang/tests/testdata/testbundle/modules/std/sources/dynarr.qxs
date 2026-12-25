@@ -4,6 +4,8 @@ LANGUAGE QUXLANG EN 0.0;
 DOC <$
   Owns a contiguous, allocator-backed sequence of T values. Growth preserves
   element order, and operations destroy every removed value exactly once.
+  Element destructors must not throw. If a move fails during an in-place
+  shift, the array retains the live prefix before the vacant slot.
   $>
 ::dynarr TEMPLATE(@T TYPE AUTO) STRUCT
 {
@@ -520,6 +522,37 @@ DOC <$
       }
       .reserve(next_capacity);
     }
+
+    DOC <$ A failed shift leaves one vacant slot between two live ranges.
+      The array retains the prefix and destroys the suffix without further moves. $>
+    .discard_suffix_after_gap FUNCTION(@gap SZ, @end SZ) MUT
+    {
+      .length := gap;
+      LOOP WHILE (end > gap + 1) DO {
+        end--;
+        DESTROY AT(.data[end]) T;
+      }
+    }
+
+    DOC <$ Moves the vacant slot from the end to index before placing the staged value. $>
+    .insert_staged FUNCTION(@index SZ, @value MUT& T) MUT
+    {
+      .ensure_capacity(@minimum .length + 1);
+      VAR gap := .length;
+      TRY {
+        LOOP WHILE (gap > index) DO {
+          VAR source MUT& T := PUN .data[gap - 1] AS T;
+          PLACE AT(.data[gap]) T := MOVE(source);
+          DESTROY AT(.data[gap - 1]) T;
+          gap--;
+        }
+        PLACE AT(.data[index]) T := MOVE(value);
+      } CATCH DEFAULT {
+        .discard_suffix_after_gap(@gap gap, @end .length + 1);
+        RETHROW;
+      }
+      .length++;
+    }
   }
 
   DOC <$ Creates an empty dynamic array. $>
@@ -530,12 +563,13 @@ DOC <$
   DOC <$ Copies every element from OTHER in order. $>
   .CONSTRUCTOR FUNCTION(@OTHER CONST& dynarr#(T))
   {
-    .reserve(OTHER.length);
-    LOOP WHILE (.length < OTHER.length) DO
-    {
-      PLACE AT(.data[.length]) T := PUN OTHER.data[.length] AS T;
-      .length++;
+    VAR copy dynarr#T;
+    copy.reserve(OTHER.length);
+    LOOP WHILE (copy.length < OTHER.length) DO {
+      PLACE AT(copy.data[copy.length]) T := PUN OTHER.data[copy.length] AS T;
+      copy.length++;
     }
+    THIS <-> copy;
   }
 
   DOC <$ Transfers the allocation owned by OTHER. $>
@@ -594,39 +628,19 @@ DOC <$
   DOC <$ Ensures capacity elements fit without changing the logical size. $>
   .reserve FUNCTION(@ARG:capacity SZ) MUT: VOID
   {
-    IF (capacity <= .allocated_count)
-    {
+    IF (capacity <= .allocated_count) {
       RETURN;
     }
 
-    VAR replacement MUT=>>TYPED_STORAGE(T) :=
-      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_ALLOC(@COUNT capacity);
-    VAR moved_count SZ := 0;
-    LOOP WHILE (moved_count < .length) DO
-    {
-      VAR source MUT& T := PUN .data[moved_count] AS T;
-      PLACE AT(replacement[moved_count]) T := MOVE(source);
-      moved_count++;
+    VAR replacement dynarr#T;
+    replacement.data := RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_ALLOC(@COUNT capacity);
+    replacement.allocated_count := capacity;
+    LOOP WHILE (replacement.length < .length) DO {
+      VAR source MUT& T := PUN .data[replacement.length] AS T;
+      PLACE AT(replacement.data[replacement.length]) T := MOVE(source);
+      replacement.length++;
     }
-
-    VAR released_data MUT=>>TYPED_STORAGE(T) := .data;
-    VAR released_capacity SZ := .allocated_count;
-    .data := replacement;
-    .allocated_count := capacity;
-
-    VAR destroyed_count SZ := 0;
-    LOOP WHILE (destroyed_count < .length) DO
-    {
-      DESTROY AT(released_data[destroyed_count]) T;
-      destroyed_count++;
-    }
-    IF (released_capacity != 0)
-    {
-      RUNTIME_MODULE::DEFAULT_ALLOCATOR#(T)::MULTI_DEALLOC(
-        @PTR released_data,
-        @COUNT released_capacity
-      );
-    }
+    THIS <-> replacement;
   }
 
   DOC <$ Destroys all elements while retaining the allocation. $>
@@ -652,7 +666,10 @@ DOC <$
   DOC <$ Takes ownership of value before growth and moves it into the array. $>
   .push_back FUNCTION(@ARG:value T) MUT: VOID
   {
-    .insert(@index .length, @value MOVE(value));
+    ASSERT(.length != ((0 AS SZ) #!!), "Dynamic-array size overflow.");
+    .ensure_capacity(@minimum .length + 1);
+    PLACE AT(.data[.length]) T := MOVE(value);
+    .length++;
   }
 
   DOC <$ Inserts a copy of value before index and shifts later elements right. $>
@@ -661,18 +678,7 @@ DOC <$
     ASSERT(index <= .length, "Dynamic-array insertion index is out of range.");
     ASSERT(.length != ((0 AS SZ) #!!), "Dynamic-array size overflow.");
     VAR staged T := value;
-    .ensure_capacity(@minimum .length + (1 AS SZ));
-
-    VAR destination SZ := .length;
-    LOOP WHILE (destination > index) DO
-    {
-      VAR source MUT& T := PUN .data[destination - (1 AS SZ)] AS T;
-      PLACE AT(.data[destination]) T := MOVE(source);
-      DESTROY AT(.data[destination - (1 AS SZ)]) T;
-      destination--;
-    }
-    PLACE AT(.data[index]) T := MOVE(staged);
-    .length++;
+    .insert_staged(@index index, @value staged);
   }
 
   DOC <$ Inserts value by move construction and shifts later elements right. $>
@@ -681,18 +687,7 @@ DOC <$
     ASSERT(index <= .length, "Dynamic-array insertion index is out of range.");
     ASSERT(.length != ((0 AS SZ) #!!), "Dynamic-array size overflow.");
     VAR staged T := FORWARD(value);
-    .ensure_capacity(@minimum .length + (1 AS SZ));
-
-    VAR destination SZ := .length;
-    LOOP WHILE (destination > index) DO
-    {
-      VAR source MUT& T := PUN .data[destination - (1 AS SZ)] AS T;
-      PLACE AT(.data[destination]) T := MOVE(source);
-      DESTROY AT(.data[destination - (1 AS SZ)]) T;
-      destination--;
-    }
-    PLACE AT(.data[index]) T := MOVE(staged);
-    .length++;
+    .insert_staged(@index index, @value staged);
   }
 
   DOC <$ Erases the element at index and shifts later elements left. $>
@@ -700,13 +695,17 @@ DOC <$
   {
     ASSERT(index < .length, "Dynamic-array erase index is out of range.");
     DESTROY AT(.data[index]) T;
-    VAR source SZ := index + (1 AS SZ);
-    LOOP WHILE (source < .length) DO
-    {
-      VAR relocated MUT& T := PUN .data[source] AS T;
-      PLACE AT(.data[source - (1 AS SZ)]) T := MOVE(relocated);
-      DESTROY AT(.data[source]) T;
-      source++;
+    VAR gap := index;
+    TRY {
+      LOOP WHILE (gap + 1 < .length) DO {
+        VAR source MUT& T := PUN .data[gap + 1] AS T;
+        PLACE AT(.data[gap]) T := MOVE(source);
+        DESTROY AT(.data[gap + 1]) T;
+        gap++;
+      }
+    } CATCH DEFAULT {
+      .discard_suffix_after_gap(@gap gap, @end .length);
+      RETHROW;
     }
     .length--;
   }

@@ -4,6 +4,15 @@ The `io` module provides non-owning native descriptors, file ownership, and
 asynchronous file operations. A target that uses this module declares
 `io: {source: io}` in its module map. Source files import it with `IMPORT io;`.
 
+`io::print` and `io::println` write literal text to standard output.
+`io::printf` and `io::printfln` use the format string and argument rules of
+`std::fmt`. The `ln` variants append a newline. All four functions flush
+standard output before returning.
+
+`io::standard_input()` and `io::standard_output()` return non-owning file
+references on native targets. `io::buffered_reader` and `io::buffered_writer`
+buffer transfers through file references.
+
 `io::io_descriptor_ref` stores a native POSIX descriptor or Windows handle.
 `native_handle()` exposes the stored value to system interfaces, and `is_valid()`
 checks the platform's invalid values. Copies reference the same resource.
