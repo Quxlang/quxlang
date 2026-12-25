@@ -803,7 +803,8 @@ target_compile_definitions(quxlang-parser-benchmarks PRIVATE QUXLANG_PARSER_BENC
 add_executable(qxc
         sources/app/qxc.cpp
         include/quxlang/blake2b.hpp)
-target_link_libraries(qxc PRIVATE quxlang-loaders mimalloc-static)
+target_link_libraries(qxc PRIVATE quxlang-loaders mimalloc-static LLVMSupport)
+target_include_directories(qxc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(qxc PRIVATE MI_STATIC_LIB)
 
 

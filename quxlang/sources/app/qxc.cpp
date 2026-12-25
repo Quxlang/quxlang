@@ -42,6 +42,7 @@
 #include <quxlang/ast2/ast2_entity.hpp>
 #include <quxlang/data/compilation_result.hpp>
 
+#include <llvm/Support/Threading.h>
 #include <rpnx/serialization4.hpp>
 
 #if defined(__clang__)
@@ -57,6 +58,7 @@
 #include <mimalloc-new-delete.h>
 #endif
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <deque>
@@ -124,6 +126,29 @@ class qxc_implementation
         return result;
     }
 
+    /** Select the pool size from the CPUs available to this process. */
+    static auto default_worker_count() -> std::optional< std::size_t >
+    {
+        if constexpr (!llvm::llvm_is_multithreaded())
+        {
+            return std::nullopt;
+        }
+        // Logical siblings improve throughput on smaller hosts. On large hosts the
+        // extra threads contend for the same cores and shared query caches.
+        constexpr unsigned logical_worker_limit = 64;
+        unsigned const available = llvm::hardware_concurrency().compute_thread_count();
+        if (available <= logical_worker_limit)
+        {
+            return available;
+        }
+        int const physical = llvm::get_physical_cores();
+        if (physical <= 0)
+        {
+            return available;
+        }
+        return std::clamp(static_cast< unsigned >(physical), logical_worker_limit, available);
+    }
+
     /** The scheduler can evaluate root requests from several target graphs concurrently.
      * The driver consumes their results and publishes artifacts in configured target order.
      */
@@ -172,6 +197,45 @@ class qxc_implementation
             }
         }
     };
+
+    /**
+     * A later target can finish before the next target to publish. Its futures own
+     * the completed results, so the driver can release its graph and reuse the slot.
+     */
+    template < typename Scheduler >
+    static bool release_completed_target(Scheduler& scheduler, std::deque< target_requests >& pending)
+    {
+        using graph = rpnx::querygraph::graph;
+        if constexpr (requires(std::vector< graph* > graphs) { scheduler.wait_for_any_idle(graphs); })
+        {
+            if (!pending.front().graph || pending.front().submission_error)
+            {
+                return false;
+            }
+            std::vector< graph* > active;
+            for (target_requests& target : pending)
+            {
+                if (target.graph)
+                {
+                    active.push_back(&target.graph->raw_graph());
+                }
+            }
+            graph& finished = scheduler.wait_for_any_idle(active);
+            if (&finished == active.front())
+            {
+                return false;
+            }
+            for (target_requests& target : pending)
+            {
+                if (target.graph && &target.graph->raw_graph() == &finished)
+                {
+                    target.graph.reset();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     /**
      * Converts a referenced routine symbol into the concrete functanoid qxc can emit.
@@ -660,8 +724,8 @@ class qxc_implementation
     {
         bool verbose = true;
         static constexpr std::string_view usage =
-            "Usage: qxc build <input directory> <output directory> [--debug-compile-output] [--debug-timing] [--max-concurrent-compiler-graphs N] [target,...]\n"
-            "       qxc check <input directory> [--debug-timing] [--max-concurrent-compiler-graphs N] [target,...]";
+            "Usage: qxc build <input directory> <output directory> [--debug-compile-output] [--debug-timing] [--workers N] [--max-concurrent-compiler-graphs N] [target,...]\n"
+            "       qxc check <input directory> [--debug-timing] [--workers N] [--max-concurrent-compiler-graphs N] [target,...]";
         if (argc < 2)
         {
             throw quxlang::compilation_error(std::string(usage));
@@ -687,6 +751,7 @@ class qxc_implementation
         }
         bool debug_compile_output = false;
         std::size_t max_concurrent_compiler_graphs = 1;
+        rpnx::querygraph::scheduler::options scheduler_options;
 
         bool debug_timing = false;
         std::optional< std::set< std::string > > configured_targets;
@@ -694,25 +759,36 @@ class qxc_implementation
         {
             std::string_view argument(argv[argument_index]);
             constexpr std::string_view graph_option = "--max-concurrent-compiler-graphs";
-            if (argument == graph_option || argument.starts_with("--max-concurrent-compiler-graphs="))
+            constexpr std::string_view worker_option = "--workers";
+            auto const option = argument.substr(0, argument.find('='));
+            if (option == graph_option || option == worker_option)
             {
-                if (argument == graph_option)
+                if (argument == option)
                 {
                     if (++argument_index == static_cast< std::size_t >(argc))
                     {
-                        throw quxlang::compilation_error("Missing value for --max-concurrent-compiler-graphs");
+                        throw quxlang::compilation_error("Missing value for " + std::string(option));
                     }
                     argument = argv[argument_index];
                 }
                 else
                 {
-                    argument.remove_prefix(graph_option.size() + 1);
+                    argument.remove_prefix(option.size() + 1);
                 }
+                std::size_t count = 0;
                 auto const end = argument.data() + argument.size();
-                auto const result = std::from_chars(argument.data(), end, max_concurrent_compiler_graphs);
-                if (result.ec != std::errc{} || result.ptr != end || max_concurrent_compiler_graphs == 0)
+                auto const result = std::from_chars(argument.data(), end, count);
+                if (result.ec != std::errc{} || result.ptr != end || count == 0)
                 {
-                    throw quxlang::compilation_error("--max-concurrent-compiler-graphs requires a positive integer");
+                    throw quxlang::compilation_error(std::string(option) + " requires a positive integer");
+                }
+                if (option == worker_option)
+                {
+                    scheduler_options.thread_count = count;
+                }
+                else
+                {
+                    max_concurrent_compiler_graphs = count;
                 }
                 continue;
             }
@@ -754,20 +830,42 @@ class qxc_implementation
         std::cout << "Source bundle BLAKE2b-512: " << source_bundle_hash(*input_srcs) << std::endl;
         source_index = rpnx::cow< quxlang::vmir2::source_index >(make_source_file_index(*input_srcs), *input_srcs);
 
-        rpnx::querygraph::scheduler scheduler;
+        if (!scheduler_options.thread_count)
+        {
+            scheduler_options.thread_count = default_worker_count();
+        }
+        rpnx::querygraph::scheduler scheduler(scheduler_options);
         bool any_failure = false;
         std::deque< target_requests > pending;
+        std::size_t active_graphs = 0;
         auto next = input_srcs->targets.cbegin();
         for (auto current = next; current != input_srcs->targets.cend(); ++current, pending.pop_front())
         {
-            while (pending.size() < max_concurrent_compiler_graphs && next != input_srcs->targets.cend())
+            while (next != input_srcs->targets.cend())
             {
-                pending.emplace_back(scheduler, input_srcs, next->first, next->second, check_only, debug_timing);
+                if (active_graphs == max_concurrent_compiler_graphs)
+                {
+                    // Debug output can request additional queries after the artifact is written.
+                    if (active_graphs == 1 || debug_compile_output || !release_completed_target(scheduler, pending))
+                    {
+                        break;
+                    }
+                    --active_graphs;
+                }
+                auto& submitted = pending.emplace_back(scheduler, input_srcs, next->first, next->second, check_only, debug_timing);
+                if (submitted.graph)
+                {
+                    ++active_graphs;
+                }
                 ++next;
             }
 
             auto const& [target_name, target_config] = *current;
             target_requests& requests = pending.front();
+            if (requests.graph)
+            {
+                --active_graphs;
+            }
             active_target_name = target_name;
             try
             {
@@ -783,7 +881,6 @@ class qxc_implementation
                 {
                     std::rethrow_exception(requests.submission_error);
                 }
-                quxlang::compiler_querygraph& graph = *requests.graph;
                 if (check_only)
                 {
                     (void)requests.check.get();
@@ -831,6 +928,7 @@ class qxc_implementation
                     continue;
                 }
 
+                quxlang::compiler_querygraph& graph = *requests.graph;
                 std::filesystem::create_directories(output_dir);
 
                         std::map< std::string, quxlang::output_query_output > const outputs_to_compile = graph.make_request< quxlang::output_binaries_information_query >(std::monostate{});

@@ -21,6 +21,24 @@ Without a target list, all configured targets are compiled. Unknown target
 names are errors. Configuration validation covers the entire manifest before
 selection. Targets without outputs still run their enabled static tests.
 
+## Worker count
+
+Both commands accept `--workers N` and `--workers=N` after the directory
+arguments. The value must be a positive decimal integer. It sets the number
+of QueryGraph worker threads shared by all selected targets. The worker count
+does not enter the source bundle hash or change artifact contents.
+
+By default, `qxc` uses the available logical processors. On hosts with more
+than 64 available logical processors and a known physical core count, the
+default is the larger of 64 and the available physical core count, up to the
+number of available logical processors. An explicit worker count overrides
+this selection.
+
+```console
+qxc check ./bundle --workers 64 macos-arm64
+qxc build ./bundle ./out --workers=24 linux-x64
+```
+
 ## Concurrent target compilation
 
 Both commands accept `--max-concurrent-compiler-graphs N` and
@@ -36,8 +54,10 @@ Each selected target has its own compiler graph and query cache. The graphs
 share the worker scheduler. The limit controls how many graphs can be active
 at once. It does not change the worker count or divide a single target into
 separate graphs. Increasing the limit can improve throughput when independent
-targets are available and increases peak memory consumption. The driver
-reports results and writes artifacts in target order. The limit does not
+targets are available and increases peak memory consumption. A completed
+target can release its graph while an earlier target is still running.
+Debug artifact generation retains the graph for additional queries. The
+driver reports results and writes artifacts in target order. The limit does not
 enter the source bundle hash or change artifact contents.
 
 ## Checking without building
