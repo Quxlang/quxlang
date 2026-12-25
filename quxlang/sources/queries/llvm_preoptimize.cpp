@@ -101,7 +101,6 @@ auto quxlang::lower_llvm_unit(llvm_output_query_input const& input) -> typename 
     std::vector< cpu_stepping_configuration > const& steppings = co_await rpnx::querygraph::request< output_steppings_query >(input.output_name);
     class_placement_info pointer_placement{.size = machine.pointer_size_bytes(), .alignment = machine.pointer_align()};
     llvm_backend::llvm_compilable_unit compilable;
-    compilable.enable_strict_aliasing = options.enable_strict_aliasing.value();
     compilable.struct_phase_assignment_capacity = co_await rpnx::querygraph::subquery_request< llvm_struct_phase_assignment_capacity >(input.output_name, std::monostate{});
     compilable.target_name = entry.target_name;
     compilable.place_definitions_in_stepping_section = is_executable_output(entry.kind);

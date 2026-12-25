@@ -5296,7 +5296,7 @@ namespace quxlang::llvm_backend::detail
          */
         auto alias_access_tag(quxlang::type_symbol const& type, bool ibc_access = false) -> llvm::MDNode*
         {
-            if (!input.enable_strict_aliasing || ibc_access || type.type_is< quxlang::address_type >() ||
+            if (ibc_access || type.type_is< quxlang::address_type >() ||
                 type.type_is< quxlang::attached_type_reference >() || !value_storage_type(type)->isSingleValueType())
             {
                 return nullptr;

@@ -351,7 +351,7 @@ outputs:
     EXPECT_THROW(quxlang::detail::parse_build_configuration(config, bundle, std::nullopt), quxlang::compilation_error);
 }
 
-TEST(source_loader, parses_all_build_types_and_rejects_legacy_llvm_mode)
+TEST(source_loader, parses_all_build_types_and_rejects_invalid_build_options)
 {
     for (std::string name : {"Debug", "Quick", "Development", "Release", "DebugOpt", "ReleaseDbgSym", "Compact", "DebugCompact", "CompactOpt", "DebugCompactOpt"})
     {
@@ -375,11 +375,17 @@ TEST(source_loader, parses_all_build_types_and_rejects_legacy_llvm_mode)
             EXPECT_EQ(bundle.outputs.at("app").llvm_options->build_type, expected);
         }
     }
-    for (std::string field : {"build_type: unknown", "build_type: Fast", "backend_llvm_options: {mode: debug}", "backend_llvm_options: {build_type: optimized}"})
+    for (std::string field : {"build_type: unknown", "build_type: Fast", "backend_llvm_options: {mode: debug}", "backend_llvm_options: {build_type: optimized}",
+                              "backend_llvm_options: {enable_strict_aliasing: false}", "backend_llvm_options: {enable_strict_aliasing: true}"})
     {
+        SCOPED_TRACE(field);
         YAML::Node config = YAML::Load("targets: {native: {platform: linux, cpu: x64, modules: {main: {source: main}}}}\noutputs: {app: {target: native, type: executable, " + field + "}}");
         quxlang::source_bundle bundle;
         EXPECT_THROW(quxlang::detail::parse_build_configuration(config, bundle, std::nullopt), quxlang::compilation_error);
+
+        YAML::Node target_config = YAML::Load("targets: {native: {platform: linux, cpu: x64, modules: {main: {source: main}}, " + field + "}}\noutputs: {}");
+        quxlang::source_bundle target_bundle;
+        EXPECT_THROW(quxlang::detail::parse_build_configuration(target_config, target_bundle, std::nullopt), quxlang::compilation_error);
     }
 }
 

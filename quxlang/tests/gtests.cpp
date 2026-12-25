@@ -2819,6 +2819,7 @@ TEST(llvm_backend, debug_compile_keeps_postoptimized_llvm_equal_to_preoptimized_
         llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
 
         ASSERT_GE(result.object_file.size(), static_cast< std::size_t >(6));
+        EXPECT_NE(result.llvm_ir_text.find("!tbaa"), std::string::npos);
         EXPECT_EQ(result.llvm_ir_text, result.postoptimized_llvm_ir_text);
         EXPECT_EQ(result.object_file[0], std::byte{0x7f});
         EXPECT_EQ(result.object_file[1], std::byte{'E'});
@@ -2871,6 +2872,7 @@ TEST(llvm_backend, release_compile_emits_optimized_final_elf_outputs)
     llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
 
     ASSERT_GE(result.object_file.size(), static_cast< std::size_t >(4));
+    EXPECT_NE(result.llvm_ir_text.find("!tbaa"), std::string::npos);
     EXPECT_NE(result.llvm_ir_text, result.postoptimized_llvm_ir_text);
     EXPECT_EQ(result.object_file[0], std::byte{0x7f});
     EXPECT_EQ(result.object_file[1], std::byte{'E'});

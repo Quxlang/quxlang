@@ -64,7 +64,7 @@ The current target-level keys are:
 | `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, or `freestanding` | Derived from `platform` |
 | `macho_config` | Mach-O metadata mapping with `minimum_os_version` | Minimum OS version `11.0.0`; valid only for Mach-O targets |
 | `backend` | `llvm` or `experimental_cortado` | `llvm` for native; `experimental_cortado` for JVM |
-| `backend_llvm_options` | `build_type` and `enable_strict_aliasing` | Inherit build type; build-dependent strict aliasing |
+| `backend_llvm_options` | `build_type` | Inherits the Quxlang build type |
 | `backend_cortado_options` | Cortado defaults for the target | `mode: standard` |
 | `unimplemented_compiles` | Boolean permission to generate `UNIMPLEMENTED` | `true` |
 | `build_type` | Named build type; see [Compilation Policies](compilation-policies.md) | `Development` |
@@ -275,12 +275,11 @@ outputs:
       build_type: Debug
 ```
 
-LLVM accepts a named `build_type` and the Boolean `enable_strict_aliasing`.
-Strict aliasing defaults to disabled for `Debug` and `Quick`, and enabled for
-other build types. Cortado accepts `mode: standard` and `mode: address_sanitizer`
-under `backend_cortado_options`. The choice is checked into
-the source bundle rather than supplied as an ambient command-line optimization
-flag.
+The `backend_llvm_options` mapping accepts only `build_type`. All LLVM build
+types apply the same [aliasing rules](external-memory.md#aliasing-and-lifetime).
+The `backend_cortado_options` mapping accepts `mode: standard` and
+`mode: address_sanitizer`. The source bundle specifies the backend options.
+The command line provides no optimization flag to override them.
 
 LLVM output options inherit target settings and override the fields explicitly
 supplied by the output. Cortado output settings replace the target settings
