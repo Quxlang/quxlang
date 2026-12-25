@@ -1,33 +1,30 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT io;
-
-PRIVATE(MODULE, RUNTIME_MODULE, io)
+DOC <$ Converts binary64 values to and from canonical IEEE encodings. $>
+::binary64 STRUCT
 {
-  DOC <$ Converts binary64 values to and from canonical IEEE encodings. $>
-  ::binary64 STRUCT
+  DOC <$ Returns the canonical binary64 encoding emitted by Quxlang serialization. $>
+  ::encode FUNCTION(@ARG:value F64): U64
   {
-    DOC <$ Returns the canonical binary64 encoding emitted by Quxlang serialization. $>
-    ::encode FUNCTION(@ARG:value F64): U64
-    {
-      VAR bytes [8]BYTE;
-      value.SERIALIZE(@OUTPUT_ITERATOR bytes[& 0]);
-      VAR result U64 := 0;
-      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(8) DO
-      { result := result #|| (((bytes[index] AS U8) AS U64) #++ (index * 8)); }
-      RETURN result;
+    VAR bytes [8]BYTE;
+    value.SERIALIZE(@OUTPUT_ITERATOR bytes[&0]);
+    VAR result U64 := 0;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      result := result #|| (((bytes[index] AS U8) AS U64) #++ (index * 8));
     }
+    RETURN result;
+  }
 
-    DOC <$ Decodes an IEEE binary64 encoding through Quxlang deserialization. $>
-    ::decode FUNCTION(@ARG:encoding U64): F64
-    {
-      VAR bytes [8]BYTE;
-      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(8) DO
-      { bytes[index] := (encoding #-- (index * 8)) AS PARTIAL U8 AS BYTE; }
-      VAR result F64;
-      result.DESERIALIZE(@INPUT_ITERATOR bytes[& 0]);
-      RETURN result;
+  DOC <$ Decodes an IEEE binary64 encoding through Quxlang deserialization. $>
+  ::decode FUNCTION(@ARG:encoding U64): F64
+  {
+    VAR bytes [8]BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(8) DO {
+      bytes[index] := (encoding #-- (index * 8)) AS PARTIAL U8 AS BYTE;
     }
+    VAR result F64;
+    result.DESERIALIZE(@INPUT_ITERATOR bytes[&0]);
+    RETURN result;
   }
 }
 

@@ -1,8 +1,10 @@
-# `std::fmt`
+# `std::fmt`, `std::format_arguments`, and `std::format_value`
 
 Module `std` · source file `format.qxs`
 
 `std::fmt` formats values into an owned [`std::string`](string.md).
+`std::format_arguments` writes formatted bytes to a caller-supplied writer.
+`std::format_value` writes the bytes of a string literally.
 The compiler validates every field, argument, and modifier and lowers each
 field to a direct call for the static type of its argument.
 [`io::printf` and `io::printfln`](../io/print.md) use the same format
@@ -35,6 +37,38 @@ fields that select the argument.
 
 **Target restrictions**: The function has no target restriction and is also
 usable during compile-time evaluation.
+
+## `format_arguments`
+
+```quxlang
+::format_arguments TEMPLATE(@T:text VALUE STRING_CONSTANT)
+  FUNCTION(%output MUT& AUTO, %...positional CONST& AUTO, @KWARGS ...)
+```
+
+The first positional argument is a mutable writer with a `write_byte` member
+that accepts a `BYTE`. The remaining positional arguments and all named
+arguments follow the [format string rules](#format-string) of [`fmt`](#fmt).
+Positional field zero selects the first argument after the writer.
+
+```quxlang
+std::format_arguments#("{0} = {value:X}")(% [output, "mask"], @value 255 AS U8);
+```
+
+The call writes `mask = FF` directly to `output`. The function constructs no
+intermediate string. The caller controls flushing. If `write_byte` throws,
+the exception propagates and the writer can contain a partial result.
+
+## `format_value`
+
+```quxlang
+::format_value FUNCTION(@output MUT& AUTO, @value STRING_CONSTANT)
+::format_value FUNCTION(@output MUT& AUTO, @value CONST& AUTO(text_type))
+  ENABLE_IF(SAME_TYPES(text_type, string))
+```
+
+Both overloads write each byte of `value` in order, including braces and
+embedded zero bytes. The writer requirements, flushing behavior, and
+exception behavior are the same as for [`format_arguments`](#format_arguments).
 
 ## Format string
 

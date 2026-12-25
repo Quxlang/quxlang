@@ -1,7 +1,5 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT io;
-
 PRIVATE(MODULE)
 {
   DOC <$ Collects formatted bytes in an owned string. $>
@@ -13,21 +11,23 @@ PRIVATE(MODULE)
   }
 }
 
-PRIVATE(MODULE, io)
+DOC <$ Writes a constant byte sequence through a byte writer. $>
+::format_value FUNCTION(@output MUT& AUTO, @value STRING_CONSTANT)
 {
-  DOC <$ Writes a constant byte sequence through a byte writer. $>
-  ::format_value FUNCTION(@output MUT& AUTO, @value STRING_CONSTANT)
-  {
-    LOOP INIT { VAR cursor CONST=>>BYTE := value.BEGIN(); }
-      WHILE (cursor != value.END()) STEP { cursor++; } DO
-    { output.write_byte(cursor[0]); }
+  LOOP INIT {
+    VAR cursor CONST=>>BYTE := value.BEGIN();
+  } WHILE (cursor != value.END()) STEP {
+    cursor++;
+  } DO {
+    output.write_byte(cursor[0]);
   }
+}
 
-  DOC <$ Writes an owned string through a byte writer. $>
-  ::format_value FUNCTION(@output MUT& AUTO, @value CONST& AUTO(text_type)) ENABLE_IF(SAME_TYPES(text_type, string))
-  {
-    LOOP VALUE(index) FROM(0 AS SZ) UNTIL(value.size()) DO
-    { output.write_byte(value[index]); }
+DOC <$ Writes an owned string through a byte writer. $>
+::format_value FUNCTION(@output MUT& AUTO, @value CONST& AUTO(text_type)) ENABLE_IF(SAME_TYPES(text_type, string))
+{
+  LOOP VALUE(index SZ) FROM(0) UNTIL(value.size()) DO {
+    output.write_byte(value[index]);
   }
 }
 
@@ -258,167 +258,161 @@ PRIVATE(MODULE)
   }
 }
 
-PRIVATE(MODULE, io)
+DOC <$
+  Writes formatted bytes to output through write_byte. The compiler resolves
+  brace syntax and argument selection during compilation. Empty
+  fields consume positional arguments in order. Decimal fields select a
+  positional index. Other fields select an exact keyword name. Automatic and
+  explicit positional indices cannot be mixed. Doubled braces emit one brace.
+  Missing arguments, unused arguments, unsupported types and malformed fields
+  cause compilation errors. Numeric modifiers follow a colon. Floating modifiers
+  accept a fractional precision from zero through eighteen.
+  $>
+::format_arguments TEMPLATE(@T:text VALUE STRING_CONSTANT)
+  FUNCTION(%output MUT& AUTO, %...positional CONST& AUTO, @KWARGS ...)
 {
-  DOC <$
-    Evaluates brace syntax and argument selection during compilation. Empty
-    fields consume positional arguments in order. Decimal fields select a
-    positional index; other fields select an exact keyword name. Automatic and
-    explicit positional indices cannot be mixed. Doubled braces emit one brace.
-    Missing arguments, unused arguments, unsupported types and malformed fields
-    cause compilation errors. Numeric modifiers follow a colon; floating modifiers
-    accept a fractional precision from zero through eighteen.
-    $>
-  ::format_arguments TEMPLATE(@T:text VALUE STRING_CONSTANT)
-    FUNCTION(%output MUT& AUTO, %...positional CONST& AUTO, @KWARGS ...)
-  {
-    STATIC_VAR cursor SZ := 0;
-    STATIC_VAR automatic SZ := 0;
-    STATIC_VAR has_automatic BOOL := FALSE;
-    STATIC_VAR has_explicit BOOL := FALSE;
-    STATIC_VAR used_positions [PACK_FIELD_COUNT(positional)]BOOL;
-    STATIC_VAR used_names [PACK_FIELD_COUNT(KWARGS)]BOOL;
-    STATIC length SZ := (text.END() - text.BEGIN()) AS ASSUME SZ;
-    STATIC_WHILE(cursor < length)
-    {
-      STATIC_IF(text.BEGIN()[cursor] == '{')
-      {
+  STATIC_VAR cursor SZ := 0;
+  STATIC_VAR automatic SZ := 0;
+  STATIC_VAR has_automatic BOOL := FALSE;
+  STATIC_VAR has_explicit BOOL := FALSE;
+  STATIC_VAR used_positions [PACK_FIELD_COUNT(positional)]BOOL;
+  STATIC_VAR used_names [PACK_FIELD_COUNT(KWARGS)]BOOL;
+  STATIC length SZ := (text.END() - text.BEGIN()) AS ASSUME SZ;
+  STATIC_WHILE(cursor < length) {
+    STATIC_IF(text.BEGIN()[cursor] == '{') {
+      STATIC_EVAL cursor++;
+      STATIC_IF(cursor < length && text.BEGIN()[cursor] == '{') {
+        output.write_byte(123);
         STATIC_EVAL cursor++;
-        STATIC_IF(cursor < length && text.BEGIN()[cursor] == '{')
-        {
-          output.write_byte(123);
+      }
+      STATIC_ELSE {
+        STATIC_VAR field string;
+        STATIC_WHILE(cursor < length && text.BEGIN()[cursor] != '}' && text.BEGIN()[cursor] != ':') {
+          STATIC_IF(text.BEGIN()[cursor] == '{') {
+            COMPILATION_ERROR "Nested braces are not supported in format fields.";
+          }
+          STATIC_EVAL field.push_back(text.BEGIN()[cursor]);
           STATIC_EVAL cursor++;
         }
-        STATIC_ELSE
-        {
-          STATIC_VAR field string;
-          STATIC_WHILE(cursor < length && text.BEGIN()[cursor] != '}' && text.BEGIN()[cursor] != ':')
-          {
-            STATIC_IF(text.BEGIN()[cursor] == '{')
-            { COMPILATION_ERROR "Nested braces are not supported in format fields."; }
-            STATIC_EVAL field.push_back(text.BEGIN()[cursor]);
-            STATIC_EVAL cursor++;
-          }
-          STATIC_VAR style BYTE := 0;
-          STATIC_VAR precision SZ := 6;
-          STATIC_VAR has_precision BOOL := FALSE;
-          STATIC_IF(cursor < length && text.BEGIN()[cursor] == ':')
-          {
-            STATIC_EVAL cursor++;
-            STATIC_IF(cursor < length && text.BEGIN()[cursor] == '.')
-            {
-              STATIC_EVAL has_precision := TRUE;
-              STATIC_EVAL precision := 0;
-              STATIC_EVAL cursor++;
-              STATIC_VAR precision_digits SZ := 0;
-              STATIC_WHILE(cursor < length && text.BEGIN()[cursor] >= '0' && text.BEGIN()[cursor] <= '9')
-              {
-                STATIC_EVAL precision := precision * 10 + ((text.BEGIN()[cursor] AS U8) - 48 AS SZ);
-                STATIC_IF(precision > 18) { COMPILATION_ERROR "Format precision must be between zero and eighteen."; }
-                STATIC_EVAL precision_digits++;
-                STATIC_EVAL cursor++;
-              }
-              STATIC_IF(precision_digits == 0) { COMPILATION_ERROR "Format precision requires decimal digits."; }
-            }
-            STATIC_IF(cursor < length && text.BEGIN()[cursor] != '}')
-            {
-              STATIC_EVAL style := text.BEGIN()[cursor];
-              STATIC_EVAL cursor++;
-              STATIC_IF(style != 'd' && style != 'b' && style != 'B' && style != 'o' && style != 'x' && style != 'X' &&
-                style != 'f' && style != 'F' && style != 'e' && style != 'E')
-              { COMPILATION_ERROR "Unknown format modifier."; }
-            }
-            STATIC_IF(has_precision && style != 'f' && style != 'F' && style != 'e' && style != 'E')
-            { COMPILATION_ERROR "Format precision requires f, F, e or E."; }
-            STATIC_IF(cursor < length && text.BEGIN()[cursor] != '}')
-            { COMPILATION_ERROR "Unexpected character after format modifier."; }
-          }
-          STATIC_IF(cursor == length)
-          { COMPILATION_ERROR "Unterminated format field."; }
+        STATIC_VAR style BYTE := 0;
+        STATIC_VAR precision SZ := 6;
+        STATIC_VAR has_precision BOOL := FALSE;
+        STATIC_IF(cursor < length && text.BEGIN()[cursor] == ':') {
           STATIC_EVAL cursor++;
-          STATIC_VAR index SZ := 0;
-          STATIC_VAR numeric BOOL := field.size() != 0;
-          STATIC_VAR digit SZ := 0;
-          STATIC_WHILE(digit < field.size())
-          {
-            STATIC_IF(field[digit] < '0' || field[digit] > '9')
-            { STATIC_EVAL numeric := FALSE; }
+          STATIC_IF(cursor < length && text.BEGIN()[cursor] == '.') {
+            STATIC_EVAL has_precision := TRUE;
+            STATIC_EVAL precision := 0;
+            STATIC_EVAL cursor++;
+            STATIC_VAR precision_digits SZ := 0;
+            STATIC_WHILE(cursor < length && text.BEGIN()[cursor] >= '0' && text.BEGIN()[cursor] <= '9') {
+              STATIC_EVAL precision := precision * 10 + ((text.BEGIN()[cursor] AS U8) - 48 AS SZ);
+              STATIC_IF(precision > 18) {
+                COMPILATION_ERROR "Format precision must be between zero and eighteen.";
+              }
+              STATIC_EVAL precision_digits++;
+              STATIC_EVAL cursor++;
+            }
+            STATIC_IF(precision_digits == 0) {
+              COMPILATION_ERROR "Format precision requires decimal digits.";
+            }
+          }
+          STATIC_IF(cursor < length && text.BEGIN()[cursor] != '}') {
+            STATIC_EVAL style := text.BEGIN()[cursor];
+            STATIC_EVAL cursor++;
+            STATIC_IF(style != 'd' && style != 'b' && style != 'B' && style != 'o' && style != 'x' && style != 'X' &&
+              style != 'f' && style != 'F' && style != 'e' && style != 'E') {
+              COMPILATION_ERROR "Unknown format modifier.";
+            }
+          }
+          STATIC_IF(has_precision && style != 'f' && style != 'F' && style != 'e' && style != 'E') {
+            COMPILATION_ERROR "Format precision requires f, F, e or E.";
+          }
+          STATIC_IF(cursor < length && text.BEGIN()[cursor] != '}') {
+            COMPILATION_ERROR "Unexpected character after format modifier.";
+          }
+        }
+        STATIC_IF(cursor == length) {
+          COMPILATION_ERROR "Unterminated format field.";
+        }
+        STATIC_EVAL cursor++;
+        STATIC_VAR index SZ := 0;
+        STATIC_VAR numeric BOOL := field.size() != 0;
+        STATIC_VAR digit SZ := 0;
+        STATIC_WHILE(digit < field.size()) {
+          STATIC_IF(field[digit] < '0' || field[digit] > '9') {
+            STATIC_EVAL numeric := FALSE;
+          }
+          STATIC_EVAL digit++;
+        }
+        STATIC_IF(field.size() == 0) {
+          STATIC_EVAL has_automatic := TRUE;
+          STATIC_EVAL index := automatic;
+          STATIC_EVAL automatic++;
+        }
+        STATIC_ELSE STATIC_IF(numeric) {
+          STATIC_EVAL has_explicit := TRUE;
+          STATIC_EVAL digit := 0;
+          STATIC_WHILE(digit < field.size()) {
+            STATIC_IF(index >= PACK_FIELD_COUNT(positional)) {
+              COMPILATION_ERROR "Format positional index is out of range.";
+            }
+            STATIC_EVAL index := index * 10 + ((field[digit] AS U8) - 48 AS SZ);
             STATIC_EVAL digit++;
           }
-          STATIC_IF(field.size() == 0)
-          {
-            STATIC_EVAL has_automatic := TRUE;
-            STATIC_EVAL index := automatic;
-            STATIC_EVAL automatic++;
+        }
+        STATIC_IF(has_automatic && has_explicit) {
+          COMPILATION_ERROR "Automatic and explicit positional format fields cannot be mixed.";
+        }
+        STATIC_IF(field.size() == 0 || numeric) {
+          STATIC_IF(index >= PACK_FIELD_COUNT(positional)) {
+            COMPILATION_ERROR "Format positional index is out of range.";
           }
-          STATIC_ELSE STATIC_IF(numeric)
-          {
-            STATIC_EVAL has_explicit := TRUE;
-            STATIC_EVAL digit := 0;
-            STATIC_WHILE(digit < field.size())
-            {
-              STATIC_IF(index >= PACK_FIELD_COUNT(positional))
-              { COMPILATION_ERROR "Format positional index is out of range."; }
-              STATIC_EVAL index := index * 10 + ((field[digit] AS U8) - 48 AS SZ);
-              STATIC_EVAL digit++;
+          STATIC_EVAL used_positions[index] := TRUE;
+          format_selected_value#(@style style, @precision precision)(@output output, @value PACK_ARG(positional, index));
+        }
+        STATIC_ELSE {
+          STATIC_VAR found BOOL := FALSE;
+          STATIC_VAR member SZ := 0;
+          STATIC_WHILE(member < PACK_FIELD_COUNT(KWARGS)) {
+            STATIC_IF(field == PACK_FIELD_NAME(KWARGS, member)) {
+              STATIC_EVAL found := TRUE;
+              STATIC_EVAL used_names[member] := TRUE;
+              format_selected_value#(@style style, @precision precision)(@output output, @value PACK_FIELD_GET(KWARGS, member));
             }
+            STATIC_EVAL member++;
           }
-          STATIC_IF(has_automatic && has_explicit)
-          { COMPILATION_ERROR "Automatic and explicit positional format fields cannot be mixed."; }
-          STATIC_IF(field.size() == 0 || numeric)
-          {
-            STATIC_IF(index >= PACK_FIELD_COUNT(positional))
-            { COMPILATION_ERROR "Format positional index is out of range."; }
-            STATIC_EVAL used_positions[index] := TRUE;
-            format_selected_value#(@style style, @precision precision)(@output output, @value PACK_ARG(positional, index));
-          }
-          STATIC_ELSE
-          {
-            STATIC_VAR found BOOL := FALSE;
-            STATIC_VAR member SZ := 0;
-            STATIC_WHILE(member < PACK_FIELD_COUNT(KWARGS))
-            {
-              STATIC_IF(field == PACK_FIELD_NAME(KWARGS, member))
-              {
-                STATIC_EVAL found := TRUE;
-                STATIC_EVAL used_names[member] := TRUE;
-                format_selected_value#(@style style, @precision precision)(@output output, @value PACK_FIELD_GET(KWARGS, member));
-              }
-              STATIC_EVAL member++;
-            }
-            STATIC_IF(found == FALSE)
-            { COMPILATION_ERROR "Format field has no matching keyword argument."; }
+          STATIC_IF(found == FALSE) {
+            COMPILATION_ERROR "Format field has no matching keyword argument.";
           }
         }
       }
-      STATIC_ELSE STATIC_IF(text.BEGIN()[cursor] == '}')
-      {
-        STATIC_EVAL cursor++;
-        STATIC_IF(cursor >= length || text.BEGIN()[cursor] != '}')
-        { COMPILATION_ERROR "Unmatched closing brace in format string."; }
-        output.write_byte(125);
-        STATIC_EVAL cursor++;
+    }
+    STATIC_ELSE STATIC_IF(text.BEGIN()[cursor] == '}') {
+      STATIC_EVAL cursor++;
+      STATIC_IF(cursor >= length || text.BEGIN()[cursor] != '}') {
+        COMPILATION_ERROR "Unmatched closing brace in format string.";
       }
-      STATIC_ELSE
-      {
-        output.write_byte(text.BEGIN()[SNAPSHOT(cursor)]);
-        STATIC_EVAL cursor++;
-      }
+      output.write_byte(125);
+      STATIC_EVAL cursor++;
     }
-    STATIC_VAR member SZ := 0;
-    STATIC_WHILE(member < PACK_FIELD_COUNT(positional))
-    {
-      STATIC_IF(used_positions[member] == FALSE)
-      { COMPILATION_ERROR "Unused positional format argument."; }
-      STATIC_EVAL member++;
+    STATIC_ELSE {
+      output.write_byte(text.BEGIN()[SNAPSHOT(cursor)]);
+      STATIC_EVAL cursor++;
     }
-    STATIC_EVAL member := 0;
-    STATIC_WHILE(member < PACK_FIELD_COUNT(KWARGS))
-    {
-      STATIC_IF(used_names[member] == FALSE)
-      { COMPILATION_ERROR "Unused keyword format argument."; }
-      STATIC_EVAL member++;
+  }
+  STATIC_VAR member SZ := 0;
+  STATIC_WHILE(member < PACK_FIELD_COUNT(positional)) {
+    STATIC_IF(used_positions[member] == FALSE) {
+      COMPILATION_ERROR "Unused positional format argument.";
     }
+    STATIC_EVAL member++;
+  }
+  STATIC_EVAL member := 0;
+  STATIC_WHILE(member < PACK_FIELD_COUNT(KWARGS)) {
+    STATIC_IF(used_names[member] == FALSE) {
+      COMPILATION_ERROR "Unused keyword format argument.";
+    }
+    STATIC_EVAL member++;
   }
 }
 

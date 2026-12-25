@@ -1,12 +1,11 @@
-# `std::sqrt`
+# `std::sqrt` and `std::binary64`
 
 Module `std` · source file `math.qxs`
 
 `std::sqrt` computes the correctly rounded square root of a binary64 value.
-The function is implemented entirely with Quxlang integer and floating-point
-arithmetic: the implementation calls no system mathematics routine, contains
-no assembly, and reads no floating-point environment. The source file
-`math.qxs` declares no other public entity. The language keyword `SQRT`, which
+The implementation uses Quxlang integer and floating-point arithmetic.
+`std::binary64` converts between `F64` values and their IEEE 754 binary64
+encodings. The language keyword `SQRT`, which
 is specified in
 [Runtime Module Contracts](../../reference/runtime-module-contracts.md#square-root),
 accepts every floating-point format and permits the backend to substitute a
@@ -18,6 +17,8 @@ arbitrary-precision integer arithmetic.
 | Function | Description |
 | --- | --- |
 | [`sqrt`](#sqrt) | Returns the binary64 square root, rounded to nearest with ties to even. |
+| [`binary64::encode`](#binary64) | Returns the binary64 encoding of an `F64` as a `U64`. |
+| [`binary64::decode`](#binary64) | Returns the `F64` represented by a binary64 encoding. |
 
 ## Functions
 
@@ -57,6 +58,27 @@ significand by at most 52 bit positions. The function allocates no memory.
 **Target restrictions**: The function is declared for every target. The tests
 of the function are marked as known to be broken on JVM targets
 (`KNOWN_BROKEN_IF(ARCH_IS_JVM)`).
+
+### `binary64`
+
+```quxlang
+::binary64 STRUCT
+{
+  ::encode FUNCTION(@ARG:value F64): U64
+  ::decode FUNCTION(@ARG:encoding U64): F64
+}
+```
+
+`std::binary64::encode` returns the bits produced by `F64` serialization
+as an unsigned integer. Bit 63 contains the sign, bits 62 through 52 contain
+the biased exponent, and bits 51 through 0 contain the fraction.
+`std::binary64::decode` deserializes the corresponding bit pattern.
+The sign bit distinguishes the two representations of zero.
+
+```quxlang
+VAR negative_zero := std::binary64::decode(9223372036854775808);
+VAR bits := std::binary64::encode(negative_zero);
+```
 
 ## Example
 

@@ -28,7 +28,7 @@ declarations with the prefix `std::`.
 | --- | --- |
 | [`std::string`](string.md) | Owning byte string |
 | [`std::cord`](cord.md) | Balanced rope for large byte sequences |
-| [`std::fmt`](format.md) | Compile-time-validated string formatting |
+| [`std::fmt`, `std::format_arguments`, and `std::format_value`](format.md) | String formatting and byte writers |
 | [`std::byte_regex`](byte-regex.md) | Byte-oriented regular expressions |
 
 **Ownership and optional values**
@@ -43,7 +43,7 @@ declarations with the prefix `std::`.
 
 | Page | Contents |
 | --- | --- |
-| [`std::sqrt`](math.md) | Square root |
+| [`std::sqrt` and `std::binary64`](math.md) | Square root and binary64 encoding |
 | [`std::big_integer`](big-integer.md) | Arbitrary-precision signed integer |
 | [`std::args` and `std::env`](process-arguments.md) | Command-line arguments and environment entries |
 
