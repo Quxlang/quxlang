@@ -127,7 +127,7 @@ PRIVATE(MODULE)
         .append((bits #-- (index * 8)) AS PARTIAL U8 AS U32);
       }
       LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
-        write_little(@output output, @value .state[index], @width 4);
+        output.write_little_endian(@value .state[index] AS U64, @width 4);
       }
     }
   }

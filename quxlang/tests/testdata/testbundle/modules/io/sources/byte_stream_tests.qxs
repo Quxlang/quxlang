@@ -85,13 +85,38 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     TEST_ASSERT(buffer_const_ref(@buffer original).content_equals("a\0b"));
   }
 
-  DOC <$ Length-prefixed fields include embedded zeros and consume only the declared bytes. $>
+  DOC <$ The three-byte value 0x010203 has opposite byte sequences in the two encodings. $>
+  ::integer_byte_order DUAL_TEST
+  {
+    VAR expected [7]BYTE :['!', 3, 2, 1, 1, 2, 3];
+    VAR bytes buffer_const_ref :(@data expected[&0], @size expected.SIZE());
+    VAR output byte_writer;
+    output.write_byte('!');
+    output.write_little_endian(@value 66051, @width 3);
+    output.write_big_endian(@value 66051, @width 3);
+    TEST_ASSERT(output.bytes().content_equals(bytes));
+
+    VAR reader byte_reader :(@input bytes);
+    TEST_ASSERT(reader.read_byte() == '!');
+    TEST_ASSERT(reader.read_little_endian(3) == 66051);
+    TEST_ASSERT(reader.read_big_endian(3) == 66051);
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  DOC <$ Only the length prefix changes byte order. The payload includes an embedded zero. $>
   ::length_prefixed_fields DUAL_TEST
   {
-    VAR reader byte_reader :(@input "\0\0\0\tabcd\0efgh!");
-    TEST_ASSERT(reader.vector(2).content_equals(""));
-    TEST_ASSERT(reader.vector(2).content_equals("abcd\0efgh"));
-    TEST_ASSERT(reader.take(1).content_equals("!"));
+    VAR output byte_writer;
+    output.write_little_endian_prefixed_bytes(@value "", @width 2);
+    output.write_little_endian_prefixed_bytes(@value "abcd\0efgh", @width 2);
+    output.write_big_endian_prefixed_bytes(@value "abcd\0efgh", @width 2);
+    output.write_byte('!');
+    TEST_ASSERT(output.bytes().content_equals("\0\0\t\0abcd\0efgh\0\tabcd\0efgh!"));
+    VAR reader byte_reader :(@input output.bytes());
+    TEST_ASSERT(reader.read_little_endian_prefixed_bytes(2).content_equals(""));
+    TEST_ASSERT(reader.read_little_endian_prefixed_bytes(2).content_equals("abcd\0efgh"));
+    TEST_ASSERT(reader.read_big_endian_prefixed_bytes(2).content_equals("abcd\0efgh"));
+    TEST_ASSERT(reader.read_byte() == '!');
     TEST_ASSERT(reader.remaining() == 0);
   }
 
@@ -168,36 +193,78 @@ PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
     TEST_ASSERT(rejected && output.bytes().content_equals("!ab"));
   }
 
-  DOC <$ An incomplete read or an integer too large for a field leaves the cursor at the last valid boundary. $>
-  ::network_fields UNIT_TEST
+  DOC <$ Both encodings preserve the highest bit of every supported width. $>
+  ::integer_widths DUAL_TEST
   {
     VAR output byte_writer;
-    output.number(@value 18446744073709551615, @width 8);
-    VAR failures SZ;
+    LOOP VALUE(width SZ) FROM(1) UNTIL(9) DO {
+      VAR value := ((1 AS U64) #++ (width * 8 - 1)) #|| 1;
+      output.clear();
+      output.write_little_endian(@value value, @width width);
+      output.write_big_endian(@value value, @width width);
+      TEST_ASSERT(output.size() == 2 * width);
+      TEST_ASSERT(output.bytes().data[width - 1] == output.bytes().data[width]);
+      VAR reader byte_reader :(@input output.bytes());
+      TEST_ASSERT(reader.read_little_endian(width) == value);
+      TEST_ASSERT(reader.read_big_endian(width) == value && reader.remaining() == 0);
+    }
+  }
+
+  DOC <$ Invalid sizes and incomplete integers leave the last valid field boundary intact. $>
+  ::invalid_integer_fields DUAL_TEST
+  {
+    VAR output byte_writer;
+    output.write_byte('!');
     TRY {
-      output.number(@value 256, @width 1);
+      output.write_little_endian(@value 256, @width 1);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_transfer_size {
     }
-    CATCH reason CONST& invalid_transfer_size {
-      failures++;
-    }
-    output.vector(@value "a\0b", @width 2);
-    VAR framed byte_reader :(@input output.bytes());
     TRY {
-      framed.vector(8);
+      output.write_big_endian(@value 0, @width 9);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_transfer_size {
     }
-    CATCH reason CONST& unexpected_eof {
-      failures++;
-    }
-    TEST_ASSERT(framed.vector(2).content_equals("a\0b"));
+    TEST_ASSERT(output.bytes().content_equals("!"));
     VAR reader byte_reader :(@input output.bytes());
-    TEST_ASSERT(reader.number(8) == 18446744073709551615);
     TRY {
-      reader.take(6);
+      reader.read_little_endian(0);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_transfer_size {
     }
-    CATCH reason CONST& unexpected_eof {
-      failures++;
+    TRY {
+      reader.read_big_endian_prefixed_bytes(2);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& unexpected_eof {
     }
-    TEST_ASSERT(reader.vector(2).content_equals("a\0b"));
-    TEST_ASSERT(failures == 3 && reader.remaining() == 0);
+    TEST_ASSERT(reader.read_byte() == '!');
+    TRY {
+      reader.read_byte();
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& unexpected_eof {
+    }
+    TEST_ASSERT(reader.remaining() == 0);
+  }
+
+  DOC <$ An oversized length consumes only the prefix, even when the length exceeds the range of SZ. $>
+  ::incomplete_payload DUAL_TEST
+  {
+    VAR output byte_writer;
+    output.write_little_endian(@value 4294967296, @width 8);
+    output.write_big_endian(@value 18446744073709551615, @width 8);
+    output.write("a\0b");
+    VAR reader byte_reader :(@input output.bytes());
+    TRY {
+      reader.read_little_endian_prefixed_bytes(8);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& unexpected_eof {
+    }
+    TRY {
+      reader.read_big_endian_prefixed_bytes(8);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& unexpected_eof {
+    }
+    TEST_ASSERT(reader.take(3).content_equals("a\0b"));
+    TEST_ASSERT(reader.remaining() == 0);
   }
 }

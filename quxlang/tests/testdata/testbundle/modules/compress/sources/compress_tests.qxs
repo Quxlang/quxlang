@@ -80,8 +80,8 @@ PRIVATE(MODULE) ::compress_tests NAMESPACE
     write_zlib(@input io::buffer_const_ref(@data input[&0], @size input.SIZE()), @output output);
     VAR reader io::byte_reader :(@input output.bytes());
     TEST_ASSERT(reader.take(6).content_equals("prefix"));
-    TEST_ASSERT(reader.number(1) == 120 && reader.number(1) == 1);
+    TEST_ASSERT(reader.read_byte() == 120 && reader.read_byte() == 1);
     reader.take(reader.remaining() - 4);
-    TEST_ASSERT(reader.number(4) == 2385091723);
+    TEST_ASSERT(reader.read_big_endian(4) == 2385091723);
   }
 }

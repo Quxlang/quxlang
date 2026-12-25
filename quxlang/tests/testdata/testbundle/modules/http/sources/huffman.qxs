@@ -207,7 +207,7 @@ PRIVATE(MODULE)
     }
     VAR shift SZ;
     LOOP DO {
-      VAR next := reader.number(1);
+      VAR next := reader.read_byte() AS U8 AS U64;
       IF (shift > 56 || (shift == 56 && (next #&& 127) > 63)) {
         THROW compression_error();
       }

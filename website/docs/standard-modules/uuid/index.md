@@ -1,6 +1,6 @@
 # Module `uuid`
 
-The module represents [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html) UUIDs as 16 bytes in network order. It imports `std`, `io`, `crypto` and `time`.
+The module represents [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html) UUIDs as 16 bytes in big-endian order. It imports `std`, `io`, `crypto` and `time`.
 
 ```quxlang
 IMPORT uuid;

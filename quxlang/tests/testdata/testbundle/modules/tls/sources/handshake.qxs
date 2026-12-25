@@ -23,16 +23,16 @@ DOC <$ Owns a server signing key and its leaf-first chain encoded as a TLS 1.3 C
       IF (entries.size() == 0) {
         .key.check_certificate(@certificate der);
       }
-      entries.vector(@value der, @width 3);
-      entries.number(@value 0, @width 2);
+      entries.write_big_endian_prefixed_bytes(@value der, @width 3);
+      entries.write_big_endian(@value 0, @width 2);
     }
     IF (entries.size() == 0) {
       THROW crypto::invalid_key();
     }
     .certificate.write_byte(11);
-    .certificate.number(@value (entries.size() AS U64) + 4, @width 3);
+    .certificate.write_big_endian(@value (entries.size() AS U64) + 4, @width 3);
     .certificate.write_byte(0);
-    .certificate.vector(@value entries.bytes(), @width 3);
+    .certificate.write_big_endian_prefixed_bytes(@value entries.bytes(), @width 3);
   }
 }
 
@@ -42,25 +42,25 @@ PRIVATE(MODULE)
   ::server_hello FUNCTION(@suite cipher_suite, @session io::buffer_const_ref, @point CONST& [32]BYTE, @output MUT& io::byte_writer)
   {
     output.write_byte(2);
-    output.number(@value 86 + (session.size AS U64), @width 3);
-    output.number(@value 771, @width 2);
+    output.write_big_endian(@value 86 + (session.size AS U64), @width 3);
+    output.write_big_endian(@value 771, @width 2);
     crypto::secure_random(@output output.extend(32));
-    output.vector(@value session, @width 1);
+    output.write_big_endian_prefixed_bytes(@value session, @width 1);
     IF (suite == cipher_suite::aes128_gcm) {
-      output.number(@value 4865, @width 2);
+      output.write_big_endian(@value 4865, @width 2);
     }
     ELSE {
-      output.number(@value 4867, @width 2);
+      output.write_big_endian(@value 4867, @width 2);
     }
     output.write_byte(0);
-    output.number(@value 46, @width 2);
-    output.number(@value 43, @width 2);
-    output.number(@value 2, @width 2);
-    output.number(@value 772, @width 2);
-    output.number(@value 51, @width 2);
-    output.number(@value 36, @width 2);
-    output.number(@value 29, @width 2);
-    output.vector(@value io::buffer_const_ref(@data point[&0], @size 32), @width 2);
+    output.write_big_endian(@value 46, @width 2);
+    output.write_big_endian(@value 43, @width 2);
+    output.write_big_endian(@value 2, @width 2);
+    output.write_big_endian(@value 772, @width 2);
+    output.write_big_endian(@value 51, @width 2);
+    output.write_big_endian(@value 36, @width 2);
+    output.write_big_endian(@value 29, @width 2);
+    output.write_big_endian_prefixed_bytes(@value io::buffer_const_ref(@data point[&0], @size 32), @width 2);
   }
 
   DOC <$ Encodes the negotiated application protocol and the optional QUIC transport parameters. $>
@@ -69,18 +69,18 @@ PRIVATE(MODULE)
   {
     VAR fields io::byte_writer;
     IF (protocol.size != 0) {
-      fields.number(@value 16, @width 2);
-      fields.number(@value (protocol.size AS U64) + 3, @width 2);
-      fields.number(@value (protocol.size AS U64) + 1, @width 2);
-      fields.vector(@value protocol, @width 1);
+      fields.write_big_endian(@value 16, @width 2);
+      fields.write_big_endian(@value (protocol.size AS U64) + 3, @width 2);
+      fields.write_big_endian(@value (protocol.size AS U64) + 1, @width 2);
+      fields.write_big_endian_prefixed_bytes(@value protocol, @width 1);
     }
     IF (parameters.size != 0) {
-      fields.number(@value 57, @width 2);
-      fields.vector(@value parameters, @width 2);
+      fields.write_big_endian(@value 57, @width 2);
+      fields.write_big_endian_prefixed_bytes(@value parameters, @width 2);
     }
     output.write_byte(8);
-    output.number(@value (fields.size() AS U64) + 2, @width 3);
-    output.vector(@value fields.bytes(), @width 2);
+    output.write_big_endian(@value (fields.size() AS U64) + 2, @width 3);
+    output.write_big_endian_prefixed_bytes(@value fields.bytes(), @width 2);
   }
 
   DOC <$ Signs the server context and transcript through Certificate. $>
@@ -99,9 +99,9 @@ PRIVATE(MODULE)
     VAR signature io::byte_writer;
     key.sign_pss_sha256(@digest signed_message.digest(), @output signature);
     output.write_byte(15);
-    output.number(@value (signature.size() AS U64) + 4, @width 3);
-    output.number(@value 2052, @width 2);
-    output.vector(@value signature.bytes(), @width 2);
+    output.write_big_endian(@value (signature.size() AS U64) + 4, @width 3);
+    output.write_big_endian(@value 2052, @width 2);
+    output.write_big_endian_prefixed_bytes(@value signature.bytes(), @width 2);
   }
 }
 
@@ -156,7 +156,7 @@ DOC <$ A server handshake produces separate handshake and application traffic se
     position := flight.size();
     VAR verify := finished(@secret .server_handshake_secret, @transcript transcript);
     flight.write_byte(20);
-    flight.vector(@value io::buffer_const_ref(@data verify[&0], @size 32), @width 3);
+    flight.write_big_endian_prefixed_bytes(@value io::buffer_const_ref(@data verify[&0], @size 32), @width 3);
     transcript.update(flight.bytes().subrange(@offset position));
     .expected := finished(@secret .client_handshake, @transcript transcript);
     VAR master := next_secret(@secret secret, @input zeros);
@@ -168,7 +168,7 @@ DOC <$ A server handshake produces separate handshake and application traffic se
   .verify_finished FUNCTION(@message io::buffer_const_ref) CONST
   {
     VAR reader io::byte_reader :(@input message);
-    IF (message.size != 36 || reader.number(1) != 20 || reader.number(3) != 32 ||
+    IF (message.size != 36 || reader.read_byte() != 20 || reader.read_big_endian(3) != 32 ||
       crypto::equal_bytes(@left reader.take(32), @right io::buffer_const_ref(@data .expected[&0], @size 32)) == FALSE) {
       THROW error::invalid_finished;
     }

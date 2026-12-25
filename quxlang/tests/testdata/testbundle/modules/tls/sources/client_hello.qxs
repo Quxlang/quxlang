@@ -21,7 +21,7 @@ PRIVATE(MODULE)
     }
     VAR reader io::byte_reader :(@input list);
     LOOP WHILE (reader.remaining() != 0) DO {
-      IF (reader.number(2) == code) {
+      IF (reader.read_big_endian(2) == code) {
         RETURN TRUE;
       }
     }
@@ -40,16 +40,16 @@ PRIVATE(MODULE)
     .CONSTRUCTOR FUNCTION(@message io::buffer_const_ref, @protocol io::buffer_const_ref, @datagram BOOL)
     {
       VAR reader io::byte_reader :(@input message);
-      IF (reader.number(1) != 1 || reader.number(3) != (reader.remaining() AS U64)
-        || reader.number(2) != 771) {
+      IF (reader.read_byte() != 1 || reader.read_big_endian(3) != (reader.remaining() AS U64)
+        || reader.read_big_endian(2) != 771) {
         THROW error::malformed;
       }
       reader.take(32);
-      .session := reader.vector(1);
+      .session := reader.read_big_endian_prefixed_bytes(1);
       IF (.session.size > 32 || (datagram && .session.size != 0)) {
         THROW error::malformed;
       }
-      VAR suites := reader.vector(2);
+      VAR suites := reader.read_big_endian_prefixed_bytes(2);
       VAR aes := offered(@list suites, @code 4865);
       VAR chacha := offered(@list suites, @code 4867);
       IF (aes && (crypto::aes128_gcm_accelerated() || chacha == FALSE)) {
@@ -59,10 +59,10 @@ PRIVATE(MODULE)
       } ELSE {
         THROW error::incompatible;
       }
-      IF (reader.vector(1).content_equals("\0") == FALSE) {
+      IF (reader.read_big_endian_prefixed_bytes(1).content_equals("\0") == FALSE) {
         THROW error::malformed;
       }
-      VAR extensions io::byte_reader :(@input reader.vector(2));
+      VAR extensions io::byte_reader :(@input reader.read_big_endian_prefixed_bytes(2));
       IF (reader.remaining() != 0) {
         THROW error::malformed;
       }
@@ -74,25 +74,25 @@ PRIVATE(MODULE)
       VAR share BOOL;
       VAR transport BOOL;
       LOOP WHILE (extensions.remaining() != 0) DO {
-        VAR kind SZ := extensions.number(2) AS CHECKED SZ;
+        VAR kind SZ := extensions.read_big_endian(2) AS CHECKED SZ;
         VAR mask BYTE := (1 AS BYTE) #++ (kind % 8);
         IF ((seen[kind / 8] #&& mask) != 0) {
           THROW error::malformed;
         }
         seen[kind / 8] #||= mask;
-        VAR value := extensions.vector(2);
+        VAR value := extensions.read_big_endian_prefixed_bytes(2);
         VAR field io::byte_reader :(@input value);
         IF (kind == 43) {
-          version := offered(@list field.vector(1), @code 772);
+          version := offered(@list field.read_big_endian_prefixed_bytes(1), @code 772);
         } ELSE IF (kind == 13) {
-          signature := offered(@list field.vector(2), @code 2052);
+          signature := offered(@list field.read_big_endian_prefixed_bytes(2), @code 2052);
         } ELSE IF (kind == 10) {
-          group := offered(@list field.vector(2), @code 29);
+          group := offered(@list field.read_big_endian_prefixed_bytes(2), @code 29);
         } ELSE IF (kind == 51) {
-          VAR keys io::byte_reader :(@input field.vector(2));
+          VAR keys io::byte_reader :(@input field.read_big_endian_prefixed_bytes(2));
           LOOP WHILE (keys.remaining() != 0) DO {
-            VAR curve U64 := keys.number(2);
-            VAR key := keys.vector(2);
+            VAR curve U64 := keys.read_big_endian(2);
+            VAR key := keys.read_big_endian_prefixed_bytes(2);
             IF (curve == 29) {
               IF (share || key.size != 32) {
                 THROW error::malformed;
@@ -104,9 +104,9 @@ PRIVATE(MODULE)
             }
           }
         } ELSE IF (kind == 16) {
-          VAR protocols io::byte_reader :(@input field.vector(2));
+          VAR protocols io::byte_reader :(@input field.read_big_endian_prefixed_bytes(2));
           LOOP WHILE (protocols.remaining() != 0) DO {
-            VAR offered_protocol := protocols.vector(1);
+            VAR offered_protocol := protocols.read_big_endian_prefixed_bytes(1);
             IF (offered_protocol.size == 0) {
               THROW error::malformed;
             }

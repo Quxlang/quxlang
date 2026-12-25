@@ -100,7 +100,7 @@ PRIVATE(MODULE)
       VAR started BOOL;
       VAR updates SZ;
       LOOP WHILE (reader.remaining() != 0) DO {
-        VAR first := reader.number(1) AS CHECKED U8;
+        VAR first := reader.read_byte() AS U8;
         IF ((first #&& 224) == 32) {
           VAR capacity := prefix_integer(@first first, @mask 31, @reader reader);
           IF (started || updates == 2 || capacity > 4096 || (updates == 1 && capacity < (.capacity AS U64))) {
@@ -129,12 +129,12 @@ PRIVATE(MODULE)
           }
           VAR index := prefix_integer(@first first, @mask mask, @reader reader);
           IF (index == 0) {
-            VAR length := reader.number(1) AS CHECKED U8;
+            VAR length := reader.read_byte() AS U8;
             field.name := literal_string(@first length, @mask 127, @reader reader, @storage .decoded_name);
           } ELSE {
             field.name := .lookup(index).name;
           }
-          VAR length := reader.number(1) AS CHECKED U8;
+          VAR length := reader.read_byte() AS U8;
           field.value := literal_string(@first length, @mask 127, @reader reader, @storage .decoded_value);
         }
         IF (valid) {

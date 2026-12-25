@@ -34,19 +34,19 @@ PRIVATE(MODULE) ::image_tests NAMESPACE
     packed.encode(@output second);
     TEST_ASSERT(first.bytes().subrange(@offset 6).content_equals(second.bytes()));
     VAR reader io::byte_reader :(@input second.bytes());
-    TEST_ASSERT(reader.number(1) == 137);
-    TEST_ASSERT(reader.take(5).content_equals("PNG\r\n") && reader.number(2) == 6666);
-    TEST_ASSERT(reader.number(4) == 13 && reader.take(4).content_equals("IHDR"));
-    TEST_ASSERT(reader.number(4) == 1 && reader.number(4) == 2);
-    TEST_ASSERT(reader.number(1) == 8 && reader.number(1) == 2 && reader.number(3) == 0);
-    TEST_ASSERT(reader.number(4) == 383983984);
-    VAR length := reader.number(4);
+    TEST_ASSERT(reader.read_byte() == 137);
+    TEST_ASSERT(reader.take(5).content_equals("PNG\r\n") && reader.read_big_endian(2) == 6666);
+    TEST_ASSERT(reader.read_big_endian(4) == 13 && reader.take(4).content_equals("IHDR"));
+    TEST_ASSERT(reader.read_big_endian(4) == 1 && reader.read_big_endian(4) == 2);
+    TEST_ASSERT(reader.read_byte() == 8 && reader.read_byte() == 2 && reader.read_big_endian(3) == 0);
+    TEST_ASSERT(reader.read_big_endian(4) == 383983984);
+    VAR length := reader.read_big_endian(4);
     TEST_ASSERT(reader.take(4).content_equals("IDAT"));
     reader.take((length AS CHECKED SZ) - 4);
-    TEST_ASSERT(reader.number(4) == 156369496);
+    TEST_ASSERT(reader.read_big_endian(4) == 156369496);
     reader.take(4);
-    TEST_ASSERT(reader.number(4) == 0 && reader.take(4).content_equals("IEND"));
-    TEST_ASSERT(reader.number(4) == 2923585666 && reader.remaining() == 0);
+    TEST_ASSERT(reader.read_big_endian(4) == 0 && reader.take(4).content_equals("IEND"));
+    TEST_ASSERT(reader.read_big_endian(4) == 2923585666 && reader.remaining() == 0);
   }
 
   DOC <$ The alpha samples include zero, partial opacity and full opacity.
@@ -60,11 +60,11 @@ PRIVATE(MODULE) ::image_tests NAMESPACE
     image.encode(@output output);
     VAR reader io::byte_reader :(@input output.bytes());
     reader.take(25);
-    TEST_ASSERT(reader.number(1) == 6 && reader.number(3) == 0);
-    TEST_ASSERT(reader.number(4) == 1924533540);
-    VAR size := reader.number(4) AS CHECKED SZ;
+    TEST_ASSERT(reader.read_byte() == 6 && reader.read_big_endian(3) == 0);
+    TEST_ASSERT(reader.read_big_endian(4) == 1924533540);
+    VAR size := reader.read_big_endian(4) AS CHECKED SZ;
     TEST_ASSERT(reader.take(4).content_equals("IDAT"));
     reader.take(size - 4);
-    TEST_ASSERT(reader.number(4) == 970000065);
+    TEST_ASSERT(reader.read_big_endian(4) == 970000065);
   }
 }

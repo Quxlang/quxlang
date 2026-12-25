@@ -13,12 +13,12 @@ DOC <$ RFC 9000 integers carry up to 62 value bits. $>
 DOC <$ Reads a QUIC variable-length integer, accepting any legal width. $>
 ::read_integer FUNCTION(@ARG:reader MUT& io::byte_reader): U64
 {
-  VAR first := reader.number(1);
+  VAR first := reader.read_byte() AS U8 AS U64;
   VAR width SZ := (1 AS SZ) #++ ((first #-- 6) AS CHECKED SZ);
   IF (width == 1) {
     RETURN first;
   }
-  RETURN ((first #&& 63) #++ (8 * (width - 1))) #|| reader.number(width - 1);
+  RETURN ((first #&& 63) #++ (8 * (width - 1))) #|| reader.read_big_endian(width - 1);
 }
 
 DOC <$ Appends a QUIC integer in its shortest encoding. $>
@@ -28,13 +28,13 @@ DOC <$ Appends a QUIC integer in its shortest encoding. $>
     output.write_byte(value AS CHECKED U8 AS BYTE);
   }
   ELSE IF (value < 16384) {
-    output.number(@value value #|| 16384, @width 2);
+    output.write_big_endian(@value value #|| 16384, @width 2);
   }
   ELSE IF (value < 1073741824) {
-    output.number(@value value #|| 2147483648, @width 4);
+    output.write_big_endian(@value value #|| 2147483648, @width 4);
   }
   ELSE IF (value <= maximum_integer) {
-    output.number(@value value #|| 13835058055282163712, @width 8);
+    output.write_big_endian(@value value #|| 13835058055282163712, @width 8);
   }
   ELSE {
     THROW error::invalid_integer;
@@ -99,7 +99,7 @@ DOC <$ Parses a protected QUIC v1 header and bounds the first packet in a possib
   .CONSTRUCTOR FUNCTION(@datagram io::buffer_const_ref, @short_id_length SZ DEFAULT(8))
   {
     VAR reader io::byte_reader :(@input datagram);
-    VAR first := reader.number(1);
+    VAR first := reader.read_byte() AS U8 AS U64;
     IF ((first #&& 64) == 0) {
       THROW error::invalid_header;
     }
@@ -112,11 +112,11 @@ DOC <$ Parses a protected QUIC v1 header and bounds the first packet in a possib
       .number_offset := datagram.size - reader.remaining();
       .size := datagram.size;
     } ELSE {
-      IF (reader.number(4) != 1) {
+      IF (reader.read_big_endian(4) != 1) {
         THROW error::unsupported_version;
       }
-      .destination := reader.vector(1);
-      .source := reader.vector(1);
+      .destination := reader.read_big_endian_prefixed_bytes(1);
+      .source := reader.read_big_endian_prefixed_bytes(1);
       IF (.destination.size > 20 || .source.size > 20) {
         THROW error::invalid_header;
       }

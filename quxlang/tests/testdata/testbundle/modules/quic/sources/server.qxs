@@ -56,7 +56,7 @@ PRIVATE(MODULE)
     {
       IF (header.destination.size == 8) {
         VAR reader io::byte_reader :(@input header.destination);
-        VAR id U64 := reader.number(8);
+        VAR id U64 := reader.read_big_endian(8);
         VAR position := .entries.find(@key id);
         IF (position != .entries.END() && (position->.VALUE().origin.path <=> source) == ORDER::EQUAL) {
           RETURN id;
@@ -75,7 +75,7 @@ PRIVATE(MODULE)
     {
       VAR candidate peer#state_type :(@path source, @header header, @limits bounds, @now now);
       VAR reader io::byte_reader :(@input candidate.connection.local_id());
-      VAR id U64 := reader.number(8);
+      VAR id U64 := reader.read_big_endian(8);
       IF (.entries.insert(@key id, @value MOVE(candidate)) == FALSE) {
         THROW error::invalid_state;
       }

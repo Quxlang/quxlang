@@ -9,7 +9,7 @@ DOC <$ Appends an RFC 1950 stream with a 32 KiB window and no preset dictionary.
   output.write_byte(120);
   output.write_byte(1);
   write_deflate(@input input, @output output);
-  output.number(@value adler32(input) AS U64, @width 4);
+  output.write_big_endian(@value adler32(input) AS U64, @width 4);
 }
 
 PRIVATE(MODULE) ::adler32 FUNCTION(@ARG:input io::buffer_const_ref): U32

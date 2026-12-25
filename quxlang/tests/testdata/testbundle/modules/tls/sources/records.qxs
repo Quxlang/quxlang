@@ -53,8 +53,8 @@ PRIVATE(MODULE)
       }
       VAR start SZ := output.size();
       output.write_byte(23);
-      output.number(@value 771, @width 2);
-      output.number(@value (payload.size AS U64) + 17, @width 2);
+      output.write_big_endian(@value 771, @width 2);
+      output.write_big_endian(@value (payload.size AS U64) + 17, @width 2);
       output.write(payload);
       output.write_byte(kind);
       VAR record := output.writable().subrange(@offset start);

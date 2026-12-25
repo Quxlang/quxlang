@@ -16,12 +16,12 @@ PRIVATE(MODULE)
   DOC <$ The chunk checksum covers the four type bytes and the entire payload. $>
   ::chunk FUNCTION(@output MUT& io::byte_writer, @type STRING_CONSTANT, @data io::buffer_const_ref)
   {
-    output.number(@value data.size AS U64, @width 4);
+    output.write_big_endian(@value data.size AS U64, @width 4);
     VAR start := output.size();
     output.write(type);
     output.write(data);
     VAR checksum := compress::crc32(output.bytes().subrange(@offset start));
-    output.number(@value checksum AS U64, @width 4);
+    output.write_big_endian(@value checksum AS U64, @width 4);
   }
 }
 
@@ -93,8 +93,8 @@ DOC <$ A view references top-to-bottom scanlines. A zero stride selects tightly 
     VAR signature [8]BYTE :[137, 80, 78, 71, 13, 10, 26, 10];
     output.write(io::buffer_const_ref(@data signature[&0], @size signature.SIZE()));
     VAR header io::byte_writer;
-    header.number(@value .width AS U64, @width 4);
-    header.number(@value .height AS U64, @width 4);
+    header.write_big_endian(@value .width AS U64, @width 4);
+    header.write_big_endian(@value .height AS U64, @width 4);
     header.write_byte(8);
     IF (.channels == 3) {
       header.write_byte(2);

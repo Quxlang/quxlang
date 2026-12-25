@@ -3,7 +3,7 @@ LANGUAGE QUXLANG EN 0.0;
 PRIVATE(MODULE) ::aes_arm64 INCLUDE_IF(ARCH_IS_ARM64) NAMESPACE
 {
   DOC <$ Applies AES-128 to a nonempty sequence of counter blocks. X0 points to the expanded
-    keys, X1 to the network-order counter, X2 to the payload and X3 holds the block count.
+    keys, X1 to the block with the big-endian counter, and X2 to the payload. X3 holds the block count.
     The four independent counters share each round key. Only the last 32-bit lane advances. $>
   ::counter_blocks ASM_PROCEDURE ARM64
     CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,

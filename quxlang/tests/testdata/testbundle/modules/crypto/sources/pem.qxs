@@ -100,16 +100,16 @@ DOC <$ Iterates the labeled blocks of a PEM certificate chain or private key. Th
 DOC <$ Reads a definite-length DER field with one tag octet. Lengths must use the minimal encoding. $>
 ::der_field FUNCTION(@reader MUT& io::byte_reader, @tag U64): io::buffer_const_ref
 {
-  IF (reader.number(1) != tag) {
+  IF ((reader.read_byte() AS U8 AS U64) != tag) {
     THROW invalid_encoding();
   }
-  VAR count U64 := reader.number(1);
+  VAR count U64 := reader.read_byte() AS U8 AS U64;
   IF (count >= 128) {
     VAR width SZ := (count - 128) AS CHECKED SZ;
     IF (width == 0 || width > 4) {
       THROW invalid_encoding();
     }
-    count := reader.number(width);
+    count := reader.read_big_endian(width);
     IF (count < 128 || (count #-- (8 * (width - 1))) == 0) {
       THROW invalid_encoding();
     }

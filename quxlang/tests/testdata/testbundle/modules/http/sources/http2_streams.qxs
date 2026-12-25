@@ -105,7 +105,7 @@ PRIVATE(MODULE)
         .highest_reset := id;
       }
       frame_header(@output output, @kind frame_type::reset, @id id, @size 4);
-      output.number(@value code AS U64, @width 4);
+      output.write_big_endian(@value code AS U64, @width 4);
     }
 
     DOC <$ Announces the last processed stream. Existing streams can finish after GOAWAY. $>
@@ -113,8 +113,8 @@ PRIVATE(MODULE)
     {
       .draining := TRUE;
       frame_header(@kind frame_type::goaway, @id 0, @size 8, @output output);
-      output.number(@value .highest AS U64, @width 4);
-      output.number(@value code AS U64, @width 4);
+      output.write_big_endian(@value .highest AS U64, @width 4);
+      output.write_big_endian(@value code AS U64, @width 4);
     }
 
     .reject FUNCTION(@stream MUT& http2_stream, @code U32, @output MUT& io::byte_writer) MUT

@@ -18,16 +18,16 @@ PRIVATE(MODULE)
       @limits:bounds CONST& limits, @trailer BOOL DEFAULT(FALSE)) MUT
     {
       VAR reader io::byte_reader :(@input input);
-      IF (reader.number(1) != 0) {
+      IF (reader.read_byte() != 0) {
         THROW compression_error();
       }
-      VAR delta U8 := reader.number(1) AS CHECKED U8;
+      VAR delta U8 := reader.read_byte() AS U8;
       IF (delta >= 128) {
         THROW compression_error();
       }
       prefix_integer(@first delta, @mask 127, @reader reader);
       LOOP WHILE (reader.remaining() != 0) DO {
-        VAR first U8 := reader.number(1) AS CHECKED U8;
+        VAR first U8 := reader.read_byte() AS U8;
         VAR field_name io::buffer_const_ref;
         IF ((first #&& 128) != 0) {
           IF ((first #&& 64) == 0) {
@@ -56,7 +56,7 @@ PRIVATE(MODULE)
         } ELSE {
           THROW compression_error();
         }
-        VAR length U8 := reader.number(1) AS CHECKED U8;
+        VAR length U8 := reader.read_byte() AS U8;
         VAR field_value := literal_string(@first length, @mask 127, @reader reader, @storage .value);
         fields.append(@name field_name, @value field_value, @limits bounds, @secure TRUE, @trailer trailer);
       }

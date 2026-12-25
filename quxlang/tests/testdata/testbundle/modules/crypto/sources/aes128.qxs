@@ -50,7 +50,7 @@ PRIVATE(MODULE)
     RETURN result;
   }
 
-  DOC <$ AES states use network byte order. Each 32-bit word holds one column. $>
+  DOC <$ The AES state stores bytes in big-endian order. Each 32-bit word holds one column. $>
   ::shift_rows FUNCTION(@ARG:state U128): U128
   {
     RETURN (state #&& (row_mask #++ 24)) #|| ((state #+% 32) #&& (row_mask #++ 16))
@@ -84,7 +84,7 @@ PRIVATE(MODULE)
     RETURN result;
   }
 
-  DOC <$ Advances the low 32 bits of a network-order counter without changing its nonce. $>
+  DOC <$ Advances the big-endian 32-bit counter in the last four bytes of the block. $>
   ::advance_counter FUNCTION(@first CONST& [16]BYTE, @blocks SZ): [16]BYTE
   {
     VAR result := first;

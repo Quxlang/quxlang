@@ -35,10 +35,10 @@ PRIVATE(MODULE)
       output.write_byte(payload.size AS CHECKED U8 AS BYTE);
     } ELSE IF (payload.size <= 65535) {
       output.write_byte(126);
-      output.number(@value payload.size AS U64, @width 2);
+      output.write_big_endian(@value payload.size AS U64, @width 2);
     } ELSE {
       output.write_byte(127);
-      output.number(@value payload.size AS U64, @width 8);
+      output.write_big_endian(@value payload.size AS U64, @width 8);
     }
     output.write(payload);
   }
@@ -91,7 +91,7 @@ DOC <$ Queues data and close frames for the current WebSocket connection. $>
     validator.finish();
     .output->.write_byte(136);
     .output->.write_byte((reason.size + 2) AS CHECKED U8 AS BYTE);
-    .output->.number(@value code AS U64, @width 2);
+    .output->.write_big_endian(@value code AS U64, @width 2);
     .output->.write(reason);
     .closed := TRUE;
   }
@@ -111,7 +111,7 @@ PRIVATE(MODULE)
       }
       IF (payload.size >= 2) {
         VAR reader io::byte_reader :(@input payload);
-        IF (valid_close_code(reader.number(2) AS CHECKED U16) == FALSE) {
+        IF (valid_close_code(reader.read_big_endian(2) AS CHECKED U16) == FALSE) {
           sender.close(@code 1002);
           RETURN;
         }
@@ -196,7 +196,7 @@ PRIVATE(MODULE)
           RETURN 0;
         }
         VAR reader io::byte_reader :(@input input.subrange(@offset offset));
-        length := reader.number(width);
+        length := reader.read_big_endian(width);
         IF (length < 126 || (width == 8 && length <= 65535) || length > 9223372036854775807) {
           sender.close(@code 1002);
           RETURN 0;

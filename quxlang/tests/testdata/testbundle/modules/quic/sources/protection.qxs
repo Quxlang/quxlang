@@ -176,9 +176,9 @@ DOC <$ One direction of QUIC packet and header protection. The caller allocates 
       ELSE {
         output.write_byte(first #|| 224);
       }
-      output.number(@value 1, @width 4);
-      output.vector(@value destination, @width 1);
-      output.vector(@value source, @width 1);
+      output.write_big_endian(@value 1, @width 4);
+      output.write_big_endian_prefixed_bytes(@value destination, @width 1);
+      output.write_big_endian_prefixed_bytes(@value source, @width 1);
       IF (epoch == level::initial) {
         write_field(@value token, @output output);
       }
@@ -191,10 +191,10 @@ DOC <$ One direction of QUIC packet and header protection. The caller allocates 
         length := minimum_size - prefix;
       }
       IF (length_width == 2) {
-        output.number(@value (length AS U64) #|| 16384, @width 2);
+        output.write_big_endian(@value (length AS U64) #|| 16384, @width 2);
       }
       ELSE {
-        output.number(@value (length AS U64) #|| 2147483648, @width 4);
+        output.write_big_endian(@value (length AS U64) #|| 2147483648, @width 4);
       }
     }
     VAR offset SZ := output.size() - start;

@@ -43,7 +43,7 @@ directly.
 
 | Member | Description |
 | --- | --- |
-| `data` | The four bytes of the address in network order. `data[0]` is the first byte of the dotted-decimal notation. |
+| `data` | The four bytes of the address in big-endian order. `data[0]` corresponds to the first number in dotted-decimal notation. |
 
 A default-initialized value holds four zero bytes, which is the unspecified
 address `0.0.0.0`. The loopback address `127.0.0.1` has `data[0]` equal to 127
@@ -53,7 +53,7 @@ and `data[3]` equal to 1.
 
 | Member | Description |
 | --- | --- |
-| `data` | The sixteen bytes of the address in network order. |
+| `data` | The sixteen bytes of the address in big-endian order. |
 
 A default-initialized value holds sixteen zero bytes, which is the unspecified
 address `::`. The loopback address `::1` has `data[15]` equal to 1.
@@ -85,12 +85,12 @@ constructor uses only the version and ignores the address bytes.
 | Member | Description |
 | --- | --- |
 | `address` | The IP address. |
-| `port` | The port number in host order. The module converts the value to network order at the native boundary. |
+| `port` | The port number as a `U16` value. The module encodes the port in big-endian order in native socket addresses. |
 | `scope_id` | The interface scope of an IPv6 address. The module passes the value to the operating system for IPv6 endpoints only. |
 
 The three-way comparison orders endpoints by port, scope ID, address family
-and address bytes, in that order. IPv4 precedes IPv6. Address bytes compare
-in network order.
+and address bytes, in that order. IPv4 precedes IPv6. The comparison examines
+the address bytes from most significant to least significant.
 
 A default-initialized endpoint has the IPv4 unspecified address, port zero, and
 scope zero. In [`bind`](socket-references.md#bind), port zero requests an

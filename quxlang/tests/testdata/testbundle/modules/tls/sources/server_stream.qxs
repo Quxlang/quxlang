@@ -179,8 +179,8 @@ DOC <$ A TLS 1.3 server stream references its TCP connection. A single coroutine
     .incoming.install(@suite exchange.suite, @secret exchange.client_handshake);
     .outgoing.install(@suite exchange.suite, @secret exchange.server_handshake_secret);
     .output.write_byte(22);
-    .output.number(@value 771, @width 2);
-    .output.vector(@value hello.bytes(), @width 2);
+    .output.write_big_endian(@value 771, @width 2);
+    .output.write_big_endian_prefixed_bytes(@value hello.bytes(), @width 2);
     VAR remaining := flight.bytes();
     LOOP WHILE (remaining.size > 0) DO {
       VAR count SZ := remaining.size;

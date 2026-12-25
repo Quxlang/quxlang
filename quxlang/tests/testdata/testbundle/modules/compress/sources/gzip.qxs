@@ -12,13 +12,8 @@ DOC <$ Appends one gzip member with a fixed Huffman DEFLATE block. Input storage
   }
   output.write(io::buffer_const_ref(@data header[&0], @size 10));
   write_deflate(@input input, @output output);
-  VAR crc := crc32(input);
-  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
-    output.write_byte((crc #-- (index * 8)) AS PARTIAL U8 AS BYTE);
-  }
-  LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
-    output.write_byte((input.size #-- (index * 8)) AS PARTIAL U8 AS BYTE);
-  }
+  output.write_little_endian(@value crc32(input) AS U64, @width 4);
+  output.write_little_endian(@value input.size AS PARTIAL U32 AS U64, @width 4);
 }
 
 PRIVATE(MODULE) ::gzip_header FUNCTION(@source MUT& inflate_input)

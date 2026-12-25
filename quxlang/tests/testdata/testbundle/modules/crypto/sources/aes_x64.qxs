@@ -255,8 +255,8 @@ PRIVATE(MODULE) ::aes_x64 INCLUDE_IF(ARCH_IS_X64) NAMESPACE
   }
 
   DOC <$ R9 counts groups of eight blocks. YMM5 starts with consecutive counters in
-    its two lanes. YMM6 adds two to the low word of each counter. YMM7 reverses
-    only that word to switch between network and arithmetic byte order. $>
+    its two lanes. YMM6 adds two to the low 32 bits of each counter. The YMM7 mask
+    reverses those four bytes between big-endian storage and little-endian arithmetic. $>
   ::counter_groups ASM_PROCEDURE X64
     CALLABLE CALLCONV CCALL NOEXCEPT(@keys CONST -> [11][16]BYTE, @initial CONST -> [16]BYTE,
       @data MUT=>>BYTE, @groups SZ)

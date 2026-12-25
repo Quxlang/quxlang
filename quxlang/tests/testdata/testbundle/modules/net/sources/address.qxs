@@ -1,12 +1,12 @@
 LANGUAGE QUXLANG EN 0.0;
 
-DOC <$ The ipv4_address type stores four IPv4 address bytes in network order. $>
+DOC <$ The ipv4_address type stores four IPv4 address bytes in big-endian order. $>
 ::ipv4_address STRUCT
 {
   .data VAR [4]U8;
 }
 
-DOC <$ The ipv6_address type stores sixteen IPv6 address bytes in network order. $>
+DOC <$ The ipv6_address type stores sixteen IPv6 address bytes in big-endian order. $>
 ::ipv6_address STRUCT
 {
   .data VAR [16]U8;
@@ -15,14 +15,16 @@ DOC <$ The ipv6_address type stores sixteen IPv6 address bytes in network order.
 DOC <$ The ip_address type contains an IPv4 or IPv6 address selected by its active alternative type. $>
 ::ip_address INLINE_VARIANT [ipv4_address DEFAULT, ipv6_address];
 
-DOC <$ The endpoint type identifies an IP address, a host-order port, and an IPv6 interface scope. Port zero requests an ephemeral local port during binding. $>
+DOC <$ The endpoint type identifies an IP address, a port number and an IPv6 interface scope.
+  Native socket addresses encode the port in big-endian order.
+  Port zero requests an ephemeral local port during binding. $>
 ::endpoint STRUCT
 {
   .address VAR ip_address;
   .port VAR U16;
   .scope_id VAR U32;
 
-  DOC <$ Orders endpoints by port, scope, address family and network address bytes. $>
+  DOC <$ Orders endpoints by port, scope, address family and address bytes, most significant byte first. $>
   .OPERATOR<=> FUNCTION(@OTHER CONST& endpoint) CONST: ORDER
   {
     RETURN_UNEQUAL .port <=> OTHER.port;

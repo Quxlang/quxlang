@@ -9,12 +9,6 @@ IMPORT time;
 
 PRIVATE(MODULE)
 {
-  ::write_zip64 FUNCTION(@output MUT& io::byte_writer, @value U64)
-  {
-    write_little(@output output, @value value AS PARTIAL U32, @width 4);
-    write_little(@output output, @value (value #-- 32) AS CHECKED U32, @width 4);
-  }
-
   ::read_zip64 FUNCTION(@ARG:source MUT& cursor): SZ
   {
     VAR low := source.little(4) AS U64;
@@ -144,61 +138,61 @@ PRIVATE(MODULE)
       local_extra += 20;
       central_extra += 28;
     }
-    write_little(@output output, @value 67324752, @width 4);
+    output.write_little_endian(@value 67324752, @width 4);
     VAR shared := output.size();
-    write_little(@output output, @value version, @width 2);
-    write_little(@output output, @value 2048, @width 2);
-    write_little(@output output, @value encoding, @width 2);
-    write_little(@output output, @value zip_time(item.modified), @width 4);
-    write_little(@output output, @value checksum, @width 4);
+    output.write_little_endian(@value version AS U64, @width 2);
+    output.write_little_endian(@value 2048, @width 2);
+    output.write_little_endian(@value encoding AS U64, @width 2);
+    output.write_little_endian(@value zip_time(item.modified) AS U64, @width 4);
+    output.write_little_endian(@value checksum AS U64, @width 4);
     IF (extended) {
-      write_little(@output output, @value 4294967295, @width 4);
-      write_little(@output output, @value 4294967295, @width 4);
+      output.write_little_endian(@value 4294967295, @width 4);
+      output.write_little_endian(@value 4294967295, @width 4);
     } ELSE {
-      write_little(@output output, @value data.size AS CHECKED U32, @width 4);
-      write_little(@output output, @value size AS CHECKED U32, @width 4);
+      output.write_little_endian(@value data.size AS U64, @width 4);
+      output.write_little_endian(@value size AS U64, @width 4);
     }
-    write_little(@output output, @value name.size() AS CHECKED U32, @width 2);
-    write_little(@output output, @value local_extra, @width 2);
+    output.write_little_endian(@value name.size() AS U64, @width 2);
+    output.write_little_endian(@value local_extra AS U64, @width 2);
     output.write(name.bytes());
     // Extended timestamp (0x5455) and Unix owner identifiers (0x7875).
-    write_little(@output output, @value 21589, @width 2);
-    write_little(@output output, @value 5, @width 2);
+    output.write_little_endian(@value 21589, @width 2);
+    output.write_little_endian(@value 5, @width 2);
     output.write_byte(1);
-    write_little(@output output, @value item.modified, @width 4);
-    write_little(@output output, @value 30837, @width 2);
-    write_little(@output output, @value 11, @width 2);
+    output.write_little_endian(@value item.modified AS U64, @width 4);
+    output.write_little_endian(@value 30837, @width 2);
+    output.write_little_endian(@value 11, @width 2);
     output.write_byte(1);
     output.write_byte(4);
-    write_little(@output output, @value item.user_id, @width 4);
+    output.write_little_endian(@value item.user_id AS U64, @width 4);
     output.write_byte(4);
-    write_little(@output output, @value item.group_id, @width 4);
+    output.write_little_endian(@value item.group_id AS U64, @width 4);
 
     IF (extended) {
-      write_little(@output output, @value 1, @width 2);
-      write_little(@output output, @value 16, @width 2);
-      write_zip64(@output output, @value size AS U64);
-      write_zip64(@output output, @value data.size AS U64);
+      output.write_little_endian(@value 1, @width 2);
+      output.write_little_endian(@value 16, @width 2);
+      output.write_little_endian(@value size AS U64, @width 8);
+      output.write_little_endian(@value data.size AS U64, @width 8);
     }
 
-    write_little(@output directory, @value 33639248, @width 4);
-    write_little(@output directory, @value 768 + version, @width 2);
+    directory.write_little_endian(@value 33639248, @width 4);
+    directory.write_little_endian(@value (768 + version) AS U64, @width 2);
     directory.write(output.bytes().subrange(@offset shared, @size 24));
-    write_little(@output directory, @value central_extra, @width 2);
+    directory.write_little_endian(@value central_extra AS U64, @width 2);
     directory.extend(6);
-    write_little(@output directory, @value attributes, @width 4);
+    directory.write_little_endian(@value attributes AS U64, @width 4);
     IF (extended) {
-      write_little(@output directory, @value 4294967295, @width 4);
+      directory.write_little_endian(@value 4294967295, @width 4);
     } ELSE {
-      write_little(@output directory, @value offset AS CHECKED U32, @width 4);
+      directory.write_little_endian(@value offset AS U64, @width 4);
     }
     directory.write(output.bytes().subrange(@offset shared + 26, @size name.size() + 24));
     IF (extended) {
-      write_little(@output directory, @value 1, @width 2);
-      write_little(@output directory, @value 24, @width 2);
-      write_zip64(@output directory, @value size AS U64);
-      write_zip64(@output directory, @value data.size AS U64);
-      write_zip64(@output directory, @value offset AS U64);
+      directory.write_little_endian(@value 1, @width 2);
+      directory.write_little_endian(@value 24, @width 2);
+      directory.write_little_endian(@value size AS U64, @width 8);
+      directory.write_little_endian(@value data.size AS U64, @width 8);
+      directory.write_little_endian(@value offset AS U64, @width 8);
     }
     output.write(data);
   }
@@ -494,30 +488,30 @@ DOC <$ Automatic compression stores a file unchanged when DEFLATE would not redu
     VAR classic_offset U32 := 4294967295;
     IF (zip64 || files.size() >= 65535 || (size AS U64) >= 4294967295 || (offset AS U64) >= 4294967295) {
       VAR position := output.size() - start;
-      write_little(@output output, @value 101075792, @width 4);
-      write_zip64(@output output, @value 44);
-      write_little(@output output, @value 813, @width 2);
-      write_little(@output output, @value 45, @width 2);
+      output.write_little_endian(@value 101075792, @width 4);
+      output.write_little_endian(@value 44, @width 8);
+      output.write_little_endian(@value 813, @width 2);
+      output.write_little_endian(@value 45, @width 2);
       output.extend(8);
-      write_zip64(@output output, @value files.size() AS U64);
-      write_zip64(@output output, @value files.size() AS U64);
-      write_zip64(@output output, @value size AS U64);
-      write_zip64(@output output, @value offset AS U64);
-      write_little(@output output, @value 117853008, @width 4);
+      output.write_little_endian(@value files.size() AS U64, @width 8);
+      output.write_little_endian(@value files.size() AS U64, @width 8);
+      output.write_little_endian(@value size AS U64, @width 8);
+      output.write_little_endian(@value offset AS U64, @width 8);
+      output.write_little_endian(@value 117853008, @width 4);
       output.extend(4);
-      write_zip64(@output output, @value position AS U64);
-      write_little(@output output, @value 1, @width 4);
+      output.write_little_endian(@value position AS U64, @width 8);
+      output.write_little_endian(@value 1, @width 4);
     } ELSE {
       count := files.size() AS CHECKED U32;
       classic_size := size AS CHECKED U32;
       classic_offset := offset AS CHECKED U32;
     }
-    write_little(@output output, @value 101010256, @width 4);
+    output.write_little_endian(@value 101010256, @width 4);
     output.extend(4);
-    write_little(@output output, @value count, @width 2);
-    write_little(@output output, @value count, @width 2);
-    write_little(@output output, @value classic_size, @width 4);
-    write_little(@output output, @value classic_offset, @width 4);
+    output.write_little_endian(@value count AS U64, @width 2);
+    output.write_little_endian(@value count AS U64, @width 2);
+    output.write_little_endian(@value classic_size AS U64, @width 4);
+    output.write_little_endian(@value classic_offset AS U64, @width 4);
     output.extend(2);
   } CATCH DEFAULT {
     output.truncate(start);

@@ -104,7 +104,7 @@ PRIVATE(MODULE)
     }
     IF (head == FALSE && reply.trailers.size() != 0) {
       fields.clear();
-      fields.number(@value 0, @width 2);
+      fields.write_big_endian(@value 0, @width 2);
       IF (encode_additional_fields(@fields reply.trailers.bytes(), @encoder encoder, @output fields) > maximum_fields) {
         RETURN FALSE;
       }
@@ -292,7 +292,7 @@ PRIVATE(MODULE)
         // No insertion or acknowledgment is possible with zero capacity.
         VAR instructions io::byte_reader :(@input data.subrange(@offset .decoder.position));
         LOOP WHILE (instructions.remaining() != 0) DO {
-          VAR first := instructions.number(1) AS CHECKED U8;
+          VAR first := instructions.read_byte() AS U8;
           IF ((first #&& 192) != 64) {
             THROW connection_error(http3_code::decoder_stream_error);
           }

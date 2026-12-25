@@ -309,7 +309,7 @@ PRIVATE(MODULE)
       VAR factors io::byte_reader :(@input io::buffer_const_ref(@data random[&0], @size 16));
       VAR exponent := .exponent;
       LOOP VALUE(index SZ) FROM(0) UNTIL(2) DO {
-        VAR factor U64 := factors.number(8);
+        VAR factor U64 := factors.read_big_endian(8);
         exponent[.ring.words + index] := add_product(@value exponent, @factor factor, @multiplicand .totient,
           @words .ring.words, @offset index);
       }
@@ -490,7 +490,7 @@ DOC <$ A two-prime RSA signing key with exponent 65537 and a modulus of at least
     VAR info io::byte_reader :(@input certificate_public_key(@certificate certificate));
     rsa_algorithm(info);
     VAR bits io::byte_reader :(@input der_field(@reader info, @tag 3));
-    IF (bits.number(1) != 0) {
+    IF (bits.read_byte() != 0) {
       THROW invalid_key();
     }
     VAR key io::byte_reader :(@input der_field(@reader bits, @tag 48));

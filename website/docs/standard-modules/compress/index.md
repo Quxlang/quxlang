@@ -25,7 +25,7 @@ The trailer contains the CRC-32 of the input and its byte count modulo
 
 The function appends one [zlib stream](https://www.rfc-editor.org/rfc/rfc1950)
 with a 32 KiB window and no preset dictionary. The stream ends with the
-Adler-32 checksum of the input in network byte order. The
+Adler-32 checksum of the input in big-endian order. The
 [PNG encoder](../png/index.md) uses this format for filtered scanlines.
 
 ## DEFLATE encoding

@@ -48,16 +48,16 @@ PRIVATE(MODULE)
         RETURN FALSE;
       }
       VAR reader io::byte_reader :(@input input);
-      VAR size := reader.number(3) AS CHECKED SZ;
+      VAR size := reader.read_big_endian(3) AS CHECKED SZ;
       IF (size > 16384) {
         THROW connection_error(http2_code::frame_size);
       }
       IF (size > input.size - 9) {
         RETURN FALSE;
       }
-      .kind := reader.number(1) AS CHECKED U8;
-      .flags := reader.number(1) AS CHECKED U8;
-      .id := (reader.number(4) #&& 2147483647) AS CHECKED U32;
+      .kind := reader.read_byte() AS U8;
+      .flags := reader.read_byte() AS U8;
+      .id := (reader.read_big_endian(4) #&& 2147483647) AS CHECKED U32;
       .payload := reader.take(size);
       RETURN TRUE;
     }
@@ -70,7 +70,7 @@ PRIVATE(MODULE)
         offset := 1;
       }
       VAR priority io::byte_reader :(@input .payload.subrange(@offset offset));
-      RETURN (priority.number(4) #&& 2147483647) == (.id AS U64);
+      RETURN (priority.read_big_endian(4) #&& 2147483647) == (.id AS U64);
     }
 
     DOC <$ Extracts a field block fragment or DATA bytes after padding and optional priority fields. $>
@@ -116,7 +116,7 @@ PRIVATE(MODULE)
   ::window_update FUNCTION(@id U32, @credit U32, @output MUT& io::byte_writer)
   {
     frame_header(@output output, @kind frame_type::window_update, @id id, @size 4);
-    output.number(@value credit AS U64, @width 4);
+    output.write_big_endian(@value credit AS U64, @width 4);
   }
 
   DOC <$ One field section occupies consecutive HEADERS and CONTINUATION frames. END_STREAM

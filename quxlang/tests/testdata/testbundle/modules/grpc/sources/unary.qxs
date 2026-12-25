@@ -21,8 +21,8 @@ PRIVATE(MODULE)
       THROW status::invalid_argument;
     }
     VAR input io::byte_reader :(@input body);
-    VAR compression := input.number(1);
-    VAR length := input.number(4);
+    VAR compression := input.read_byte() AS U8;
+    VAR length := input.read_big_endian(4);
     IF (compression > 1 || length != (input.remaining() AS U64)) {
       THROW status::invalid_argument;
     }

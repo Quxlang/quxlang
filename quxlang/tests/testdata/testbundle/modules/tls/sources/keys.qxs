@@ -12,11 +12,11 @@ DOC <$ Derives TLS 1.3 and QUIC key material using the SHA-256 HKDF label encodi
   }
   VAR info io::byte_writer;
   info.reserve(10 + label.size + context.size);
-  info.number(@value output.size AS U64, @width 2);
+  info.write_big_endian(@value output.size AS U64, @width 2);
   info.write_byte((6 + label.size) AS CHECKED U8 AS BYTE);
   info.write("tls13 ");
   info.write(label);
-  info.vector(@value context, @width 1);
+  info.write_big_endian_prefixed_bytes(@value context, @width 1);
   crypto::hkdf_expand(@key secret, @info info.bytes(), @output output);
 }
 

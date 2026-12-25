@@ -12,21 +12,21 @@ PRIVATE(MODULE) ::settings_tests NAMESPACE
     VAR unrestricted http2_connection :(@limits limits(), @secure TRUE);
     unrestricted.start(output);
     VAR empty io::byte_reader :(@input output.bytes());
-    TEST_ASSERT(empty.number(3) == 0);
-    TEST_ASSERT(empty.number(1) == frame_type::settings);
+    TEST_ASSERT(empty.read_big_endian(3) == 0);
+    TEST_ASSERT((empty.read_byte() AS U8) == frame_type::settings);
     TEST_ASSERT(empty.remaining() == 5);
 
     output.clear();
     VAR restricted http2_connection :(@limits limits(@headers 8192, @concurrent_streams 0), @secure TRUE);
     restricted.start(output);
     VAR settings io::byte_reader :(@input output.bytes());
-    TEST_ASSERT(settings.number(3) == 12);
-    TEST_ASSERT(settings.number(1) == frame_type::settings);
+    TEST_ASSERT(settings.read_big_endian(3) == 12);
+    TEST_ASSERT((settings.read_byte() AS U8) == frame_type::settings);
     settings.take(5);
-    TEST_ASSERT(settings.number(2) == 3);
-    TEST_ASSERT(settings.number(4) == 0);
-    TEST_ASSERT(settings.number(2) == 6);
-    TEST_ASSERT(settings.number(4) == 8192);
+    TEST_ASSERT(settings.read_big_endian(2) == 3);
+    TEST_ASSERT(settings.read_big_endian(4) == 0);
+    TEST_ASSERT(settings.read_big_endian(2) == 6);
+    TEST_ASSERT(settings.read_big_endian(4) == 8192);
     TEST_ASSERT(settings.remaining() == 0);
   }
 

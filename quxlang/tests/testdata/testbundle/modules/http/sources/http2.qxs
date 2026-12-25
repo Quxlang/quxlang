@@ -44,12 +44,12 @@ PRIVATE(MODULE)
       }
       frame_header(@kind frame_type::settings, @id 0, @size size, @output output);
       IF (streams) {
-        output.number(@value 3, @width 2);
-        output.number(@value .bounds.concurrent_streams AS U64, @width 4);
+        output.write_big_endian(@value 3, @width 2);
+        output.write_big_endian(@value .bounds.concurrent_streams AS U64, @width 4);
       }
       IF (headers) {
-        output.number(@value 6, @width 2);
-        output.number(@value .bounds.headers AS U64, @width 4);
+        output.write_big_endian(@value 6, @width 2);
+        output.write_big_endian(@value .bounds.headers AS U64, @width 4);
       }
     }
 
@@ -73,8 +73,8 @@ PRIVATE(MODULE)
       }
       VAR reader io::byte_reader :(@input frame.payload);
       LOOP WHILE (reader.remaining() != 0) DO {
-        VAR id := reader.number(2);
-        VAR value := reader.number(4);
+        VAR id := reader.read_big_endian(2);
+        VAR value := reader.read_big_endian(4);
         IF (id == 1) {
           .streams.encoder.resize(value);
         }
@@ -230,7 +230,7 @@ PRIVATE(MODULE)
         IF (frame.payload.size != 4) {
           THROW connection_error(http2_code::frame_size);
         }
-        VAR amount := (reader.number(4) #&& 2147483647) AS CHECKED I64;
+        VAR amount := (reader.read_big_endian(4) #&& 2147483647) AS CHECKED I64;
         .streams.grant(@id frame.id, @amount amount, @output output);
       } ELSE IF (frame.kind == frame_type::ping) {
         IF (frame.id != 0) {

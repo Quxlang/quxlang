@@ -18,7 +18,7 @@ DOC <$ Reads an unsigned base-128 integer, including a possible tenth byte carry
   VAR value U64;
   VAR shift SZ;
   LOOP WHILE (input.remaining() != 0) DO {
-    VAR octet := input.number(1);
+    VAR octet := input.read_byte() AS U8 AS U64;
     IF (shift == 63 && octet > 1) {
       THROW invalid_encoding();
     }

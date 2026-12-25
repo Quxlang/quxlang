@@ -194,10 +194,10 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
         RETURN;
       }
       VAR header io::byte_reader :(@input hello);
-      IF (header.number(1) != 1) {
+      IF (header.read_byte() != 1) {
         THROW tls::error::unexpected_message;
       }
-      VAR required := header.number(3) + 4;
+      VAR required := header.read_big_endian(3) + 4;
       IF (required > (.bounds.client_hello_bytes AS U64)) {
         THROW error::crypto_buffer;
       }
@@ -311,7 +311,7 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
     {
       VAR sequence := read_integer(reader);
       VAR retire := read_integer(reader);
-      VAR id := reader.vector(1);
+      VAR id := reader.read_big_endian_prefixed_bytes(1);
       reader.take(16);
       IF (retire > sequence || id.size == 0 || id.size > 20) {
         THROW error::frame_encoding;

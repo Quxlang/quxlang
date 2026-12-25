@@ -56,12 +56,29 @@ PRIVATE(MODULE)
   }
 }
 
-DOC <$ Reads contiguous fields and network byte order integers from a range view. $>
+DOC <$ Reads contiguous fields and unsigned integers from a range view. $>
 ::byte_reader STRUCT
 {
   PRIVATE(CLASS)
   {
     .bytes VAR buffer_const_ref;
+
+    .take_integer FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
+    {
+      IF (width == 0 || width > 8) {
+        THROW invalid_transfer_size();
+      }
+      RETURN .take(width);
+    }
+
+    DOC <$ Checks the decoded length before narrowing it to the target size type. $>
+    .take_payload FUNCTION(@ARG:length U64) MUT: buffer_const_ref
+    {
+      IF (length > (.remaining() AS U64)) {
+        THROW unexpected_eof();
+      }
+      RETURN .take(length AS CHECKED SZ);
+    }
   }
 
   .CONSTRUCTOR FUNCTION(@input buffer_const_ref)
@@ -94,6 +111,12 @@ DOC <$ Reads contiguous fields and network byte order integers from a range view
     }
     .bytes := .bytes.subrange(@offset 1);
     RETURN TRUE;
+  }
+
+  DOC <$ Consumes one byte or throws unexpected_eof at the end of the input. $>
+  .read_byte FUNCTION() MUT: BYTE
+  {
+    RETURN .take(1).data[0];
   }
 
   DOC <$ Copies the next bytes into a nonempty destination. A short read consumes
@@ -144,31 +167,38 @@ DOC <$ Reads contiguous fields and network byte order integers from a range view
     RETURN field;
   }
 
-  DOC <$ Reads an unsigned integer encoded in one to eight bytes. $>
-  .number FUNCTION(@ARG:width SZ) MUT: U64
+  DOC <$ Reads an unsigned little-endian integer encoded in one to eight bytes. $>
+  .read_little_endian FUNCTION(@ARG:width SZ) MUT: U64
   {
-    IF (width == 0 || width > 8) {
-      THROW invalid_transfer_size();
-    }
-    IF (width > .bytes.size) {
-      THROW unexpected_eof();
-    }
+    VAR field := .take_integer(width);
     VAR result U64;
     LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
-      result := (result #++ 8) #|| (.bytes.data[index] AS U8 AS U64);
+      result #||= (field.data[index] AS U8 AS U64) #++ (index * 8);
     }
-    .bytes := .bytes.subrange(@offset width);
     RETURN result;
   }
 
-  DOC <$ Reads a length-prefixed field whose length occupies width bytes. $>
-  .vector FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
+  DOC <$ Reads an unsigned big-endian integer encoded in one to eight bytes. $>
+  .read_big_endian FUNCTION(@ARG:width SZ) MUT: U64
   {
-    VAR length := .number(width);
-    IF (length > (.remaining() AS U64)) {
-      THROW unexpected_eof();
+    VAR field := .take_integer(width);
+    VAR result U64;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      result := (result #++ 8) #|| (field.data[index] AS U8 AS U64);
     }
-    RETURN .take(length AS CHECKED SZ);
+    RETURN result;
+  }
+
+  DOC <$ Reads a field whose little-endian length prefix occupies width bytes. $>
+  .read_little_endian_prefixed_bytes FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
+  {
+    RETURN .take_payload(.read_little_endian(width));
+  }
+
+  DOC <$ Reads a field whose big-endian length prefix occupies width bytes. $>
+  .read_big_endian_prefixed_bytes FUNCTION(@ARG:width SZ) MUT: buffer_const_ref
+  {
+    RETURN .take_payload(.read_big_endian(width));
   }
 }
 
@@ -195,6 +225,15 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
       VAR offset := .used;
       .used += count;
       RETURN .storage[&offset];
+    }
+
+    DOC <$ Rejects an invalid width or an unrepresentable value before extending the output. $>
+    .append_integer FUNCTION(@value U64, @width SZ) MUT: MUT=>>BYTE
+    {
+      IF (width == 0 || width > 8 || (width < 8 && (value #-- (width * 8)) != 0)) {
+        THROW invalid_transfer_size();
+      }
+      RETURN .append_range(width);
     }
   }
 
@@ -307,22 +346,35 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     }
   }
 
-  DOC <$ Writes an integer in network byte order. A value that exceeds the requested width is invalid. $>
-  .number FUNCTION(@value U64, @width SZ) MUT
+  DOC <$ Writes an unsigned little-endian integer in one to eight bytes. $>
+  .write_little_endian FUNCTION(@value U64, @width SZ) MUT
   {
-    IF (width == 0 || width > 8 || (width < 8 && (value #-- (width * 8)) != 0)) {
-      THROW invalid_transfer_size();
+    VAR field := .append_integer(@value value, @width width);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
+      field[index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
     }
-    VAR field := .append_range(width);
+  }
+
+  DOC <$ Writes an unsigned big-endian integer in one to eight bytes. $>
+  .write_big_endian FUNCTION(@value U64, @width SZ) MUT
+  {
+    VAR field := .append_integer(@value value, @width width);
     LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
       field[width - 1 - index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
     }
   }
 
-  DOC <$ Appends a range preceded by its byte length in network byte order. $>
-  .vector FUNCTION(@value buffer_const_ref, @width SZ) MUT
+  DOC <$ Writes the byte count in little-endian order followed by the supplied range. $>
+  .write_little_endian_prefixed_bytes FUNCTION(@value buffer_const_ref, @width SZ) MUT
   {
-    .number(@value value.size AS U64, @width width);
+    .write_little_endian(@value value.size AS U64, @width width);
+    .write(value);
+  }
+
+  DOC <$ Writes the byte count in big-endian order followed by the supplied range. $>
+  .write_big_endian_prefixed_bytes FUNCTION(@value buffer_const_ref, @width SZ) MUT
+  {
+    .write_big_endian(@value value.size AS U64, @width width);
     .write(value);
   }
 

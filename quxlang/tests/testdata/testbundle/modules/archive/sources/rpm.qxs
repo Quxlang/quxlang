@@ -49,10 +49,10 @@ PRIVATE(MODULE)
 {
   ::rpm_index_entry FUNCTION(@output MUT& io::byte_writer, @tag U32, @type U32, @offset U32, @count U32)
   {
-    output.number(@value tag AS U64, @width 4);
-    output.number(@value type AS U64, @width 4);
-    output.number(@value offset AS U64, @width 4);
-    output.number(@value count AS U64, @width 4);
+    output.write_big_endian(@value tag AS U64, @width 4);
+    output.write_big_endian(@value type AS U64, @width 4);
+    output.write_big_endian(@value offset AS U64, @width 4);
+    output.write_big_endian(@value count AS U64, @width 4);
   }
 
   DOC <$ Each header contains a sorted index and a separate data store.
@@ -77,7 +77,7 @@ PRIVATE(MODULE)
     .integer FUNCTION(@id U32, @value U64) MUT
     {
       .tag(@id id, @type 4);
-      .store.number(@value field32(value) AS U64, @width 4);
+      .store.write_big_endian(@value field32(value) AS U64, @width 4);
     }
 
     .append_string FUNCTION(@ARG:value CONST& std::string) MUT
@@ -101,10 +101,10 @@ PRIVATE(MODULE)
     {
       VAR index_size := field32((.index.size() AS U64) + 16);
       VAR store_size := field32(.store.size() AS U64);
-      output.number(@value 2393761793, @width 4);
+      output.write_big_endian(@value 2393761793, @width 4);
       output.extend(4);
-      output.number(@value (index_size / 16) AS U64, @width 4);
-      output.number(@value (store_size AS U64) + 16, @width 4);
+      output.write_big_endian(@value (index_size / 16) AS U64, @width 4);
+      output.write_big_endian(@value (store_size AS U64) + 16, @width 4);
       rpm_index_entry(@output output, @tag region, @type 7, @offset store_size, @count 16);
       output.write(.index.bytes());
       output.write(.store.bytes());
@@ -202,17 +202,17 @@ PRIVATE(MODULE)
       }
       header.tag(@id 1028, @type 4, @count count); // File sizes
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value files[.records[index].source].data.size() AS U64, @width 4);
+        header.store.write_big_endian(@value files[.records[index].source].data.size() AS U64, @width 4);
       }
       header.tag(@id 1030, @type 3, @count count); // Modes
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value unix_mode(files[.records[index].source]) AS U64, @width 2);
+        header.store.write_big_endian(@value unix_mode(files[.records[index].source]) AS U64, @width 2);
       }
       header.tag(@id 1033, @type 3, @count count); // Special device numbers
       header.store.extend(count *? 2);
       header.tag(@id 1034, @type 4, @count count); // Modification times
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value files[.records[index].source].modified AS U64, @width 4);
+        header.store.write_big_endian(@value files[.records[index].source].modified AS U64, @width 4);
       }
       header.tag(@id 1035, @type 8, @count count); // File digests
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
@@ -251,7 +251,7 @@ PRIVATE(MODULE)
       }
       header.tag(@id 1116, @type 4, @count count);
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value .records[index].directory AS U64, @width 4);
+        header.store.write_big_endian(@value .records[index].directory AS U64, @width 4);
       }
       header.tag(@id 1117, @type 8, @count count);
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
@@ -266,7 +266,7 @@ PRIVATE(MODULE)
 
   ::rpm_lead FUNCTION(@output MUT& io::byte_writer, @name CONST& std::string)
   {
-    output.number(@value 3987467995, @width 4);
+    output.write_big_endian(@value 3987467995, @width 4);
     output.write_byte(3);
     output.extend(5);
     VAR field := output.extend(66);
@@ -276,8 +276,8 @@ PRIVATE(MODULE)
       }
       field.data[index] := name[index];
     }
-    output.number(@value 1, @width 2);
-    output.number(@value 5, @width 2);
+    output.write_big_endian(@value 1, @width 2);
+    output.write_big_endian(@value 5, @width 2);
     output.extend(16);
   }
 
@@ -305,13 +305,13 @@ PRIVATE(MODULE)
     IF (count != 0) {
       header.tag(@id 1045, @type 4, @count count); // Verify all file attributes
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value 4294967295, @width 4);
+        header.store.write_big_endian(@value 4294967295, @width 4);
       }
     }
     header.string(@id 1047, @value metadata.name, @type 8);
     header.tag(@id 1048, @type 4, @count 3);
     LOOP VALUE(index SZ) FROM(0) UNTIL(3) DO {
-      header.store.number(@value 16777226, @width 4); // RPMLIB | LESS | EQUAL
+      header.store.write_big_endian(@value 16777226, @width 4); // RPMLIB | LESS | EQUAL
     }
     header.tag(@id 1049, @type 8, @count 3);
     header.append_string("rpmlib(CompressedFileNames)");
@@ -324,11 +324,11 @@ PRIVATE(MODULE)
     IF (count != 0) {
       header.tag(@id 1095, @type 4, @count count); // Device numbers
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value 1, @width 4);
+        header.store.write_big_endian(@value 1, @width 4);
       }
       header.tag(@id 1096, @type 4, @count count); // Inode numbers
       LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
-        header.store.number(@value (index + 1) AS U64, @width 4);
+        header.store.write_big_endian(@value (index + 1) AS U64, @width 4);
       }
       header.tag(@id 1097, @type 8, @count count); // File languages
       header.store.extend(count);

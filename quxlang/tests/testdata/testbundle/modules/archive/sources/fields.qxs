@@ -103,14 +103,6 @@ PRIVATE(MODULE)
     }
   }
 
-  ::write_little FUNCTION(@output MUT& io::byte_writer, @value U32, @width SZ)
-  {
-    VAR destination := output.extend_for_overwrite(width);
-    LOOP VALUE(index SZ) FROM(0) UNTIL(width) DO {
-      destination.data[index] := (value #-- (index * 8)) AS PARTIAL U8 AS BYTE;
-    }
-  }
-
   ::digit FUNCTION(@ARG:value U8): BYTE
   {
     IF (value < 10) {
