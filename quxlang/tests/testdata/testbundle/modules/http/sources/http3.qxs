@@ -418,11 +418,11 @@ PRIVATE(MODULE)
             BREAK;
           }
           VAR id := ready.value();
-          VAR pending MUT& waiting_response := state.waiting.at(@key id);
+          VAR pending MUT& waiting_response := state.waiting.at(id);
           IF (connection.write_closed(id) || pending.send(@stream id, @connection connection)) {
             connection.retire_stream(id);
             state.buffered -= pending.bytes.size();
-            state.waiting.erase(@key id);
+            state.waiting.erase(id);
           } ELSE {
             connection.request_write(id);
           }
@@ -464,16 +464,24 @@ DOC <$ Serves HTTP/3 with static QPACK over QUIC v1. The handler receives the sa
   as HTTP/1.1 and executes synchronously during dispatch of a completed request stream. $>
 ::serve_http3 FUNCTION(@socket net::udp_session_ref, @identity CONST& tls::server_identity, @handler CONST& AUTO(handler_type),
   @timers MUT& io::timer_queue, @limits:bounds limits DEFAULT(limits()), @transport quic::limits DEFAULT(quic::limits()),
-  @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
+  @maximum_connections SZ DEFAULT((0 AS SZ) #!!), @operations MUT->io::operation_group DEFAULT(NULL)) ASYNC
 {
-  VAR exchange http3_exchange;
-  VAR dispatch http3_dispatch#handler_type;
-  dispatch.exchange := exchange<-;
-  dispatch.handler := handler<-;
-  dispatch.bounds := bounds;
-  dispatch.buffer_limit := transport.queued_bytes;
-  quic::serve(@socket socket, @identity identity, @protocol "h3", @handler dispatch,
-    @timers timers, @limits transport, @maximum_connections maximum_connections);
+  TRY {
+    VAR exchange http3_exchange;
+    VAR dispatch http3_dispatch#handler_type;
+    dispatch.exchange := exchange<-;
+    dispatch.handler := handler<-;
+    dispatch.bounds := bounds;
+    dispatch.buffer_limit := transport.queued_bytes;
+    quic::serve(@socket socket, @identity identity, @protocol "h3", @handler dispatch,
+      @timers timers, @limits transport, @maximum_connections maximum_connections, @operations operations);
+  } CATCH DEFAULT {
+    IF (operations!?) {
+      RETHROW;
+    }
+    operations->.fail(CURRENT_EXCEPTION());
+    operations->.check();
+  }
 }
 
 DOC <$ Distributes independent HTTP/3 receive queues over the runtime pool.
@@ -483,12 +491,22 @@ DOC <$ Distributes independent HTTP/3 receive queues over the runtime pool.
   @limits:bounds limits DEFAULT(limits()), @transport quic::limits DEFAULT(quic::limits()),
   @connections_per_queue SZ DEFAULT((0 AS SZ) #!!)) ASYNC
 {
-  VAR sessions std::task_group;
-  VAR dispatch session_dispatch;
-  dispatch.pool := pool<-;
-  dispatch.sessions := sessions<-;
-  LOOP VALUE(index SZ) FROM(0) UNTIL(sockets.size()) DO {
-    ON(dispatch) RUN serve_http3(@socket sockets.session(index), @handler handler, @identity identity,
-      @timers timers, @limits bounds, @transport transport, @maximum_connections connections_per_queue);
+  VAR operations io::operation_group;
+  {
+    VAR sessions std::task_group;
+    VAR dispatch session_dispatch;
+    dispatch.pool := pool<-;
+    dispatch.sessions := sessions<-;
+    TRY {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(sockets.size()) DO {
+        operations.check();
+        ON(dispatch) RUN serve_http3(@socket sockets.session(index), @handler handler, @identity identity,
+          @timers timers, @limits bounds, @transport transport, @maximum_connections connections_per_queue,
+          @operations operations<-);
+      }
+    } CATCH DEFAULT {
+      operations.fail(CURRENT_EXCEPTION());
+    }
   }
+  operations.check();
 }

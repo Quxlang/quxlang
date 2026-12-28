@@ -6,6 +6,24 @@ IMPORT system;
 
 PRIVATE(MODULE)
 {
+  DOC <$ An interrupted overlapped request stays in the coroutine frame
+    until its terminal packet arrives. $>
+  ::grouped_socket_call INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO)
+    FUNCTION(@group MUT& io::operation_group, @socket socket_operation_handle, @KWARGS:arguments ...)
+    ASYNC(AUTO& AUTO(controller_type)): operation_type::value_type
+  {
+    group.check();
+    VAR request overlapped_socket_operation#operation_type :(@runtime CONTROLLER.io_runtime(),
+      @socket socket, ...FORWARD PACK(arguments));
+    IF (request.start() == FALSE) {
+      VAR subscription io::stop_registration;
+      subscription.attach(@group group, @target request);
+      AWAIT(request.completion);
+    }
+    group.check();
+    RETURN request.result();
+  }
+
   DOC <$ Owns the native request and operation-specific Winsock state until the packet is delivered. Each specialization adapts one socket operation to the runtime's completion protocol. $>
   ::overlapped_socket_operation INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@T:operation_type TYPE AUTO) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
   {
@@ -37,6 +55,13 @@ PRIVATE(MODULE)
       TRY { .operation.complete(@overlapped .request.native_header(), @size completion.transferred AS SZ, @error completion.error); }
       CATCH DEFAULT { .failure := CURRENT_EXCEPTION(); }
       .completion.finish();
+    }
+
+    DOC <$ CancelIoEx targets this request only. The completion packet
+      owns the terminal notification even if cancellation loses the race. $>
+    .interrupt FUNCTION() MUT
+    {
+      system::windows::cancel_io_ex(@handle .operation.handle.native_handle(), @overlapped .request.native_header());
     }
 
     .suspend FUNCTION(@continuation MUT->std::async_continuation) MUT: BOOL

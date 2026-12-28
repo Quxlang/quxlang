@@ -10,18 +10,15 @@ DOC <$ Accepts one connection and returns every received byte to the peer until 
   VAR bytes [16]BYTE;
   VAR buffer io::buffer_ref :(@data bytes[&0], @size 16);
   VAR total SZ;
-  LOOP DO
-  {
-    VAR received SZ := connection.read(@buffer buffer);
-    IF (received == 0) { BREAK; }
-    VAR sent SZ;
-    LOOP WHILE (sent < received) DO
-    {
-      VAR remaining io::buffer_ref :(@data bytes[&sent], @size received - sent);
-      sent += connection.write(@buffer remaining);
+  LOOP DO {
+    VAR received SZ;
+    connection.read_bytes_partial(@buffer_ref buffer, @read_count received);
+    IF (received == 0) {
+      BREAK;
     }
+    connection.write_bytes(@buffer_ref buffer.subrange(@offset 0, @size received));
     total += received;
-  };
+  }
   RETURN total;
 }
 
@@ -30,29 +27,11 @@ DOC <$ Sends one message, shuts down the sending direction, and counts the echoe
 {
   VAR connection net::tcp_connection :(@address destination.address);
   connection.connect(@endpoint destination);
-  VAR message [5]BYTE;
-  message[0] := 'h';
-  message[1] := 'e';
-  message[2] := 'l';
-  message[3] := 'l';
-  message[4] := 'o';
-  VAR sent SZ;
-  LOOP WHILE (sent < 5) DO
-  {
-    VAR output io::buffer_ref :(@data message[&sent], @size 5 - sent);
-    sent += connection.write(@buffer output);
-  }
+  connection.write_bytes(@buffer_ref "hello");
   connection.shutdown(@direction net::shutdown_direction::send);
-  VAR echoed [5]BYTE;
   VAR count SZ;
-  LOOP DO
-  {
-    VAR input io::buffer_ref :(@data echoed[&0], @size 5);
-    VAR received SZ := connection.read(@buffer input);
-    IF (received == 0) { BREAK; }
-    count += received;
-  };
-  RETURN count;
+  VAR echoed := connection.read_bytes(@max_bytes 16, @read_count count);
+  RETURN echoed.size();
 }
 
 ::main FUNCTION(): I32

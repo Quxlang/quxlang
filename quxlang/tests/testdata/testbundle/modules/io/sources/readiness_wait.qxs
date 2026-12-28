@@ -1,0 +1,57 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Waits for one opportunity to retry a nonblocking operation. The
+  descriptor and group must outlive the wait. Group failure interrupts
+  the wait without closing the descriptor or cancelling other users. $>
+::readiness_wait INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD || OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+{
+  PRIVATE(CLASS)
+  {
+    .group VAR MUT->operation_group;
+    .registration VAR readiness_registration;
+    // Detach from the group before releasing the interruption target.
+    .subscription VAR stop_registration;
+  }
+
+  .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @group MUT& operation_group,
+    @descriptor io_descriptor_ref, @writing BOOL)
+    :> .registration:(@runtime runtime, @descriptor descriptor, @writing writing)
+  {
+    .group := group<-;
+  }
+
+  .AWAIT_READY FUNCTION() SYNC MUT: BOOL
+  {
+    .group->.check();
+    .registration.completion.begin();
+    TRY {
+      .registration.start();
+    } CATCH DEFAULT {
+      .registration.completion.abandon();
+      RETHROW;
+    }
+    .subscription.attach(@group .group->, @target .registration);
+    RETURN .registration.completion.is_finished();
+  }
+
+  .AWAIT_SUSPEND FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC MUT: BOOL
+  {
+    RETURN .registration.completion.suspend(@continuation CO_CONTROLLER.continuation());
+  }
+
+  .AWAIT_RESUME FUNCTION() SYNC MUT
+  {
+    STATIC_IF (TYPE_HAS_MEMBER(readiness_registration, "retire")) {
+      .registration.retire();
+    }
+    .group->.check();
+    IF (.registration.failed) {
+      THROW async_error::submission_failed;
+    }
+  }
+
+  .TRY_CANCEL FUNCTION(@CO_CONTROLLER MUT& AUTO, @FRAME MUT& AUTO) SYNC CONST NOEXCEPT: BOOL
+  {
+    RETURN FALSE;
+  }
+}

@@ -123,16 +123,7 @@ PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAM
 
     .prepare INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io::io_uring_submission_entry) MUT
     {
-      entry.opcode := 6; // IORING_OP_POLL_ADD
-      entry.descriptor := .descriptor().native_handle();
-      STATIC_IF(writing) {
-        entry.operation_flags := 4;
-      } STATIC_ELSE {
-        entry.operation_flags := 1;
-      }
-      STATIC_IF(ARCH_IS_BIG_ENDIAN) {
-        entry.operation_flags := entry.operation_flags #++ 16;
-      }
+      io::prepare_uring_poll(@entry entry, @descriptor .descriptor(), @writing writing);
     }
 
     .on_notify INCLUDE_IF(OS_IS_LINUX) FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT

@@ -28,9 +28,10 @@ PRIVATE(MODULE) ::unary_tests NAMESPACE
     VAR bytes [7]BYTE :[0, 0, 0, 0, 2, 8, 41];
     request.body := io::buffer_const_ref(@data bytes[&0], @size bytes.SIZE());
     VAR response http::response;
+    response.send(@status 403, @body "discarded");
     unary_message#counter(@request request, @response response, @handler increment);
     bytes[6] := 42;
-    TEST_ASSERT(response.body.bytes().content_equals(request.body));
+    TEST_ASSERT(response.status == 200 && response.body.bytes().content_equals(request.body));
     bytes[6] := 128;
     response.reset();
     unary_message#counter(@request request, @response response, @handler increment);
@@ -51,6 +52,11 @@ PRIVATE(MODULE) ::unary_tests NAMESPACE
     request.headers := "content-type: application/grpc+proto\r\nte: trailers\r\n";
     request.body := "\0\0\0\0\0";
     VAR response http::response;
+    response.body.write("discarded");
+    request.method := "GET";
+    unary(@request request, @response response, @handler echo);
+    TEST_ASSERT(response.status == 400 && response.body.size() == 0);
+    request.method := "POST";
     unary(@request request, @response response, @handler echo);
     TEST_ASSERT(response.status == 200 && response.content_type().content_equals("application/grpc"));
     TEST_ASSERT(response.body.bytes().content_equals(request.body));

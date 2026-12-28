@@ -26,7 +26,8 @@ complexity and target restrictions.
 | [`unicode`](unicode/index.md) | UTF conversion, properties, normalization, case mapping and grapheme clusters |
 | [`toml`](toml/index.md) | Typed TOML tables, document parsing and serialization |
 | [`terminal`](terminal/index.md) | Terminal modes, key decoding, cursor movement and text styles |
-| [`compress`](compress/index.md) | gzip and zlib encoding, CRC-32 checksums |
+| [`compress`](compress/index.md) | DEFLATE, gzip and zlib encoding and decoding, CRC-32 checksums |
+| [`archive`](archive/index.md) | ar, tar, gzip-compressed tar, CPIO, ZIP, DEB and RPM readers and writers |
 | [`png`](png/index.md) | Encoding of RGB and RGBA pixel buffers to PNG files and byte streams |
 | [`dynamic`](dynamic/index.md) | ELF64 inspection, native mapping, relocation and versioned symbol resolution |
 | [`xdl`](xdl/index.md) | External driver loading with a subset of the glibc ABI on static Linux targets |
@@ -71,6 +72,7 @@ modules:
   toml: {source: toml}
   terminal: {source: terminal}
   compress: {source: compress}
+  archive: {source: archive}
   png: {source: png}
   dynamic: {source: dynamic}
   xdl: {source: xdl}

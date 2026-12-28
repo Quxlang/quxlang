@@ -94,7 +94,8 @@ Each field can hold a `json::string_view`, `BOOL`, `I64`, `U64`, a nested
 struct with public fields or a `std::dynarr` of supported values. Nested
 structs produce objects and dynamic arrays preserve element order.
 Unsupported field types cause a compilation error. The writer computes a
-size bound for the field sequence and reserves one contiguous output range.
+exact encoded length of each field, including integer digits and signs,
+and reserves one contiguous output range.
 For example, a computed member can follow the fields of a stored record.
 
 ```quxlang

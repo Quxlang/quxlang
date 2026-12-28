@@ -313,21 +313,22 @@ References to existing mapped values remain valid.
 ### `erase`
 
 ```quxlang
-.erase FUNCTION(@ARG:key CONST& INDEX) MUT: BOOL
+.erase FUNCTION(@ARG:key CONST& INDEX, @shrink BOOL DEFAULT(TRUE)) MUT: BOOL
 ```
 
-`erase` removes the entry whose key equals `key` and destroys its record. The
-function then joins at most one pair of buckets when the table holds more than
-two buckets beyond the required count.
+`erase(key)` destroys the matching record and returns `TRUE`.
+An absent key returns `FALSE`. An empty table avoids hashing the key.
 
-**Return value**: `TRUE` when an entry was erased and `FALSE` when `key` was
-absent.
+By default, when the prospective size would leave more than two buckets
+beyond the required count, the table joins one pair of buckets before
+removing the record. A join may allocate overflow nodes. The table
+computes the new position of the record before committing the join.
+`erase(@ARG key, @shrink FALSE)` skips the join and its allocations.
 
-**Complexity**: One hasher evaluation, one bucket search, and at most one
-bucket join. An empty table returns `FALSE` without evaluating the hasher.
-
-**Iterator and reference validity**: An erasure may invalidate iterators.
-References to the mapped values of the retained entries remain valid.
+A hashing, comparison or allocation failure preserves all entries, the
+bucket count and existing iterators. A successful erasure preserves
+references to surviving records. The operation performs one hash
+evaluation, one bucket search and at most one join.
 
 ### `BEGIN` and `END`
 

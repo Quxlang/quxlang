@@ -59,22 +59,39 @@ DOC <$ Returns at most max_bytes from the reader. A short read with a
 ::read_all FUNCTION(@input AUTO& AUTO, @max_bytes SZ DEFAULT((0 AS SZ) #!!)) AUTOASYNC: buffer
 {
   VAR bytes buffer;
-  VAR block SZ := 8192;
-  VAR used SZ;
-  LOOP WHILE (used < max_bytes) DO {
-    IF (used == bytes.size()) {
-      bytes.resize(used + std::min(@left block, @right max_bytes - used));
-      IF (block < 65536) {
-        block *= 2;
+  VAR block [8192]BYTE;
+  LOOP WHILE (bytes.size() < max_bytes) DO {
+    VAR used := bytes.size();
+    VAR available := bytes.capacity() - used;
+    IF (available != 0) {
+      VAR limit := std::min(@left available, @right max_bytes - used);
+      bytes.resize(used + limit);
+      VAR count SZ;
+      stream_read#(@partial FALSE)::receive(@input input, @bytes buffer_ref(@data bytes[&used], @size limit),
+        @request transfer_count(@read_count count));
+      IF (count < limit) {
+        bytes.resize(used + count);
+        BREAK;
       }
+      CONTINUE;
     }
-    VAR destination buffer_ref :(@data bytes[&used], @size bytes.size() - used);
-    VAR count := read_prefix(@input input, @destination destination);
+
+    // Fill the scratch block through short reads before deciding how much to allocate.
+    VAR limit := std::min(@left block.SIZE(), @right max_bytes - used);
+    VAR count SZ;
+    stream_read#(@partial FALSE)::receive(@input input, @bytes buffer_ref(@data block[&0], @size limit),
+      @request transfer_count(@read_count count));
     IF (count == 0) {
-      bytes.resize(used);
       BREAK;
     }
-    used += count;
+    IF (count < limit || count == max_bytes - used) {
+      VAR complete buffer;
+      complete.reserve(used + count);
+      complete.append(@source bytes[&0], @count used);
+      complete.append(@source block[&0], @count count);
+      RETURN MOVE(complete);
+    }
+    bytes.append(@source block[&0], @count count);
   }
   RETURN MOVE(bytes);
 }

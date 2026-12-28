@@ -21,7 +21,7 @@ statements in the module sources.
 | Logical module | Source directory | Role | Status |
 | --- | --- | --- | --- |
 | `std` | `std` | Containers, strings, algorithms, formatting, smart pointers, threads, synchronization, coroutine support | Implemented; platform-dependent facilities are listed below |
-| `io` | `io` | Paths, files, mappings, locks, terminal dimensions and asynchronous I/O | Target-restricted |
+| [`io`](../standard-modules/io/index.md) | `io` | Byte streams, UTF-8, paths, files, mappings, locks, terminal dimensions and asynchronous I/O | In-memory byte streams on all test bundle targets. Native operations depend on the target. |
 | [`process`](../standard-modules/process/index.md) | `process` | Arguments, read-only environment access, process information, subprocesses and pipes | Linux, macOS, FreeBSD, OpenBSD and Windows |
 | [`base64`](../standard-modules/base64/index.md) | `base64` | Standard and URL-safe Base64 | All test bundle targets |
 | [`random`](../standard-modules/random/index.md) | `random` | Seeded pseudorandom generators and distributions | All test bundle targets |
@@ -33,7 +33,8 @@ statements in the module sources.
 | [`time`](../standard-modules/time/index.md) | `time` | Clocks, calendars, durations and TZif conversion | Portable calendar and zone calculations. Native clocks on Linux, macOS, FreeBSD, OpenBSD and Windows. |
 | [`toml`](../standard-modules/toml/index.md) | `toml` | Typed configuration document parsing and serialization | All test bundle targets |
 | [`terminal`](../standard-modules/terminal/index.md) | `terminal` | Terminal modes, key decoding and style sequences | Portable encoding and decoding. Native modes on Linux, macOS, FreeBSD, OpenBSD and Windows |
-| [`compress`](../standard-modules/compress/index.md) | `compress` | gzip and zlib encoding, CRC-32 checksums | Fixed Huffman DEFLATE on all test bundle targets |
+| [`compress`](../standard-modules/compress/index.md) | `compress` | DEFLATE, gzip and zlib codecs, CRC-32 checksums | Fixed Huffman encoding and stored, fixed and dynamic Huffman block decoding on all test bundle targets |
+| [`archive`](../standard-modules/archive/index.md) | `archive` | In-memory ar, tar, tar.gz, CPIO, ZIP, DEB and RPM readers and writers | Format support and limits are listed in the module reference |
 | [`png`](../standard-modules/png/index.md) | `png` | PNG encoding | Eight-bit RGB and RGBA |
 | [`dynamic`](../standard-modules/dynamic/index.md) | `dynamic` | ELF64 inspection and loading | Experimental. Native loading requires static Linux ARM64 or x86-64. |
 | [`xdl`](../standard-modules/xdl/index.md) | `xdl` | External driver loading and glibc ABI subset | Experimental on static Linux ARM64 and x86-64 |
@@ -42,6 +43,8 @@ statements in the module sources.
 | [`tls`](../standard-modules/tls/index.md) | `tls` | TLS 1.3 server | Experimental on native socket targets |
 | [`quic`](../standard-modules/quic/index.md) | `quic` | QUIC v1 server | Experimental on native socket targets |
 | [`http`](../standard-modules/http/index.md) | `http` | HTTP/1.1, HTTP/2 and HTTP/3 servers | Experimental on native socket targets |
+| [`protobuf`](../standard-modules/protobuf/index.md) | `protobuf` | Protocol Buffers wire encoding and decoding | In-memory wire operations on all test bundle targets |
+| [`grpc`](../standard-modules/grpc/index.md) | `grpc` | Unary requests and responses over HTTP/2 | Experimental on native socket targets |
 | [`json`](../standard-modules/json/index.md) | `json` | Document and writer | UTF-8 JSON |
 | [`xml`](../standard-modules/xml/index.md) | `xml` | Reader and writer | UTF-8 XML 1.0 subset |
 | `posix` | `posix` | Declarations of POSIX threading procedures | FreeBSD, OpenBSD, macOS and Linux x64 with the `glibc` environment |
@@ -91,11 +94,11 @@ the `static` environment. Other platforms use a native mutex. The native mutex
 storage is declared for x64 only on Linux with `glibc` and on Windows, and for
 x64 and ARM64 on macOS.
 
-### Facilities without a target condition
+### Portable facilities
 
-The following source files of the `std` module contain no target predicate.
-Their declarations are available on every target on which their dependencies
-compile.
+The following `std` facilities are available on targets that provide their
+dependencies. Individual operations can require a concrete object layout
+or support for exceptions.
 
 | Area | Source files |
 | --- | --- |

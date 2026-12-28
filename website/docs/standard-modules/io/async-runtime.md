@@ -1,6 +1,6 @@
 # `io::async_runtime`
 
-Module `io` · source file `async_runtime.qxs`
+Module `io` · source files `async_runtime.qxs`, `operation_group.qxs` and `readiness_wait.qxs`
 
 `async_runtime` schedules coroutines and performs asynchronous file and socket I/O on Linux, FreeBSD, OpenBSD, macOS and Windows. A caller can start an operation from any thread. Its descriptor and caller-provided storage must outlive completion.
 
@@ -78,13 +78,39 @@ The call expression preserves the synchronous result type: `VOID` for a read int
 
 Bound and explicitly specialized file methods use the same adaptation. Within a coroutine, `GO file.read_bytes(@position 0, @exact_bytes 16)` captures the call and returns a `std::future#io::buffer`. Task groups retain completion tracking. The file and caller-provided storage remain valid through completion. An external caller uses an explicit submission function or launches a coroutine through `ON(runtime) RUN`; `RUN` itself requires a coroutine declaration.
 
-The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous helper does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
+The adapter covers the complete byte-transfer operation, including allocation and continuation across short native transfers. Calling an ordinary synchronous function does not recursively intercept its body. A composite asynchronous algorithm can instead execute as a coroutine, whose file calls use the current controller.
 
 The EOF rule also applies to allocating reads and to `@exact_bytes` requests. Empty requests complete immediately and initialize an optional output count to zero. Native failures and cancellation are delivered through call resumption or future retrieval. Cancellation throws `io::operation_cancelled`; other native failures throw `io::transfer_failure`. An exception does not roll back a previously completed prefix.
 
 ## Socket operations
 
-TCP listeners, TCP connections and UDP sessions expose asynchronous member operations through their owners and references. The `async_accept`, `async_connect`, `async_read`, `async_write`, `async_send` and `async_receive` members return futures. The corresponding coroutine members use the runtime selected by `ON(runtime) RUN`. An accepted connection transfers ownership to the caller. A pending socket operation retains its native request until completion. [Socket operations](../net/socket-operations.md)
+TCP listeners, TCP connections and UDP sessions expose asynchronous member operations through their owners and references. The `async_accept`, `async_connect`, `async_send` and `async_receive` members return futures. TCP connections use `submit_read_bytes`, `submit_read_bytes_partial`, `submit_write_bytes` and `submit_write_bytes_partial` for [byte transfers](../net/socket-operations.md#tcp-byte-transfers). The corresponding coroutine members use the runtime selected by `ON(runtime) RUN`. An accepted connection transfers ownership to the caller. A pending socket operation retains its native request until completion. [Socket operations](../net/socket-operations.md)
+
+## Coordinated failure
+
+A rooted `io::operation_group` records the first failure shared by a set
+of long-lived operations. `fail(reason)` accepts a nonempty `EXCEPTION_PTR`,
+publishes it and requests interruption of registered operations. Further
+calls preserve that exception. `stopping()` reports whether a failure was
+published. `check()` rethrows it.
+
+An `io::stop_registration` attaches once with `attach(@group group,
+@target target)`. The target's `interrupt()` requests completion without
+waiting, throwing or reentering the group. A registration after failure
+requests interruption immediately. The target and group must outlive the
+registration. Destroying the registration synchronizes with delivery.
+The owner joins the tasks before destroying the group. Group failure
+leaves unrelated operations on the same runtime available.
+
+On Linux, macOS and BSD, `io::readiness_wait` waits for an opportunity
+to retry a nonblocking operation. Its constructor takes `@runtime`,
+`@group`, `@descriptor` and a Boolean `@writing`. The descriptor and
+group must outlive the wait. A readiness notification permits a retry
+that can again report that the operation would block. Group failure
+interrupts this wait and propagates the recorded exception. On Windows,
+grouped socket operations request cancellation of the individual
+overlapped request and wait for terminal completion before releasing
+its storage.
 
 ## Process operations
 

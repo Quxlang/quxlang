@@ -1,0 +1,70 @@
+LANGUAGE QUXLANG EN 0.0;
+
+DOC <$ Applies the byte-transfer contract to a stream reference whose read
+  operation returns a nonempty prefix or zero for end of stream. The input
+  reference and request are copied into the call so submission can outlive
+  both arguments. The descriptor and destination outlive completion. $>
+::stream_read TEMPLATE(@partial VALUE BOOL) STRUCT
+{
+  ::result_type INCLUDE_IF(partial) ALIAS SZ;
+  ::result_type INCLUDE_IF(partial == FALSE) ALIAS VOID;
+
+  PRIVATE(MODULE) ::receive FUNCTION(@input AUTO& AUTO, @bytes buffer_ref, @request byte_count) AUTOASYNC: SZ
+  {
+    VAR total SZ;
+    LOOP WHILE (total < bytes.size) DO {
+      VAR remaining := bytes.subrange(@offset total);
+      VAR count := read_prefix(@input input, @destination remaining);
+      total += count;
+      IF (request.read_finished(@remaining remaining.size, @transferred count, @partial partial)) {
+        BREAK;
+      }
+    }
+    request.finish_read(@transferred total);
+    RETURN total;
+  }
+
+  DOC <$ Selects the destination before starting any transfer. $>
+  ::into FUNCTION(@input AUTO, @buffer_ref:bytes buffer_ref, @request byte_count) AUTOASYNC: result_type
+  {
+    bytes.size := request.prefix(@available bytes.size);
+    VAR transferred := receive(@input input, @bytes bytes, @request request);
+    STATIC_IF (partial) {
+      RETURN transferred;
+    }
+  }
+
+  DOC <$ Returns exactly the received prefix of a newly allocated buffer. $>
+  ::allocated FUNCTION(@input AUTO, @request byte_count) AUTOASYNC: buffer
+  {
+    VAR bytes buffer;
+    bytes.resize(request.allocation_size());
+    VAR transferred := receive(@input input, @bytes buffer_ref(@buffer bytes), @request request);
+    bytes.resize(transferred);
+    RETURN MOVE(bytes);
+  }
+}
+
+DOC <$ A complete stream write retries short transfers. A partial write
+  reports the result of one transfer. A zero-length source requires no I/O. $>
+::write_stream TEMPLATE(@partial VALUE BOOL)
+  FUNCTION(@output AUTO, @buffer_ref:bytes buffer_const_ref) AUTOASYNC: SZ
+{
+  VAR total SZ;
+  LOOP WHILE (total < bytes.size) DO {
+    VAR remaining := bytes.subrange(@offset total);
+    VAR count := output.write(@buffer remaining);
+    total += count;
+    IF (write_finished(@remaining remaining.size, @transferred count, @partial partial)) {
+      BREAK;
+    }
+  }
+  RETURN total;
+}
+
+DOC <$ An owned write keeps the source allocation through completion. $>
+::write_owned_stream TEMPLATE(@partial VALUE BOOL)
+  FUNCTION(@output AUTO, @buffer:bytes buffer) AUTOASYNC: SZ
+{
+  RETURN write_stream#(@partial partial)(@output output, @buffer_ref buffer_const_ref(@buffer bytes));
+}

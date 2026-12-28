@@ -1,6 +1,5 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT compress;
 IMPORT io;
 IMPORT std;
 
@@ -192,7 +191,7 @@ DOC <$ This function reads the metadata and CPIO contents of a binary RPM.
   VAR method := header.string(@id 1125, @optional TRUE);
   VAR expanded io::byte_writer;
   IF (method == "gzip") {
-    compress::read_gzip(@input payload, @output expanded, @max_bytes max_cpio_bytes);
+    expand_gzip(@input payload, @output expanded, @max_bytes max_cpio_bytes);
     payload := expanded.bytes();
   } ELSE IF (method.size() != 0 && method != "none") {
     THROW unsupported_archive();

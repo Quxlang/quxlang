@@ -152,6 +152,21 @@ PRIVATE(MODULE) ::container_exception_tests NAMESPACE
     TEST_ASSERT(state.live == 0);
   }
 
+  DOC <$ The byte count overflows before the allocator can move any existing key. $>
+  ::failed_ordered_allocation INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) UNIT_TEST
+  {
+    VAR state tracking;
+    VAR keys std::flat_set#element;
+    VAR key element :(@state state, @number 1);
+    keys.insert(key);
+    TRY {
+      keys.reserve((0 AS SZ) #!!);
+      TEST_ASSERT(FALSE);
+    } CATCH UNWIND_OUT_OF_MEMORY {
+      TEST_ASSERT(keys.size() == 1 && keys.contains(key));
+    }
+  }
+
   ::failed_ordered_relocation UNIT_TEST
   {
     VAR state tracking;
@@ -179,7 +194,7 @@ PRIVATE(MODULE) ::container_exception_tests NAMESPACE
       }
       state.reject_move := 0;
       VAR extra element :(@state state, @number 4);
-      TEST_ASSERT(keys.insert(extra) && keys.contains(@key extra));
+      TEST_ASSERT(keys.insert(extra) && keys.contains(extra));
       heap.push(extra);
       VAR previous := heap.pop();
       TEST_ASSERT(previous.number == 4);
@@ -348,10 +363,10 @@ DOC <$
     LOOP WHILE (index < 17) DO
     {
       VAR removed I32 := (index * 7) % 17;
-      TEST_ASSERT(values.erase(@key removed));
-      TEST_ASSERT(keys.erase(@key removed));
-      TEST_ASSERT(values.erase(@key removed) == FALSE);
-      TEST_ASSERT(keys.erase(@key removed) == FALSE);
+      TEST_ASSERT(values.erase(removed));
+      TEST_ASSERT(keys.erase(removed));
+      TEST_ASSERT(values.erase(removed) == FALSE);
+      TEST_ASSERT(keys.erase(removed) == FALSE);
       present[removed AS ASSUME SZ] := FALSE;
       TEST_ASSERT(values.size() == (16 - index) AS ASSUME SZ);
       TEST_ASSERT(keys.size() == values.size());
@@ -360,8 +375,8 @@ DOC <$
       VAR set_position std::set#(I32)::iterator := keys.BEGIN();
       LOOP WHILE (candidate < 17) DO
       {
-        TEST_ASSERT(values.contains(@key candidate) == present[candidate AS ASSUME SZ]);
-        TEST_ASSERT(keys.contains(@key candidate) == present[candidate AS ASSUME SZ]);
+        TEST_ASSERT(values.contains(candidate) == present[candidate AS ASSUME SZ]);
+        TEST_ASSERT(keys.contains(candidate) == present[candidate AS ASSUME SZ]);
         IF (present[candidate AS ASSUME SZ])
         {
           TEST_ASSERT(map_position != values.END());
@@ -380,7 +395,7 @@ DOC <$
     }
     TEST_ASSERT(values.insert(@key (9 AS I32), @value (90 AS I32)));
     TEST_ASSERT(keys.insert(9));
-    TEST_ASSERT(values.at(@key 9) == 90);
+    TEST_ASSERT(values.at(9) == 90);
     TEST_ASSERT(keys.size() == 1);
     stride++;
   }
@@ -714,9 +729,9 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   VAR values std::map#[I32:I32];
   populate_balanced_integer_map(@values values);
   TEST_ASSERT(values.insert(@key (4 AS I32), @value (400 AS I32)) == FALSE);
-  TEST_ASSERT(values.at(@key 4) == 40);
-  TEST_ASSERT(values.contains(@key 5));
-  TEST_ASSERT(values.contains(@key 9) == FALSE);
+  TEST_ASSERT(values.at(4) == 40);
+  TEST_ASSERT(values.contains(5));
+  TEST_ASSERT(values.contains(9) == FALSE);
 
   TEST_ASSERT(values.insert_or_assign(@key (3 AS I32), @value (33 AS I32)) == FALSE);
   values[8 AS I32] := 80;
@@ -732,7 +747,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   };
   TEST_ASSERT(key_sequence == 12345678);
   TEST_ASSERT(value_total == 363);
-  TEST_ASSERT(values.at(@key 3) == 34);
+  TEST_ASSERT(values.at(3) == 34);
   VAR projected_value_total I32 := 0;
   LOOP VALUE(value) IN(values) DO
   {
@@ -755,10 +770,10 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   populate_balanced_integer_map(@values values);
   values[8 AS I32] := 80;
 
-  TEST_ASSERT(values.erase(@key 4));
-  TEST_ASSERT(values.erase(@key 1));
-  TEST_ASSERT(values.erase(@key 6));
-  TEST_ASSERT(values.erase(@key 9) == FALSE);
+  TEST_ASSERT(values.erase(4));
+  TEST_ASSERT(values.erase(1));
+  TEST_ASSERT(values.erase(6));
+  TEST_ASSERT(values.erase(9) == FALSE);
   VAR key_sequence I32 := 0;
   LOOP INDEX(key) IN(values) DO
   {
@@ -775,7 +790,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
 
   VAR copied std::map#[I32:I32] := values;
   TEST_ASSERT(copied.size() == values.size());
-  TEST_ASSERT(copied.contains(@key 3));
+  TEST_ASSERT(copied.contains(3));
 }
 
 
@@ -785,18 +800,18 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   populate_balanced_integer_map(@values values);
 
   VAR copied std::map#[I32:I32] := values;
-  copied.erase(@key 2);
-  TEST_ASSERT(values.contains(@key 2));
+  copied.erase(2);
+  TEST_ASSERT(values.contains(2));
 
   VAR assigned std::map#[I32:I32];
   assigned := values;
-  assigned.erase(@key 3);
-  TEST_ASSERT(values.contains(@key 3));
+  assigned.erase(3);
+  TEST_ASSERT(values.contains(3));
 
   VAR moved std::map#[I32:I32];
   moved := MOVE(assigned);
   TEST_ASSERT(assigned.empty());
-  TEST_ASSERT(moved.contains(@key 4));
+  TEST_ASSERT(moved.contains(4));
 }
 
 
@@ -807,7 +822,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
 
   VAR moved std::map#[I32:I32] := MOVE(copied);
   TEST_ASSERT(copied.empty());
-  TEST_ASSERT(moved.contains(@key 3));
+  TEST_ASSERT(moved.contains(3));
 }
 
 
@@ -822,7 +837,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
     @key (1 AS I32),
     @value container_move_only_value(@value 10)
   ));
-  TEST_ASSERT(values.at(@key 1).value == 10);
+  TEST_ASSERT(values.at(1).value == 10);
   VAR duplicate_value container_move_only_value :=
     container_move_only_value(@value 99);
   TEST_ASSERT(values.insert(@key (1 AS I32), @value MOVE(duplicate_value)) == FALSE);
@@ -861,7 +876,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   populate_balanced_integer_set(@values values);
   TEST_ASSERT(values.insert(4) == FALSE);
   TEST_ASSERT(values.size() == 7);
-  TEST_ASSERT(values.contains(@key 5));
+  TEST_ASSERT(values.contains(5));
   TEST_ASSERT(sum_const_set(@values values) == 28);
 
   VAR sequence I32 := 0;
@@ -870,8 +885,8 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
     sequence := sequence * 10 + value;
   };
   TEST_ASSERT(sequence == 1234567);
-  TEST_ASSERT(values.erase(@key 4));
-  TEST_ASSERT(values.contains(@key 4) == FALSE);
+  TEST_ASSERT(values.erase(4));
+  TEST_ASSERT(values.contains(4) == FALSE);
 }
 
 
@@ -888,7 +903,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   VAR removed I32 := 0;
   LOOP WHILE (removed < 64) DO
   {
-    TEST_ASSERT(ascending.erase(@key removed));
+    TEST_ASSERT(ascending.erase(removed));
     removed += 2;
   }
   VAR expected I32 := 1;
@@ -907,19 +922,19 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
   populate_balanced_integer_set(@values values);
 
   VAR copied std::set#(I32) := values;
-  copied.erase(@key 1);
-  TEST_ASSERT(values.contains(@key 1));
+  copied.erase(1);
+  TEST_ASSERT(values.contains(1));
   VAR assigned std::set#(I32);
   assigned := values;
-  assigned.erase(@key 2);
-  TEST_ASSERT(values.contains(@key 2));
+  assigned.erase(2);
+  TEST_ASSERT(values.contains(2));
   VAR move_assigned std::set#(I32);
   move_assigned := MOVE(assigned);
   TEST_ASSERT(assigned.empty());
-  TEST_ASSERT(move_assigned.contains(@key 3));
+  TEST_ASSERT(move_assigned.contains(3));
   VAR moved std::set#(I32) := MOVE(copied);
   TEST_ASSERT(copied.empty());
-  TEST_ASSERT(moved.contains(@key 3));
+  TEST_ASSERT(moved.contains(3));
 }
 
 
@@ -991,7 +1006,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
     TEST_ASSERT(alive == 3, "The temporary insertion must transfer one tracked value.");
     TEST_ASSERT(map_values.insert(@key (2 AS I32), @value original) == FALSE);
     TEST_ASSERT(alive == 3, "A duplicate insertion must not copy its value.");
-    TEST_ASSERT(map_values.erase(@key 1));
+    TEST_ASSERT(map_values.erase(1));
     TEST_ASSERT(alive == 2);
     map_values.clear();
     TEST_ASSERT(alive == 1);
@@ -1018,7 +1033,7 @@ DOC <$ Inserts keys one through seven around a balanced root. $>
 ::static_set_works DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
 {
   TEST_ASSERT(static_set.size() == 3);
-  TEST_ASSERT(static_set.contains(@key 8));
-  TEST_ASSERT(static_set.contains(@key 14));
-  TEST_ASSERT(static_set.contains(@key 16));
+  TEST_ASSERT(static_set.contains(8));
+  TEST_ASSERT(static_set.contains(14));
+  TEST_ASSERT(static_set.contains(16));
 }

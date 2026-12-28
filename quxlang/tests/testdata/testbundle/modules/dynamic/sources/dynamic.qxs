@@ -31,28 +31,3 @@ DOC <$ A provider receives name views for one import during relocation.
   .weak VAR BOOL;
   .kind VAR symbol_kind;
 }
-
-DOC <$ Reads a shared object into independent storage for inspection or loading. $>
-::read_file FUNCTION(@path CONST& std::string): io::buffer
-{
-  VAR input := io::open_read(@path path);
-  RETURN read_file(@input input);
-}
-
-DOC <$ Reads the remainder of an open file. The caller retains ownership of the file. $>
-::read_file FUNCTION(@input CONST& io::file): io::buffer
-{
-  VAR result io::buffer;
-  VAR size SZ;
-  LOOP DO {
-    VAR block SZ := 65536;
-    result.resize(size +? block);
-    VAR count SZ;
-    input.read_bytes(@buffer_ref io::buffer_ref(@buffer result).subrange(@offset size), @read_count count);
-    size += count;
-    IF (count != block) {
-      result.resize(size);
-      RETURN MOVE(result);
-    }
-  }
-}

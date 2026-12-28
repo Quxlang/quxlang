@@ -2,7 +2,7 @@ LANGUAGE QUXLANG EN 0.0;
 
 IMPORT std;
 
-DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
+DOC <$ Identifies one persistent runtime readiness watch across descriptor reuse. The runtime reclaims its address after the last possible dispatch batch. $>
 ::kqueue_read_watch INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
 {
   PRIVATE(MODULE)
@@ -21,6 +21,14 @@ DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The
       .target.deliver := dispatch<-;
     }
 
+    DOC <$ A failed deletion can leave the watch's private descriptor open. $>
+    .DESTRUCTOR INCLUDE_IF(OS_IS_BSD) FUNCTION()
+    {
+      IF (.target.watch_descriptor != 0) {
+        native_posix_calls::close(@fd .target.watch_descriptor);
+      }
+    }
+
     ::dispatch FUNCTION(@context MUT->VOID, @event CONST->kqueue_event)
     {
       VAR watch := context AS REINTERPRET MUT->kqueue_read_watch;
@@ -34,6 +42,86 @@ DOC <$ Identifies one persistent runtime read watch across descriptor reuse. The
 
 PRIVATE(MODULE)
 {
+  DOC <$ Collects watch targets that a worker may have in an event batch.
+    The collector chooses when the kernel can no longer deliver these events. $>
+  ::retired_watches INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED
+  {
+    .head VAR ATOMIC#(MUT->kqueue_read_watch);
+
+    DOC <$ Adds a watch and reports the transition from empty to nonempty. $>
+    .push FUNCTION(@watch MUT->kqueue_read_watch) MUT: BOOL
+    {
+      VAR previous := .head.LOAD#ATOMIC_ACQUIRE();
+      LOOP DO {
+        watch->.next := previous;
+        IF (.head.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
+          @EXPECTED previous, @DESIRED watch)) {
+          RETURN previous!?;
+        }
+      }
+    }
+
+    .reclaim FUNCTION() MUT
+    {
+      IF (.head.LOAD#ATOMIC_ACQUIRE()!?) {
+        RETURN;
+      }
+      VAR watch := .head.EXCHANGE#ATOMIC_ACQREL(NULL);
+      LOOP WHILE (watch??) DO {
+        VAR next := watch->.next;
+        DELETE watch;
+        watch := next;
+      }
+    }
+  }
+
+  DOC <$ A persistent watch separates the kernel event target's lifetime
+    from the suspended coroutine. Only one delivery or interruption wins. $>
+  ::readiness_registration INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .completion VAR operation_completion;
+    .source VAR io_descriptor_ref;
+    .writing VAR BOOL;
+    .failed VAR BOOL;
+    .target VAR kqueue_target;
+    .watch VAR MUT->kqueue_read_watch;
+    .claimed VAR ATOMIC#BOOL;
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @writing BOOL)
+      :> .completion:(@runtime runtime), .source:(@OTHER descriptor)
+    {
+      .writing := writing;
+    }
+
+    ::ready FUNCTION(@context MUT->VOID, @event CONST->kqueue_event)
+    {
+      VAR wait := context AS REINTERPRET MUT->readiness_registration;
+      IF (wait->.claimed.EXCHANGE#ATOMIC_ACQREL(TRUE) == FALSE) {
+        wait->.failed := kqueue_readiness_error(@event event->) != 0;
+        wait->.completion.finish();
+      }
+    }
+
+    .start FUNCTION() MUT
+    {
+      .target.context := THIS<- AS REINTERPRET MUT->VOID;
+      .target.deliver := ready<-;
+      .watch := .completion.runtime().backend.persistent_watch(@descriptor .source, @receiver .target, @writing .writing);
+    }
+
+    .interrupt FUNCTION() MUT
+    {
+      IF (.claimed.EXCHANGE#ATOMIC_ACQREL(TRUE) == FALSE) {
+        .completion.finish();
+      }
+    }
+
+    .retire FUNCTION() MUT
+    {
+      .completion.runtime().backend.retire_watch(@watch .watch, @writing .writing);
+    }
+  }
+
   DOC <$
     The runtime uses a kqueue for socket readiness and a worker pool for
     positioned file transfers. Darwin also supports native file completions. An elected idle worker dequeues
@@ -43,7 +131,8 @@ PRIVATE(MODULE)
   {
     .processor VAR kqueue_processor;
     .wake_target VAR kqueue_target;
-    .retired VAR ATOMIC#(MUT->kqueue_read_watch);
+    .retired VAR retired_watches;
+    .unremoved VAR retired_watches;
     .file_work VAR file_work_pool;
     .stream_work VAR file_work_pool;
     DOC <$ Records whether the running kernel delivers file completions through the kqueue. $>
@@ -69,41 +158,43 @@ PRIVATE(MODULE)
       CATCH failure CONST& kqueue_error { PANIC "The kqueue cannot wake a worker."; }
     }
 
-    .persistent_readable FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
+    .persistent_watch FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target, @writing BOOL DEFAULT(FALSE)) MUT: MUT->kqueue_read_watch
     {
       VAR watch := NEW kqueue_read_watch :(@descriptor descriptor, @receiver receiver);
-      TRY { .processor.register_readable(@descriptor descriptor, @target watch->.target); }
-      CATCH DEFAULT { DELETE watch; RETHROW; }
+      TRY {
+        IF (writing) {
+          .processor.register_writable(@descriptor descriptor, @target watch->.target);
+        } ELSE {
+          .processor.register_readable(@descriptor descriptor, @target watch->.target);
+        }
+      } CATCH DEFAULT {
+        DELETE watch;
+        RETHROW;
+      }
       RETURN watch;
     }
 
-    .retire_readable FUNCTION(@watch MUT->kqueue_read_watch) MUT
+    DOC <$ Detaches the receiver before deleting the kernel watch. If deletion
+      fails, the kernel can send further events to the detached target until
+      the last worker stops. $>
+    .retire_watch FUNCTION(@watch MUT->kqueue_read_watch, @writing BOOL DEFAULT(FALSE)) MUT
     {
-      .processor.unregister_readable(@descriptor watch->.descriptor, @target watch->.target);
       watch->.access.lock();
       watch->.receiver := NULL;
       watch->.access.unlock();
-      VAR previous := .retired.LOAD#ATOMIC_ACQUIRE();
-      LOOP DO
-      {
-        watch->.next := previous;
-        IF (.retired.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_ACQREL, @FAILURE ATOMIC_ACQUIRE)(
-          @EXPECTED previous, @DESIRED watch)) { BREAK; }
-      };
-      IF (previous!?) { .wake(); }
-    }
-
-    DOC <$ Reclaims deleted watches between dequeue batches while the caller owns the processor. $>
-    .reclaim FUNCTION() MUT
-    {
-      IF (.retired.LOAD#ATOMIC_ACQUIRE()!?) { RETURN; }
-      VAR watch := .retired.EXCHANGE#ATOMIC_ACQREL(NULL);
-      LOOP WHILE(watch??) DO
-      {
-        VAR next := watch->.next;
-        DELETE watch;
-        watch := next;
-      };
+      TRY {
+        IF (writing) {
+          .processor.unregister_writable(@descriptor watch->.descriptor, @target watch->.target);
+        } ELSE {
+          .processor.unregister_readable(@descriptor watch->.descriptor, @target watch->.target);
+        }
+      } CATCH DEFAULT {
+        .unremoved.push(@watch watch);
+        RETHROW;
+      }
+      IF (.retired.push(@watch watch)) {
+        .wake();
+      }
     }
 
     DOC <$ The kqueue needs no reference to the scheduler. $>
@@ -112,7 +203,7 @@ PRIVATE(MODULE)
     DOC <$ Delivers events to their operations on the calling thread. A failed wait leaves no way to complete any pending operation and panics. $>
     .collect FUNCTION(@timeout_milliseconds I32) MUT
     {
-      .reclaim();
+      .retired.reclaim();
       TRY { .processor.process_events(@maximum 64, @timeout_milliseconds timeout_milliseconds); }
       CATCH failure CONST& kqueue_error { PANIC "A worker cannot wait for kqueue events."; }
       STATIC_IF(std::coroutine_diagnostics) { std::coroutine_counters::poller_returns.ADD#ATOMIC_RELAXED(1); }
@@ -127,6 +218,10 @@ PRIVATE(MODULE)
     { run_shared_processor(@driver THIS, @scheduler scheduler, @worker worker); }
 
     DOC <$ The kqueue discards an undelivered wake event when it closes. $>
-    .quiesce FUNCTION() MUT { .reclaim(); }
+    .quiesce FUNCTION() MUT
+    {
+      .retired.reclaim();
+      .unremoved.reclaim();
+    }
   }
 }

@@ -19,7 +19,7 @@ DOC <$
   A mutex protects the descriptor table, the registration lists and the arming of
   kernel registrations. No notification runs under the mutex. A registration ends
   with the notification that returns finished or with a terminal rearm failure,
-  and cannot be removed earlier. Destruction requires exclusive access and no
+  or when the runtime withdraws it before dispatch. Destruction requires exclusive access and no
   outstanding registrations. epoll_processor serves one thread without a lock.
   $>
 ::concurrent_epoll_processor INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
@@ -32,7 +32,31 @@ DOC <$
 
   DOC <$ Registers a caller-owned operation. Notification can begin on another thread before add returns. $>
   .add FUNCTION(@ARG:operation epoll_operation_ref) MUT
-  { .processor.register_operation(@operation operation, @access .mutex); }
+  {
+    .register_operation(@operation operation);
+  }
+
+  DOC <$ The caller excludes concurrent retirement before using the identity. $>
+  PRIVATE(MODULE) .register_operation FUNCTION(@operation epoll_operation_ref) MUT: epoll_registration_id
+  {
+    RETURN .processor.register_operation(@operation operation, @access .mutex);
+  }
+
+  DOC <$ The operation serializes this request with its terminal callback.
+    Once detached, the callback owns completion and withdrawal must defer to it. $>
+  PRIVATE(MODULE) .try_withdraw FUNCTION(@registration epoll_registration_id) MUT: BOOL
+  {
+    .mutex.lock();
+    DEFER {
+      .mutex.unlock();
+    }
+    VAR target := IBC_PUN#(MUT->epoll_registration)(@ADDR registration.address);
+    IF (target->.detached) {
+      RETURN FALSE;
+    }
+    .processor.withdraw(@target target, @access .mutex);
+    RETURN TRUE;
+  }
 
   DOC <$ Returns the current number of outstanding registrations. $>
   .pending_count FUNCTION() CONST: SZ { RETURN .processor.pending_count(); }

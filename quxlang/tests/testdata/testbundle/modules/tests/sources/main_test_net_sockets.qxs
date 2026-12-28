@@ -17,6 +17,19 @@ IMPORT std;
     RETURN endpoint;
   }
 
+  ::read_arguments STATIC_TEST
+  {
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(net::tcp_connection::.read_bytes, @THIS CONST& net::tcp_connection) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(net::tcp_connection_ref::.read_bytes, @THIS CONST& net::tcp_connection_ref,
+      @buffer io::buffer, @exact_bytes SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(net::tcp_connection::.read_bytes_partial, @THIS CONST& net::tcp_connection,
+      @buffer_ref io::buffer_ref, @read_count WRITE& SZ));
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(net::tcp_connection::.read_bytes, @THIS CONST& net::tcp_connection,
+      @buffer_ref io::buffer_ref, @read_count CONST& SZ) == FALSE);
+    TEST_ASSERT(IS_FUNCTUM_CALLABLE_WITH(net::tcp_connection_ref::.read_bytes_partial, @THIS CONST& net::tcp_connection_ref,
+      @max_bytes SZ, @exact_bytes SZ) == FALSE);
+  }
+
   DOC <$ Empty references and owners have no closing obligation. $>
   ::empty_resources DUAL_TEST
   {
@@ -91,7 +104,7 @@ IMPORT std;
     TEST_ASSERT(writing.get() == 4);
     TEST_ASSERT(reading.get() == 4);
     TEST_ASSERT(received == bytes);
-    VAR returning := client.async_read(@runtime runtime, @buffer input);
+    VAR returning := client.submit_read_bytes_partial(@runtime runtime, @buffer_ref input);
     TEST_ASSERT(server.write(@buffer output) == 4);
     TEST_ASSERT(returning.get() == 4);
     client.shutdown(@direction net::shutdown_direction::send);
@@ -99,8 +112,8 @@ IMPORT std;
     VAR empty io::buffer_ref :(@data bytes[&0], @size 0);
     TEST_ASSERT(server.read(@buffer empty) == 0);
     TEST_ASSERT(server.write(@buffer empty) == 0);
-    VAR empty_read := server.async_read(@runtime runtime, @buffer empty);
-    VAR empty_write := server.async_write(@runtime runtime, @buffer empty);
+    VAR empty_read := server.submit_read_bytes_partial(@runtime runtime, @buffer_ref empty);
+    VAR empty_write := server.submit_write_bytes_partial(@runtime runtime, @buffer_ref empty);
     TEST_ASSERT(empty_read.get() == 0 && empty_write.get() == 0);
     VAR moved net::tcp_connection := MOVE(server);
     TEST_ASSERT(server.is_open() == FALSE && moved.is_open());
@@ -114,7 +127,7 @@ IMPORT std;
     VAR future_connect := next_client.async_connect(@runtime runtime, @endpoint endpoint);
     future_connect.get();
     VAR next_server net::tcp_connection := future_accept.get();
-    VAR future_write := next_server.async_write(@runtime runtime, @buffer output);
+    VAR future_write := next_server.submit_write_bytes_partial(@runtime runtime, @buffer_ref output);
     TEST_ASSERT(next_client.read(@buffer input) == 4);
     TEST_ASSERT(future_write.get() == 4);
     VAR listener_ref := listener.reference();
@@ -136,7 +149,7 @@ IMPORT std;
     VAR owned_write := ON(runtime) RUN member_server.write_bytes(@buffer payload);
     payload[0] := 0;
     TEST_ASSERT(owned_write.get() == 2);
-    VAR owned_read := ON(runtime) RUN reference_client.read_bytes(@buffer payload, @exact_bytes 2);
+    VAR owned_read := ON(runtime) RUN reference_client.read_bytes(@exact_bytes 2);
     VAR copy io::buffer := owned_read.get();
     TEST_ASSERT(copy.size() == 2 && copy[0] == 83 && copy[1] == 97 && payload[0] == 0);
 
@@ -309,13 +322,51 @@ IMPORT std;
     { TEST_ASSERT(source.data[index] == address.data[index]); };
   }
 
+  ::submitted_stream_ranges UNIT_TEST
+  {
+    VAR local := loopback();
+    VAR listener net::tcp_listener :(@address local.address);
+    listener.bind(@endpoint local);
+    listener.listen();
+    VAR client net::tcp_connection :(@address local.address);
+    client.connect(@endpoint listener.local_endpoint());
+    VAR server := listener.accept();
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR storage [3]BYTE;
+    VAR bytes io::buffer_ref :(@data storage[&0], @size storage.SIZE());
+    VAR count SZ := 99;
+    VAR filling := client.reference().submit_read_bytes(@runtime runtime, @buffer_ref bytes, @read_count count);
+    VAR payload io::buffer;
+    payload.push_back(97 AS BYTE);
+    VAR sending := server.submit_write_bytes(@runtime runtime, @buffer MOVE(payload));
+    TEST_ASSERT(sending.get() == 1);
+    TEST_ASSERT(server.write_bytes(@buffer_ref "bc") == 2);
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(filling)::value_type, VOID));
+    filling.get();
+    TEST_ASSERT(count == 3 && bytes.content_equals("abc"));
+    VAR prefix := client.submit_read_bytes_partial(@runtime runtime, @max_bytes 16);
+    VAR next := server.submit_write_bytes(@runtime runtime, @buffer_ref "d");
+    TEST_ASSERT(next.get() == 1);
+    VAR received := prefix.get();
+    TEST_ASSERT(received.size() == 1 && received[0] == 100);
+    server.shutdown(@direction net::shutdown_direction::send);
+    TRY {
+      VAR pending := client.submit_read_bytes_partial(@runtime runtime, @buffer_ref bytes);
+      pending.get();
+      TEST_ASSERT(FALSE);
+    } CATCH ended CONST& io::unexpected_eof {
+    }
+    VAR end := client.submit_read_bytes(@runtime runtime, @exact_bytes 4, @read_count count);
+    TEST_ASSERT(end.get().size() == 0 && count == 0);
+  }
+
   DOC <$ Native failures propagate through futures and nested coroutine calls as portable networking errors. $>
   ::invalid_socket_on_runtime FUNCTION(@runtime MUT& AUTO)
   {
     VAR connection net::tcp_connection_ref;
     VAR bytes [1]BYTE;
     VAR buffer io::buffer_ref :(@data bytes[&0], @size 1);
-    VAR pending := connection.async_read(@runtime runtime, @buffer buffer);
+    VAR pending := connection.submit_read_bytes_partial(@runtime runtime, @buffer_ref buffer);
     VAR caught BOOL;
     TRY
     {
@@ -327,8 +378,7 @@ IMPORT std;
     }
     TEST_ASSERT(caught);
     caught := FALSE;
-    VAR empty io::buffer_ref :(@data bytes[&0], @size 0);
-    VAR writing := connection.async_write(@runtime runtime, @buffer empty);
+    VAR writing := connection.submit_write_bytes_partial(@runtime runtime, @buffer_ref buffer);
     TRY { writing.get(); }
     CATCH failure CONST& net::error { caught := failure == net::error::closed; }
     TEST_ASSERT(caught);

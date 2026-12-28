@@ -167,20 +167,18 @@ The destructor destroys every entry and releases every node allocation.
 ### `contains`
 
 ```quxlang
-.contains FUNCTION(@key CONST& INDEX) CONST: BOOL
+.contains FUNCTION(@ARG:key CONST& INDEX) CONST: BOOL
 ```
 
-**Parameters**: `key` is a named parameter; a call passes it as `@key`.
-
-**Return value**: `TRUE` when an entry with a key equal to `key` is present.
+`map.contains(key)` returns `TRUE` when the map contains an entry with a key equal to `key`.
 
 **Complexity**: Logarithmic in `size()`.
 
 ### `find`
 
 ```quxlang
-.find FUNCTION(@key CONST& INDEX) MUT: map#(@INDEX INDEX, @VALUE VALUE)::iterator            // (1)
-.find FUNCTION(@key CONST& INDEX) CONST: map#(@INDEX INDEX, @VALUE VALUE)::const_iterator    // (2)
+.find FUNCTION(@ARG:key CONST& INDEX) MUT: map#(@INDEX INDEX, @VALUE VALUE)::iterator            // (1)
+.find FUNCTION(@ARG:key CONST& INDEX) CONST: map#(@INDEX INDEX, @VALUE VALUE)::const_iterator    // (2)
 ```
 
 **Return value**: An iterator positioned at the entry whose key equals `key`,
@@ -192,8 +190,8 @@ returns a mutable iterator and overload (2) returns a constant iterator.
 ### `at`
 
 ```quxlang
-.at FUNCTION(@key CONST& INDEX) MUT: MUT& VALUE        // (1)
-.at FUNCTION(@key CONST& INDEX) CONST: CONST& VALUE    // (2)
+.at FUNCTION(@ARG:key CONST& INDEX) MUT: MUT& VALUE        // (1)
+.at FUNCTION(@ARG:key CONST& INDEX) CONST: CONST& VALUE    // (2)
 ```
 
 **Return value**: A reference to the value associated with `key`. Overload (1)
@@ -278,7 +276,7 @@ is required and `size()` equals the maximum `SZ` value.
 ### `erase`
 
 ```quxlang
-.erase FUNCTION(@key CONST& INDEX) MUT: BOOL
+.erase FUNCTION(@ARG:key CONST& INDEX) MUT: BOOL
 ```
 
 `erase` removes the entry whose key equals `key`, destroys the entry, and

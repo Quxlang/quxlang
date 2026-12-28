@@ -198,9 +198,9 @@ DOC <$ Returns the signed angle from the positive x axis in radians.
     RETURN binary64::decode(floating::nan);
   }
   VAR angle F64;
-  IF (y == 0.0) {
+  IF (IEEE_EQUALS(y, 0.0 AS F64)) {
     angle := 0.0;
-  } ELSE IF (x == 0.0) {
+  } ELSE IF (IEEE_EQUALS(x, 0.0 AS F64)) {
     angle := numbers::pi * 0.5;
   } ELSE IF (is_infinite(x) && is_infinite(y)) {
     angle := numbers::pi * 0.25;

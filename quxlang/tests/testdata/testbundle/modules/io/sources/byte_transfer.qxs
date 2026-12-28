@@ -8,6 +8,167 @@ DOC <$ Owns a contiguous sequence of bytes. Copying a buffer copies its bytes. M
 DOC <$ The supplied byte range is too small for the requested exact transfer. $>
 ::invalid_transfer_size STRUCT {}
 
+DOC <$ A read reached EOF before completion without an output byte count. $>
+::unexpected_eof STRUCT {}
+
+DOC <$
+  The buffer_ref type is a non-owning reference to a mutable byte range. The referenced storage must
+  remain alive for every operation that uses the reference. The range semantics
+  are similar to std::span#BYTE, but the representation may use a platform-specific
+  layout optimized for I/O operations. Portable code does not depend on its layout.
+  $>
+::buffer_ref STRUCT
+{
+  .data VAR MUT=>>BYTE;
+  .size VAR SZ;
+
+  DOC <$ Creates a reference to data[0..size). $>
+  .CONSTRUCTOR FUNCTION(@data MUT=>>BYTE, @size SZ)
+  {
+    .data := data;
+    .size := size;
+  }
+
+  DOC <$ Views the initialized bytes of an owner with mutable access. $>
+  .CONSTRUCTOR FUNCTION(@buffer:bytes MUT& buffer)
+  {
+    .data := bytes[&0];
+    .size := bytes.size();
+  }
+
+  DOC <$ Formats an unsigned decimal into the beginning of this range and returns its length.
+    An insufficient destination raises invalid_transfer_size before the first write. $>
+  .write_unsigned FUNCTION(@ARG:value U64) CONST: SZ
+  {
+    VAR count := decimal_size(value);
+    IF (count > .size) {
+      THROW invalid_transfer_size();
+    }
+    decimal_digits(@value value, @digits .subrange(@offset 0, @size count));
+    RETURN count;
+  }
+
+  DOC <$ Compares the contents without modifying either range. $>
+  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
+  {
+    VAR bytes buffer_const_ref := THIS;
+    RETURN bytes.content_equals(other);
+  }
+
+  DOC <$
+    The function returns a reference to size bytes at offset within this range.
+    The offset must not exceed the range size, and size must not exceed the
+    remaining bytes. These preconditions are unchecked. The returned reference
+    references the same storage without allocating or copying any bytes.
+    $>
+  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_ref
+  {
+    VAR first := .data;
+    IF (offset != 0) {
+      first := .data[&offset];
+    }
+    RETURN buffer_ref(@data first, @size size);
+  }
+
+  DOC <$
+    The function returns a reference to the remaining bytes at offset within this
+    range. The offset must not exceed the range size. This precondition is
+    unchecked. An offset equal to the range size returns an empty reference.
+    $>
+  .subrange FUNCTION(@offset SZ) CONST: buffer_ref
+  {
+    RETURN .subrange(@offset offset, @size .size - offset);
+  }
+}
+
+DOC <$
+  The buffer_const_ref type is a non-owning reference that permits reading bytes. The
+  representation may use a platform-specific layout optimized for I/O operations.
+  The referenced storage remains alive for every operation using the reference.
+  $>
+::buffer_const_ref STRUCT
+{
+  .data VAR CONST=>>BYTE;
+  .size VAR SZ;
+
+  DOC <$ Creates an empty range. $>
+  .CONSTRUCTOR FUNCTION()
+  {
+  }
+
+  DOC <$ Views the initialized bytes of an owner with constant access. $>
+  .CONSTRUCTOR FUNCTION(@buffer:bytes CONST& buffer)
+  {
+    .data := bytes[&0];
+    .size := bytes.size();
+  }
+
+  DOC <$ References the bytes of a string constant, including embedded zeros. $>
+  .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
+  {
+    .data := OTHER.BEGIN();
+    .size := (OTHER.END() - OTHER.BEGIN()) AS CHECKED SZ;
+  }
+
+  DOC <$ References the bytes of an owning string through its current storage. $>
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& std::string)
+  {
+    .data := OTHER.view().data();
+    .size := OTHER.size();
+  }
+
+  DOC <$ Reads the bytes of a string view without copying them. $>
+  .CONSTRUCTOR FUNCTION(@OTHER std::string_view)
+  {
+    .data := OTHER.data();
+    .size := OTHER.size();
+  }
+
+  DOC <$ Compares the lengths and contents of two ranges, stopping at the first mismatch. $>
+  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
+  {
+    IF (.size != other.size) {
+      RETURN FALSE;
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(.size) DO {
+      IF (.data[index] != other.data[index]) {
+        RETURN FALSE;
+      }
+    }
+    RETURN TRUE;
+  }
+
+  DOC <$ The constructor references data[0..size) without requiring mutable storage. $>
+  .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
+  {
+    .data := data;
+    .size := size;
+  }
+
+  DOC <$ The constructor converts a mutable reference into a constant reference to the same range. $>
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& buffer_ref)
+  {
+    .data := OTHER.data;
+    .size := OTHER.size;
+  }
+
+  DOC <$ The function returns a reference to size bytes at offset. The offset and size remain within this range; these preconditions are unchecked. $>
+  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_const_ref
+  {
+    VAR first := .data;
+    IF (offset != 0) {
+      first := .data[&offset];
+    }
+    RETURN buffer_const_ref(@data first, @size size);
+  }
+
+  DOC <$ The function returns a reference to the remaining bytes at offset. The offset does not exceed the range size; this precondition is unchecked. $>
+  .subrange FUNCTION(@offset SZ) CONST: buffer_const_ref
+  {
+    RETURN .subrange(@offset offset, @size .size - offset);
+  }
+}
+
 DOC <$ An exact write completed a nonempty transfer with zero bytes of progress. $>
 ::incomplete_write STRUCT {}
 
@@ -25,34 +186,75 @@ DOC <$ Describes the requested byte count for one stream transfer. $>
   DOC <$ An early end of stream is permitted only when an output byte count was supplied. $>
   .require_eof_allowed FUNCTION() CONST
   {
-    IF (.read_count!?) { THROW unexpected_eof(); }
+    IF (.read_count!?) {
+      THROW unexpected_eof();
+    }
+  }
+
+  DOC <$ A full range completes the read. A nonempty short prefix also
+    completes a partial read. A zero result for a nonempty request is EOF. $>
+  .read_finished FUNCTION(@remaining SZ, @transferred SZ, @partial BOOL) CONST: BOOL
+  {
+    IF (transferred == remaining) {
+      RETURN TRUE;
+    }
+    IF (transferred == 0) {
+      .require_eof_allowed();
+      RETURN TRUE;
+    }
+    RETURN partial;
   }
 
   DOC <$ The function initializes the optional output count after a successful read. $>
   .finish_read FUNCTION(@transferred SZ) CONST
   {
-    IF (.read_count??) { .read_count-> := transferred; }
+    IF (.read_count??) {
+      .read_count-> := transferred;
+    }
   }
 
   DOC <$ Selects the size of an owned destination before reading. $>
-  .allocation_size FUNCTION(@available SZ) CONST: SZ
+  .allocation_size FUNCTION() CONST: SZ
   {
-    IF (.specified) { RETURN .count; }
-    RETURN available;
+    IF (.specified == FALSE) {
+      THROW invalid_transfer_size();
+    }
+    RETURN .count;
   }
 
   DOC <$ Selects the prefix of an existing range before performing any I/O. $>
   .prefix FUNCTION(@available SZ) CONST: SZ
   {
-    IF (.specified == FALSE) { RETURN available; }
-    IF (.count <= available) { RETURN .count; }
-    IF (.exact) { THROW invalid_transfer_size(); }
+    IF (.specified == FALSE) {
+      RETURN available;
+    }
+    IF (.count <= available) {
+      RETURN .count;
+    }
+    IF (.exact) {
+      THROW invalid_transfer_size();
+    }
     RETURN available;
   }
 }
 
+DOC <$ A complete write must make progress until its entire range is sent. $>
+PRIVATE(MODULE) ::write_finished FUNCTION(@remaining SZ, @transferred SZ, @partial BOOL): BOOL
+{
+  IF (partial || transferred == remaining) {
+    RETURN TRUE;
+  }
+  IF (transferred == 0) {
+    THROW incomplete_write();
+  }
+  RETURN FALSE;
+}
+
 DOC <$ Uses the full extent of the supplied storage. $>
-::transfer_count FUNCTION(): byte_count { RETURN byte_count(); }
+::transfer_count FUNCTION(): byte_count
+{
+  RETURN byte_count();
+}
 
 DOC <$ Selects a destination prefix of at most max_bytes. $>
 ::transfer_count FUNCTION(@max_bytes SZ): byte_count

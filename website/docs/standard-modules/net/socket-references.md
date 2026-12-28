@@ -31,7 +31,7 @@ The structure is copyable. Its `CONST` members operate on the referenced socket.
 
 | Reference type | Owner type | Transport | Transport-specific members |
 | --- | --- | --- | --- |
-| `tcp_connection_ref` | [`tcp_connection`](tcp-connection.md) | TCP stream | `connect`, `read`, `write`, `shutdown`, `async_connect`, `async_read`, `async_write` |
+| `tcp_connection_ref` | [`tcp_connection`](tcp-connection.md) | TCP stream | `connect`, `read`, `write`, `shutdown`, `async_connect` and [byte transfers](socket-operations.md#tcp-byte-transfers) |
 | `tcp_listener_ref` | [`tcp_listener`](tcp-listener.md) | TCP listening socket | `listen`, `accept`, `async_accept` |
 | `udp_session_ref` | [`udp_session`](udp-session.md) | UDP | `send`, `receive`, `async_send`, `async_receive` |
 

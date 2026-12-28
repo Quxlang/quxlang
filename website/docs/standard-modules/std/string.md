@@ -264,9 +264,8 @@ contents, reserves the length, and appends that number of bytes from the input.
   FUNCTION(@value CONST& string): ~> RUNTIME_MODULE::java_string
 ```
 
-The function serializes `value` into a Java byte buffer, positions the buffer
-after the length prefix, and decodes the payload bytes with the UTF-8 charset
-decoder.
+The function copies the bytes of `value` into a Java byte buffer of the same
+length. The UTF-8 decoder converts the buffer to a Java string.
 
 **Return value**: An external reference to a Java string.
 
@@ -281,7 +280,7 @@ true.
 ```
 
 The function encodes the Java string with the UTF-8 charset encoder and
-deserializes the encoded bytes into a `string`.
+copies the resulting bytes into a `string` with capacity for the entire encoding.
 
 **Return value**: A `string` that holds the UTF-8 encoding of `value`.
 
@@ -290,15 +289,6 @@ null.
 
 **Target restrictions**: The declaration exists only when `ARCH_IS_JVM` is
 true.
-
-## Implementation types
-
-The source file declares five helper types with `INCLUDE_IF(ARCH_IS_JVM)`:
-`jvm_counting_output_iterator`, `jvm_byte_buffer_output_slot`,
-`jvm_byte_buffer_output_iterator`, `jvm_byte_buffer_input_iterator`, and
-`jvm_prefixed_byte_buffer_input_iterator`. They adapt Java byte buffers to the
-serialization iterator protocol for the two conversion functions above. The
-declarations are public and exist only on JVM targets.
 
 ## Example
 

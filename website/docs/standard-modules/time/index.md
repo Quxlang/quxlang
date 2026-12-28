@@ -96,7 +96,11 @@ to 1970-01-01). A time of day provides `since_midnight()` in microseconds.
 
 `add_years(count)`, `add_months(count)` and `add_days(count)` return dates.
 Year and month adjustments clamp the day to the destination month's last
-valid day. Adding a calendar duration to a date and time applies years,
+valid day. Both operations accept an `I64` adjustment. The intermediate
+month index uses `I128`, so an adjustment whose month count exceeds the
+`I64` range succeeds when the destination year fits in `I64`. A year
+outside that range raises an arithmetic overflow.
+Adding a calendar duration to a date and time applies years,
 months, days and microseconds in order. Microseconds carry across midnight.
 
 `from_unix(@value instant, @offset_seconds offset)` adds a fixed offset.

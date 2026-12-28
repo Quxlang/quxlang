@@ -9,6 +9,39 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) N
     count-> += 1;
   }
 
+  DOC <$ A failed deletion can leave a live kernel registration. Its deliveries
+    cannot access the receiver after the wait has returned. $>
+  ::failed_retirement UNIT_TEST
+  {
+    VAR pipe [2]I32;
+    TEST_ASSERT(native_posix_calls::pipe(@descriptors pipe[&0]) == 0);
+    DEFER {
+      native_posix_calls::close(@fd pipe[0]);
+      native_posix_calls::close(@fd pipe[1]);
+    }
+    VAR backend runtime_backend :(@entries 8);
+    DEFER {
+      backend.quiesce();
+    }
+    VAR count SZ;
+    VAR target kqueue_target;
+    target.context := count<- AS REINTERPRET MUT->VOID;
+    target.deliver := record<-;
+    VAR watch := backend.persistent_watch(@descriptor io_descriptor_ref(@native_handle pipe[0]), @receiver target);
+    // Force deletion to fail while the kernel retains the original pipe.
+    watch->.descriptor := io_descriptor_ref();
+    TRY {
+      backend.retire_watch(@watch watch);
+      TEST_ASSERT(FALSE);
+    } CATCH failure CONST& kqueue_error {
+      TEST_ASSERT(failure.code != 0);
+    }
+    VAR byte [1]BYTE;
+    TEST_ASSERT(native_posix_calls::write(@fd pipe[1], @buffer byte[&0], @count 1) == 1);
+    backend.collect(@timeout_milliseconds 1000);
+    TEST_ASSERT(count == 0);
+  }
+
   DOC <$ A saved event for a retired watch cannot reach either reader after the descriptor is reused. The replacement receives its own kernel event. $>
   ::retired_descriptor_reuse UNIT_TEST
   {
@@ -29,13 +62,15 @@ PRIVATE(MODULE) ::kqueue_read_watch_tests INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) N
     VAR current kqueue_target;
     current.context := current_count<- AS REINTERPRET MUT->VOID;
     current.deliver := record<-;
-    VAR old := backend.persistent_readable(@descriptor descriptor, @receiver previous);
+    VAR old := backend.persistent_watch(@descriptor descriptor, @receiver previous);
     VAR saved kqueue_event;
     saved.user_data := IBC_GETADDR(@PTR old->.target<-);
-    backend.retire_readable(@watch old);
+    backend.retire_watch(@watch old);
     TEST_ASSERT(native_posix_calls::duplicate_descriptor(@source replacement[0], @destination original[0]) == original[0]);
-    VAR fresh := backend.persistent_readable(@descriptor descriptor, @receiver current);
-    DEFER { backend.retire_readable(@watch fresh); }
+    VAR fresh := backend.persistent_watch(@descriptor descriptor, @receiver current);
+    DEFER {
+      backend.retire_watch(@watch fresh);
+    }
     VAR stale := IBC_PUN#(MUT->kqueue_target)(@ADDR saved.user_data);
     stale->.deliver(@context stale->.context, @event saved<-);
     TEST_ASSERT(previous_count == 0 && current_count == 0);

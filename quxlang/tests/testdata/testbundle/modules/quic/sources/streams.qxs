@@ -97,8 +97,8 @@ PRIVATE(MODULE)
     .reclaim FUNCTION(@limits:bounds CONST& limits, @delivery MUT& recovery) MUT
     {
       LOOP VALUE(id) IN(delivery.completed) DO {
-        VAR position := .entries.find(@key id);
-        IF (position == .entries.END() || position->.VALUE().retiring == FALSE || delivery.outstanding.contains(@key id)) {
+        VAR position := .entries.find(id);
+        IF (position == .entries.END() || position->.VALUE().retiring == FALSE || delivery.outstanding.contains(id)) {
           CONTINUE;
         }
         IF ((id #&& 2) == 0) {
@@ -106,7 +106,7 @@ PRIVATE(MODULE)
         } ELSE {
           .unidirectional.retire(id #-- 2);
         }
-        .entries.erase(@key id);
+        .entries.erase(id);
       }
       delivery.completed.clear();
       VAR frames io::byte_writer;
@@ -136,7 +136,7 @@ PRIVATE(MODULE)
       }
       VAR id := .ready[.next_event];
       .next_event++;
-      VAR stream MUT& stream_state := .entries.at(@key id);
+      VAR stream MUT& stream_state := .entries.at(id);
       VAR previous U64 := stream.credit.consumed;
       stream.read(result);
       .credit.consumed += stream.credit.consumed - previous;
@@ -159,7 +159,7 @@ PRIVATE(MODULE)
     DOC <$ Retires a completed client stream after the last queued write has been acknowledged. $>
     .retire FUNCTION(@id U64, @delivery MUT& recovery) MUT
     {
-      VAR position := .entries.find(@key id);
+      VAR position := .entries.find(id);
       IF ((id #&& 1) != 0 || position == .entries.END()) {
         THROW error::invalid_state;
       }
@@ -167,11 +167,11 @@ PRIVATE(MODULE)
       IF (stream.input_closed == FALSE || stream.output_closed == FALSE) {
         THROW error::invalid_state;
       }
-      IF (stream.retiring == FALSE && delivery.outstanding.contains(@key id) == FALSE) {
+      IF (stream.retiring == FALSE && delivery.outstanding.contains(id) == FALSE) {
         delivery.completed.push_back(id);
       }
       IF (stream.write_requested) {
-        .stopped.erase(@key id);
+        .stopped.erase(id);
         stream.write_requested := FALSE;
       }
       stream.retiring := TRUE;
@@ -179,7 +179,7 @@ PRIVATE(MODULE)
 
     .existing FUNCTION(@ARG:id U64) CONST: CONST& stream_state
     {
-      VAR position := .entries.find(@key id);
+      VAR position := .entries.find(id);
       IF (position == .entries.END()) {
         THROW error::invalid_state;
       }
@@ -197,7 +197,7 @@ PRIVATE(MODULE)
       IF (single && server != local) {
         THROW error::stream_state;
       }
-      VAR existing := .entries.find(@key id);
+      VAR existing := .entries.find(id);
       IF (existing != .entries.END()) {
         RETURN existing->.VALUE();
       }
@@ -231,7 +231,7 @@ PRIVATE(MODULE)
         entry.send_limit := .peer.bidirectional_local;
       }
       .entries.insert(@key id, @value MOVE(entry));
-      RETURN .entries.at(@key id);
+      RETURN .entries.at(id);
     }
 
     DOC <$ The peer can update a locally initiated send side only after the server opens it.
@@ -244,7 +244,7 @@ PRIVATE(MODULE)
       IF ((id #&& 1) == 0) {
         RETURN .access(@id id, @local FALSE, @limits bounds);
       }
-      VAR position := .entries.find(@key id);
+      VAR position := .entries.find(id);
       IF (position == .entries.END()) {
         THROW error::stream_state;
       }
@@ -312,7 +312,7 @@ PRIVATE(MODULE)
     DOC <$ Registers one notification for an existing send side. Repeated registrations coalesce. $>
     .request_write FUNCTION(@ARG:id U64) MUT
     {
-      VAR position := .entries.find(@key id);
+      VAR position := .entries.find(id);
       IF (position == .entries.END() || position->.VALUE().output_closed || (id #&& 3) == 2) {
         THROW error::invalid_state;
       }
@@ -329,15 +329,15 @@ PRIVATE(MODULE)
       VAR id U64;
       IF (.stopped.empty() == FALSE) {
         id := .stopped.BEGIN()->;
-        .stopped.erase(@key id);
+        .stopped.erase(id);
       } ELSE {
         IF (.writable.empty() || .sent == .peer.maximum_data || bounds.queued_bytes - delivery.queued <= delivery.path.frame_budget()) {
           RETURN NULL;
         }
         id := .writable.BEGIN()->;
-        .writable.erase(@key id);
+        .writable.erase(id);
       }
-      .entries.at(@key id).write_requested := FALSE;
+      .entries.at(id).write_requested := FALSE;
       RETURN id;
     }
 
@@ -403,7 +403,7 @@ PRIVATE(MODULE)
       .sent += data.size AS U64;
       stream.output_closed := fin;
       IF (stream.write_requested) {
-        .writable.erase(@key id);
+        .writable.erase(id);
         stream.write_requested := FALSE;
       }
       RETURN TRUE;
@@ -418,12 +418,12 @@ PRIVATE(MODULE)
       IF (stream.output_reset) {
         RETURN;
       }
-      IF (stream.output_closed && delivery.outstanding.contains(@key id) == FALSE) {
+      IF (stream.output_closed && delivery.outstanding.contains(id) == FALSE) {
         RETURN;
       }
       delivery.cancel_stream(id);
       IF (stream.write_requested) {
-        .writable.erase(@key id);
+        .writable.erase(id);
         .stopped.insert(id);
       }
       stream.output_closed := TRUE;

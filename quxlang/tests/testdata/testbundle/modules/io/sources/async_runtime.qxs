@@ -127,11 +127,15 @@ DOC <$
 
   DOC <$ Registers a persistent reader. The receiver and open descriptor outlive retirement of the returned watch. $>
   .persistent_readable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@descriptor io_descriptor_ref, @receiver MUT& kqueue_target) MUT: MUT->kqueue_read_watch
-  { RETURN .backend.persistent_readable(@descriptor descriptor, @receiver receiver); }
+  {
+    RETURN .backend.persistent_watch(@descriptor descriptor, @receiver receiver);
+  }
 
   DOC <$ Ends a persistent watch and waits for a dispatcher using its receiver. $>
   .retire_readable INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@watch MUT->kqueue_read_watch) MUT
-  { .backend.retire_readable(@watch watch); }
+  {
+    .backend.retire_watch(@watch watch);
+  }
 
   DOC <$ Reports whether this runtime issues its operations through io_uring. FALSE selects epoll with file workers. The running kernel determines the value at construction. $>
   .uses_io_uring INCLUDE_IF(OS_IS_LINUX) FUNCTION() CONST: BOOL { RETURN .backend.uring??; }

@@ -71,6 +71,11 @@ PRIVATE(MODULE) ::archive_tests NAMESPACE
     VAR encoded io::byte_writer;
     encoded.write("prefix");
     write_tar_gzip(@files files, @output encoded);
+    TRY {
+      read_tar_gzip(@input encoded.bytes().subrange(@offset 6), @max_tar_bytes 1);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& archive_limit_exceeded {
+    }
     VAR decoded := read_tar_gzip(@input encoded.bytes().subrange(@offset 6));
     TEST_ASSERT(same_entries(@expected files, @actual decoded));
   }
@@ -123,11 +128,42 @@ PRIVATE(MODULE) ::archive_tests NAMESPACE
     LOOP VALUE(gzip) IN(modes) DO {
       VAR encoded io::byte_writer;
       write_deb(@control control, @files files, @control_files auxiliary, @output encoded, @gzip gzip);
+      TRY {
+        read_deb(@input encoded.bytes(), @max_tar_bytes 1);
+        TEST_ASSERT(FALSE);
+      } CATCH reason CONST& archive_limit_exceeded {
+      }
       VAR decoded := read_deb(@input encoded.bytes());
       TEST_ASSERT(decoded.control.size() == 2 && decoded.control[0].data.bytes().content_equals(control));
       TEST_ASSERT(decoded.control[1].path == "conffiles");
       TEST_ASSERT(decoded.files.size() == files.size());
       TEST_ASSERT(decoded.files[1].data.bytes().content_equals(files[1].data.bytes()));
+    }
+  }
+
+  ::deb_extensions UNIT_TEST
+  {
+    VAR encoded io::byte_writer;
+    encoded.write("!<arch>\n");
+    ar_member(@output encoded, @name "debian-binary", @data "2.0\n");
+    ar_member(@output encoded, @name "_control-extension", @data "skip");
+    VAR files entries;
+    deb_member(@output encoded, @files files, @control "Package: test\n", @gzip FALSE);
+    ar_member(@output encoded, @name "_payload-extension", @data "skip");
+    deb_member(@output encoded, @files files, @control io::buffer_const_ref(), @gzip FALSE);
+    ar_member(@output encoded, @name "extra", @data "ignored");
+    VAR decoded := read_deb(@input encoded.bytes(), @limits read_limits(@max_entries 1), @max_tar_bytes 3072);
+    TEST_ASSERT(decoded.control.size() == 1 && decoded.files.empty());
+    TRY {
+      read_deb(@input encoded.bytes(), @max_tar_bytes 3071);
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& archive_limit_exceeded {
+    }
+    encoded.truncate(encoded.size() - 1);
+    TRY {
+      read_deb(@input encoded.bytes());
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& invalid_archive {
     }
   }
 
@@ -143,6 +179,11 @@ PRIVATE(MODULE) ::archive_tests NAMESPACE
       encoded.write("prefix");
       write_rpm(@metadata metadata, @files files, @output encoded, @gzip gzip);
       VAR package := encoded.bytes().subrange(@offset 6);
+      TRY {
+        read_rpm(@input package, @max_cpio_bytes 1);
+        TEST_ASSERT(FALSE);
+      } CATCH reason CONST& archive_limit_exceeded {
+      }
       VAR decoded := read_rpm(@input package);
       TEST_ASSERT(decoded.metadata.name == "qux-example" && decoded.metadata.version == "1.2");
       TEST_ASSERT(decoded.metadata.summary == metadata.summary && decoded.metadata.architecture == "noarch");

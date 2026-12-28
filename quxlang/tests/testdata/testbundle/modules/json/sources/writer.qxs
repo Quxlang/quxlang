@@ -26,8 +26,7 @@ PRIVATE(MODULE)
     ::prefix STATIC STRING_CONSTANT := member_prefix(name);
   }
 
-  DOC <$ Counts the bytes that a field sequence can occupy. Decimal integers occupy at most
-    twenty bytes, including the sign of the smallest signed value. $>
+  DOC <$ Counts every encoded field, separator and escape before extending the destination. $>
   ::record_size STRUCT
   {
     .capacity VAR SZ;
@@ -56,17 +55,26 @@ PRIVATE(MODULE)
 
     .write FUNCTION(@ARG:value BOOL) MUT
     {
-      .capacity := .capacity +? 5;
+      IF (value) {
+        .capacity := .capacity +? 4;
+      } ELSE {
+        .capacity := .capacity +? 5;
+      }
     }
 
     .write FUNCTION(@ARG:value U64) MUT
     {
-      .capacity := .capacity +? 20;
+      .capacity := .capacity +? io::decimal_size(value);
     }
 
     .write FUNCTION(@ARG:value I64) MUT
     {
-      .capacity := .capacity +? 20;
+      IF (value < 0) {
+        .capacity := .capacity +? 1;
+        .write(((0 - (value + 1)) AS CHECKED U64) + 1);
+      } ELSE {
+        .write(value AS CHECKED U64);
+      }
     }
   }
 
@@ -351,7 +359,6 @@ DOC <$ Writes one JSON value into the caller's byte writer. The caller discards 
   {
     VAR length record_size;
     write_records(@output length, @comma comma, @enclose enclose, ...values);
-    VAR start := .output->.size();
     VAR bytes := .output->.extend_for_overwrite(length.capacity);
     VAR written SZ;
     IF (length.requires_escaping) {
@@ -365,7 +372,7 @@ DOC <$ Writes one JSON value into the caller's byte writer. The caller discards 
       write_records(@output plain, @comma comma, @enclose enclose, ...values);
       written := plain.position;
     }
-    .output->.truncate(start + written);
+    ASSERT(written == bytes.size);
   }
 
   DOC <$ Writes one complete object from the public fields of the supplied records, in argument

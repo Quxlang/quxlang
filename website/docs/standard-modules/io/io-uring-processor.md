@@ -33,6 +33,7 @@ Linux backend of `io::async_runtime`.
 | [`io::io_uring_processor`](#member-summary) | Owner of the ring. |
 | [`io::io_uring_operation_ref`](#ioio_uring_operation_ref) | Non-owning interface of an operation object. |
 | [`io::io_uring_submission_entry`](#ioio_uring_submission_entry) | The native submission entry layout. |
+| [`io::prepare_uring_poll`](#ioprepare_uring_poll) | Prepares a descriptor readiness request. |
 | [`io::io_uring_completion_result`](#ioio_uring_completion_result) | One notification delivered to an operation. |
 | [`io::io_uring_submission_id`](#ioio_uring_submission_id) | Identity of a live submission, used for cancellation. |
 | [`io::io_uring_error`](#ioio_uring_error) | Exception type of the processor. |
@@ -389,6 +390,20 @@ module declares, with the following fields:
 The processor reserves `user_data`. A default-initialized entry has opcode
 zero, which is the no-operation request.
 
+## `io::prepare_uring_poll`
+
+```quxlang
+::prepare_uring_poll INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry,
+  @descriptor io_descriptor_ref, @writing BOOL)
+```
+
+The function sets the opcode, descriptor and native poll mask of a submission
+entry. The argument `@writing FALSE` selects read readiness and
+`@writing TRUE` selects write readiness. The descriptor must stay open through completion.
+A default-initialized entry requests one notification. The function preserves
+all other fields, including the poll options in `length`. The processor
+supplies `user_data` when it accepts the entry.
+
 ## `io::io_uring_completion_result`
 
 ```quxlang
@@ -450,48 +465,33 @@ setup flags or does not report both features.
 
 ## Example
 
-The following fragment is taken from the unit tests of the processor
-(`main_test_io_uring_processor.qxs`). The fragment requires Linux and was not
-executed for this page. The operation type prepares a no-operation entry and
-records each notification; the test queues two operations in a ring with two
-submission slots, observes `queue_full` for a third, and processes the two
-completions one at a time.
+The Linux test below queues two no-operation requests in a ring with two
+submission slots. The third request raises `queue_full`. After a single
+flush, the test processes one completion at a time. The operation leaves
+the default submission entry unchanged and records the terminal result.
 
 ```quxlang
+IMPORT io;
+
 ::operation STRUCT
 {
-  .descriptor VAR I32;
-  .poll VAR BOOL;
-  .fail_notification VAR BOOL;
-  .skip_completion VAR BOOL;
-  .notifications VAR SZ;
   .final_notifications VAR SZ;
   .last_result VAR I32;
-  DOC <$ Prepares a no-op or a multishot readable-descriptor poll. $>
+
   .prepare FUNCTION(@entry MUT& io::io_uring_submission_entry) MUT
   {
-    IF (.skip_completion) { entry.flags := 64; }
-    IF (.poll)
-    {
-      entry.opcode := 6;
-      entry.descriptor := .descriptor;
-      entry.length := 1;
-      entry.operation_flags := 1;
-      STATIC_IF(ARCH_IS_Z_ARCH) { entry.operation_flags := entry.operation_flags #++ 16; }
-    }
   }
-  DOC <$ Records intermediate updates and terminal notifications separately. $>
+
   .on_notify FUNCTION(@completion io::io_uring_completion_result) MUT NOEXCEPT
   {
-    .notifications := .notifications + 1;
     .last_result := completion.result;
-    IF (completion.is_final) { .final_notifications := .final_notifications + 1; }
-    IF (.fail_notification) { THROW (19 AS I32); }
+    IF (completion.is_final) {
+      .final_notifications++;
+    }
   }
 }
 
-DOC <$ Queued operations submit in batches and completion processing respects its bound. $>
-::batch UNIT_TEST
+::batch UNIT_TEST SKIP_TEST_IF(io::io_uring_available() == FALSE, "io_uring unavailable")
 {
   VAR processor io::io_uring_processor :(@submission_entries 2, @completion_entries 4);
   VAR first operation;
@@ -500,8 +500,11 @@ DOC <$ Queued operations submit in batches and completion processing respects it
   processor.enqueue(@operation first);
   processor.enqueue(@operation second);
   VAR exhausted BOOL;
-  TRY { processor.enqueue(@operation third); }
-  CATCH failure CONST& io::io_uring_error { exhausted := failure == io::io_uring_error::queue_full; }
+  TRY {
+    processor.enqueue(@operation third);
+  } CATCH failure CONST& io::io_uring_error {
+    exhausted := failure == io::io_uring_error::queue_full;
+  }
   TEST_ASSERT(exhausted);
   TEST_ASSERT(processor.pending_count() == 2);
   processor.flush();

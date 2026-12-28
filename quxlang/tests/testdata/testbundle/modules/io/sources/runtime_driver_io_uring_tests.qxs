@@ -261,14 +261,11 @@ PRIVATE(MODULE)
 
     .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
     {
-      IF (.polling)
-      {
-        entry.opcode := 6; // IORING_OP_POLL_ADD
-        entry.descriptor := .descriptor;
-        entry.operation_flags := 1; // POLLIN in the native 16-bit poll mask
-        STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
+      IF (.polling) {
+        prepare_uring_poll(@entry entry, @descriptor io_descriptor_ref(@native_handle .descriptor), @writing FALSE);
+      } ELSE {
+        entry.opcode := 0;
       }
-      ELSE { entry.opcode := 0; }
     }
 
     .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
@@ -279,6 +276,47 @@ PRIVATE(MODULE)
       .driver->.submit(@operation THIS);
       .submitted.release();
     }
+  }
+
+  DOC <$ A rejected removal must preserve each preceding submission failure.
+    Once submission resumes, the consumer can cancel the live poll and retire
+    the unused removal for the poll that never reached the kernel. $>
+  ::rejected_poll_removals INCLUDE_IF(OS_IS_LINUX) UNIT_TEST SKIP_TEST_IF(io_uring_available() == FALSE, "io_uring not supported by kernel or blocked by policy")
+  {
+    VAR driver io_uring_driver :(@entries 8, @workers 1);
+    VAR worker := driver.workers[0];
+    VAR processor MUT& io_uring_processor := worker->.processor;
+    VAR descriptor := system::linux::eventfd2(@initial 0, @flags system::linux::descriptor_close_on_exec);
+    TEST_ASSERT(descriptor >= 0);
+    DEFER {
+      system::linux::close(@fd descriptor);
+    }
+    VAR live poll_after_completion;
+    live.polling := TRUE;
+    live.descriptor := descriptor;
+    VAR accepted := processor.submit(@operation live);
+    VAR rejected submission_observer;
+    VAR other submission_observer;
+    VAR pending := processor.enqueue(@operation rejected);
+    processor.enqueue(@operation other);
+
+    VAR first uring_poll_removal;
+    VAR second uring_poll_removal;
+    VAR ring := processor.ring.descriptor;
+    processor.ring.descriptor := -1;
+    worker->.remove_poll(@submission accepted, @request first);
+    worker->.remove_poll(@submission pending, @request second);
+    processor.ring.descriptor := ring;
+    driver.collect_ring(@ring worker, @activation uring_unowned);
+    driver.collect_ring(@ring worker, @activation uring_unowned);
+    TEST_ASSERT(rejected.deliveries.LOAD#ATOMIC_ACQUIRE() == 2);
+    TEST_ASSERT(other.deliveries.LOAD#ATOMIC_ACQUIRE() == 1 && other.result == -9);
+    IF (processor.pending_count() != 0) {
+      TEST_ASSERT(processor.wait(@minimum processor.pending_count() AS CHECKED U32, @timeout_nanoseconds 2000000000));
+      driver.collect_ring(@ring worker, @activation uring_unowned);
+    }
+    TEST_ASSERT(processor.pending_count() == 0);
+    TEST_ASSERT(worker->.has_completions() == FALSE);
   }
 
   DOC <$ Cancels one pending poll on the external producer's ring. $>
@@ -453,10 +491,7 @@ PRIVATE(MODULE)
     .result VAR I32;
     .prepare FUNCTION(@entry MUT& io_uring_submission_entry) MUT
     {
-      entry.opcode := 6; // IORING_OP_POLL_ADD
-      entry.descriptor := .descriptor;
-      entry.operation_flags := 1; // POLLIN
-      STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
+      prepare_uring_poll(@entry entry, @descriptor io_descriptor_ref(@native_handle .descriptor), @writing FALSE);
     }
     .on_notify FUNCTION(@completion io_uring_completion_result) MUT NOEXCEPT
     { .result := completion.result; .completed.release(); }

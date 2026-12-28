@@ -126,9 +126,10 @@ DOC <$ Retains the destination and the completion of one read on a scoped TCP re
           RETURN FALSE;
         }
         .size += transferred;
-        IF (transferred == 0) { .request.require_eof_allowed(); RETURN TRUE; }
+        IF (.request.read_finished(@remaining .bytes.size, @transferred transferred, @partial .partial)) {
+          RETURN TRUE;
+        }
         .bytes := .bytes.subrange(@offset transferred);
-        IF (.partial) { RETURN TRUE; }
       };
       RETURN TRUE;
     }

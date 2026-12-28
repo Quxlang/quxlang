@@ -47,15 +47,28 @@ PRIVATE(MODULE)
     }
   }
 
-  ::deb_contents FUNCTION(@item CONST& entry, @name CONST& std::string, @limits MUT& read_limits,
+  DOC <$ Debian permits extension members beginning with an underscore
+    before the mandatory control and data archives. $>
+  ::next_deb_member FUNCTION(@source MUT& ar_reader): ar_member_view
+  {
+    VAR item ar_member_view;
+    LOOP WHILE (source.next(item)) DO {
+      IF (item.path.data[0] != '_') {
+        RETURN item;
+      }
+    }
+    THROW invalid_archive();
+  }
+
+  ::deb_contents FUNCTION(@item CONST& ar_member_view, @name CONST& std::string, @limits MUT& read_limits,
     @remaining MUT& SZ): entries
   {
     VAR expanded io::byte_writer;
-    VAR tar := item.data.bytes();
-    IF (item.path == name + std::string(".gz")) {
-      compress::read_gzip(@input tar, @output expanded, @max_bytes remaining);
+    VAR tar := item.data;
+    IF (item.path.content_equals(name + std::string(".gz"))) {
+      expand_gzip(@input tar, @output expanded, @max_bytes remaining);
       tar := expanded.bytes();
-    } ELSE IF (item.path != name) {
+    } ELSE IF (item.path.content_equals(name) == FALSE) {
       THROW unsupported_archive();
     }
     IF (tar.size > remaining) {
@@ -93,20 +106,15 @@ DOC <$ The caller supplies the Debian control paragraph, including the final new
 ::read_deb FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits()),
   @max_tar_bytes SZ DEFAULT((0 AS SZ) #!!)): deb_package
 {
-  VAR members := read_ar(@input input);
-  IF (members.size() < 3 || members[0].path != "debian-binary" ||
-      members[0].data.bytes().content_equals("2.0\n") == FALSE) {
+  VAR source ar_reader :(@input input);
+  VAR member ar_member_view;
+  IF (source.next(member) == FALSE || member.path.content_equals("debian-binary") == FALSE ||
+      member.data.content_equals("2.0\n") == FALSE) {
     THROW invalid_archive();
   }
   VAR result deb_package;
-  VAR index SZ := 1;
-  LOOP WHILE (index < members.size() && members[index].path[0] == 95) DO {
-    index++;
-  }
-  IF (index == members.size()) {
-    THROW invalid_archive();
-  }
-  result.control := deb_contents(@item members[index], @name "control.tar", @limits limits, @remaining max_tar_bytes);
+  result.control := deb_contents(@item next_deb_member(@source source), @name "control.tar",
+    @limits limits, @remaining max_tar_bytes);
   VAR found BOOL;
   LOOP VALUE(file SZ) FROM(0) UNTIL(result.control.size()) DO {
     IF (deb_control_name(result.control[file].path)) {
@@ -116,13 +124,12 @@ DOC <$ The caller supplies the Debian control paragraph, including the final new
       found := TRUE;
     }
   }
-  index++;
-  LOOP WHILE (index < members.size() && members[index].path[0] == 95) DO {
-    index++;
-  }
-  IF (found == FALSE || index == members.size()) {
+  IF (found == FALSE) {
     THROW invalid_archive();
   }
-  result.files := deb_contents(@item members[index], @name "data.tar", @limits limits, @remaining max_tar_bytes);
+  result.files := deb_contents(@item next_deb_member(@source source), @name "data.tar",
+    @limits limits, @remaining max_tar_bytes);
+  // Trailing members also have to be structurally valid.
+  LOOP WHILE (source.next(member)) DO {}
   RETURN MOVE(result);
 }

@@ -22,6 +22,22 @@ PRIVATE(MODULE)
   ::uring_batch_threshold_nanoseconds STATIC U64 := (async_io_batch_idle_threshold AS U64) *? 1000000;
   ::uring_wait_readable STATIC I16 := 1; // POLLIN
   ::uring_wake_would_block STATIC I32 := -11; // EAGAIN
+  DOC <$ A cancellation follows its operation to the originating worker even
+    when a different runtime requests the interruption. $>
+  ::uring_submission INCLUDE_IF(OS_IS_LINUX) STRUCT
+  {
+    .worker VAR MUT->uring_worker;
+    .identity VAR io_uring_submission_id;
+  }
+
+  DOC <$ A readiness wait owns this node until both notifications arrive.
+    The producer links it only when the kernel rejects the removal. $>
+  ::uring_poll_removal INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED
+  {
+    .identity VAR io_uring_submission_id;
+    .next VAR MUT->uring_poll_removal;
+  }
+
   ::uring_worker_role ENUM [absent, idle, reaper, io_wait, cpu_busy];
 
   DOC <$ Matches the timeout ABI of the i386 ppoll syscall. $>
@@ -78,6 +94,7 @@ PRIVATE(MODULE)
     .last_idle_nanoseconds VAR U64;
     .batching VAR BOOL;
     .rejected VAR uring_rejections;
+    .removals VAR ATOMIC#(MUT->uring_poll_removal);
     .batch_limit VAR U32;
     .immediate_budget VAR U32;
     .activation VAR ATOMIC#U32;
@@ -136,6 +153,64 @@ PRIVATE(MODULE)
       }
     }
 
+    DOC <$ The caller serializes interruption with terminal notification.
+      The removal owns an additional registration reference through retries.
+      A rejected removal must leave an earlier rejected batch intact. $>
+    .remove_poll FUNCTION(@submission io_uring_submission_id, @request MUT& uring_poll_removal) MUT
+    {
+      VAR registration := IBC_PUN#(MUT->uring_registration)(@ADDR submission.address);
+      registration->.references.ADD#ATOMIC_ACQREL(1);
+      .processor.outstanding.ADD#ATOMIC_ACQREL(1);
+      {
+        .submitting.lock();
+        DEFER {
+          .submitting.unlock();
+        }
+        .submit_batch();
+        IF (.processor.try_remove_poll(@submission submission)) {
+          RETURN;
+        }
+        request.identity := submission;
+        request.next := .removals.LOAD#ATOMIC_RELAXED();
+        .removals.STORE#ATOMIC_RELEASE(request<-);
+      }
+      .signal();
+    }
+
+    DOC <$ The consumer retries one removal per pass. If the original poll
+      already completed, only the local removal reference needs retirement.
+      The callback runs outside the producer lock. $>
+    .retry_removal FUNCTION() MUT: SZ
+    {
+      IF (.removals.LOAD#ATOMIC_ACQUIRE()!? || .submitting.try_lock() == FALSE) {
+        RETURN 0;
+      }
+      VAR request := .removals.LOAD#ATOMIC_RELAXED();
+      VAR identity := request->.identity;
+      VAR registration := IBC_PUN#(MUT->uring_registration)(@ADDR identity.address);
+      VAR finished := registration->.references.LOAD#ATOMIC_ACQUIRE() == 1;
+      {
+        DEFER {
+          .submitting.unlock();
+        }
+        IF (finished == FALSE) {
+          .submit_batch();
+          IF (.processor.try_remove_poll(@submission identity) == FALSE) {
+            RETURN 0;
+          }
+        }
+        .removals.STORE#ATOMIC_RELEASE(request->.next);
+      }
+      IF (finished) {
+        VAR completion io_uring_completion_result;
+        completion.result := -2; // ENOENT
+        completion.is_final := TRUE;
+        .processor.notify_operation(@identity identity.address, @completion completion);
+        RETURN 1;
+      }
+      RETURN 0;
+    }
+
     DOC <$ Flushes a partial batch at a dispatch boundary. A reaper skips a busy producer and retries on its next pass. $>
     .flush_submissions FUNCTION(@wait_for_producer BOOL) MUT
     {
@@ -153,10 +228,11 @@ PRIVATE(MODULE)
       .submit_batch();
     }
 
-    DOC <$ Reports both kernel completions and terminal submission errors awaiting notification. $>
+    DOC <$ Reports kernel completions, terminal submission errors and pending poll removals. $>
     .has_completions FUNCTION() CONST: BOOL
     {
-      RETURN .processor.has_completions() || .rejected.count.LOAD#ATOMIC_ACQUIRE() != 0;
+      RETURN .processor.has_completions() || .rejected.count.LOAD#ATOMIC_ACQUIRE() != 0 ||
+        .removals.LOAD#ATOMIC_ACQUIRE()??;
     }
 
     DOC <$ Bounds the lifetime of a partial batch during continuous CPU work. An owner with pending
@@ -408,24 +484,27 @@ PRIVATE(MODULE)
     }
 
     DOC <$ External threads retain a stable submission ring. A parked owner already monitors that ring when the first external operation arrives. $>
-    .submit FUNCTION(@operation io_uring_operation_ref) MUT
+    .submit FUNCTION(@operation io_uring_operation_ref) MUT: uring_submission
     {
       VAR target := uring_submission_ring;
       VAR external := target!? || target->.driver != THIS<-;
       IF (external) { target := .workers[uring_producer_index % .workers.size()]; }
       DEFER { IF (external) { .update_waiting_role(@worker target); } }
+      VAR submission uring_submission;
+      submission.worker := target;
       target->.submitting.lock();
       DEFER { target->.submitting.unlock(); }
       IF (external == FALSE && target == uring_owner && target->.can_batch() &&
         target->.rejected.count.LOAD#ATOMIC_ACQUIRE() == 0) {
-        target->.processor.enqueue(@operation operation);
+        submission.identity := target->.processor.enqueue(@operation operation);
         IF (target->.processor.ring.queued_count() >= target->.batch_limit) {
           target->.submit_batch();
         }
-        RETURN;
+        RETURN submission;
       }
       target->.submit_batch();
-      target->.processor.submit(@operation operation);
+      submission.identity := target->.processor.submit(@operation operation);
+      RETURN submission;
     }
 
     .collect_ring FUNCTION(@ring MUT->uring_worker, @activation U32, @wait_for_consumer BOOL DEFAULT(FALSE)): SZ
@@ -450,9 +529,12 @@ PRIVATE(MODULE)
         ring->.wake_armed := FALSE;
         IF (completion.result != 0 && completion.result != uring_wake_would_block) { THROW io_uring_error::wait_failed; }
       };
-      VAR rejected := ring->.rejected.dispatch(@processor ring->.processor);
+      VAR delivered := ring->.rejected.dispatch(@processor ring->.processor);
+      IF (delivered < (uring_batch_limit AS SZ)) {
+        delivered += ring->.retry_removal();
+      }
       TRY {
-        RETURN rejected + ring->.processor.dispatch_completions(@maximum (uring_batch_limit AS SZ) - rejected, @notify notify);
+        RETURN delivered + ring->.processor.dispatch_completions(@maximum (uring_batch_limit AS SZ) - delivered, @notify notify);
       }
       CATCH DEFAULT { PANIC "Cannot dequeue io_uring completions."; }
     }

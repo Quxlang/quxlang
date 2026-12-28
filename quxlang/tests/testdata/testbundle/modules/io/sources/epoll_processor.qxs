@@ -299,7 +299,8 @@ DOC <$
     .retire_watch FUNCTION(@descriptor io_descriptor_ref) MUT
     {
       .queue.unwatch(@target descriptor);
-      .descriptors.erase(descriptor.native_handle());
+      // Completion must retire the descriptor even when allocation fails.
+      .descriptors.erase(@ARG descriptor.native_handle(), @shrink FALSE);
     }
 
     DOC <$ Releases the storage of a registration that no list holds. $>
@@ -410,8 +411,8 @@ DOC <$
         failed := entry->.next;
         IF (entry->.removed) { DELETE entry; CONTINUE; }
         VAR operation epoll_operation_ref := entry->.operation;
-        .release(@registration entry, @access access);
         operation.rearm_failed();
+        .release(@registration entry, @access access);
       };
       RETURN notified;
     }
@@ -463,7 +464,9 @@ DOC <$
       {
         IF (.arm(@descriptor registration->.descriptor, @state state, @command command, @interest interest) == FALSE)
         {
-          IF (state.first!?) { .descriptors.erase(registration->.descriptor.native_handle()); }
+          IF (state.first!?) {
+            .descriptors.erase(@ARG registration->.descriptor.native_handle(), @shrink FALSE);
+          }
           THROW epoll_error::registration_failed;
         }
       }
@@ -492,11 +495,18 @@ DOC <$
       .outstanding.STORE#ATOMIC_RELAXED(.outstanding.LOAD#ATOMIC_RELAXED() - 1);
       RETURN;
     }
+    VAR access epoll_serial_access;
+    .withdraw(@target target, @access access);
+  }
+
+  DOC <$ The caller owns the descriptor table and has excluded delivery of
+    this linked registration. A detached registration belongs to dispatch. $>
+  PRIVATE(MODULE) .withdraw FUNCTION(@target MUT->epoll_registration, @access MUT& AUTO) MUT
+  {
     VAR state MUT& epoll_descriptor_state := .descriptors.at(target->.descriptor.native_handle());
     unlink_epoll_registration(@state state, @registration target);
     // A kernel registration that remains armed for a wider interest produces at most one event, which selects no removed registration.
     IF (state.first!? && state.notifying == FALSE) { .retire_watch(@descriptor target->.descriptor); }
-    VAR access epoll_serial_access;
     .release(@registration target, @access access);
   }
 
@@ -533,7 +543,9 @@ DOC <$
     LOOP WHILE(transferred < maximum) DO
     {
       VAR capacity SZ := maximum - transferred;
-      IF (capacity > epoll_batch_capacity) { capacity := epoll_batch_capacity; }
+      IF (capacity > epoll_batch_capacity) {
+        capacity := epoll_batch_capacity;
+      }
       VAR count SZ := .queue.wait(@events batch[0]<-, @maximum capacity AS ASSUME I32,
         @timeout_milliseconds timeout_milliseconds);
       VAR index SZ;

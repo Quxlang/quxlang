@@ -50,7 +50,7 @@ PRIVATE(MODULE)
 
     .lookup FUNCTION(@ARG:id U32) MUT: MUT->http2_stream
     {
-      VAR position := .pending.find(@key id);
+      VAR position := .pending.find(id);
       IF (position == .pending.END()) {
         RETURN NULL;
       }
@@ -81,9 +81,9 @@ PRIVATE(MODULE)
       .buffered -= stream.body.size();
       IF (stream<- != .incoming<-) {
         IF (stream.sending) {
-          .writable.erase(@key stream.id);
+          .writable.erase(stream.id);
         }
-        .pending.erase(@key stream.id);
+        .pending.erase(stream.id);
         RETURN;
       }
       stream.sending := FALSE;
@@ -151,7 +151,7 @@ PRIVATE(MODULE)
         IF (previous <= 0 && stream.window > 0) {
           .writable.insert(stream.id);
         } ELSE IF (previous > 0 && stream.window <= 0) {
-          .writable.erase(@key stream.id);
+          .writable.erase(stream.id);
         }
       }
     }
@@ -290,7 +290,7 @@ PRIVATE(MODULE)
       IF (stream.window > 0) {
         .writable.insert(stream.id);
       } ELSE {
-        .writable.erase(@key stream.id);
+        .writable.erase(stream.id);
       }
       RETURN FALSE;
     }
@@ -300,7 +300,7 @@ PRIVATE(MODULE)
     {
       LOOP WHILE (.writable.empty() == FALSE && .window > 0 && output.size() < 65536) DO {
         VAR id U32 := .writable.BEGIN()->;
-        VAR stream MUT& http2_stream := .pending.at(@key id);
+        VAR stream MUT& http2_stream := .pending.at(id);
         IF (.send_body(@stream stream, @body stream.body.bytes(), @output output)) {
           .release(stream);
         }

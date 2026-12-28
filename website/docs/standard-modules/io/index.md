@@ -1,8 +1,8 @@
 # Module `io`
 
-Module `io` · source files `print.qxs`, `buffered_io.qxs`, `filesystem.qxs`, `io_descriptor_ref.qxs`, `async_runtime.qxs`, `async_controller.qxs`
+The `io` module provides [byte buffers and views](buffer-ref.md), [in-memory streams and UTF-8 conversion](byte-streams.md), files, descriptors, paths and directory operations. An `io::byte_reader` consumes a byte view. An `io::byte_writer` owns its output and can supply a view of the written bytes to a codec, file or socket.
 
-The `io` module provides paths, directory operations, file metadata, file owners, descriptors and byte ranges. The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
+The [asynchronous runtime](async-runtime.md) schedules coroutines and processes file and socket operations on its selected native backend. The [`net` module](../net/index.md) uses the same runtime for sockets.
 
 Standalone Linux, FreeBSD, OpenBSD, macOS, and Windows processors expose native event dispatch to applications that supply their own scheduling.
 

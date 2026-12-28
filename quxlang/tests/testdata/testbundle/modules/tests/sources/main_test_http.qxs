@@ -1,0 +1,18 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT http;
+IMPORT io;
+
+DOC <$ A JSON request body can supply the value of a response with status and fields. $>
+PRIVATE(MODULE) ::http_json_response DUAL_TEST
+{
+  VAR request http::request_view;
+  request.body := " { \"ok\": [true,1.20] } ";
+  VAR value := request.json_body();
+  VAR reply http::response;
+  reply.send(@status 201, @json value, % [http::response_header(@name "Location", @value "/entry")]);
+  VAR output io::byte_writer;
+  reply.encode(@output output, @head FALSE, @close FALSE);
+  TEST_ASSERT(output.bytes().content_equals(
+    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 18\r\nLocation: /entry\r\n\r\n{\"ok\":[true,1.20]}"));
+}

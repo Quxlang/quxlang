@@ -20,28 +20,20 @@ IMPORT net;
   client.connect(@endpoint endpoint);
   VAR server net::tcp_connection := listener.accept();
 
-  VAR request [5]BYTE;
-  request[0] := 'h';
-  request[1] := 'e';
-  request[2] := 'l';
-  request[3] := 'l';
-  request[4] := 'o';
-  VAR output io::buffer_ref :(@data request[&0], @size 5);
-  io::printf#("written: {size}\n")(@size client.write(@buffer output));
+  VAR request io::buffer_const_ref := "hello";
+  VAR written := client.write_bytes(@buffer_ref request);
+  io::printf#("written: {size}\n")(@size written);
 
-  // A read transfers a prefix of the requested size, so the loop continues until the request is complete.
   VAR received [5]BYTE;
-  VAR count SZ;
-  LOOP WHILE (count < 5) DO
-  {
-    VAR input io::buffer_ref :(@data received[&count], @size 5 - count);
-    count += server.read(@buffer input);
-  }
-  io::printf#("received: {count}, equal: {equal}\n")(@count count, @equal received == request);
+  VAR input io::buffer_ref :(@data received[&0], @size received.SIZE());
+  server.read_bytes(@buffer_ref input);
+  io::printf#("received: {count}, equal: {equal}\n")(@count input.size,
+    @equal input.content_equals(request));
 
   // Shutting down the sending direction delivers end of stream to the peer.
   client.shutdown(@direction net::shutdown_direction::send);
-  VAR remaining io::buffer_ref :(@data received[&0], @size 5);
-  io::printf#("read after peer shutdown: {size}\n")(@size server.read(@buffer remaining));
+  VAR count SZ;
+  server.read_bytes(@buffer_ref input, @read_count count);
+  io::printf#("read after peer shutdown: {size}\n")(@size count);
   RETURN 0;
 }

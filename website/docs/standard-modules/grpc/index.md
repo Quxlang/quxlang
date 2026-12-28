@@ -30,6 +30,8 @@ the five-byte envelope. It appends its reply to the supplied writer.
 The input is valid for the duration of the call. A handler that interprets
 fields can use the [`protobuf` module](../protobuf/index.md).
 
+The envelope and message operations use [in-memory byte streams](../io/byte-streams.md). A running server also requires the HTTP/2 transport.
+
 ## Request and response contract
 
 ```quxlang
@@ -46,7 +48,8 @@ big-endian length. The length must equal the number of message bytes that
 follow. An empty message has a five-byte envelope with all bytes set to
 zero.
 
-After HTTP validation, the response uses HTTP 200 and
+After HTTP validation, the response replaces any existing body. The new
+envelope starts at byte zero. The response uses HTTP 200 and
 `content-type: application/grpc`. The trailer carries the numeric value of
 `grpc::status`. An error discards any partial reply.
 

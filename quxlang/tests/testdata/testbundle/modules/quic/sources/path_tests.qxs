@@ -15,6 +15,7 @@ PRIVATE(MODULE) ::path_tests NAMESPACE
     TEST_ASSERT(path.can_probe(@now 1, @in_flight 0, @window 12000));
     path.sent(@number 1, @now 1);
     TEST_ASSERT(path.current == 1200 && path.reserved() == 1360);
+    TEST_ASSERT(path.deadline(@now 1) == 16001);
     TEST_ASSERT(path.can_probe(@now 10, @in_flight 0, @window 12000) == FALSE);
     TEST_ASSERT(path.can_probe(@now 11, @in_flight 0, @window 2400) == FALSE);
     TEST_ASSERT(path.reserved() == 0);

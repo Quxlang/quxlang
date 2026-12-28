@@ -49,30 +49,24 @@ only in these two types.
 | Member | Description |
 | --- | --- |
 | [`connect`](#connect) | Establishes a connection to a remote endpoint. |
-| [`read_bytes`, `write_bytes`, `write_bytes_partial`](socket-operations.md#tcp-byte-transfers) | Fill a selected read range with explicit EOF handling, write a complete source range, or write one prefix. |
+| [`read_bytes`, `read_bytes_partial`, `write_bytes`, `write_bytes_partial`](socket-operations.md#tcp-byte-transfers) | Fill a selected read range with explicit EOF handling, write a complete source range, or write one prefix. |
 | [`read`](#read) | Receives a prefix of the requested bytes. |
 | [`write`](#write) | Sends a prefix of the given bytes. |
 | [`shutdown`](#shutdown) | Disables receiving, sending, or both. |
-| [`async_connect`](#connect), [`async_read`](#read), [`async_write`](#write) | Future-returning forms of the operations. |
+| [`async_connect`](#connect) and [`submit_` operations](socket-operations.md#tcp-byte-transfers) | Submit connection and byte-transfer operations to a runtime. |
 
 The owner type forwards each connection operation to its owned reference. The
 declarations below show the owner overloads.
 
 ## Operation forms
 
-`connect`, `read`, and `write` each exist in three forms, which
-[Socket operations](socket-operations.md) specifies in full:
-
-1. A synchronous function that blocks the calling thread until the operation
-   completes and throws [`net::error`](error.md) on failure.
-2. `async_connect`, `async_read`, and `async_write` submit the operation to
-   the supplied `io::async_runtime` and return a
-   single-consumer future.
-3. `connect`, `read`, and `write` suspend a coroutine running on `io::async_runtime` until completion. The calling coroutine awaits the native operation on FreeBSD, OpenBSD, macOS and Windows or its future on Linux.
-
-The result of an operation and the `net::error` values that report its native
-failures are the same in all three forms. Forms (2) and (3) also propagate
-submission errors from the selected runtime.
+`connect`, `read` and `write` have synchronous and coroutine overloads.
+The `read` and `write` operations perform a single stream transfer.
+[Byte transfers](socket-operations.md#tcp-byte-transfers) provide
+complete operations, partial operations and explicit submission.
+`async_connect` returns a future for connection establishment.
+Native socket failures throw [`net::error`](error.md). A submitted
+operation delivers its exception through the future.
 
 ## Member functions
 
@@ -124,11 +118,9 @@ Writes report socket errors independently of the read policy.
 
 ```quxlang
 .read INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_ref) CONST: SZ                         // (1)
-.async_read INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_ref) CONST: std::future#SZ  // (2)
 .read INCLUDE_IF(kind == socket_kind::connection)
   FUNCTION(@buffer io::buffer_ref) ASYNC(AUTO& AUTO(controller_type)) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (2)
 ```
 
 Receives at most `buffer.size` bytes from the connection into the storage that
@@ -162,20 +154,16 @@ connection.
 
 ```quxlang
 .write INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@buffer io::buffer_const_ref) CONST: SZ                        // (1)
-.async_write INCLUDE_IF(kind == socket_kind::connection)
-  FUNCTION(@runtime MUT& io::async_runtime, @buffer io::buffer_const_ref) CONST: std::future#SZ  // (2)
 .write INCLUDE_IF(kind == socket_kind::connection)
   FUNCTION(@buffer io::buffer_const_ref) ASYNC(AUTO& AUTO(controller_type)) CONST
-  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (3)
+  ENABLE_IF(TYPE_HAS_MEMBER(controller_type, "io_runtime")): SZ  // (2)
 ```
 
 Sends at most `buffer.size` bytes from the storage that `buffer` designates.
 The referenced bytes are not modified.
 
 **Return value**: the number of bytes that the operating system accepted for
-transmission, which can be less than `buffer.size`. A caller that requires the
-complete range repeats the operation with a `buffer_const_ref` that covers the bytes
-not yet accepted. An empty buffer returns zero immediately without a native
+transmission, which can be less than `buffer.size`. `write_bytes` transfers the complete range. An empty buffer returns zero immediately without a native
 call.
 
 One native transfer moves at most 2,147,483,647 bytes. A native call that a

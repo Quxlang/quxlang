@@ -7,9 +7,6 @@ IMPORT system;
 DOC <$ An I/O operation completed as cancelled. $>
 ::operation_cancelled STRUCT {}
 
-DOC <$ A read reached EOF before completion without an output byte count. $>
-::unexpected_eof STRUCT {}
-
 DOC <$ A byte transfer failed. The native code identifies the failure on the issuing platform. $>
 ::transfer_failure STRUCT
 {
@@ -76,160 +73,6 @@ PRIVATE(MODULE)
   ::posix_transfer_error INCLUDE_IF(OS_IS_LINUX) FUNCTION(@size SZ): U32 { RETURN posix_transfer_size(@size (0 AS SZ) - size); }
   DOC <$ Reads the errno value that the C library recorded for the calling thread's failed transfer. $>
   ::posix_transfer_error INCLUDE_IF(OS_IS_MACOS || OS_IS_BSD) FUNCTION(@size SZ): U32 { RETURN native_posix_calls::errno_location()-> AS ASSUME U32; }
-}
-
-DOC <$
-  The buffer_ref type is a non-owning reference to a mutable byte range. The referenced storage must
-  remain alive for every operation that uses the reference. The range semantics
-  are similar to std::span#BYTE, but the representation may use a platform-specific
-  layout optimized for I/O operations. Portable code does not depend on its layout.
-  $>
-::buffer_ref STRUCT
-{
-  .data VAR MUT=>>BYTE;
-  .size VAR SZ;
-
-  DOC <$ Creates a reference to data[0..size). $>
-  .CONSTRUCTOR FUNCTION(@data MUT=>>BYTE, @size SZ)
-  {
-    .data := data;
-    .size := size;
-  }
-
-  DOC <$ Views the initialized bytes of an owner with mutable access. $>
-  .CONSTRUCTOR FUNCTION(@buffer:bytes MUT& buffer)
-  {
-    .data := bytes[&0];
-    .size := bytes.size();
-  }
-
-  DOC <$ Formats an unsigned decimal into the beginning of this range and returns its length.
-    An insufficient destination raises invalid_transfer_size before the first write. $>
-  .write_unsigned FUNCTION(@ARG:value U64) CONST: SZ
-  {
-    VAR count := decimal_size(value);
-    IF (count > .size) {
-      THROW invalid_transfer_size();
-    }
-    decimal_digits(@value value, @digits .subrange(@offset 0, @size count));
-    RETURN count;
-  }
-
-  DOC <$ Compares the contents without modifying either range. $>
-  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
-  {
-    VAR bytes buffer_const_ref := THIS;
-    RETURN bytes.content_equals(other);
-  }
-
-  DOC <$
-    The function returns a reference to size bytes at offset within this range.
-    The offset must not exceed the range size, and size must not exceed the
-    remaining bytes. These preconditions are unchecked. The returned reference
-    references the same storage without allocating or copying any bytes.
-    $>
-  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_ref
-  {
-    VAR first := .data;
-    IF (offset != 0) { first := .data[&offset]; }
-    RETURN buffer_ref(@data first, @size size);
-  }
-
-  DOC <$
-    The function returns a reference to the remaining bytes at offset within this
-    range. The offset must not exceed the range size. This precondition is
-    unchecked. An offset equal to the range size returns an empty reference.
-    $>
-  .subrange FUNCTION(@offset SZ) CONST: buffer_ref
-  {
-    RETURN .subrange(@offset offset, @size .size - offset);
-  }
-}
-
-DOC <$
-  The buffer_const_ref type is a non-owning reference that permits reading bytes. The
-  representation may use a platform-specific layout optimized for I/O operations.
-  The referenced storage remains alive for every operation using the reference.
-  $>
-::buffer_const_ref STRUCT
-{
-  .data VAR CONST=>>BYTE;
-  .size VAR SZ;
-
-  DOC <$ Creates an empty range. $>
-  .CONSTRUCTOR FUNCTION()
-  {
-  }
-
-  DOC <$ Views the initialized bytes of an owner with constant access. $>
-  .CONSTRUCTOR FUNCTION(@buffer:bytes CONST& buffer)
-  {
-    .data := bytes[&0];
-    .size := bytes.size();
-  }
-
-  DOC <$ References the bytes of a string constant, including embedded zeros. $>
-  .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
-  {
-    .data := OTHER.BEGIN();
-    .size := (OTHER.END() - OTHER.BEGIN()) AS CHECKED SZ;
-  }
-
-  DOC <$ References the bytes of an owning string through its current storage. $>
-  .CONSTRUCTOR FUNCTION(@OTHER CONST& std::string)
-  {
-    .data := OTHER.view().data();
-    .size := OTHER.size();
-  }
-
-  DOC <$ Reads the bytes of a string view without copying them. $>
-  .CONSTRUCTOR FUNCTION(@OTHER std::string_view)
-  {
-    .data := OTHER.data();
-    .size := OTHER.size();
-  }
-
-  DOC <$ Compares the lengths and contents of two ranges, stopping at the first mismatch. $>
-  .content_equals FUNCTION(@ARG:other buffer_const_ref) CONST: BOOL
-  {
-    IF (.size != other.size) {
-      RETURN FALSE;
-    }
-    LOOP VALUE(index SZ) FROM(0) UNTIL(.size) DO {
-      IF (.data[index] != other.data[index]) {
-        RETURN FALSE;
-      }
-    }
-    RETURN TRUE;
-  }
-
-  DOC <$ The constructor references data[0..size) without requiring mutable storage. $>
-  .CONSTRUCTOR FUNCTION(@data CONST=>>BYTE, @size SZ)
-  {
-    .data := data;
-    .size := size;
-  }
-
-  DOC <$ The constructor converts a mutable reference into a constant reference to the same range. $>
-  .CONSTRUCTOR FUNCTION(@OTHER CONST& buffer_ref)
-  {
-    .data := OTHER.data;
-    .size := OTHER.size;
-  }
-
-  DOC <$ The function returns a reference to size bytes at offset. The offset and size remain within this range; these preconditions are unchecked. $>
-  .subrange FUNCTION(@offset SZ, @size SZ) CONST: buffer_const_ref
-  {
-    VAR first := .data;
-    IF (offset != 0) { first := .data[&offset]; }
-    RETURN buffer_const_ref(@data first, @size size);
-  }
-
-  DOC <$ The function returns a reference to the remaining bytes at offset. The offset does not exceed the range size; this precondition is unchecked. $>
-  .subrange FUNCTION(@offset SZ) CONST: buffer_const_ref
-  {
-    RETURN .subrange(@offset offset, @size .size - offset);
-  }
 }
 
 ::java_file INCLUDE_IF(ARCH_IS_JVM)
@@ -484,11 +327,7 @@ DOC <$ References an open native file descriptor or Windows file handle. The cal
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
@@ -497,11 +336,7 @@ DOC <$ References an open native file descriptor or Windows file handle. The cal
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -510,11 +345,7 @@ DOC <$ References an open native file descriptor or Windows file handle. The cal
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_partial_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -523,11 +354,7 @@ DOC <$ References an open native file descriptor or Windows file handle. The cal
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
@@ -676,11 +503,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
@@ -689,11 +512,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -702,11 +521,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_partial_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -715,11 +530,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file THIS, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file THIS, @request request);
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>
@@ -909,11 +720,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file .native_ref, @request request);
   }
 
   DOC <$ The read fills the selected destination or stops at EOF and initializes read_count. The function allocates and returns the completed buffer. $>
@@ -922,11 +729,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file .native_ref, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -935,11 +738,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, ...PACK_TYPES(options)))): buffer
   {
     VAR request := file_partial_transfer(...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file .native_ref, @request request);
   }
 
   DOC <$ The operation reads one available prefix and applies the standard EOF and output-count contract. $>
@@ -948,11 +747,7 @@ DOC <$
       && IS_FUNCTUM_CALLABLE_WITH(file_partial_transfer, @read_count WRITE& SZ, ...PACK_TYPES(options))): buffer
   {
     VAR request := file_partial_transfer(@read_count read_count, ...FORWARD PACK(options));
-    VAR bytes buffer;
-    bytes.resize(request.count.allocation_size(@available 0));
-    VAR transferred := transfer_file_bytes#(@writing FALSE)(@file .native_ref, @buffer_ref buffer_ref(@buffer bytes), @request request);
-    bytes.resize(transferred);
-    RETURN MOVE(bytes);
+    RETURN read_file_buffer(@file .native_ref, @request request);
   }
 
   DOC <$ The write_bytes function completes the source range and returns its size. The source remains valid through completion. $>

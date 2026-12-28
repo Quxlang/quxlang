@@ -1,6 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT io;
+IMPORT net;
 
 PRIVATE(MODULE) ::transport_tests NAMESPACE
 {
@@ -156,26 +157,63 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
 
 PRIVATE(MODULE) ::transport_tests NAMESPACE
 {
+  ::empty_state STRUCT
+  {
+  }
+
+  ::failed_timer STRUCT
+  {
+    .delay FUNCTION(@milliseconds U32) ASYNC MUT
+    {
+      THROW io::async_error::submission_failed;
+    }
+  }
+
+  DOC <$ A timer failure interrupts a receive even if the peer never sends
+    another datagram. The original exception reaches the receiver. $>
+  ::timer_failure UNIT_TEST
+  {
+    VAR local net::endpoint;
+    VAR address net::ipv4_address;
+    address.data[0] := 127;
+    address.data[3] := 1;
+    local.address := net::ip_address(@OTHER address);
+    VAR owner net::udp_session :(@address local.address);
+    owner.bind(@endpoint local);
+    VAR socket := owner.reference();
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR failures io::operation_group;
+    VAR bytes [1]BYTE;
+    VAR receive := ON(runtime) RUN socket.receive(@group failures, @buffer io::buffer_ref(@data bytes[&0], @size 1));
+    VAR timers failed_timer;
+    VAR state dispatcher#empty_state :(@limits limits(), @maximum 1);
+    VAR timer := ON(runtime) RUN process_timeouts(@state state, @socket socket, @timers timers, @operations failures);
+    timer.get();
+    TRY {
+      receive.get();
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& io::async_error {
+      TEST_ASSERT(reason == io::async_error::submission_failed);
+    }
+  }
+
   ::negotiated_idle_timeout UNIT_TEST
   {
     VAR timer idle_timer;
     timer.received(100);
     timer.negotiate(0);
-    TEST_ASSERT(timer.expired(@now 100000, @probe_timeout 50) == FALSE);
+    TEST_ASSERT(timer.deadline(@probe_timeout 50) == no_deadline);
     timer.negotiate(500);
     timer.negotiate(1000);
-    TEST_ASSERT(timer.expired(@now 599, @probe_timeout 50) == FALSE);
-    TEST_ASSERT(timer.expired(@now 600, @probe_timeout 50));
+    TEST_ASSERT(timer.deadline(@probe_timeout 50) == 600);
     timer.negotiate(100);
     timer.received(1000);
     timer.sent(1100);
     timer.sent(1180);
-    TEST_ASSERT(timer.expired(@now 1249, @probe_timeout 50) == FALSE);
-    TEST_ASSERT(timer.expired(@now 1250, @probe_timeout 50));
+    TEST_ASSERT(timer.deadline(@probe_timeout 50) == 1250);
     timer.received(1300);
     timer.sent(1380);
-    TEST_ASSERT(timer.expired(@now 1479, @probe_timeout 10) == FALSE);
-    TEST_ASSERT(timer.expired(@now 1480, @probe_timeout 10));
+    TEST_ASSERT(timer.deadline(@probe_timeout 10) == 1480);
   }
 
   DOC <$ A retransmission omits the cancelled stream. A delayed acknowledgement
@@ -204,7 +242,7 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
     TEST_ASSERT(delivery.select(@now 2, @ack_delay 25).has_value() == FALSE);
     delivery.cancel_stream(4);
     TEST_ASSERT(delivery.in_flight == 90);
-    TEST_ASSERT(delivery.outstanding.contains(@key 4) == FALSE);
+    TEST_ASSERT(delivery.outstanding.contains(4) == FALSE);
     VAR retry := delivery.select(@now 1100, @ack_delay 25).value();
     TEST_ASSERT(table.write(@id 12, @data "new", @fin TRUE, @limits bounds, @delivery delivery));
     VAR reader io::byte_reader :(@input delivery.pending.slots[retry].frames.bytes());
@@ -228,9 +266,9 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
     VAR late io::byte_reader :(@input "\0\0\0\0");
     delivery.acknowledge(@reader late, @epoch level::application, @space space, @peer table.peer, @now 1110);
     TEST_ASSERT(delivery.in_flight == 0);
-    TEST_ASSERT(delivery.outstanding.contains(@key 0) == FALSE);
-    TEST_ASSERT(delivery.outstanding.contains(@key 8) == FALSE);
-    TEST_ASSERT(delivery.outstanding.contains(@key 12));
+    TEST_ASSERT(delivery.outstanding.contains(0) == FALSE);
+    TEST_ASSERT(delivery.outstanding.contains(8) == FALSE);
+    TEST_ASSERT(delivery.outstanding.contains(12));
     table.reclaim(@limits bounds, @delivery delivery);
     TEST_ASSERT(table.is_retired(0) && table.is_retired(8));
     TEST_ASSERT(table.is_retired(12) == FALSE);
@@ -380,7 +418,11 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
     state.sent(@id retry.value(), @number space.next_number, @size 1200, @now 55);
     space.next_number++;
     TEST_ASSERT(state.select(@now 60, @ack_delay 25).has_value() == FALSE);
-    VAR probe := state.select(@now 250, @ack_delay 25);
+    VAR candidate probe_candidate;
+    VAR deadline := state.probe_deadline(@ack_delay 25, @candidate candidate);
+    TEST_ASSERT(deadline > 60 && deadline <= 250);
+    TEST_ASSERT(state.select(@now deadline - 1, @ack_delay 25).has_value() == FALSE);
+    VAR probe := state.select(@now deadline, @ack_delay 25);
     TEST_ASSERT(probe.value() == retry.value());
     state.sent(@id probe.value(), @number space.next_number, @size 1200, @now 250);
     space.next_number++;
@@ -525,14 +567,14 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
     TEST_ASSERT(delivery.select(@now 2, @ack_delay 25).has_value() == FALSE);
     delivery.cancel_stream(4);
     TEST_ASSERT(delivery.in_flight == 6000 && delivery.queued == 42);
-    TEST_ASSERT(delivery.outstanding.contains(@key 4) == FALSE);
+    TEST_ASSERT(delivery.outstanding.contains(4) == FALSE);
     VAR ack [6]BYTE :[9, 0, 1, 3, 1, 3];
     LOOP VALUE(copy SZ) FROM(0) UNTIL(2) DO {
       VAR reader io::byte_reader :(@input io::buffer_const_ref(@data ack[&0], @size 6));
       delivery.acknowledge(@reader reader, @epoch level::application, @space space, @peer peer, @now 10);
     }
     TEST_ASSERT(delivery.in_flight == 0 && delivery.queued == 14);
-    TEST_ASSERT(delivery.outstanding.contains(@key 0));
+    TEST_ASSERT(delivery.outstanding.contains(0));
     delivery.cancel_stream(0);
     TEST_ASSERT(delivery.queued == 0 && delivery.select(@now 20, @ack_delay 25).has_value() == FALSE);
   }
@@ -599,7 +641,7 @@ PRIVATE(MODULE) ::transport_tests NAMESPACE
     table.stop(@id 4, @code 21, @delivery delivery, @limits bounds);
     table.stop(@id 4, @code 21, @delivery delivery, @limits bounds);
     TEST_ASSERT(delivery.pending.size() == 1);
-    TEST_ASSERT(delivery.outstanding.contains(@key 4));
+    TEST_ASSERT(delivery.outstanding.contains(4));
     VAR reader io::byte_reader :(@input delivery.pending.slots[delivery.select(@now 0, @ack_delay 25).value()].frames.bytes());
     TEST_ASSERT(read_integer(reader) == 4);
     TEST_ASSERT(read_integer(reader) == 4);

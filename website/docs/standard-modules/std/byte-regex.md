@@ -141,12 +141,11 @@ alternative.
 **Return value**: The number of nonoverlapping matches that the
 [matching rules](#matching-rules) produce.
 
-**Complexity**: The function allocates working storage proportional to the
-number of program states. Each search examines the input bytes from its
-start offset until no active state can extend or precede the selected match,
-or until the end of the input. The work for each input byte is proportional to
-the number of active states, which does not exceed the number of program
-states.
+The automaton scans backwards. Each state retains the furthest matching
+end position and the number of matches that follow it. The scan visits
+each state at most once per input position, including transitions that
+skip optional elements. For `m` program states and `n` input bytes, the
+worst-case time is `O((n + 1) m)` and the working storage is `O(m)`.
 
 ### `replace`
 
@@ -163,8 +162,15 @@ matched bytes. An empty replacement deletes every match.
 outside the matches, in order, with the bytes of `replacement` in place of
 each match. `input` is unchanged.
 
-**Complexity**: The search cost of [`count`](#count) applies. The function
-reserves `input.size()` bytes for the result before the first search.
+The backward scan groups equal-length candidates at evenly spaced starts.
+A window holds a bounded number of these runs. The matcher saves the active
+states at window boundaries and visits the windows in forward order to
+select nonoverlapping matches. A window covered by an earlier match needs
+no replay. The matcher scans each input position at most twice.
+
+For `m` program states and `n` input bytes, the working storage excluding
+the result is `O(m + sqrt(m (n + 1)))`. The time bound for [`count`](#count)
+applies, plus time linear in the result size.
 
 ## Example
 

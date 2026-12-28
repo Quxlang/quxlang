@@ -98,6 +98,10 @@ integer is rejected with the message
 **Complexity**: (1) is constant. (2) is linear in the number of limbs of the
 value. (3) is linear in the number of digits of the literal.
 
+Addition and multiplication reserve space for a possible carry before
+writing existing limbs. If allocation fails, the original value and sign
+are preserved.
+
 ### `add`
 
 ```quxlang

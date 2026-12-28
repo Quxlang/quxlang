@@ -10,14 +10,14 @@ IMPORT std;
   stock.insert(@key (10 AS I32), @value (7 AS I32));
   stock[20 AS I32] := 2;
   VAR inserted BOOL := stock.insert_or_assign(@key (10 AS I32), @value (9 AS I32));
-  stock.erase(@key 30);
+  stock.erase(30);
   LOOP INDEX(item) VALUE(quantity) IN(stock) DO
   {
     io::printf#("item {item}: {quantity}\n")(@item item, @quantity quantity);
   };
   TRY
   {
-    stock.at(@key 30);
+    stock.at(30);
   }
   CATCH error CONST& std::container_error
   {

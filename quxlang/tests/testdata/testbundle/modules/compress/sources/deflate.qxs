@@ -138,8 +138,9 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Each literal uses at most nine bits. A match uses at most 31 bits for at least
-    four bytes. The header and end symbol occupy ten bits. The final four-byte store
-    can extend three bytes beyond the compressed data. $>
+    four bytes. The header and end symbol occupy ten bits and
+    the preceding block can supply seven pending bits. The final four-byte
+    store can extend three bytes beyond the compressed data. $>
   ::deflate_capacity FUNCTION(@ARG:size SZ): SZ
   {
     RETURN size +? (size / 8) +? 6;
@@ -153,9 +154,22 @@ DOC <$ Appends a raw RFC 1951 stream without a wrapper or checksum. A slot
 ::write_deflate FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
 {
   VAR bits deflate_bits;
+  write_deflate_block(@input input, @output output, @bits bits, @final TRUE);
+}
+
+DOC <$ Block boundaries preserve pending bits. Each block uses an independent
+  match table so the caller can release the preceding input and output ranges. $>
+PRIVATE(MODULE) ::write_deflate_block FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @bits MUT& deflate_bits, @final BOOL)
+{
   VAR start := output.size();
+  bits.written := 0;
   bits.output := output.extend_for_overwrite(deflate_capacity(input.size)).data;
-  bits.put(@bits 3, @count 3);
+  IF (final) {
+    bits.put(@bits 3, @count 3);
+  } ELSE {
+    bits.put(@bits 2, @count 3);
+  }
   VAR positions [4096]U16;
   VAR position SZ;
   LOOP WHILE (input.size - position >= 4) DO {
@@ -203,8 +217,9 @@ DOC <$ Appends a raw RFC 1951 stream without a wrapper or checksum. A slot
     position++;
   }
   bits.put(@bits 0, @count 7);
+  bits.output := NULL;
   output.truncate(start + bits.written);
-  IF (bits.used != 0) {
+  IF (final && bits.used != 0) {
     output.write_byte(bits.pending AS CHECKED U8 AS BYTE);
   }
 }

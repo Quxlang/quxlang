@@ -1,6 +1,6 @@
 # `io::buffer_ref`, `io::buffer_const_ref`, and `io::transfer_result`
 
-Module `io` · source file `filesystem.qxs`
+Module `io` · source files `byte_transfer.qxs` and `filesystem.qxs`
 
 `io::buffer_ref` is a non-owning reference to a contiguous range of mutable
 bytes. Its range semantics are similar to `std::span#BYTE`, but its representation

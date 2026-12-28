@@ -73,9 +73,9 @@ DOC <$ The hash-radix table manages one stable record per unique key.
     RETURN .insert(MOVE(key));
   }
 
-  .erase FUNCTION(@ARG:key CONST& T) MUT: BOOL
+  .erase FUNCTION(@ARG:key CONST& T, @shrink BOOL DEFAULT(TRUE)) MUT: BOOL
   {
-    RETURN .table.erase(key);
+    RETURN .table.erase(@ARG key, @shrink shrink);
   }
 
   .contains FUNCTION(@ARG:key CONST& T) CONST: BOOL

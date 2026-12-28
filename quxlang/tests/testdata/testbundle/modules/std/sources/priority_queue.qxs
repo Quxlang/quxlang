@@ -48,8 +48,12 @@ DOC <$ A binary heap puts the greatest value under the three-way comparison
 
   .reserve FUNCTION(@ARG:count SZ) MUT
   {
+    IF (count <= .values.capacity()) {
+      RETURN;
+    }
+    VAR replacement := .values.allocate_growth(count);
     TRY {
-      .values.reserve(count);
+      .values.relocate_into(replacement);
     } CATCH DEFAULT {
       .repair();
       RETHROW;
@@ -64,8 +68,9 @@ DOC <$ A binary heap puts the greatest value under the three-way comparison
 
   .push FUNCTION(@ARG:value T) MUT
   {
+    .reserve(.values.size() +? 1);
+    .values.emplace_back(@OTHER MOVE(value));
     TRY {
-      .values.emplace_back(@OTHER MOVE(value));
       push_heap(@range .values, @compare .order);
     } CATCH DEFAULT {
       .repair();

@@ -1,6 +1,5 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT process;
 IMPORT std;
 
 PRIVATE(MODULE) ::valid_name FUNCTION(@ARG:name std::string_view): BOOL
@@ -183,14 +182,10 @@ DOC <$ Owns the declarations for one command. Options and positional
   {
     VAR state scanner :(@root THIS);
     VAR index SZ := 1;
-    VAR count := process::arguments::count();
+    VAR count := RUNTIME_MODULE::command_argument_count();
     LOOP WHILE (index < count) DO {
-      STATIC_IF(ARCH_IS_JVM) {
-        VAR token := process::arguments::at(@index index);
-        state.consume(@text token);
-      } STATIC_ELSE {
-        state.consume(@text process::arguments::view_at(@index index));
-      }
+      VAR token := RUNTIME_MODULE::command_argument_text(@index index);
+      state.consume(@text token);
       IF (state.parsed.help.has_value()) {
         BREAK;
       }

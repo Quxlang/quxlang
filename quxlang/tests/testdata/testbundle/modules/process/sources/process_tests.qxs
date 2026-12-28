@@ -250,7 +250,7 @@ PRIVATE(MODULE) ::process_tests INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_B
     VAR position SZ;
     LOOP WHILE (position < output.size()) DO {
       VAR bytes := io::buffer_ref(@buffer output).subrange(@offset position);
-      VAR read := child.standard_output.submit_read(@runtime runtime, @buffer bytes);
+      VAR read := child.standard_output.submit_read_bytes_partial(@runtime runtime, @buffer_ref bytes);
       VAR count := read.get();
       TEST_ASSERT(count != 0);
       position += count;
@@ -422,6 +422,37 @@ PRIVATE(MODULE) ::pipe_tests INCLUDE_IF(supported) NAMESPACE
     VAR count SZ;
     reader.read_bytes(@buffer_ref destination, @read_count count);
     RETURN count;
+  }
+
+  ::submitted_stream_ranges UNIT_TEST
+  {
+    VAR channel pipe;
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR count SZ;
+    VAR first := channel.reader.submit_read_bytes(@runtime runtime, @exact_bytes 2, @read_count count);
+    VAR payload io::buffer;
+    payload.push_back(97 AS BYTE);
+    payload.push_back(98 AS BYTE);
+    VAR sending := channel.writer.submit_write_bytes(@runtime runtime, @buffer MOVE(payload));
+    TEST_ASSERT(sending.get() == 2);
+    VAR bytes := first.get();
+    TEST_ASSERT(count == 2 && io::buffer_const_ref(@buffer bytes).content_equals("ab"));
+
+    VAR data [2]BYTE;
+    VAR destination io::buffer_ref :(@data data[&0], @size data.SIZE());
+    VAR second := channel.reader.submit_read_bytes(@runtime runtime, @buffer_ref destination, @read_count count);
+    TEST_ASSERT(channel.writer.write_bytes_partial(@buffer_ref "c") == 1);
+    channel.writer.close();
+    TEST_ASSERT(SAME_TYPES(DECLTYPE(second)::value_type, VOID));
+    second.get();
+    TEST_ASSERT(count == 1 && data[0] == 99);
+    VAR last := channel.reader.submit_read_bytes_partial(@runtime runtime, @max_bytes 8, @read_count count);
+    TEST_ASSERT(last.get().empty() && count == 0);
+    TRY {
+      channel.reader.read_bytes(@exact_bytes 1);
+      TEST_ASSERT(FALSE);
+    } CATCH ended CONST& io::unexpected_eof {
+    }
   }
 
   ::read_contract UNIT_TEST

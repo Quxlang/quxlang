@@ -232,9 +232,11 @@ PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) NAM
 
 PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
 {
-  ::endpoint TEMPLATE(@writing VALUE BOOL) STRUCT MOVE_ONLY
+  DOC <$ A transfer captures the file reference by value. Moving the endpoint
+    while the operation is outstanding preserves the descriptor identity. $>
+  ::pipe_reference TEMPLATE(@writing VALUE BOOL) STRUCT
   {
-    PRIVATE(MODULE) .owner VAR io::file;
+    .file VAR io::file_ref;
 
     .io_operation INCLUDE_IF(OS_IS_WINDOWS == FALSE) FUNCTION(@callee AUTO, @runtime MUT& io::async_runtime, @KWARGS:arguments ...) SYNC CONST: AUTO
     {
@@ -244,19 +246,19 @@ PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
     .read INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing == FALSE)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer:bytes io::buffer_ref) SYNC CONST: AUTO
     {
-      RETURN read_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+      RETURN read_operation(@runtime runtime, @descriptor .file.descriptor, @bytes bytes);
     }
 
     .write_bytes_partial INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) SYNC CONST: AUTO
     {
-      RETURN write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
+      RETURN write_operation(@runtime runtime, @descriptor .file.descriptor, @bytes bytes);
     }
 
     .write_bytes INCLUDE_IF(OS_IS_WINDOWS == FALSE && writing)
       FUNCTION(@io_runtime:runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) SYNC CONST: AUTO
     {
-      RETURN write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes, @complete TRUE);
+      RETURN write_operation(@runtime runtime, @descriptor .file.descriptor, @bytes bytes, @complete TRUE);
     }
 
     DOC <$ A nonempty destination receives one available prefix, or zero at EOF. $>
@@ -264,83 +266,163 @@ PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
     {
       STATIC_IF(OS_IS_WINDOWS) {
         VAR count SZ;
-        RETURN .owner.read_bytes_partial(@buffer_ref bytes, @offset 0, @read_count count);
+        RETURN .file.read_bytes_partial(@buffer_ref bytes, @offset 0, @read_count count);
       } STATIC_ELSE {
-        VAR request transfer#(@writing FALSE) :(@descriptor .descriptor(), @bytes bytes);
+        VAR request transfer#(@writing FALSE) :(@descriptor .file.descriptor, @bytes bytes);
         RETURN request.execute();
       }
-    }
-
-    .submit_read INCLUDE_IF(writing == FALSE)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer:bytes io::buffer_ref) CONST: std::future#SZ
-    {
-      STATIC_IF(OS_IS_WINDOWS) {
-        RETURN ON(runtime) RUN read_pipe(@file .owner.reference(), @bytes bytes);
-      } STATIC_ELSE {
-        RETURN io::submit_operation#read_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes);
-      }
-    }
-
-    PRIVATE(CLASS) .receive INCLUDE_IF(writing == FALSE)
-      FUNCTION(@bytes io::buffer_ref, @request io::byte_count, @partial BOOL) AUTOASYNC CONST: SZ
-    {
-      bytes.size := request.prefix(@available bytes.size);
-      VAR total SZ;
-      LOOP WHILE (total < bytes.size) DO {
-        VAR count := .read(@buffer bytes.subrange(@offset total));
-        IF (count == 0) {
-          request.require_eof_allowed();
-          BREAK;
-        }
-        total += count;
-        IF (partial) {
-          BREAK;
-        }
-      }
-      request.finish_read(@transferred total);
-      RETURN total;
-    }
-
-    .read_bytes INCLUDE_IF(writing == FALSE)
-      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
-      ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): VOID
-    {
-      VAR request := io::transfer_count(...FORWARD PACK(limits));
-      .receive(@bytes bytes, @request request, @partial FALSE);
-    }
-
-    .read_bytes INCLUDE_IF(writing == FALSE)
-      FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
-      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): VOID
-    {
-      VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
-      .receive(@bytes bytes, @request request, @partial FALSE);
-    }
-
-    .read_bytes_partial INCLUDE_IF(writing == FALSE)
-      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
-      ENABLE_IF(PACK_CONTAINS(limits, "read_count") == FALSE && IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
-    {
-      VAR request := io::transfer_count(...FORWARD PACK(limits));
-      RETURN .receive(@bytes bytes, @request request, @partial TRUE);
-    }
-
-    .read_bytes_partial INCLUDE_IF(writing == FALSE)
-      FUNCTION(@read_count WRITE& SZ, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
-      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, @read_count WRITE& SZ, ...PACK_TYPES(limits))): SZ
-    {
-      VAR request := io::transfer_count(@read_count read_count, ...FORWARD PACK(limits));
-      RETURN .receive(@bytes bytes, @request request, @partial TRUE);
     }
 
     .write_bytes_partial INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
     {
       STATIC_IF(OS_IS_WINDOWS) {
-        RETURN .owner.write_bytes_partial(@buffer_ref bytes, @offset 0);
+        RETURN .file.write_bytes_partial(@buffer_ref bytes, @offset 0);
       } STATIC_ELSE {
-        VAR request transfer#(@writing TRUE) :(@descriptor .descriptor(), @bytes bytes);
+        VAR request transfer#(@writing TRUE) :(@descriptor .file.descriptor, @bytes bytes);
         RETURN request.execute();
       }
+    }
+
+    .write_bytes INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN .file.write_bytes(@buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        VAR request transfer#(@writing TRUE) :(@descriptor .file.descriptor, @bytes bytes, @complete TRUE);
+        RETURN request.execute();
+      }
+    }
+  }
+
+  ::write_owned TEMPLATE(@partial VALUE BOOL)
+    FUNCTION(@output pipe_reference#(@writing TRUE), @bytes io::buffer) ASYNC: SZ
+  {
+    STATIC_IF (partial) {
+      RETURN output.write_bytes_partial(@buffer_ref io::buffer_const_ref(@buffer bytes));
+    } STATIC_ELSE {
+      RETURN output.write_bytes(@buffer_ref io::buffer_const_ref(@buffer bytes));
+    }
+  }
+
+  ::endpoint TEMPLATE(@writing VALUE BOOL) STRUCT MOVE_ONLY
+  {
+    PRIVATE(MODULE) .owner VAR io::file;
+
+    PRIVATE(CLASS) .reference FUNCTION() CONST: pipe_reference#(@writing writing)
+    {
+      VAR result pipe_reference#(@writing writing);
+      result.file := .owner.reference();
+      RETURN result;
+    }
+
+    DOC <$ A nonempty destination receives one available prefix, or zero at EOF. $>
+    .read INCLUDE_IF(writing == FALSE) FUNCTION(@buffer:bytes io::buffer_ref) AUTOASYNC CONST: SZ
+    {
+      RETURN .reference().read(@buffer bytes);
+    }
+
+    .read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): VOID
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN io::stream_read#(@partial FALSE)::into(@input .reference(), @buffer_ref bytes, @request request);
+    }
+
+    .read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF((PACK_CONTAINS(limits, "max_bytes") || PACK_CONTAINS(limits, "exact_bytes")) &&
+        IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): io::buffer
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN io::stream_read#(@partial FALSE)::allocated(@input .reference(), @request request);
+    }
+
+    .read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): SZ
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN io::stream_read#(@partial TRUE)::into(@input .reference(), @buffer_ref bytes, @request request);
+    }
+
+    .read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@KWARGS:limits ...) AUTOASYNC CONST
+      ENABLE_IF((PACK_CONTAINS(limits, "max_bytes") || PACK_CONTAINS(limits, "exact_bytes")) &&
+        IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): io::buffer
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN io::stream_read#(@partial TRUE)::allocated(@input .reference(), @request request);
+    }
+
+    .submit_read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) SYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): std::future#VOID
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN ON(runtime) RUN io::stream_read#(@partial FALSE)::into(@input .reference(), @buffer_ref bytes, @request request);
+    }
+
+    .submit_read_bytes INCLUDE_IF(writing == FALSE)
+      FUNCTION(@runtime MUT& io::async_runtime, @KWARGS:limits ...) SYNC CONST
+      ENABLE_IF((PACK_CONTAINS(limits, "max_bytes") || PACK_CONTAINS(limits, "exact_bytes")) &&
+        IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): std::future#io::buffer
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN ON(runtime) RUN io::stream_read#(@partial FALSE)::allocated(@input .reference(), @request request);
+    }
+
+    .submit_read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_ref, @KWARGS:limits ...) SYNC CONST
+      ENABLE_IF(IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): std::future#SZ
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN ON(runtime) RUN io::stream_read#(@partial TRUE)::into(@input .reference(), @buffer_ref bytes, @request request);
+    }
+
+    .submit_read_bytes_partial INCLUDE_IF(writing == FALSE)
+      FUNCTION(@runtime MUT& io::async_runtime, @KWARGS:limits ...) SYNC CONST
+      ENABLE_IF((PACK_CONTAINS(limits, "max_bytes") || PACK_CONTAINS(limits, "exact_bytes")) &&
+        IS_FUNCTUM_CALLABLE_WITH(io::transfer_count, ...PACK_TYPES(limits))): std::future#io::buffer
+    {
+      VAR request := io::transfer_count(...FORWARD PACK(limits));
+      RETURN ON(runtime) RUN io::stream_read#(@partial TRUE)::allocated(@input .reference(), @request request);
+    }
+
+    .write_bytes INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    {
+      RETURN .reference().write_bytes(@buffer_ref bytes);
+    }
+
+    .write_bytes INCLUDE_IF(writing) FUNCTION(@buffer:bytes io::buffer) AUTOASYNC CONST: SZ
+    {
+      RETURN .write_bytes(@buffer_ref io::buffer_const_ref(@buffer bytes));
+    }
+
+    .submit_write_bytes INCLUDE_IF(writing)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) CONST: std::future#SZ
+    {
+      STATIC_IF(OS_IS_WINDOWS) {
+        RETURN runtime.submit_write_bytes(@descriptor .descriptor(), @buffer_ref bytes, @offset 0);
+      } STATIC_ELSE {
+        RETURN io::submit_operation#write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes, @complete TRUE);
+      }
+    }
+
+    .submit_write_bytes INCLUDE_IF(writing)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer:bytes io::buffer) CONST: std::future#SZ
+    {
+      RETURN ON(runtime) RUN write_owned#(@partial FALSE)(@output .reference(), @bytes MOVE(bytes));
+    }
+
+    .write_bytes_partial INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    {
+      RETURN .reference().write_bytes_partial(@buffer_ref bytes);
+    }
+
+    .write_bytes_partial INCLUDE_IF(writing) FUNCTION(@buffer:bytes io::buffer) AUTOASYNC CONST: SZ
+    {
+      RETURN .write_bytes_partial(@buffer_ref io::buffer_const_ref(@buffer bytes));
     }
 
     .submit_write_bytes_partial INCLUDE_IF(writing)
@@ -353,24 +435,10 @@ PRIVATE(MODULE) ::native INCLUDE_IF(supported) NAMESPACE
       }
     }
 
-    .write_bytes INCLUDE_IF(writing) FUNCTION(@buffer_ref:bytes io::buffer_const_ref) AUTOASYNC CONST: SZ
+    .submit_write_bytes_partial INCLUDE_IF(writing)
+      FUNCTION(@runtime MUT& io::async_runtime, @buffer:bytes io::buffer) CONST: std::future#SZ
     {
-      STATIC_IF(OS_IS_WINDOWS) {
-        RETURN .owner.write_bytes(@buffer_ref bytes, @offset 0);
-      } STATIC_ELSE {
-        VAR request transfer#(@writing TRUE) :(@descriptor .descriptor(), @bytes bytes, @complete TRUE);
-        RETURN request.execute();
-      }
-    }
-
-    .submit_write_bytes INCLUDE_IF(writing)
-      FUNCTION(@runtime MUT& io::async_runtime, @buffer_ref:bytes io::buffer_const_ref) CONST: std::future#SZ
-    {
-      STATIC_IF(OS_IS_WINDOWS) {
-        RETURN runtime.submit_write_bytes(@descriptor .descriptor(), @buffer_ref bytes, @offset 0);
-      } STATIC_ELSE {
-        RETURN io::submit_operation#write_operation(@runtime runtime, @descriptor .descriptor(), @bytes bytes, @complete TRUE);
-      }
+      RETURN ON(runtime) RUN write_owned#(@partial TRUE)(@output .reference(), @bytes MOVE(bytes));
     }
 
     .is_open FUNCTION() CONST: BOOL

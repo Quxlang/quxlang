@@ -26,15 +26,11 @@ PRIVATE(MODULE)
     FUNCTION(@entry MUT& io_uring_submission_entry, @descriptor io_descriptor_ref, @buffer CONST& AUTO,
       @offset U64, @polling BOOL DEFAULT(FALSE))
   {
-    entry.descriptor := descriptor.native_handle();
-    IF (polling)
-    {
-      entry.opcode := 6; // IORING_OP_POLL_ADD
-      STATIC_IF(writing) { entry.operation_flags := 4; } // POLLOUT
-      STATIC_ELSE { entry.operation_flags := 1; } // POLLIN
-      STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
+    IF (polling) {
+      prepare_uring_poll(@entry entry, @descriptor descriptor, @writing writing);
       RETURN;
     }
+    entry.descriptor := descriptor.native_handle();
     STATIC_IF(writing) { entry.opcode := 23; } // IORING_OP_WRITE
     STATIC_ELSE { entry.opcode := 22; } // IORING_OP_READ
     entry.address.value := IBC_GETADDR(@PTR buffer.data);

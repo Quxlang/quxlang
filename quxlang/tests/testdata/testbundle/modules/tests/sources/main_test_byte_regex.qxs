@@ -25,6 +25,10 @@ IMPORT std;
     check(@pattern "ab|abc", @input "zabcab", @count 2, @expected "zXX");
     check(@pattern "a.*z|b", @input "abcz", @count 1, @expected "X");
     check(@pattern "a.*z|b", @input "abc", @count 1, @expected "aXc");
+    check(@pattern "ab|bcd|c", @input "abcd", @count 2, @expected "XXd");
+    check(@pattern "a|a*b", @input "aaaaabaaa", @count 4, @expected "XXXX");
+    check(@pattern "a?a?a?b|a", @input "aaaab", @count 2, @expected "XX");
+    check(@pattern "|ab|b", @input "aba", @count 3, @expected "XXaX");
     check(@pattern "[a-c]+", @input "cabdzab", @count 2, @expected "XdzX");
     check(@pattern "[^>]*>", @input "<abc>def>", @count 2, @expected "XX");
     check(@pattern "ab?c", @input "abcacc", @count 2, @expected "XXc");
@@ -33,11 +37,28 @@ IMPORT std;
     check(@pattern "a+a+b", @input "aaab", @count 1, @expected "X");
     check(@pattern "", @input "ab", @count 3, @expected "XaXbX");
     check(@pattern "a*", @input "aaab", @count 3, @expected "XXbX");
+    check(@pattern "a*", @input "aaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaabaaaaab",
+      @count 25, @expected "XXbXXbXXbXXbXXbXXbXXbXXbXXbXXbXXbXXbX");
     check(@pattern "ab|", @input "aba", @count 3, @expected "XXaX");
     check(@pattern ".", @input "a\nb", @count 2, @expected "X\nX");
     check(@pattern "\\|[^|]+\\|", @input "|abc||def|", @count 2, @expected "XX");
     check(@pattern "\\[\\]\\+\\?", @input "[]+?", @count 1, @expected "X");
     check(@pattern "\\n", @input "\n", @count 1, @expected "X");
+  }
+
+  ::overlapping_suffixes UNIT_TEST
+  {
+    VAR bytes std::dynarr#BYTE;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(32768) DO {
+      bytes.push_back('a');
+    }
+    VAR expression std::byte_regex :(@EXPLICIT "a|a*b");
+    TEST_ASSERT(expression.count(bytes) == bytes.size());
+    TEST_ASSERT(expression.replace(@input bytes, @replacement "").empty());
+    bytes.push_back('b');
+    TEST_ASSERT(expression.count(bytes) == 1);
+    VAR replaced := expression.replace(@input bytes, @replacement "X");
+    TEST_ASSERT(replaced.size() == 1 && replaced[0] == 'X');
   }
 
   ::invalid_patterns DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)

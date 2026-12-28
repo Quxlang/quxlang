@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT compress;
 IMPORT io;
 IMPORT std;
 
@@ -73,15 +74,36 @@ DOC <$ The limits apply to the entry count and the sum of the decoded data sizes
 
 PRIVATE(MODULE)
 {
-  ::validate_entry FUNCTION(@ARG:item CONST& entry)
+  DOC <$ Every archive decoder reports the enclosing archive's size limit
+    even when the gzip decoder detects the overrun first. $>
+  ::expand_gzip FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer, @max_bytes SZ)
   {
-    IF (item.path.size() == 0 || item.permissions > 4095) {
+    TRY {
+      compress::read_gzip(@input input, @output output, @max_bytes max_bytes);
+    } CATCH reason CONST& compress::output_limit_exceeded {
+      THROW archive_limit_exceeded();
+    } CATCH reason CONST& compress::invalid_stream {
       THROW invalid_archive();
     }
-    LOOP VALUE(index SZ) FROM(0) UNTIL(item.path.size()) DO {
-      IF (item.path[index] == 0) {
+  }
+
+  ::validate_name FUNCTION(@ARG:path io::buffer_const_ref)
+  {
+    IF (path.size == 0) {
+      THROW invalid_archive();
+    }
+    LOOP VALUE(index SZ) FROM(0) UNTIL(path.size) DO {
+      IF (path.data[index] == 0) {
         THROW invalid_archive();
       }
+    }
+  }
+
+  ::validate_entry FUNCTION(@ARG:item CONST& entry)
+  {
+    validate_name(item.path);
+    IF (item.permissions > 4095) {
+      THROW invalid_archive();
     }
     IF (item.kind == entry_kind::directory) {
       IF (item.data.size() != 0) {

@@ -39,17 +39,40 @@ DOC <$
     .add_magnitude FUNCTION(@ARG:other CONST& big_integer) MUT
     {
       VAR count SZ := other.limbs.size();
-      IF (.limbs.size() > count) { count := .limbs.size(); }
+      IF (count == 0) {
+        RETURN;
+      }
+      IF (.limbs.size() > count) {
+        count := .limbs.size();
+      }
+      // The lower digits contribute at most one to the leading sum.
+      // Acquire any possible carry space before modifying a digit.
+      IF (.limbs.capacity() <= count) {
+        VAR leading U32;
+        IF (.limbs.size() == count) {
+          leading := .limbs.back();
+        }
+        IF (other.limbs.size() == count) {
+          leading += other.limbs.back();
+        }
+        IF (leading >= 999999999) {
+          .limbs.reserve(count +? 1);
+        }
+      }
       .limbs.resize(count);
       VAR carry U64 := 0;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO
       {
         VAR sum U64 := (.limbs[index] AS U64) + carry;
-        IF (index < other.limbs.size()) { sum += other.limbs[index] AS U64; }
+        IF (index < other.limbs.size()) {
+          sum += other.limbs[index] AS U64;
+        }
         .limbs[index] := (sum % 1000000000) AS CHECKED U32;
         carry := sum / 1000000000;
       }
-      IF (carry != 0) { .limbs.push_back(carry AS CHECKED U32); }
+      IF (carry != 0) {
+        .limbs.push_back(carry AS CHECKED U32);
+      }
     }
 
     DOC <$ Subtracts a magnitude no greater than this integer's magnitude. $>
@@ -83,7 +106,24 @@ DOC <$
     DOC <$ Multiplies by an unsigned limb-sized factor with exact carry propagation. $>
     .multiply_by_word FUNCTION(@factor U32) MUT
     {
-      IF (factor == 0) { .limbs.clear(); .negative := FALSE; RETURN; }
+      IF (factor == 0) {
+        .limbs.clear();
+        .negative := FALSE;
+        RETURN;
+      }
+      IF (.limbs.empty() || factor == 1) {
+        RETURN;
+      }
+      // The incoming carry is at most factor - 1. Even a full U32 factor
+      // can therefore add at most two base-1000000000 limbs.
+      IF (.limbs.capacity() - .limbs.size() < 2) {
+        VAR maximum := ((.limbs.back() AS U64) + 1) * (factor AS U64) - 1;
+        IF (maximum >= 1000000000000000000) {
+          .limbs.reserve(.limbs.size() +? 2);
+        } ELSE IF (maximum >= 1000000000) {
+          .limbs.reserve(.limbs.size() +? 1);
+        }
+      }
       VAR carry U64 := 0;
       LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.limbs.size()) DO
       {

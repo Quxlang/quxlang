@@ -102,10 +102,15 @@ A default-constructed `process::pipe` creates an open `reader` and `writer`. A d
 | `reader.read(@buffer io::buffer_ref): SZ` | The operation reads one available prefix. For nonempty storage, zero indicates EOF. |
 | `reader.read_bytes(@buffer_ref io::buffer_ref, ...): VOID` | The operation fills the selected range. |
 | `reader.read_bytes_partial(@buffer_ref io::buffer_ref, ...): SZ` | The result is the size of one available prefix. |
+| `reader.read_bytes(...)`, `reader.read_bytes_partial(...)` with a size and no view | The result is an owning `io::buffer` containing the received prefix. An allocating read requires `@max_bytes` or `@exact_bytes`. |
 | `writer.write_bytes(@buffer_ref io::buffer_const_ref): SZ` | The operation writes the entire source and returns its size. |
 | `writer.write_bytes_partial(@buffer_ref io::buffer_const_ref): SZ` | The result is the size of the prefix written by one successful transfer. |
 
 The two `read_bytes` families accept an optional `@max_bytes SZ` or `@exact_bytes SZ`. The former bounds the selected destination, and the latter requires sufficient storage. An oversized exact count throws `io::invalid_transfer_size` before any transfer. An optional `@read_count WRITE& SZ` receives the number of transferred bytes and permits early EOF. Otherwise, early EOF throws `io::unexpected_eof`. A partial read accepts a nonempty short prefix. An empty selected range always completes without transferring data.
+
+Both write methods also accept `@buffer bytes` by value. This form owns
+its storage through completion. Explicit submission uses the same size,
+ownership and early EOF rules as a direct call.
 
 The reader observes EOF after every copy of the writer closes and the reader consumes all buffered data. Writes to a broken pipe report a transfer error.
 
@@ -133,7 +138,9 @@ An [`io::async_runtime`](../io/async-runtime.md) coroutine uses the same `start`
 | --- | --- |
 | `command.submit_start(@runtime runtime, ...)` | A `std::future#subprocess` delivers the new owner. The submission copies the command and accepts the same redirections as `start`. |
 | `subprocess.submit_wait(@runtime runtime)` | A `std::future#exit_status` delivers the status. The operation retains the process state through completion. Destruction of the subprocess still terminates a running child. |
-| `pipe_reader.submit_read(@runtime runtime, @buffer bytes)` | A `std::future#SZ` delivers the available byte count or zero at EOF. |
+| `pipe_reader.submit_read_bytes(@runtime runtime, @buffer_ref bytes, ...)` | A `std::future#VOID` reports completion of the selected range. |
+| `pipe_reader.submit_read_bytes_partial(@runtime runtime, @buffer_ref bytes, ...)` | A `std::future#SZ` delivers the size of the received prefix. |
+| `pipe_reader.submit_read_bytes` or `submit_read_bytes_partial` with a size and no view | A `std::future#io::buffer` delivers the received bytes. |
 | `pipe_writer.submit_write_bytes(@runtime runtime, @buffer_ref bytes)` | A `std::future#SZ` delivers the total written byte count. |
 | `pipe_writer.submit_write_bytes_partial(@runtime runtime, @buffer_ref bytes)` | A `std::future#SZ` delivers the written prefix size. |
 

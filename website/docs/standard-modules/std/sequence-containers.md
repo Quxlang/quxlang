@@ -80,6 +80,6 @@ The default queue selects the greatest value by `std::compare_three_way`. The fo
 | `push(value)` | The queue takes one element by value and restores the heap. |
 | `pop()` | The queue removes the greatest element and returns it by move. The queue must be nonempty. |
 
-The queue calls the [heap algorithms](algorithms-ordering.md). Reading the top takes constant time. Pushing and popping use logarithmically many comparisons and exchanges. Growing the array also moves the existing elements. A failed relocation or heap operation triggers a rebuild. If the rebuild also fails, the queue clears its elements and propagates the original exception. A throwing move of the result from `pop()` removes the selected element.
+The queue calls the [heap algorithms](algorithms-ordering.md). Reading the top takes constant time. Pushing and popping use logarithmically many comparisons and exchanges. Growing the array also moves the existing elements. An allocation failure before any move preserves the queue. A failed relocation or heap operation triggers a rebuild. If the rebuild also fails, the queue clears its elements and propagates the original exception. A throwing move of the result from `pop()` removes the selected element.
 
 Range, capacity and nonempty preconditions use `ASSERT`. A violation with checking disabled gives undefined behavior.

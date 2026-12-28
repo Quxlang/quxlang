@@ -1,6 +1,5 @@
 LANGUAGE QUXLANG EN 0.0;
 
-IMPORT process;
 IMPORT std;
 
 PRIVATE(MODULE) ::parser_tests NAMESPACE
@@ -77,7 +76,7 @@ PRIVATE(MODULE) ::parser_tests NAMESPACE
   {
     VAR tool parser :(@program "tool");
     tool.add_positional(@name "files", @repeatable TRUE, @required FALSE);
-    IF (process::arguments::count() == 1) {
+    IF (RUNTIME_MODULE::command_argument_count() == 1) {
       TEST_ASSERT(tool.parse().arguments.empty());
     }
   }

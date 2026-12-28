@@ -69,7 +69,7 @@ PRIVATE(MODULE) ::floating NAMESPACE
 
   ::log_boundary FUNCTION(@ARG:value F64): F64
   {
-    IF (value == 0.0) {
+    IF (IEEE_EQUALS(value, 0.0 AS F64)) {
       RETURN binary64::decode(infinity #|| sign);
     }
     IF (value < 0.0) {
@@ -143,7 +143,7 @@ DOC <$ Raises base to exponent. A finite negative base requires an integral
   exponent. Integral powers of modest size use exponentiation by squaring. $>
 ::pow FUNCTION(@base F64, @exponent F64): F64
 {
-  IF (exponent == 0.0 || base == 1.0) {
+  IF (IEEE_EQUALS(exponent, 0.0 AS F64) || base == 1.0) {
     RETURN 1.0;
   }
   IF (is_nan(base) || is_nan(exponent)) {

@@ -130,7 +130,10 @@ PRIVATE(MODULE) ::numeric_tests NAMESPACE
     TEST_ASSERT(sign_bit(trunc(-0.75)) && sign_bit(ceil(-0.75)));
     TEST_ASSERT(floor(-0.25) == -1.0 && ceil(0.25) == 1.0);
     TEST_ASSERT(round(-1.5) == -2.0 && round(1.5) == 2.0);
-    TEST_ASSERT(sign_bit(next_after(@from 0.0, @toward negative_zero)));
+    TEST_ASSERT(next_after(@from 0.0, @toward negative_zero) == negative_zero);
+    TEST_ASSERT(next_after(@from negative_zero, @toward 0.0) == 0.0);
+    TEST_ASSERT(binary64::encode(next_after(@from negative_zero, @toward 1.0)) == 1);
+    TEST_ASSERT(binary64::encode(next_after(@from negative_zero, @toward -1.0)) == 9223372036854775809);
     TEST_ASSERT(binary64::encode(next_after(@from 0.0, @toward -1.0)) == 9223372036854775809);
     VAR infinity := next_after(@from binary64::decode(9218868437227405311),
       @toward binary64::decode(9218868437227405312));
@@ -147,6 +150,9 @@ PRIVATE(MODULE) ::numeric_tests NAMESPACE
     TEST_ASSERT(abs(log(10.0) - numbers::ln10) < (0.000000000000001 AS APPROXIMATE F64));
     TEST_ASSERT(log10(10.0) == 1.0);
     TEST_ASSERT(is_infinite(log(0.0)) && sign_bit(log(0.0)) && is_nan(log(-1.0)));
+    VAR negative_zero := binary64::decode(9223372036854775808);
+    TEST_ASSERT(log(negative_zero) == log(0.0) && log2(negative_zero) == log(0.0));
+    TEST_ASSERT(pow(@base 0.0, @exponent negative_zero) == 1.0);
     TEST_ASSERT(exp2(-1074.0) == binary64::decode(1) && log2(binary64::decode(1)) == -1074.0);
     TEST_ASSERT(is_infinite(exp2(1024.0)) && exp2(-1075.0) == 0.0);
     TEST_ASSERT(pow(@base -2.0, @exponent -3.0) == -0.125);
@@ -165,6 +171,10 @@ PRIVATE(MODULE) ::numeric_tests NAMESPACE
     TEST_ASSERT(abs(asin(0.5) * 3.0 - half) < tolerance);
     TEST_ASSERT(abs(acos(-0.5) * 1.5 - numbers::pi) < tolerance);
     TEST_ASSERT(is_nan(asin(2.0)) && is_nan(cos(binary64::decode(9218868437227405312))));
-    TEST_ASSERT(atan2(@y binary64::decode(9223372036854775808), @x -1.0) == 0.0 - numbers::pi);
+    VAR negative_zero := binary64::decode(9223372036854775808);
+    TEST_ASSERT(atan2(@y negative_zero, @x -1.0) == 0.0 - numbers::pi);
+    TEST_ASSERT(atan2(@y negative_zero, @x negative_zero) == 0.0 - numbers::pi);
+    TEST_ASSERT(atan2(@y negative_zero, @x 0.0) == negative_zero);
+    TEST_ASSERT(atan2(@y 0.0, @x negative_zero) == numbers::pi);
   }
 }

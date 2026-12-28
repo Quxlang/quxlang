@@ -84,13 +84,14 @@ PRIVATE(MODULE) ::windows_process_tests INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
     TEST_ASSERT(channel.reader.read(@buffer destination) == 2);
     TEST_ASSERT(destination.subrange(@offset 0, @size 2).content_equals("ok"));
     VAR runtime io::async_runtime :(@workers 1);
-    VAR read := channel.reader.submit_read(@runtime runtime, @buffer destination);
+    VAR read := channel.reader.submit_read_bytes_partial(@runtime runtime, @buffer_ref destination);
     VAR written := channel.writer.submit_write_bytes(@runtime runtime, @buffer_ref "xyz");
     TEST_ASSERT(written.get() == 3 && read.get() == 3);
     channel.writer.close();
     TEST_ASSERT(channel.reader.read(@buffer destination) == 0);
-    VAR end := channel.reader.submit_read(@runtime runtime, @buffer destination);
-    TEST_ASSERT(end.get() == 0);
+    VAR count SZ := 99;
+    VAR end := channel.reader.submit_read_bytes_partial(@runtime runtime, @buffer_ref destination, @read_count count);
+    TEST_ASSERT(end.get() == 0 && count == 0);
   }
 
   ::invalid_environment UNIT_TEST

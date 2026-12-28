@@ -29,17 +29,20 @@ The constructor throws `png::invalid_image` if either dimension is outside
 1 through 2³¹ − 1, if the stride is shorter than a row or if the input
 omits any pixel. The caller keeps the input alive while the view is used.
 
-`encode` appends an entire image to independent output storage. The
-encoder applies the Sub filter to each row, uses
-[`compress::write_zlib`](../compress/index.md#compresswrite_zlib) for the
-image data and computes each chunk checksum with
-[`compress::crc32`](../compress/index.md#compresscrc32). Encoding takes
-linear time and temporary storage proportional to the pixel count.
+`encode` appends the image to independent output storage. A failure
+restores the original output length. The encoder applies the Sub filter
+to each row and sends up to 65,536 filtered bytes per block to one
+[`compress::zlib_encoder`](../compress/index.md#compresszlib_encoder).
+A block can end within a row or pixel. The successive IDAT chunks contain
+one zlib stream. [`compress::crc32`](../compress/index.md#compresscrc32)
+computes each chunk checksum. Encoding takes linear time and uses bounded
+temporary storage independent of the image dimensions.
 
-`save` encodes the image, replaces the named file and closes it. File
-access uses [`io::open_replace`](../io/filesystem.md). The operation
-propagates allocation and I/O failures. A failed close raises
-`io::incomplete_write`.
+`save` opens the destination with [`io::open_replace`](../io/filesystem.md),
+writes chunks to a buffered file writer, flushes it and closes the file.
+The call propagates allocation and transfer failures. A failed close
+raises `io::incomplete_write`. An error after opening can leave an empty
+or partially written file.
 
 ## Example
 

@@ -1,11 +1,10 @@
 # Module `compress`
 
-Module `compress` · source files `gzip.qxs`, `zlib.qxs`, `deflate.qxs` and `crc32.qxs`
+Module `compress` · source files `gzip.qxs`, `zlib.qxs`, `deflate.qxs`, `inflate.qxs` and `crc32.qxs`
 
-The `compress` module encodes a [byte range](../io/buffer-ref.md)
-as a gzip member or a zlib stream. Both encoders append to an
-[`io::byte_writer`](../io/byte-streams.md#iobyte_writer) and preserve the
-existing output. The input must occupy storage independent of the writer.
+The `compress` module reads and writes raw DEFLATE, gzip and zlib streams.
+Each codec reads a [byte range](../io/byte-streams.md#byte-storage) and appends to an
+[`io::byte_writer`](../io/byte-streams.md#iobyte_writer). The input must occupy storage independent of the writer.
 
 ## `compress::write_gzip`
 
@@ -28,9 +27,29 @@ with a 32 KiB window and no preset dictionary. The stream ends with the
 Adler-32 checksum of the input in big-endian order. The
 [PNG encoder](../png/index.md) uses this format for filtered scanlines.
 
+## `compress::zlib_encoder`
+
+```quxlang
+::zlib_encoder STRUCT
+.write FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer, @final BOOL) MUT
+```
+
+The first call emits the zlib header. Each call adds one DEFLATE block
+and updates the running Adler-32 checksum. The encoder retains pending
+bits between calls and starts a new match table for each block. The
+caller can release each input after the call and use separate output
+writers if their bytes are concatenated in order. A call with `@final TRUE`
+finishes the block, writes the checksum and resets the encoder. An empty
+final input is valid.
+
 ## DEFLATE encoding
 
-Each call encodes the input as one
+```quxlang
+::write_deflate FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
+```
+
+`write_deflate` appends a raw stream without a wrapper or checksum.
+Each of the three single-call encoders uses one
 [fixed Huffman DEFLATE block](https://www.rfc-editor.org/rfc/rfc1951#section-3.2.6).
 The encoder uses an 8 KiB table to locate one candidate match for each
 four-byte sequence. It verifies matches within the 32 KiB window before
@@ -39,6 +58,28 @@ longest literal encoding and trims the output to the encoded length.
 Encoding takes linear time in the input size and constant working
 storage in addition to the output. Growth of the writer can also copy
 the existing output.
+
+## Decoding
+
+```quxlang
+::read_deflate FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+::read_gzip FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+::read_zlib FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer,
+  @max_bytes SZ DEFAULT((0 AS SZ) #!!))
+```
+
+All three decoders accept stored blocks and fixed or dynamic Huffman
+blocks. `read_deflate` consumes one complete raw stream. `read_gzip`
+consumes one or more complete members, verifies the checksum and size of
+each member and concatenates their decoded bytes. `read_zlib` checks the
+declared window and Adler-32 checksum and rejects preset dictionaries.
+
+The limit applies to the bytes appended by the call, including all gzip
+members. Exceeding it raises `compress::output_limit_exceeded`. Malformed,
+truncated or unsupported input raises `compress::invalid_stream`. A failed
+decode restores the original output length and contents.
 
 ## `compress::crc32`
 

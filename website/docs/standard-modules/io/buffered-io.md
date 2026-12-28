@@ -94,7 +94,7 @@ the end of the lifetime of the writer to transfer them.
 | [`CONSTRUCTOR`](#buffered_writer-constructor) | References a file. |
 | [`flush`](#flush) | Writes all pending bytes to the file. |
 | [`write_byte`](#write_byte) | Appends one byte. |
-| [`write`](#write) | Appends a string constant or a byte array, or writes a byte range directly. |
+| [`write`](#write) | Buffers short ranges and sends large ranges directly. |
 | [`write_unsigned`](#write_unsigned) | Appends the decimal representation of a `U64`. |
 | [`write_signed`](#write_signed) | Appends the decimal representation of an `I64`. |
 | [`write_fixed`](#write_fixed) | Appends an `F64` in fixed decimal notation. |
@@ -143,23 +143,22 @@ flush that follows storage fails, `value` remains in the buffer.
 ### `write`
 
 ```quxlang
-.write FUNCTION(@ARG:text STRING_CONSTANT) MUT           // (1)
-.write FUNCTION(@ARG:text CONST& std::dynarr#BYTE) MUT        // (2)
-.write FUNCTION(@ARG:bytes CONST& io::buffer_const_ref) MUT    // (3)
+.write FUNCTION(@ARG:bytes CONST& buffer) MUT
+.write FUNCTION(@ARG:bytes buffer_const_ref) MUT
 ```
 
-1. Appends every byte of a string constant with [`write_byte`](#write_byte).
-2. Appends every byte of a [`std::dynarr#BYTE`](../std/dynarr.md) with
-   [`write_byte`](#write_byte).
-3. Flushes the pending bytes and then writes the byte range that `bytes`
-   designates directly to the file, without copying the range into the buffer.
-   Partial transfers are continued until the complete range is written.
+A string constant converts to a [`buffer_const_ref`](buffer-ref.md).
+The size of the argument determines the buffering policy for every form.
 
-**Parameters**: For (3), `bytes` is an
-[`io::buffer_const_ref`](buffer-ref.md) whose storage remains alive during the
-call.
+* A range shorter than 16,384 bytes fills the current buffer. Each full
+  buffer triggers a flush. An empty range has no effect.
+* A range of at least 16,384 bytes first flushes pending output. The
+  writer then sends the entire range to the file, continuing short writes.
 
-All three overloads propagate exceptions from `flush`. Overload (3) also propagates exceptions from writing the supplied range.
+The source must remain valid throughout the call. A failed flush retains
+the unwritten buffered suffix for a later attempt. A direct write can
+commit a prefix before failing. The writer does not retain the direct
+range for a retry.
 
 ### `write_unsigned`
 

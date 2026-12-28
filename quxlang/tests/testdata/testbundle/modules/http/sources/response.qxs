@@ -209,8 +209,9 @@ DOC <$ A handler supplies a status, media type, additional fields and representa
   }
 
   DOC <$ Reads a regular file from its current position to the end. The caller retains the file. $>
-  .send FUNCTION(@file CONST& io::file, @status U16 DEFAULT(200),
+  .send FUNCTION(@file CONST& AUTO(source), @status U16 DEFAULT(200),
     @media_type io::buffer_const_ref DEFAULT("application/octet-stream"), %...headers response_header) MUT
+    ENABLE_IF(SAME_TYPES(source, io::file))
   {
     .describe(@status status, @media_type media_type, ...FORWARD PACK(headers));
     read_asset(@source file, @body .body);

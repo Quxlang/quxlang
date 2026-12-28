@@ -72,7 +72,9 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
       VAR offset SZ := .flushed;
       VAR buffer buffer_const_ref :(@data .bytes[&offset], @size .used - offset);
       VAR count := .file.write_bytes_partial(@buffer_ref buffer);
-      IF (count == 0) { THROW incomplete_write(); }
+      IF (count == 0) {
+        THROW incomplete_write();
+      }
       .flushed += count;
     }
     .used := 0;
@@ -82,31 +84,42 @@ DOC <$ Buffers bytes for a file managed by the caller. Explicit flush reports wr
   DOC <$ Appends one byte and flushes a full buffer. $>
   .write_byte FUNCTION(@ARG:value BYTE) MUT
   {
-    IF UNLIKELY (.used == 16384) { .flush(); }
+    IF UNLIKELY (.used == .bytes.SIZE()) {
+      .flush();
+    }
     .bytes[.used] := value;
     .used++;
-    IF UNLIKELY (.used == 16384) { .flush(); }
+    IF UNLIKELY (.used == .bytes.SIZE()) {
+      .flush();
+    }
   }
 
-  DOC <$ Appends the bytes of a string constant. $>
-  .write FUNCTION(@ARG:text STRING_CONSTANT) MUT
+  DOC <$ Appends a dynamic array through the same view as all other writes. $>
+  .write FUNCTION(@ARG:bytes CONST& buffer) MUT
   {
-    LOOP INIT { VAR cursor CONST=>>BYTE := text.BEGIN(); }
-      WHILE (cursor != text.END()) STEP { cursor++; } DO
-    { .write_byte(cursor[0]); }
+    .write(buffer_const_ref(@buffer bytes));
   }
 
-  DOC <$ Appends a dynamic array of bytes. $>
-  .write FUNCTION(@ARG:text CONST& std::dynarr#BYTE) MUT
+  DOC <$ A range at least as large as the buffer follows all pending bytes
+    directly to the file. Smaller ranges fill the buffer in order. $>
+  .write FUNCTION(@ARG:bytes buffer_const_ref) MUT
   {
-    LOOP ITEM(value) IN(text) DO { .write_byte(value); }
-  }
-
-  DOC <$ Flushes pending bytes and writes a byte range, completing partial transfers or throwing on failure. $>
-  .write FUNCTION(@ARG:bytes CONST& buffer_const_ref) MUT
-  {
-    .flush();
-    .file.write_bytes(@buffer_ref bytes);
+    IF (bytes.size >= .bytes.SIZE()) {
+      .flush();
+      .file.write_bytes(@buffer_ref bytes);
+      RETURN;
+    }
+    LOOP WHILE (bytes.size != 0) DO {
+      VAR count := std::min(@left bytes.size, @right .bytes.SIZE() - .used);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+        .bytes[.used + index] := bytes.data[index];
+      }
+      .used += count;
+      bytes := bytes.subrange(@offset count);
+      IF (.used == .bytes.SIZE()) {
+        .flush();
+      }
+    }
   }
 
   DOC <$ Appends the decimal representation of an unsigned integer. $>

@@ -70,6 +70,34 @@ PRIVATE(MODULE) ::time_tests NAMESPACE
     VAR leap := civil.date.add_years(30).add_months(1).add_days(28);
     TEST_ASSERT(leap.day == 29 && leap.day_of_year() == 60);
     TEST_ASSERT(leap.add_years(1).day == 28);
+    TEST_ASSERT(leap.add_years(1000000000000000000).year == 1000000000000002000);
+    TEST_ASSERT(leap.add_years(-1000000000000000000).year == -999999999999998000);
+  }
+
+  DOC <$ A leap day at the end of the cycle preceding year zero belongs
+    to February of year zero. January of the minimum year is representable. $>
+  ::calendar_cycles DUAL_TEST
+  {
+    VAR leap := calendar::parse_date("0000-02-29");
+    TEST_ASSERT(leap.days_since_epoch() == -719469);
+    VAR previous := leap.add_days(-146097);
+    TEST_ASSERT(previous.year == -400 && previous.month == 2 && previous.day == 29);
+    TEST_ASSERT(previous.days_since_epoch() == leap.days_since_epoch() - 146097);
+    VAR minimum := calendar::parse_date("0000-01-01").add_years(-9223372036854775808);
+    VAR next := minimum.add_days(1);
+    TEST_ASSERT(next.year == -9223372036854775808 && next.month == 1 && next.day == 2);
+  }
+
+  ::year_overflow UNIT_TEST
+  {
+    VAR last := calendar::parse_date("0000-12-31").add_years(9223372036854775807);
+    TEST_ASSERT(last.year == 9223372036854775807);
+    TRY {
+      last.add_years(1);
+    } CATCH failure CONST& ARITHMETIC_OVERFLOW {
+      RETURN;
+    }
+    TEST_ASSERT(FALSE);
   }
 
   ::iso8601 DUAL_TEST

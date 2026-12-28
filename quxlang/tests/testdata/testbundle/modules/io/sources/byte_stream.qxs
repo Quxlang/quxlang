@@ -1,26 +1,26 @@
 LANGUAGE QUXLANG EN 0.0;
 
+DOC <$ The decimal representation of a nonnegative integer always contains at least one digit. $>
+::decimal_size FUNCTION(@ARG:value U64): SZ
+{
+  VAR count SZ := 1;
+  VAR leading := value;
+  LOOP WHILE (leading >= 10000) DO {
+    count += 4;
+    leading /= 10000;
+  }
+  IF (leading >= 1000) {
+    count += 3;
+  } ELSE IF (leading >= 100) {
+    count += 2;
+  } ELSE IF (leading >= 10) {
+    count++;
+  }
+  RETURN count;
+}
+
 PRIVATE(MODULE)
 {
-  DOC <$ The decimal representation of a nonnegative integer always contains at least one digit. $>
-  ::decimal_size FUNCTION(@ARG:value U64): SZ
-  {
-    VAR count SZ := 1;
-    VAR leading := value;
-    LOOP WHILE (leading >= 10000) DO {
-      count += 4;
-      leading /= 10000;
-    }
-    IF (leading >= 1000) {
-      count += 3;
-    } ELSE IF (leading >= 100) {
-      count += 2;
-    } ELSE IF (leading >= 10) {
-      count++;
-    }
-    RETURN count;
-  }
-
   DOC <$ Each pair represents a remainder modulo 100, including its leading zero. $>
   ::decimal_pairs FUNCTION(): [100][2]BYTE
   {
@@ -207,23 +207,21 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
 {
   PRIVATE(CLASS)
   {
+    DOC <$ The buffer keeps initialized bytes available for reuse after truncation.
+      Only its first used bytes belong to the current output. $>
     .storage VAR buffer;
     .used VAR SZ;
 
-    DOC <$ Expands initialized storage when a write crosses the preceding high-water mark. $>
-    .grow FUNCTION(@ARG:count SZ) MUT
-    {
-      .storage.resize(.used +? count);
-    }
-
-    DOC <$ Claims space for an immediate overwrite. The available space also bounds the sum. $>
+    DOC <$ Claims a contiguous suffix for immediate overwrite. $>
     .append_range FUNCTION(@ARG:count SZ) MUT: MUT=>>BYTE
     {
-      IF (count > .storage.size() - .used) {
-        .grow(count);
-      }
       VAR offset := .used;
-      .used += count;
+      VAR end := offset +? count;
+      IF (end > .storage.size()) {
+        .reserve(end);
+        .storage.resize(end);
+      }
+      .used := end;
       RETURN .storage[&offset];
     }
 
@@ -241,10 +239,15 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   {
     RETURN .used;
   }
+
   .reserve FUNCTION(@ARG:capacity SZ) MUT
   {
-    .storage.reserve(capacity);
+    IF (capacity > .storage.capacity()) {
+      .storage.resize(.used);
+      .storage.reserve(capacity);
+    }
   }
+
   .clear FUNCTION() MUT
   {
     .used := 0;
@@ -272,13 +275,13 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   DOC <$ Returns a view of the initialized prefix of the output. $>
   .bytes FUNCTION() CONST: buffer_const_ref
   {
-    RETURN buffer_const_ref(@buffer .storage).subrange(@offset 0, @size .used);
+    RETURN buffer_const_ref(@data .storage[&0], @size .used);
   }
 
   DOC <$ Provides writable access to the initialized prefix of the output. $>
   .writable FUNCTION() MUT: buffer_ref
   {
-    RETURN buffer_ref(@buffer .storage).subrange(@offset 0, @size .used);
+    RETURN buffer_ref(@data .storage[&0], @size .used);
   }
 
   DOC <$ Appends an independent prefix and space for count bytes in one allocation.
@@ -286,19 +289,23 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
     The caller writes every byte or truncates the unwritten suffix before exposing the output. $>
   .extend_for_overwrite FUNCTION(@ARG:count SZ, @prefix buffer_const_ref DEFAULT(buffer_const_ref())) MUT: buffer_ref
   {
-    VAR destination := .append_range(prefix.size +? count);
-    LOOP VALUE(index SZ) FROM(0) UNTIL(prefix.size) DO {
-      destination[index] := prefix.data[index];
+    IF (prefix.size != 0) {
+      .reserve(.used +? prefix.size +? count);
+      .write(prefix);
     }
-    VAR offset := .used - count;
-    RETURN buffer_ref(@data .storage[&offset], @size count);
+    RETURN buffer_ref(@data .append_range(count), @size count);
   }
 
   DOC <$ Appends count zero bytes and returns the new range. $>
   .extend FUNCTION(@ARG:count SZ) MUT: buffer_ref
   {
+    // Freshly constructed bytes already contain zero.
+    VAR reused := .storage.size() - .used;
+    IF (reused > count) {
+      reused := count;
+    }
     VAR field := buffer_ref(@data .append_range(count), @size count);
-    LOOP VALUE(index SZ) FROM(0) UNTIL(count) DO {
+    LOOP VALUE(index SZ) FROM(0) UNTIL(reused) DO {
       field.data[index] := 0;
     }
     RETURN field;
@@ -308,8 +315,7 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   {
     IF (.used == .storage.size()) {
       .storage.push_back(value);
-    }
-    ELSE {
+    } ELSE {
       .storage[.used] := value;
     }
     .used++;
@@ -319,15 +325,12 @@ DOC <$ Builds a byte sequence in reusable storage. Growing the allocation invali
   .write FUNCTION(@ARG:source buffer_const_ref) MUT
   {
     IF (source.size > .storage.size() - .used) {
-      // Only initialized bytes through the logical end need to survive reallocation.
       .storage.resize(.used);
       .storage.append(@source source.data, @count source.size);
       .used += source.size;
       RETURN;
     }
-    VAR offset := .used;
-    VAR destination := .storage[&offset];
-    .used += source.size;
+    VAR destination := .append_range(source.size);
     LOOP VALUE(index SZ) FROM(0) UNTIL(source.size) DO {
       destination[index] := source.data[index];
     }

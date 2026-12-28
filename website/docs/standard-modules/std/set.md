@@ -146,20 +146,18 @@ The destructor destroys every key and releases every node allocation.
 ### `contains`
 
 ```quxlang
-.contains FUNCTION(@key CONST& T) CONST: BOOL
+.contains FUNCTION(@ARG:key CONST& T) CONST: BOOL
 ```
 
-**Parameters**: `key` is a named parameter; a call passes it as `@key`.
-
-**Return value**: `TRUE` when a key equal to `key` is present.
+`set.contains(key)` returns `TRUE` when the set contains a key equal to `key`.
 
 **Complexity**: Logarithmic in `size()`.
 
 ### `find`
 
 ```quxlang
-.find FUNCTION(@key CONST& T) MUT: set#(T)::iterator            // (1)
-.find FUNCTION(@key CONST& T) CONST: set#(T)::const_iterator    // (2)
+.find FUNCTION(@ARG:key CONST& T) MUT: set#(T)::iterator            // (1)
+.find FUNCTION(@ARG:key CONST& T) CONST: set#(T)::const_iterator    // (2)
 ```
 
 **Return value**: An iterator positioned at the stored key equal to `key`, or
@@ -197,7 +195,7 @@ is required and `size()` equals the maximum `SZ` value.
 ### `erase`
 
 ```quxlang
-.erase FUNCTION(@key CONST& T) MUT: BOOL
+.erase FUNCTION(@ARG:key CONST& T) MUT: BOOL
 ```
 
 `erase` removes the stored key equal to `key`, destroys it, and releases its

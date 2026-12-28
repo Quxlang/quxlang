@@ -41,7 +41,7 @@ PRIVATE(MODULE)
     }
   }
 
-  ::ar_table_name FUNCTION(@table io::buffer_const_ref, @offset SZ): std::string
+  ::ar_table_name FUNCTION(@table io::buffer_const_ref, @offset SZ): io::buffer_const_ref
   {
     IF (offset >= table.size || (offset != 0 && table.data[offset - 1] != 10)) {
       THROW invalid_archive();
@@ -53,7 +53,88 @@ PRIVATE(MODULE)
     IF (end == table.size || end == offset || table.data[end - 1] != 47) {
       THROW invalid_archive();
     }
-    RETURN text(table.subrange(@offset offset, @size end - offset - 1));
+    RETURN table.subrange(@offset offset, @size end - offset - 1);
+  }
+
+  DOC <$ Names and contents reference the original archive, including GNU
+    name tables and BSD names stored at the beginning of the payload. $>
+  ::ar_member_view STRUCT
+  {
+    .path VAR io::buffer_const_ref;
+    .data VAR io::buffer_const_ref;
+    .permissions VAR U32;
+    .modified VAR U32;
+    .user_id VAR U32;
+    .group_id VAR U32;
+  }
+
+  ::ar_reader STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .source VAR cursor;
+      .table VAR io::buffer_const_ref;
+    }
+
+    .CONSTRUCTOR FUNCTION(@input io::buffer_const_ref) :> .source:(input)
+    {
+      IF (.source.take(8).content_equals("!<arch>\n") == FALSE) {
+        THROW invalid_archive();
+      }
+    }
+
+    DOC <$ Validates a complete header, member range, alignment and name
+      before publishing the next ordinary member. $>
+    .next FUNCTION(@ARG:item MUT& ar_member_view) MUT: BOOL
+    {
+      LOOP WHILE (.source.remaining() != 0) DO {
+        VAR field := .source.take(16);
+        VAR end := field.size;
+        LOOP WHILE (end > 0 && field.data[end - 1] == 32) DO {
+          end--;
+        }
+        VAR name := field.subrange(@offset 0, @size end);
+        item.modified := field32(read_digits(@field .source.take(12), @base 10, @padded TRUE));
+        item.user_id := field32(read_digits(@field .source.take(6), @base 10, @padded TRUE));
+        item.group_id := field32(read_digits(@field .source.take(6), @base 10, @padded TRUE));
+        item.permissions := field32(read_digits(@field .source.take(8), @base 8, @padded TRUE)) #&& 4095;
+        VAR size := field_size(read_digits(@field .source.take(10), @base 10, @padded TRUE));
+        IF (end == 0 || .source.take(2).content_equals("`\n") == FALSE) {
+          THROW invalid_archive();
+        }
+        VAR data := .source.take(size);
+        IF (size % 2 != 0 && .source.take(1).data[0] != 10) {
+          THROW invalid_archive();
+        }
+        IF (name.content_equals("/") || name.content_equals("/SYM64/")) {
+          CONTINUE;
+        }
+        IF (name.content_equals("//")) {
+          .table := data;
+          CONTINUE;
+        }
+        IF (end > 3 && name.subrange(@offset 0, @size 3).content_equals("#1/")) {
+          VAR length := field_size(read_digits(@field name.subrange(@offset 3), @base 10));
+          IF (length > size) {
+            THROW invalid_archive();
+          }
+          item.path := until_zero(data.subrange(@offset 0, @size length));
+          data := data.subrange(@offset length);
+        } ELSE IF (name.data[0] == 47) {
+          VAR offset := field_size(read_digits(@field name.subrange(@offset 1), @base 10));
+          item.path := ar_table_name(@table .table, @offset offset);
+        } ELSE {
+          IF (name.data[end - 1] == 47) {
+            end--;
+          }
+          item.path := name.subrange(@offset 0, @size end);
+        }
+        validate_name(item.path);
+        item.data := data;
+        RETURN TRUE;
+      }
+      RETURN FALSE;
+    }
   }
 }
 
@@ -83,59 +164,13 @@ DOC <$ The reader accepts common, BSD and GNU names. GNU symbol and name tables
   do not contribute entries. $>
 ::read_ar FUNCTION(@input io::buffer_const_ref, @limits read_limits DEFAULT(read_limits())): entries
 {
-  VAR source cursor :(input);
-  IF (source.take(8).content_equals("!<arch>\n") == FALSE) {
-    THROW invalid_archive();
-  }
+  VAR source ar_reader :(@input input);
+  VAR item ar_member_view;
   VAR result entries;
-  VAR table io::buffer_const_ref;
-  LOOP WHILE (source.remaining() != 0) DO {
-    VAR item entry;
-    VAR field := source.take(16);
-    VAR end := field.size;
-    LOOP WHILE (end > 0 && field.data[end - 1] == 32) DO {
-      end--;
-    }
-    VAR name := field.subrange(@offset 0, @size end);
-    item.modified := field32(read_digits(@field source.take(12), @base 10, @padded TRUE));
-    item.user_id := field32(read_digits(@field source.take(6), @base 10, @padded TRUE));
-    item.group_id := field32(read_digits(@field source.take(6), @base 10, @padded TRUE));
-    item.permissions := field32(read_digits(@field source.take(8), @base 8, @padded TRUE)) #&& 4095;
-    VAR size := field_size(read_digits(@field source.take(10), @base 10, @padded TRUE));
-    IF (end == 0 || source.take(2).content_equals("`\n") == FALSE) {
-      THROW invalid_archive();
-    }
-    VAR data := source.take(size);
-    IF (size % 2 != 0 && source.take(1).data[0] != 10) {
-      THROW invalid_archive();
-    }
-    IF (name.content_equals("/") || name.content_equals("/SYM64/")) {
-      CONTINUE;
-    }
-    IF (name.content_equals("//")) {
-      table := data;
-      CONTINUE;
-    }
-    IF (end > 3 && name.subrange(@offset 0, @size 3).content_equals("#1/")) {
-      VAR length := field_size(read_digits(@field name.subrange(@offset 3), @base 10));
-      IF (length > size) {
-        THROW invalid_archive();
-      }
-      item.path := text(until_zero(data.subrange(@offset 0, @size length)));
-      data := data.subrange(@offset length);
-    } ELSE IF (name.data[0] == 47) {
-      VAR offset := field_size(read_digits(@field name.subrange(@offset 1), @base 10));
-      item.path := ar_table_name(@table table, @offset offset);
-    } ELSE {
-      IF (name.data[end - 1] == 47) {
-        end--;
-      }
-      item.path := text(name.subrange(@offset 0, @size end));
-    }
-    limits.consume(data.size);
-    item.data.write(data);
-    validate_entry(item);
-    result.push_back(MOVE(item));
+  LOOP WHILE (source.next(item)) DO {
+    limits.consume(item.data.size);
+    result.emplace_back(@path text(item.path), @data item.data, @modified item.modified,
+      @user_id item.user_id, @group_id item.group_id, @permissions item.permissions);
   }
   RETURN MOVE(result);
 }

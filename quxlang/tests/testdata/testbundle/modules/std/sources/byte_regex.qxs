@@ -3,10 +3,10 @@ LANGUAGE QUXLANG EN 0.0;
 DOC <$
   Compiles byte-oriented regular expressions containing concatenation,
   alternation, literals, dot, character classes, ranges, and the quantifiers
-  *, + and ?. Backslash quotes a character; n, r and t denote control bytes.
+  *, + and ?. Backslash quotes a character. The escapes n, r and t denote control bytes.
   Dot excludes linefeed. Grouping, anchors and counted repetitions are rejected.
-  Matching selects the leftmost longest match. A sparse nondeterministic
-  automaton uses storage proportional to the pattern size and no recursion.
+  Matching selects the leftmost longest match. A sparse automaton scans
+  backwards so overlapping searches share the work on each input suffix.
   $>
 ::byte_regex STRUCT
 {
@@ -35,39 +35,126 @@ DOC <$
       }
     }
 
-    DOC <$ Stores the earliest input position reaching each active automaton state. $>
+    DOC <$ A path ends at a particular input offset. The following count
+      describes the greedy search starting at that offset. $>
+    ::path STRUCT
+    {
+      .index VAR SZ;
+      .end VAR SZ;
+      .following VAR SZ;
+    }
+
+    DOC <$ Paths arrive in descending order of end offset. The first visit
+      to a token therefore dominates every later visit at this position. $>
     ::state STRUCT
     {
-      .starts VAR dynarr#SZ;
-      .active VAR dynarr#SZ;
+      .visited VAR dynarr#BOOL;
+      .active VAR dynarr#path;
+      .accepted VAR BOOL;
+      .longest VAR path;
+
       .CONSTRUCTOR FUNCTION(@EXPLICIT:count SZ)
       {
-        .starts.resize(count);
+        .visited.resize(count);
         .active.reserve(count);
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(count) DO { .starts[index] := (0 AS SZ) #!!; }
       }
+
       .clear FUNCTION() MUT
       {
-        LOOP ITEM(index) IN(.active) DO { .starts[index] := (0 AS SZ) #!!; }
+        LOOP ITEM(item) IN(.active) DO {
+          .visited[item.index] := FALSE;
+        }
         .active.clear();
+        .accepted := FALSE;
       }
-      DOC <$ Follows forward epsilon transitions while recording the earliest start. $>
-      .activate FUNCTION(@program CONST& dynarr#token, @index SZ, @start SZ) MUT
+
+      DOC <$ Optional tokens admit an immediate transition to the preceding
+        token. Each alternative begins with an accepting sentinel. $>
+      .activate FUNCTION(@program CONST& dynarr#token, @candidate path) MUT
       {
-        LOOP INIT { VAR position SZ := index; } STEP { position++; } DO
-        {
-          IF (.starts[position] == ((0 AS SZ) #!!)) { .active.push_back(position); }
-          IF (start < .starts[position]) { .starts[position] := start; }
-          IF (program[position].optional == FALSE) { BREAK; }
+        LOOP WHILE (.visited[candidate.index] == FALSE) DO {
+          VAR item CONST& token := program[candidate.index];
+          IF (item.accept) {
+            IF (.accepted == FALSE) {
+              .longest := candidate;
+              .accepted := TRUE;
+            }
+            RETURN;
+          }
+          .visited[candidate.index] := TRUE;
+          .active.push_back(candidate);
+          IF (item.optional == FALSE) {
+            RETURN;
+          }
+          candidate.index--;
         }
       }
     }
 
-    DOC <$ Stores the half-open byte interval of one match. $>
-    ::match STRUCT
+    DOC <$ Equal-length candidates at evenly spaced positions share one
+      entry. A single candidate has equal first and last positions. $>
+    ::match_run STRUCT
     {
-      .begin VAR SZ;
-      .end VAR SZ;
+      .first VAR SZ;
+      .last VAR SZ;
+      .step VAR SZ;
+      .length VAR SZ;
+
+      .CONSTRUCTOR FUNCTION(@position SZ, @length SZ)
+      {
+        .first := position;
+        .last := position;
+        .length := length;
+      }
+
+      DOC <$ Extends the run when its spacing and match length permit. $>
+      .prepend FUNCTION(@position SZ, @length SZ) MUT: BOOL
+      {
+        VAR distance := .first - position;
+        IF (.length != length || (.first != .last && distance != .step)) {
+          RETURN FALSE;
+        }
+        .step := distance;
+        .first := position;
+        RETURN TRUE;
+      }
+
+      DOC <$ Skips overlapping matches. An empty match consumes no input,
+        so the next match also copies the byte at the empty position. $>
+      .emit FUNCTION(@input CONST& dynarr#BYTE, @replacement string_view,
+        @copied MUT& SZ, @output MUT& dynarr#BYTE) CONST
+      {
+        VAR position := .first;
+        LOOP DO {
+          IF (position >= copied) {
+            IF (position > copied) {
+              output.append(@source input[&copied], @count position - copied);
+            }
+            IF (replacement.empty() == FALSE) {
+              output.append(@source replacement.data(), @count replacement.size());
+            }
+            copied := position + .length;
+          }
+          IF (position == .last) {
+            BREAK;
+          }
+          position += .step;
+        }
+      }
+    }
+
+    DOC <$ The next step examines the position immediately before remaining.
+      The frontier contains paths that extend into the suffix already scanned. $>
+    ::checkpoint STRUCT
+    {
+      .remaining VAR SZ;
+      .frontier VAR state;
+
+      .CONSTRUCTOR FUNCTION(@positions SZ, @states SZ)
+        :> .frontier:(@EXPLICIT states)
+      {
+        .remaining := positions;
+      }
     }
 
     .program VAR dynarr#token;
@@ -76,166 +163,223 @@ DOC <$
     DOC <$ Consumes one literal or escaped byte from the pattern. $>
     ::decode FUNCTION(@pattern CONST& string, @index MUT& SZ): BYTE
     {
-      IF UNLIKELY (index == pattern.size()) { THROW error::invalid_pattern; }
+      IF UNLIKELY (index == pattern.size()) {
+        THROW error::invalid_pattern;
+      }
       VAR value BYTE := pattern[index];
       index++;
-      IF (value == 92)
-      {
-        IF UNLIKELY (index == pattern.size()) { THROW error::invalid_pattern; }
+      IF (value == 92) {
+        IF UNLIKELY (index == pattern.size()) {
+          THROW error::invalid_pattern;
+        }
         value := pattern[index];
         index++;
-        IF (value == 110) { RETURN 10; }
-        IF (value == 114) { RETURN 13; }
-        IF (value == 116) { RETURN 9; }
+        IF (value == 110) {
+          RETURN 10;
+        }
+        IF (value == 114) {
+          RETURN 13;
+        }
+        IF (value == 116) {
+          RETURN 9;
+        }
       }
       RETURN value;
     }
 
-    DOC <$ Searches from offset, retaining earlier starts and extending the winning match greedily. $>
-    .find FUNCTION(@input CONST& dynarr#BYTE, @offset SZ, @current MUT& state,
-               @next MUT& state, @result MUT& match) CONST: BOOL
+    DOC <$ At position p, the first accepting path gives the longest match
+      starting at p. A nonempty match continues at its end. An empty match
+      continues at p + 1. Each path carries that suffix count back with it. $>
+    .scan TEMPLATE(@collect VALUE BOOL)
+      FUNCTION(@input CONST& dynarr#BYTE, @cursor MUT& checkpoint, @next MUT& state,
+        @matches MUT& dynarr#match_run, @limit SZ) CONST: SZ
     {
-      current.clear();
-      next.clear();
-      VAR found BOOL := FALSE;
-      LOOP VALUE(position) FROM(offset) TO(input.size()) DO
-      {
-        IF (found == FALSE)
-        {
-          LOOP ITEM(index) IN(.alternatives) DO
-          { current.activate(@program .program, @index index, @start position); }
+      VAR current MUT& state := cursor.frontier;
+      VAR count SZ;
+      LOOP WHILE (cursor.remaining != 0) DO {
+        cursor.remaining--;
+        VAR position := cursor.remaining;
+        VAR start path;
+        start.end := position;
+        start.following := count;
+        LOOP ITEM(index) IN(.alternatives) DO {
+          start.index := index;
+          current.activate(@program .program, @candidate start);
         }
-        LOOP ITEM(index) IN(current.active) DO
-        {
-          IF (.program[index].accept)
-          {
-            VAR start SZ := current.starts[index];
-            IF (found == FALSE || start < result.begin || (start == result.begin && position > result.end))
-            { result.begin := start; result.end := position; found := TRUE; }
+        IF (current.accepted) {
+          STATIC_IF (collect) {
+            VAR length := current.longest.end - position;
+            IF (matches.empty() || matches.back().prepend(@position position, @length length) == FALSE) {
+              matches.emplace_back(@position position, @length length);
+            }
+          } STATIC_ELSE {
+            count := current.longest.following +? 1;
           }
         }
-        IF (position == input.size()) { RETURN found; }
-        LOOP ITEM(index) IN(current.active) DO
-        {
-          VAR item CONST& token := .program[index];
-          VAR start SZ := current.starts[index];
-          IF (item.accept == FALSE && (found == FALSE || start <= result.begin) && item.matches(input[position]))
-          {
-            next.activate(@program .program, @index index + 1, @start start);
-            IF (item.repeat) { next.activate(@program .program, @index index, @start start); }
+        IF (position == 0) {
+          BREAK;
+        }
+
+        VAR byte := input[position - 1];
+        LOOP ITEM(active) IN(current.active) DO {
+          VAR item CONST& token := .program[active.index];
+          IF (item.matches(byte)) {
+            VAR candidate := active;
+            STATIC_IF (collect == FALSE) {
+              IF (candidate.end == position) {
+                candidate.following := count;
+              }
+            }
+            IF (item.repeat) {
+              next.activate(@program .program, @candidate candidate);
+            }
+            candidate.index--;
+            next.activate(@program .program, @candidate candidate);
           }
         }
-        IF (found && next.active.empty()) { RETURN TRUE; }
         current.clear();
         current <-> next;
+        STATIC_IF (collect) {
+          IF (matches.size() == limit) {
+            BREAK;
+          }
+        }
       }
-      RETURN found;
+      RETURN count;
     }
   }
 
   DOC <$ Compiles pattern, throwing byte_regex::error for invalid syntax. $>
   .CONSTRUCTOR FUNCTION(@EXPLICIT:pattern CONST& string)
   {
-    .alternatives.push_back(0);
-    LOOP INIT { VAR index SZ := 0; } WHILE (index < pattern.size()) DO
-    {
+    VAR boundary token;
+    boundary.accept := TRUE;
+    .program.push_back(boundary);
+    LOOP INIT { VAR index SZ := 0; } WHILE (index < pattern.size()) DO {
       VAR item token;
       VAR first BYTE := pattern[index];
-      IF (first == 124)
-      {
-        item.accept := TRUE;
-        .program.push_back(item);
-        .alternatives.push_back(.program.size());
+      IF (first == 124) {
+        .alternatives.push_back(.program.size() - 1);
+        .program.push_back(boundary);
         index++;
         CONTINUE;
       }
-      IF (first == 91)
-      {
+      IF (first == 91) {
         index++;
         VAR invert BOOL := FALSE;
-        IF (index < pattern.size() && pattern[index] == 94) { invert := TRUE; index++; }
+        IF (index < pattern.size() && pattern[index] == 94) {
+          invert := TRUE;
+          index++;
+        }
         VAR any BOOL := FALSE;
-        LOOP WHILE (index < pattern.size() && pattern[index] != 93) DO
-        {
+        LOOP WHILE (index < pattern.size() && pattern[index] != 93) DO {
           VAR lower BYTE := byte_regex::decode(@pattern pattern, @index index);
           VAR upper BYTE := lower;
-          IF (index + 1 < pattern.size() && pattern[index] == 45 && pattern[index + 1] != 93)
-          { index++; upper := byte_regex::decode(@pattern pattern, @index index); }
+          IF (index + 1 < pattern.size() && pattern[index] == 45 && pattern[index + 1] != 93) {
+            index++;
+            upper := byte_regex::decode(@pattern pattern, @index index);
+          }
           VAR begin SZ := (lower AS U8) AS SZ;
           VAR end SZ := (upper AS U8) AS SZ;
-          IF UNLIKELY (end < begin) { THROW error::invalid_pattern; }
-          LOOP VALUE(code) FROM(begin) TO(end) DO { item.include((code AS CHECKED U8) AS BYTE); }
+          IF UNLIKELY (end < begin) {
+            THROW error::invalid_pattern;
+          }
+          LOOP VALUE(code) FROM(begin) TO(end) DO {
+            item.include((code AS CHECKED U8) AS BYTE);
+          }
           any := TRUE;
         }
-        IF UNLIKELY (index == pattern.size() || any == FALSE) { THROW error::invalid_pattern; }
+        IF UNLIKELY (index == pattern.size() || any == FALSE) {
+          THROW error::invalid_pattern;
+        }
         index++;
-        IF (invert) { LOOP VALUE(word) FROM(0 AS SZ) UNTIL(4) DO { item.bytes[word] := item.bytes[word] #!!; } }
-      }
-      ELSE IF (first == 46)
-      {
-        LOOP VALUE(word) FROM(0 AS SZ) UNTIL(4) DO { item.bytes[word] := (0 AS U64) #!!; }
+        IF (invert) {
+          LOOP VALUE(word SZ) FROM(0) UNTIL(4) DO {
+            item.bytes[word] := item.bytes[word] #!!;
+          }
+        }
+      } ELSE IF (first == 46) {
+        LOOP VALUE(word SZ) FROM(0) UNTIL(4) DO {
+          item.bytes[word] := (0 AS U64) #!!;
+        }
         item.bytes[0] := item.bytes[0] #^^ ((1 AS U64) #++ 10);
         index++;
-      }
-      ELSE
-      {
-        IF UNLIKELY (first == 40 || first == 41 || first == 123 || first == 125 || first == 94 || first == 36 || first == 42 || first == 43 || first == 63)
-        { THROW error::invalid_pattern; }
+      } ELSE {
+        IF UNLIKELY (first == 40 || first == 41 || first == 123 || first == 125 || first == 94 || first == 36 || first == 42 || first == 43 || first == 63) {
+          THROW error::invalid_pattern;
+        }
         item.include(byte_regex::decode(@pattern pattern, @index index));
       }
-      IF (index < pattern.size())
-      {
+      IF (index < pattern.size()) {
         VAR modifier BYTE := pattern[index];
-        IF (modifier == 42 || modifier == 43 || modifier == 63)
-        { item.optional := modifier != 43; item.repeat := modifier != 63; index++; }
+        IF (modifier == 42 || modifier == 43 || modifier == 63) {
+          item.optional := modifier != 43;
+          item.repeat := modifier != 63;
+          index++;
+        }
       }
       .program.push_back(item);
     }
-    VAR end token;
-    end.accept := TRUE;
-    .program.push_back(end);
+    .alternatives.push_back(.program.size() - 1);
   }
 
-  DOC <$ Counts nonoverlapping matches. An empty match advances by one byte, including one possible match at the input end. $>
+  DOC <$ Counts nonoverlapping matches, including a possible empty match at the end. $>
   .count FUNCTION(@ARG:input CONST& dynarr#BYTE) CONST: SZ
   {
-    VAR current state :(@EXPLICIT .program.size());
+    VAR cursor checkpoint :(@positions input.size() +? 1, @states .program.size());
     VAR next state :(@EXPLICIT .program.size());
-    VAR result match;
-    VAR count SZ := 0;
-    LOOP INIT { VAR offset SZ := 0; } WHILE (offset <= input.size()) DO
-    {
-      IF (.find(@input input, @offset offset, @current current, @next next, @result result) == FALSE) { BREAK; }
-      count++;
-      offset := result.end;
-      IF (result.begin == result.end)
-      { IF (offset == input.size()) { BREAK; } offset++; }
-    }
-    RETURN count;
+    VAR matches dynarr#match_run;
+    RETURN THIS.scan#(@collect FALSE)(@input input, @cursor cursor, @next next, @matches matches, @limit 0);
   }
 
-  DOC <$ Replaces nonoverlapping matches with literal replacement bytes. Empty matches advance by one byte. $>
+  DOC <$ Bounds temporary storage by keeping a window of candidates and
+    one checkpoint per full window. Matching starts arrive right to left.
+    The leftmost window is ready for use when the initial scan finishes.
+    Each subsequent window needs at most one replay from its checkpoint. $>
   .replace FUNCTION(@input CONST& dynarr#BYTE, @replacement STRING_CONSTANT) CONST: dynarr#BYTE
   {
-    VAR output dynarr#BYTE;
-    output.reserve(input.size());
-    VAR current state :(@EXPLICIT .program.size());
-    VAR next state :(@EXPLICIT .program.size());
-    VAR result match;
-    VAR copied SZ := 0;
-    LOOP INIT { VAR offset SZ := 0; } WHILE (offset <= input.size()) DO
-    {
-      IF (.find(@input input, @offset offset, @current current, @next next, @result result) == FALSE) { BREAK; }
-      LOOP VALUE(index) FROM(copied) UNTIL(result.begin) DO { output.push_back(input[index]); }
-      LOOP INIT { VAR cursor CONST=>>BYTE := replacement.BEGIN(); }
-        WHILE (cursor != replacement.END()) STEP { cursor++; } DO
-      { output.push_back(cursor[0]); }
-      copied := result.end;
-      offset := result.end;
-      IF (result.begin == result.end)
-      { IF (offset == input.size()) { BREAK; } offset++; }
+    // With m program states and n positions, k runs cost O(k) and
+    // the saved states cost O(m n / k). Doubling k balances these costs.
+    VAR limit := .program.size();
+    VAR remaining := input.size() +? 1;
+    VAR positions := remaining;
+    LOOP WHILE (limit < positions) DO {
+      limit *= 2;
+      positions := (positions / 2) + (positions % 2);
     }
-    LOOP VALUE(index) FROM(copied) UNTIL(input.size()) DO { output.push_back(input[index]); }
+
+    VAR cursor checkpoint :(@positions remaining, @states .program.size());
+    VAR next state :(@EXPLICIT .program.size());
+    VAR saved dynarr#checkpoint;
+    VAR matches dynarr#match_run;
+    LOOP WHILE (cursor.remaining != 0) DO {
+      // The frontier includes paths that can extend across this boundary.
+      saved.push_back(cursor);
+      matches.clear();
+      THIS.scan#(@collect TRUE)(@input input, @cursor cursor, @next next, @matches matches, @limit limit);
+    }
+
+    VAR output dynarr#BYTE;
+    VAR copied SZ;
+    VAR text string_view := replacement;
+    LOOP DO {
+      VAR index := matches.size();
+      LOOP WHILE (index != 0) DO {
+        index--;
+        matches[index].emit(@input input, @replacement text, @copied copied, @output output);
+      }
+      saved.pop_back();
+      IF (saved.empty()) {
+        BREAK;
+      }
+      matches.clear();
+      IF (saved.back().remaining > copied) {
+        THIS.scan#(@collect TRUE)(@input input, @cursor saved.back(), @next next, @matches matches, @limit limit);
+      }
+    }
+    IF (copied < input.size()) {
+      output.append(@source input[&copied], @count input.size() - copied);
+    }
     RETURN MOVE(output);
   }
 }

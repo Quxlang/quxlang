@@ -22,11 +22,17 @@ DOC <$
 {
   PRIVATE(MODULE, RUNTIME_MODULE)
   {
+    ::map_type ALIAS hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type);
+    ::overflow_node ALIAS avl_node#(@T map_type::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE);
+
     DOC <$ Orders an incremental bucket boundary before every equal-hash entry. $>
     ::boundary STRUCT
     {
       .hash VAR U64;
-      .OPERATOR<=> FUNCTION(@OTHER CONST& AUTO) CONST: ORDER { RETURN .hash <=> OTHER.hash; }
+      .OPERATOR<=> FUNCTION(@OTHER CONST& AUTO) CONST: ORDER
+      {
+        RETURN .hash <=> OTHER.hash;
+      }
     }
 
     DOC <$ Owns one map key and its associated value at a stable address. $>
@@ -34,16 +40,20 @@ DOC <$
     {
       .key VAR INDEX;
       .value VAR VALUE;
-      .CONSTRUCTOR FUNCTION(@EXPLICIT:key AUTO& INDEX) :> .key:(@OTHER FORWARD(key)) { }
+      .CONSTRUCTOR FUNCTION(@EXPLICIT:key AUTO& INDEX) :> .key:(@OTHER FORWARD(key))
+      {
+      }
       .CONSTRUCTOR FUNCTION(@key AUTO& INDEX, @value AUTO& VALUE) :>
-        .key:(@OTHER FORWARD(key)), .value:(@OTHER FORWARD(value)) { }
+        .key:(@OTHER FORWARD(key)), .value:(@OTHER FORWARD(value))
+      {
+      }
     }
 
     DOC <$ Stores non-owning indexing metadata for a separately allocated map record. $>
     ::index STRUCT
     {
       .hash VAR U64;
-      .record VAR MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record;
+      .record VAR MUT->map_type::record;
     }
 
     DOC <$ Orders a lookup key by reversed hash followed by key comparison. $>
@@ -51,7 +61,7 @@ DOC <$
     {
       .hash VAR U64;
       .key VAR CONST->INDEX;
-      .OPERATOR<=> FUNCTION(@OTHER CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index) CONST: ORDER
+      .OPERATOR<=> FUNCTION(@OTHER CONST& map_type::index) CONST: ORDER
       {
         RETURN_UNEQUAL .hash <=> OTHER.hash;
         RETURN .key-> <=> OTHER.record->.key;
@@ -61,7 +71,7 @@ DOC <$
     DOC <$ Identifies a matching stable record and its traversal position when requested. $>
     ::search_result STRUCT
     {
-      .record VAR MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record;
+      .record VAR MUT->map_type::record;
       .position VAR SZ;
     }
 
@@ -69,57 +79,74 @@ DOC <$
     ::bucket STRUCT ALIGN(SIZEOF(SZ) * 8) MOVE_ONLY
     {
       .hashes VAR [15]U64;
-      .records VAR [15]MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record;
+      .records VAR [15]MUT->map_type::record;
       .used VAR SZ;
-      .overflow VAR avl_tree#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index);
+      .overflow VAR avl_tree#(map_type::index);
 
-      .CONSTRUCTOR FUNCTION() { }
-      .CONSTRUCTOR FUNCTION(@OTHER TEMP& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket)
-      { .hashes <-> OTHER.hashes; .records <-> OTHER.records; .used <-> OTHER.used; .overflow <-> OTHER.overflow; }
+      .CONSTRUCTOR FUNCTION()
+      {
+      }
+      .CONSTRUCTOR FUNCTION(@OTHER TEMP& map_type::bucket)
+      {
+        .hashes <-> OTHER.hashes;
+        .records <-> OTHER.records;
+        .used <-> OTHER.used;
+        .overflow <-> OTHER.overflow;
+      }
       .DESTRUCTOR FUNCTION()
       {
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(.used) DO { DELETE .records[index]; }
-        LOOP ITEM(entry) IN(.overflow) DO { DELETE entry.record; }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(.used) DO {
+          DELETE .records[index];
+        }
+        LOOP ITEM(entry) IN(.overflow) DO {
+          DELETE entry.record;
+        }
       }
-      .size FUNCTION() CONST: SZ { RETURN .used + .overflow.size(); }
+      .size FUNCTION() CONST: SZ
+      {
+        RETURN .used + .overflow.size();
+      }
 
       DOC <$ Scans inline hashes before searching ordered overflow nodes. compute_position selects traversal rank calculation. An absent key returns a null record. $>
       .search TEMPLATE(@compute_position VALUE BOOL)
-        FUNCTION(@ARG:probe CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe) CONST: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result
+        FUNCTION(@ARG:probe CONST& map_type::probe) CONST: map_type::search_result
       {
-        VAR result hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result;
+        VAR result map_type::search_result;
         VAR matches U32 := 0;
-        LOOP VALUE(index) FROM(0 AS SZ) UNTIL(15) DO
-        { IF (.hashes[index] == probe.hash) { matches := matches #|| ((1 AS U32) #++ index); } }
+        LOOP VALUE(index SZ) FROM(0) UNTIL(15) DO {
+          IF (.hashes[index] == probe.hash) {
+            matches := matches #|| ((1 AS U32) #++ index);
+          }
+        }
         matches := matches #&& (((1 AS U32) #++ .used) - 1);
-        LOOP WHILE (matches != 0) DO
-        {
+        LOOP WHILE (matches != 0) DO {
           VAR index SZ := bit_width((matches #&& (0 - matches)) AS SZ) - 1;
-          IF ((probe.key-> <=> .records[index]->.key) == ORDER::EQUAL)
-          {
+          IF ((probe.key-> <=> .records[index]->.key) == ORDER::EQUAL) {
             result.record := .records[index];
-            STATIC_IF (compute_position) { result.position := index; }
+            STATIC_IF (compute_position) {
+              result.position := index;
+            }
             RETURN result;
           }
           matches := matches #&& (matches - 1);
         }
-        VAR node MUT->avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) := .overflow.root;
+        VAR node MUT->overflow_node := .overflow.root;
         VAR rank SZ := .used;
-        LOOP WHILE (node??) DO
-        {
+        LOOP WHILE (node??) DO {
           VAR order ORDER := probe <=> node->.entry;
-          IF (order == ORDER::EQUAL)
-          {
+          IF (order == ORDER::EQUAL) {
             result.record := node->.entry.record;
-            STATIC_IF (compute_position)
-            { result.position := rank + avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::size(node->.left); }
+            STATIC_IF (compute_position) {
+              result.position := rank + overflow_node::size(node->.left);
+            }
             RETURN result;
           }
-          IF (order == ORDER::LESS) { node := node->.left; }
-          ELSE
-          {
-            STATIC_IF (compute_position)
-            { rank += avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::size(node->.left) + 1; }
+          IF (order == ORDER::LESS) {
+            node := node->.left;
+          } ELSE {
+            STATIC_IF (compute_position) {
+              rank += overflow_node::size(node->.left) + 1;
+            }
             node := node->.right;
           }
         }
@@ -127,11 +154,10 @@ DOC <$
       }
 
       DOC <$ Returns the indexing metadata at a valid rank. $>
-      .at_rank FUNCTION(@ARG:index SZ) CONST: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index
+      .at_rank FUNCTION(@ARG:index SZ) CONST: map_type::index
       {
-        IF (index < .used)
-        {
-          VAR entry hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index;
+        IF (index < .used) {
+          VAR entry map_type::index;
           entry.hash := .hashes[index];
           entry.record := .records[index];
           RETURN entry;
@@ -140,11 +166,15 @@ DOC <$
       }
 
       DOC <$ Appends inline metadata or inserts it into the ordered overflow sequence. $>
-      .insert FUNCTION(@ARG:entry CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index) MUT
+      .insert FUNCTION(@ARG:entry CONST& map_type::index) MUT
       {
-        IF (.used < 15)
-        { .hashes[.used] := entry.hash; .records[.used] := entry.record; .used++; RETURN; }
-        VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
+        IF (.used < 15) {
+          .hashes[.used] := entry.hash;
+          .records[.used] := entry.record;
+          .used++;
+          RETURN;
+        }
+        VAR probe map_type::probe;
         probe.hash := entry.hash;
         probe.key := entry.record->.key<-;
         .overflow.insert(@index .overflow.lower_bound(probe), @value entry);
@@ -153,9 +183,8 @@ DOC <$
       DOC <$ Fills available inline slots by extracting overflow entries without allocating. $>
       .fill_prefix FUNCTION() MUT
       {
-        LOOP WHILE (.used < 15 && .overflow.empty() == FALSE) DO
-        {
-          VAR entry hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index := .overflow[0];
+        LOOP WHILE (.used < 15 && .overflow.empty() == FALSE) DO {
+          VAR entry map_type::index := .overflow[0];
           .hashes[.used] := entry.hash;
           .records[.used] := entry.record;
           .used++;
@@ -166,58 +195,69 @@ DOC <$
       DOC <$ Removes one record and restores the inline prefix without allocating. $>
       .erase FUNCTION(@ARG:index SZ) MUT
       {
-        VAR removed hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index := .at_rank(index);
-        IF (index < .used)
-        {
+        VAR removed map_type::index := .at_rank(index);
+        IF (index < .used) {
           .used--;
           .hashes[index] := .hashes[.used];
           .records[index] := .records[.used];
           .fill_prefix();
+        } ELSE {
+          .overflow.erase(index - .used);
         }
-        ELSE { .overflow.erase(index - .used); }
         DELETE removed.record;
       }
     }
   }
 
-  DOC <$ Traverses mut map items in bucket order. Structural changes may invalidate iterators; retained record references remain valid. $>
+  DOC <$ Traverses mutable map items in bucket order. Structural changes may invalidate iterators; retained record references remain valid. $>
   ::iterator STRUCT
   {
     PRIVATE(MODULE)
     {
-      .owner VAR MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type);
+      .owner VAR MUT->map_type;
       .bucket VAR SZ;
       .position VAR SZ;
-      .node VAR MUT->avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE);
+      .node VAR MUT->overflow_node;
       DOC <$ Advances over empty buckets and initializes overflow traversal when needed. $>
       .normalize FUNCTION() MUT
       {
-        LOOP WHILE (.bucket < .owner->.buckets.size()) DO
-        {
-          VAR bucket MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .owner->.buckets[.bucket];
-          IF (.position < bucket.used) { RETURN; }
-          IF (.position < bucket.size())
-          { .node := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::select(@root bucket.overflow.root, @index .position - bucket.used); RETURN; }
+        LOOP WHILE (.bucket < .owner->.buckets.size()) DO {
+          VAR bucket MUT& map_type::bucket := .owner->.buckets[.bucket];
+          IF (.position < bucket.used) {
+            RETURN;
+          }
+          IF (.position < bucket.size()) {
+            .node := overflow_node::select(@root bucket.overflow.root, @index .position - bucket.used);
+            RETURN;
+          }
           .bucket++;
           .position := 0;
         }
       }
-      .CONSTRUCTOR FUNCTION(@owner MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type), @bucket SZ, @position SZ)
-      { .owner := owner; .bucket := bucket; .position := position; .normalize(); }
+      .CONSTRUCTOR FUNCTION(@owner MUT->map_type, @bucket SZ, @position SZ)
+      {
+        .owner := owner;
+        .bucket := bucket;
+        .position := position;
+        .normalize();
+      }
     }
     DOC <$ Compares owner and traversal position. $>
-    .OPERATOR== FUNCTION(@OTHER CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator) CONST: BOOL
-    { RETURN .owner == OTHER.owner && .bucket == OTHER.bucket && .position == OTHER.position; }
+    .OPERATOR== FUNCTION(@OTHER CONST& map_type::iterator) CONST: BOOL
+    {
+      RETURN .owner == OTHER.owner && .bucket == OTHER.bucket && .position == OTHER.position;
+    }
     DOC <$ Advances to the next item and returns the previous iterator. $>
-    .OPERATOR++ FUNCTION() MUT: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator
+    .OPERATOR++ FUNCTION() MUT: map_type::iterator
     {
       INVARIANT(.bucket < .owner->.buckets.size(), "Cannot advance a hadix end iterator.");
-      VAR previous hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator := THIS;
+      VAR previous map_type::iterator := THIS;
       .position++;
-      IF (.node??)
-      {
-        .node := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::successor(.node);
-        IF (.node??) { RETURN previous; }
+      IF (.node??) {
+        .node := overflow_node::successor(.node);
+        IF (.node??) {
+          RETURN previous;
+        }
         .bucket++;
         .position := 0;
       }
@@ -228,9 +268,12 @@ DOC <$
     .OPERATOR-> FUNCTION() CONST: map#[INDEX:VALUE]::item_ref
     {
       INVARIANT(.bucket < .owner->.buckets.size(), "Cannot dereference a hadix end iterator.");
-      VAR record MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record;
-      IF (.node??) { record := .node->.entry.record; }
-      ELSE { record := .owner->.buckets[.bucket].records[.position]; }
+      VAR record MUT->map_type::record;
+      IF (.node??) {
+        record := .node->.entry.record;
+      } ELSE {
+        record := .owner->.buckets[.bucket].records[.position];
+      }
       RETURN map#[INDEX:VALUE]::item_ref(@key record->.key, @value record->.value);
     }
   }
@@ -240,39 +283,50 @@ DOC <$
   {
     PRIVATE(MODULE)
     {
-      .owner VAR CONST->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type);
+      .owner VAR CONST->map_type;
       .bucket VAR SZ;
       .position VAR SZ;
-      .node VAR MUT->avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE);
+      .node VAR MUT->overflow_node;
       DOC <$ Advances over empty buckets and initializes overflow traversal when needed. $>
       .normalize FUNCTION() MUT
       {
-        LOOP WHILE (.bucket < .owner->.buckets.size()) DO
-        {
-          VAR bucket CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .owner->.buckets[.bucket];
-          IF (.position < bucket.used) { RETURN; }
-          IF (.position < bucket.size())
-          { .node := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::select(@root bucket.overflow.root, @index .position - bucket.used); RETURN; }
+        LOOP WHILE (.bucket < .owner->.buckets.size()) DO {
+          VAR bucket CONST& map_type::bucket := .owner->.buckets[.bucket];
+          IF (.position < bucket.used) {
+            RETURN;
+          }
+          IF (.position < bucket.size()) {
+            .node := overflow_node::select(@root bucket.overflow.root, @index .position - bucket.used);
+            RETURN;
+          }
           .bucket++;
           .position := 0;
         }
       }
-      .CONSTRUCTOR FUNCTION(@owner CONST->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type), @bucket SZ, @position SZ)
-      { .owner := owner; .bucket := bucket; .position := position; .normalize(); }
+      .CONSTRUCTOR FUNCTION(@owner CONST->map_type, @bucket SZ, @position SZ)
+      {
+        .owner := owner;
+        .bucket := bucket;
+        .position := position;
+        .normalize();
+      }
     }
     DOC <$ Compares owner and traversal position. $>
-    .OPERATOR== FUNCTION(@OTHER CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator) CONST: BOOL
-    { RETURN .owner == OTHER.owner && .bucket == OTHER.bucket && .position == OTHER.position; }
+    .OPERATOR== FUNCTION(@OTHER CONST& map_type::const_iterator) CONST: BOOL
+    {
+      RETURN .owner == OTHER.owner && .bucket == OTHER.bucket && .position == OTHER.position;
+    }
     DOC <$ Advances to the next item and returns the previous iterator. $>
-    .OPERATOR++ FUNCTION() MUT: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator
+    .OPERATOR++ FUNCTION() MUT: map_type::const_iterator
     {
       INVARIANT(.bucket < .owner->.buckets.size(), "Cannot advance a hadix end iterator.");
-      VAR previous hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator := THIS;
+      VAR previous map_type::const_iterator := THIS;
       .position++;
-      IF (.node??)
-      {
-        .node := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::successor(.node);
-        IF (.node??) { RETURN previous; }
+      IF (.node??) {
+        .node := overflow_node::successor(.node);
+        IF (.node??) {
+          RETURN previous;
+        }
         .bucket++;
         .position := 0;
       }
@@ -283,9 +337,12 @@ DOC <$
     .OPERATOR-> FUNCTION() CONST: map#[INDEX:VALUE]::const_item_ref
     {
       INVARIANT(.bucket < .owner->.buckets.size(), "Cannot dereference a hadix end iterator.");
-      VAR record MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record;
-      IF (.node??) { record := .node->.entry.record; }
-      ELSE { record := .owner->.buckets[.bucket].records[.position]; }
+      VAR record MUT->map_type::record;
+      IF (.node??) {
+        record := .node->.entry.record;
+      } ELSE {
+        record := .owner->.buckets[.bucket].records[.position];
+      }
       RETURN map#[INDEX:VALUE]::const_item_ref(@key record->.key, @value record->.value);
     }
 
@@ -297,15 +354,14 @@ DOC <$
     ::reverse_hash FUNCTION(@ARG:value U64): U64
     {
       VAR result U64 := value;
-      LOOP INIT { VAR shift SZ := 1; } WHILE (shift < 64) STEP { shift *= 2; } DO
-      {
+      LOOP INIT { VAR shift SZ := 1; } WHILE (shift < 64) STEP { shift *= 2; } DO {
         VAR mask U64 := ((0 AS U64) #!!) / (((1 AS U64) #++ shift) + 1);
         result := ((result #&& mask) #++ shift) #|| ((result #-- shift) #&& mask);
       }
       RETURN result;
     }
 
-    .buckets VAR geometric_array#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket);
+    .buckets VAR geometric_array#(map_type::bucket);
     .entries VAR SZ;
     DOC <$ Stores the next-power-of-two directory mask. Empty storage uses zero. $>
     .bucket_mask VAR SZ;
@@ -316,10 +372,15 @@ DOC <$
     {
       VAR count SZ := .buckets.size();
       VAR truncated SZ;
-      STATIC_IF (SAME_TYPES(SZ, U64)) { truncated := hash; }
-      STATIC_ELSE { truncated := hash AS PARTIAL SZ; }
+      STATIC_IF (SAME_TYPES(SZ, U64)) {
+        truncated := hash;
+      } STATIC_ELSE {
+        truncated := hash AS PARTIAL SZ;
+      }
       VAR candidate SZ := truncated #&& .bucket_mask;
-      IF (candidate < count) { RETURN candidate; }
+      IF (candidate < count) {
+        RETURN candidate;
+      }
       RETURN candidate #&& (.bucket_mask #-- 1);
     }
 
@@ -328,24 +389,24 @@ DOC <$
     {
       VAR index SZ := .buckets.size();
       .buckets.emplace_back();
-      IF (index == 0) { RETURN; }
-      IF ((index #&& (index - 1)) == 0) { .bucket_mask := index #|| (index - 1); }
+      IF (index == 0) {
+        RETURN;
+      }
+      IF ((index #&& (index - 1)) == 0) {
+        .bucket_mask := index #|| (index - 1);
+      }
       VAR partner SZ := index - ((1 AS SZ) #++ (bit_width(index) - 1));
-      VAR boundary hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::boundary;
-      boundary.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(index AS U64);
-      VAR left MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[partner];
-      VAR right MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[index];
+      VAR boundary map_type::boundary;
+      boundary.hash := map_type::reverse_hash(index AS U64);
+      VAR left MUT& map_type::bucket := .buckets[partner];
+      VAR right MUT& map_type::bucket := .buckets[index];
       VAR retained SZ := 0;
-      LOOP VALUE(position) FROM(0 AS SZ) UNTIL(left.used) DO
-      {
-        IF (left.hashes[position] < boundary.hash)
-        {
+      LOOP VALUE(position SZ) FROM(0) UNTIL(left.used) DO {
+        IF (left.hashes[position] < boundary.hash) {
           left.hashes[retained] := left.hashes[position];
           left.records[retained] := left.records[position];
           retained++;
-        }
-        ELSE
-        {
+        } ELSE {
           right.hashes[right.used] := left.hashes[position];
           right.records[right.used] := left.records[position];
           right.used++;
@@ -357,46 +418,55 @@ DOC <$
       right.fill_prefix();
     }
 
-    DOC <$ Stages overflow metadata before merging the final bucket into its partner. $>
-    .join_bucket FUNCTION() MUT
+    DOC <$ Stages overflow metadata and the new erasure position before
+      merging the final bucket into its partner. $>
+    .join_bucket FUNCTION(@erased CONST& map_type::probe, @bucket:source MUT& SZ, @position:rank MUT& SZ) MUT
     {
       VAR index SZ := .buckets.size() - 1;
       VAR partner SZ := index - ((1 AS SZ) #++ (bit_width(index) - 1));
-      VAR left MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[partner];
-      VAR right MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[index];
+      VAR left MUT& map_type::bucket := .buckets[partner];
+      VAR right MUT& map_type::bucket := .buckets[index];
       VAR retained SZ := 15 - left.used;
-      IF (retained > right.used) { retained := right.used; }
-      VAR staged avl_tree#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index);
-      LOOP VALUE(position) FROM(retained) UNTIL(right.used) DO
-      {
-        VAR entry hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index := right.at_rank(position);
-        VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
+      IF (retained > right.used) {
+        retained := right.used;
+      }
+      VAR staged avl_tree#(map_type::index);
+      LOOP VALUE(position) FROM(retained) UNTIL(right.used) DO {
+        VAR entry map_type::index := right.at_rank(position);
+        VAR probe map_type::probe;
         probe.hash := entry.hash;
         probe.key := entry.record->.key<-;
         staged.insert(@index staged.lower_bound(probe), @value entry);
       }
       VAR ranks [15]SZ;
       VAR position SZ := 0;
-      LOOP ITEM(entry) IN(staged) DO
-      {
-        VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
+      LOOP ITEM(entry) IN(staged) DO {
+        VAR probe map_type::probe;
         probe.hash := entry.hash;
         probe.key := entry.record->.key<-;
         ranks[position] := right.overflow.lower_bound(probe) + position;
         position++;
       }
-      LOOP VALUE(position) FROM(0 AS SZ) UNTIL(retained) DO
-      {
+      // The partner's records precede the final bucket's retained prefix.
+      // The rest of that bucket forms a sorted merge of both overflow trees.
+      IF (source == index) {
+        IF (rank >= retained) {
+          rank := retained + staged.lower_bound(erased) + right.overflow.lower_bound(erased);
+        }
+        rank += left.size();
+        source := partner;
+      }
+
+      LOOP VALUE(position SZ) FROM(0) UNTIL(retained) DO {
         left.hashes[left.used] := right.hashes[position];
         left.records[left.used] := right.records[position];
         left.used++;
       }
       position := 0;
-      LOOP WHILE (staged.empty() == FALSE) DO
-      {
-        VAR node MUT->avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE);
-        staged.root := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::detach_node(@root staged.root, @index 0, @removed node);
-        right.overflow.root := avl_node#(@T hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)::insert_node(@root right.overflow.root, @node node, @index ranks[position]);
+      LOOP WHILE (staged.empty() == FALSE) DO {
+        VAR node MUT->overflow_node;
+        staged.root := overflow_node::detach_node(@root staged.root, @index 0, @removed node);
+        right.overflow.root := overflow_node::insert_node(@root right.overflow.root, @node node, @index ranks[position]);
         position++;
       }
       left.overflow.append(right.overflow);
@@ -404,107 +474,160 @@ DOC <$
       left.fill_prefix();
       .buckets.pop_back();
       VAR count SZ := .buckets.size();
-      IF ((count #&& (count - 1)) == 0) { .bucket_mask := count - 1; }
+      IF ((count #&& (count - 1)) == 0) {
+        .bucket_mask := count - 1;
+      }
     }
 
     DOC <$ Commits an owned record after bucket growth and index allocation succeed. $>
-    .insert_record FUNCTION(@record MUT& unique_ptr#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record), @hash U64) MUT: MUT& VALUE
+    .insert_record FUNCTION(@record MUT& unique_ptr#(map_type::record), @hash U64) MUT: MUT& VALUE
     {
-      IF UNLIKELY (.entries == ((0 AS SZ) #!!)) { THROW container_error::size_overflow; }
+      IF UNLIKELY (.entries == ((0 AS SZ) #!!)) {
+        THROW container_error::size_overflow;
+      }
       VAR needed SZ := (.entries / 8) + 1;
-      IF (.buckets.size() < needed) { .split_bucket(); }
-      VAR bucket MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[.bucket_index(hash)];
-      VAR entry hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::index;
-      entry.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(hash);
+      IF (.buckets.size() < needed) {
+        .split_bucket();
+      }
+      VAR bucket MUT& map_type::bucket := .buckets[.bucket_index(hash)];
+      VAR entry map_type::index;
+      entry.hash := map_type::reverse_hash(hash);
       entry.record := record.get();
       bucket.insert(entry);
       .entries++;
-      VAR inserted MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record := record.release();
+      VAR inserted MUT->map_type::record := record.release();
       RETURN inserted->.value;
     }
 
     DOC <$ Returns the matching record or null. $>
-    .find_record FUNCTION(@key CONST& INDEX, @hash U64) CONST: MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record
+    .find_record FUNCTION(@key CONST& INDEX, @hash U64) CONST: MUT->map_type::record
     {
-      IF (.entries == 0) { RETURN NULL; }
-      VAR bucket CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[.bucket_index(hash)];
-      VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
-      probe.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(hash);
+      IF (.entries == 0) {
+        RETURN NULL;
+      }
+      VAR bucket CONST& map_type::bucket := .buckets[.bucket_index(hash)];
+      VAR probe map_type::probe;
+      probe.hash := map_type::reverse_hash(hash);
       probe.key := key<-;
-      VAR found hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result := bucket.search#(@compute_position FALSE)(probe);
+      VAR found map_type::search_result := bucket.search#(@compute_position FALSE)(probe);
       RETURN found.record;
     }
   }
 
   DOC <$ Creates an empty table with a default-constructed hasher. $>
-  .CONSTRUCTOR FUNCTION() { }
-  DOC <$ Creates an empty table with the supplied hash policy. $>
-  .CONSTRUCTOR FUNCTION(@hasher AUTO& hasher_type) :> .hasher:(@OTHER FORWARD(hasher)) { }
-  DOC <$ Copies all entries into independent stable records. $>
-  .CONSTRUCTOR FUNCTION(@OTHER CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)) :> .hasher:(@OTHER OTHER.hasher)
+  .CONSTRUCTOR FUNCTION()
   {
-    LOOP ITEM(bucket) IN(OTHER.buckets) DO
-    {
-      LOOP VALUE(index) FROM(0 AS SZ) UNTIL(bucket.used) DO
-      { .insert(@key bucket.records[index]->.key, @value bucket.records[index]->.value); }
-      LOOP ITEM(entry) IN(bucket.overflow) DO { .insert(@key entry.record->.key, @value entry.record->.value); }
+  }
+  DOC <$ Creates an empty table with the supplied hash policy. $>
+  .CONSTRUCTOR FUNCTION(@hasher AUTO& hasher_type) :> .hasher:(@OTHER FORWARD(hasher))
+  {
+  }
+  DOC <$ Copies all entries into independent stable records. $>
+  .CONSTRUCTOR FUNCTION(@OTHER CONST& map_type) :> .hasher:(@OTHER OTHER.hasher)
+  {
+    LOOP ITEM(bucket) IN(OTHER.buckets) DO {
+      LOOP VALUE(index SZ) FROM(0) UNTIL(bucket.used) DO {
+        .insert(@key bucket.records[index]->.key, @value bucket.records[index]->.value);
+      }
+      LOOP ITEM(entry) IN(bucket.overflow) DO {
+        .insert(@key entry.record->.key, @value entry.record->.value);
+      }
     }
   }
   DOC <$ Copies OTHER before replacing this table. $>
-  .OPERATOR:= FUNCTION(@OTHER CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)) MUT
-  { VAR replacement hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) := OTHER; THIS <-> replacement; }
-  DOC <$ Copies the hash policy and transfers buckets and records, leaving OTHER empty. $>
-  .CONSTRUCTOR FUNCTION(@OTHER TEMP& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)) :> .hasher:(@OTHER OTHER.hasher AS CONST& hasher_type)
-  { .buckets <-> OTHER.buckets; .entries <-> OTHER.entries; .bucket_mask <-> OTHER.bucket_mask; }
-  DOC <$ Exchanges hash policies, bucket ownership, and entry counts. $>
-  .OPERATOR<-> FUNCTION(@OTHER MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)) MUT
-  { .hasher <-> OTHER.hasher; .buckets <-> OTHER.buckets; .entries <-> OTHER.entries; .bucket_mask <-> OTHER.bucket_mask; }
-  DOC <$ Transfers ownership after releasing the previous contents. Self-move preserves the contents. $>
-  .OPERATOR:= FUNCTION(@OTHER TEMP& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)) MUT
+  .OPERATOR:= FUNCTION(@OTHER CONST& map_type) MUT
   {
-    IF (THIS<- == OTHER<-) { RETURN; }
-    VAR replacement hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) := MOVE(OTHER);
+    VAR replacement map_type := OTHER;
+    THIS <-> replacement;
+  }
+  DOC <$ Copies the hash policy and transfers buckets and records, leaving OTHER empty. $>
+  .CONSTRUCTOR FUNCTION(@OTHER TEMP& map_type) :> .hasher:(@OTHER OTHER.hasher AS CONST& hasher_type)
+  {
+    .buckets <-> OTHER.buckets;
+    .entries <-> OTHER.entries;
+    .bucket_mask <-> OTHER.bucket_mask;
+  }
+  DOC <$ Exchanges hash policies, bucket ownership, and entry counts. $>
+  .OPERATOR<-> FUNCTION(@OTHER MUT& map_type) MUT
+  {
+    .hasher <-> OTHER.hasher;
+    .buckets <-> OTHER.buckets;
+    .entries <-> OTHER.entries;
+    .bucket_mask <-> OTHER.bucket_mask;
+  }
+  DOC <$ Transfers ownership after releasing the previous contents. Self-move preserves the contents. $>
+  .OPERATOR:= FUNCTION(@OTHER TEMP& map_type) MUT
+  {
+    IF (THIS<- == OTHER<-) {
+      RETURN;
+    }
+    VAR replacement map_type := MOVE(OTHER);
     THIS <-> replacement;
   }
   DOC <$ Returns the number of entries. $>
-  .size FUNCTION() CONST: SZ { RETURN .entries; }
+  .size FUNCTION() CONST: SZ
+  {
+    RETURN .entries;
+  }
   DOC <$ Reports whether the table contains no entries. $>
-  .empty FUNCTION() CONST: BOOL { RETURN .entries == 0; }
+  .empty FUNCTION() CONST: BOOL
+  {
+    RETURN .entries == 0;
+  }
   DOC <$ Returns the current number of incremental hash buckets. $>
-  .bucket_count FUNCTION() CONST: SZ { RETURN .buckets.size(); }
+  .bucket_count FUNCTION() CONST: SZ
+  {
+    RETURN .buckets.size();
+  }
   DOC <$ Destroys all records and indexing nodes. $>
-  .clear FUNCTION() MUT { .buckets.clear(); .entries := 0; .bucket_mask := 0; }
+  .clear FUNCTION() MUT
+  {
+    .buckets.clear();
+    .entries := 0;
+    .bucket_mask := 0;
+  }
   DOC <$ Reports whether key is present. $>
-  .contains FUNCTION(@ARG:key CONST& INDEX) CONST: BOOL { RETURN .find_record(@key key, @hash .hasher.hash(key))??; }
+  .contains FUNCTION(@ARG:key CONST& INDEX) CONST: BOOL
+  {
+    RETURN .find_record(@key key, @hash .hasher.hash(key))??;
+  }
   DOC <$ Returns the mapped value. Throws container_error::missing_key when key is absent. $>
   .at FUNCTION(@ARG:key CONST& INDEX) MUT: MUT& VALUE
   {
-    VAR record MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record := .find_record(@key key, @hash .hasher.hash(key));
-    IF UNLIKELY (record!?) { THROW container_error::missing_key; }
+    VAR record MUT->map_type::record := .find_record(@key key, @hash .hasher.hash(key));
+    IF UNLIKELY (record!?) {
+      THROW container_error::missing_key;
+    }
     RETURN record->.value;
   }
   DOC <$ Returns the constant mapped value. Throws container_error::missing_key when key is absent. $>
   .at FUNCTION(@ARG:key CONST& INDEX) CONST: CONST& VALUE
   {
-    VAR record MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record := .find_record(@key key, @hash .hasher.hash(key));
-    IF UNLIKELY (record!?) { THROW container_error::missing_key; }
+    VAR record MUT->map_type::record := .find_record(@key key, @hash .hasher.hash(key));
+    IF UNLIKELY (record!?) {
+      THROW container_error::missing_key;
+    }
     RETURN record->.value;
   }
   DOC <$ Finds a key or inserts it with a default-constructed mapped value. $>
   .OPERATOR[] FUNCTION(%key AUTO& INDEX) MUT: MUT& VALUE
   {
     VAR hash U64 := .hasher.hash(key);
-    VAR found MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record := .find_record(@key key, @hash hash);
-    IF (found??) { RETURN found->.value; }
-    VAR record unique_ptr#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record) := make_unique#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record)(@EXPLICIT FORWARD(key));
+    VAR found MUT->map_type::record := .find_record(@key key, @hash hash);
+    IF (found??) {
+      RETURN found->.value;
+    }
+    VAR record unique_ptr#(map_type::record) := make_unique#(map_type::record)(@EXPLICIT FORWARD(key));
     RETURN .insert_record(@record record, @hash hash);
   }
   DOC <$ Inserts a missing key and value. An existing key leaves the supplied temporaries unconsumed. $>
   .insert FUNCTION(@key AUTO& INDEX, @value AUTO& VALUE) MUT: BOOL
   {
     VAR hash U64 := .hasher.hash(key);
-    IF (.find_record(@key key, @hash hash)??) { RETURN FALSE; }
-    VAR record unique_ptr#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record) := make_unique#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record)(@key FORWARD(key), @value FORWARD(value));
+    IF (.find_record(@key key, @hash hash)??) {
+      RETURN FALSE;
+    }
+    VAR record unique_ptr#(map_type::record) := make_unique#(map_type::record)(@key FORWARD(key), @value FORWARD(value));
     .insert_record(@record record, @hash hash);
     RETURN TRUE;
   }
@@ -512,80 +635,122 @@ DOC <$
   .insert_or_assign FUNCTION(@key AUTO& INDEX, @value AUTO& VALUE) MUT: BOOL
   {
     VAR hash U64 := .hasher.hash(key);
-    VAR found MUT->hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record := .find_record(@key key, @hash hash);
-    IF (found??) { found->.value := FORWARD(value); RETURN FALSE; }
-    VAR record unique_ptr#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record) := make_unique#(hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::record)(@key FORWARD(key), @value FORWARD(value));
+    VAR found MUT->map_type::record := .find_record(@key key, @hash hash);
+    IF (found??) {
+      found->.value := FORWARD(value);
+      RETURN FALSE;
+    }
+    VAR record unique_ptr#(map_type::record) := make_unique#(map_type::record)(@key FORWARD(key), @value FORWARD(value));
     .insert_record(@record record, @hash hash);
     RETURN TRUE;
   }
-  DOC <$ Removes a matching key and joins at most one bucket pair when excess capacity exceeds hysteresis. $>
-  .erase FUNCTION(@ARG:key CONST& INDEX) MUT: BOOL
+  DOC <$ A failed lookup or bucket join preserves every record and iterator.
+    Passing FALSE for shrink excludes bucket joins and their allocations. $>
+  .erase FUNCTION(@ARG:key CONST& INDEX, @shrink BOOL DEFAULT(TRUE)) MUT: BOOL
   {
-    IF (.entries == 0) { RETURN FALSE; }
-    VAR hash U64 := .hasher.hash(key);
-    VAR bucket MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[.bucket_index(hash)];
-    VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
-    probe.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(hash);
+    IF (.entries == 0) {
+      RETURN FALSE;
+    }
+    VAR hash := .hasher.hash(key);
+    VAR index := .bucket_index(hash);
+    VAR probe map_type::probe;
+    probe.hash := map_type::reverse_hash(hash);
     probe.key := key<-;
-    VAR found hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result := bucket.search#(@compute_position TRUE)(probe);
-    IF (found.record!?) { RETURN FALSE; }
-    bucket.erase(found.position);
-    .entries--;
-    VAR needed SZ := .entries / 8;
-    IF ((.entries % 8) != 0) { needed++; }
-    IF (needed == 0) { needed := 1; }
-    IF (.buckets.size() > needed + 2) { .join_bucket(); }
+    VAR found := .buckets[index].search#(@compute_position TRUE)(probe);
+    IF (found.record!?) {
+      RETURN FALSE;
+    }
+
+    // Compute the shrink threshold for the prospective size.
+    VAR remaining := .entries - 1;
+    VAR needed := remaining / 8;
+    IF (remaining % 8 != 0 || needed == 0) {
+      needed++;
+    }
+    IF (shrink && .buckets.size() > needed + 2) {
+      .join_bucket(@erased probe, @bucket index, @position found.position);
+    }
+    .buckets[index].erase(found.position);
+    .entries := remaining;
     RETURN TRUE;
   }
 
-  DOC <$ Returns the first mut item iterator. $>
-  .BEGIN FUNCTION() MUT: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator
-  { RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator(@owner THIS<-, @bucket 0, @position 0); }
-  DOC <$ Returns the mut past-the-end iterator. $>
-  .END FUNCTION() MUT: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator
-  { RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator(@owner THIS<-, @bucket .buckets.size(), @position 0); }
-  DOC <$ Exposes mut item iteration with immutable keys. $>
-  .items FUNCTION() MUT: MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) { RETURN THIS; }
-  DOC <$ Exposes key and value projections for INDEX/VALUE loops. $>
-  .IV_PAIRS FUNCTION() MUT: MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) { RETURN THIS; }
-  DOC <$ Returns the iterator for key, or END if absent. $>
-  .find FUNCTION(@ARG:key CONST& INDEX) MUT: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator
+  DOC <$ Returns the first mutable item iterator. $>
+  .BEGIN FUNCTION() MUT: map_type::iterator
   {
-    IF (.entries == 0) { RETURN .END(); }
+    RETURN map_type::iterator(@owner THIS<-, @bucket 0, @position 0);
+  }
+  DOC <$ Returns the mutable past-the-end iterator. $>
+  .END FUNCTION() MUT: map_type::iterator
+  {
+    RETURN map_type::iterator(@owner THIS<-, @bucket .buckets.size(), @position 0);
+  }
+  DOC <$ Exposes mutable item iteration with immutable keys. $>
+  .items FUNCTION() MUT: MUT& map_type
+  {
+    RETURN THIS;
+  }
+  DOC <$ Exposes key and value projections for INDEX/VALUE loops. $>
+  .IV_PAIRS FUNCTION() MUT: MUT& map_type
+  {
+    RETURN THIS;
+  }
+  DOC <$ Returns the iterator for key, or END if absent. $>
+  .find FUNCTION(@ARG:key CONST& INDEX) MUT: map_type::iterator
+  {
+    IF (.entries == 0) {
+      RETURN .END();
+    }
     VAR hash U64 := .hasher.hash(key);
     VAR index SZ := .bucket_index(hash);
-    VAR bucket MUT& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[index];
-    VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
-    probe.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(hash);
+    VAR bucket MUT& map_type::bucket := .buckets[index];
+    VAR probe map_type::probe;
+    probe.hash := map_type::reverse_hash(hash);
     probe.key := key<-;
-    VAR found hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result := bucket.search#(@compute_position TRUE)(probe);
-    IF (found.record!?) { RETURN .END(); }
-    RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::iterator(@owner THIS<-, @bucket index, @position found.position);
+    VAR found map_type::search_result := bucket.search#(@compute_position TRUE)(probe);
+    IF (found.record!?) {
+      RETURN .END();
+    }
+    RETURN map_type::iterator(@owner THIS<-, @bucket index, @position found.position);
   }
 
   DOC <$ Returns the first const item iterator. $>
-  .BEGIN FUNCTION() CONST: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator
-  { RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator(@owner THIS<-, @bucket 0, @position 0); }
-  DOC <$ Returns the const past-the-end iterator. $>
-  .END FUNCTION() CONST: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator
-  { RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator(@owner THIS<-, @bucket .buckets.size(), @position 0); }
-  DOC <$ Exposes const item iteration with immutable keys. $>
-  .items FUNCTION() CONST: CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) { RETURN THIS; }
-  DOC <$ Exposes key and value projections for INDEX/VALUE loops. $>
-  .IV_PAIRS FUNCTION() CONST: CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type) { RETURN THIS; }
-  DOC <$ Returns the iterator for key, or END if absent. $>
-  .find FUNCTION(@ARG:key CONST& INDEX) CONST: hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator
+  .BEGIN FUNCTION() CONST: map_type::const_iterator
   {
-    IF (.entries == 0) { RETURN .END(); }
+    RETURN map_type::const_iterator(@owner THIS<-, @bucket 0, @position 0);
+  }
+  DOC <$ Returns the const past-the-end iterator. $>
+  .END FUNCTION() CONST: map_type::const_iterator
+  {
+    RETURN map_type::const_iterator(@owner THIS<-, @bucket .buckets.size(), @position 0);
+  }
+  DOC <$ Exposes const item iteration with immutable keys. $>
+  .items FUNCTION() CONST: CONST& map_type
+  {
+    RETURN THIS;
+  }
+  DOC <$ Exposes key and value projections for INDEX/VALUE loops. $>
+  .IV_PAIRS FUNCTION() CONST: CONST& map_type
+  {
+    RETURN THIS;
+  }
+  DOC <$ Returns the iterator for key, or END if absent. $>
+  .find FUNCTION(@ARG:key CONST& INDEX) CONST: map_type::const_iterator
+  {
+    IF (.entries == 0) {
+      RETURN .END();
+    }
     VAR hash U64 := .hasher.hash(key);
     VAR index SZ := .bucket_index(hash);
-    VAR bucket CONST& hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::bucket := .buckets[index];
-    VAR probe hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::probe;
-    probe.hash := hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::reverse_hash(hash);
+    VAR bucket CONST& map_type::bucket := .buckets[index];
+    VAR probe map_type::probe;
+    probe.hash := map_type::reverse_hash(hash);
     probe.key := key<-;
-    VAR found hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::search_result := bucket.search#(@compute_position TRUE)(probe);
-    IF (found.record!?) { RETURN .END(); }
-    RETURN hadix_map#(@INDEX INDEX, @VALUE VALUE, @hasher_type hasher_type)::const_iterator(@owner THIS<-, @bucket index, @position found.position);
+    VAR found map_type::search_result := bucket.search#(@compute_position TRUE)(probe);
+    IF (found.record!?) {
+      RETURN .END();
+    }
+    RETURN map_type::const_iterator(@owner THIS<-, @bucket index, @position found.position);
   }
 }
 

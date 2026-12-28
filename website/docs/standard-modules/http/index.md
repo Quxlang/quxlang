@@ -8,6 +8,16 @@ and HTTP/2. HTTP/3 uses [QUIC](../quic/index.md) over UDP.
 !!! warning "Experimental transport"
     The transport and its cryptographic implementation are experimental/unvalidated.
 
+## Module dependencies
+
+Request views, response bodies, field codecs and routing use the
+[byte streams](../io/byte-streams.md) in `io`. In-memory messages use
+`http`, `uri`, `io` and `std` alongside the runtime bindings.
+`json_body()` and `send(@json value)` use `json`.
+TCP serving requires `net`, secure sessions
+use `tls`, and HTTP/3 uses `quic`. The WebSocket handshake uses `base64`
+and `crypto`.
+
 ## TCP listeners
 
 ```quxlang
@@ -15,7 +25,8 @@ and HTTP/2. HTTP/3 uses [QUIC](../quic/index.md) over UDP.
 ::serve FUNCTION(@listener net::tcp_listener_ref, @handler CONST& AUTO,
   @identity CONST->tls::server_identity DEFAULT(NULL), @limits:bounds limits DEFAULT(limits()),
   @connections std::optional#SZ DEFAULT(NULL), @pool CONST->io::runtime_pool DEFAULT(NULL),
-  @version:protocol version DEFAULT(version::http1_1), @accept_http2 BOOL DEFAULT(FALSE)) ASYNC
+  @version:protocol version DEFAULT(version::http1_1), @accept_http2 BOOL DEFAULT(FALSE),
+  @operations MUT->io::operation_group DEFAULT(NULL)) ASYNC
 ::serve FUNCTION(@listeners CONST& net::tcp_listener_group, @pool CONST& io::runtime_pool,
   @handler CONST& AUTO, @identity CONST->tls::server_identity DEFAULT(NULL), @limits:bounds limits DEFAULT(limits()),
   @connections_per_queue std::optional#SZ DEFAULT(NULL), @version:protocol version DEFAULT(version::http1_1),
@@ -38,9 +49,16 @@ starts an accept loop for each listening queue. The pool assigns the loops
 to runtime partitions in order. With multiple queues, each session runs
 on the runtime that accepted it. With a single queue, the pool distributes
 successive sessions across partitions. `connections_per_queue` bounds each
-loop independently. The call waits for every loop and its sessions, so
-each queue must receive its own share of connections for a finite call
-to finish. The group and pool must outlive the call.
+loop independently. Normal completion requires each queue to reach its
+count and all sessions to finish. The group and pool must outlive the call.
+
+The queues share an [operation group](../io/async-runtime.md#coordinated-failure).
+A failure to start or run an accept loop interrupts the other accepts
+and requests shutdown of connected sessions. The server joins the loops
+and sessions and propagates the first failure. A single listener can
+participate in a caller-owned group through `@operations`. This group
+must outlive the call. A handler performing independent work must finish
+that work before the join can complete.
 
 A non-null `identity` enables TLS 1.3. The version selects the application
 protocol for that listener. HTTP/1.1 over TLS accepts clients without ALPN.
@@ -159,7 +177,7 @@ invocation.
 | `body` | Complete request body after transfer decoding. |
 | `close` | Whether the HTTP/1.1 request asks to close the connection. |
 
-The byte fields of `http::request_view` are [buffer views](../io/buffer-ref.md).
+The byte fields of `http::request_view` are [buffer views](../io/byte-streams.md#byte-storage).
 The `authority()` method returns the authority used for routing. For
 an absolute-form target, this is the URI authority. Other targets use
 the Host field. The method raises `http::error::bad_request` if the
@@ -296,7 +314,10 @@ device stems and names with leading or trailing dots.
 
 The original file must exist. The method selects the original, its
 `.br` sibling or its `.gz` sibling according to the request's encoding
-preferences. The original extension determines the media type.
+preferences. Serving replaces the response body and its representation
+metadata. The cache stores and charges only the selected file bytes,
+including when the request selects a compressed representation. The
+original extension determines the media type.
 The response includes `Vary: Accept-Encoding`. A missing file or
 invalid name yields 404. An unacceptable set of available representations
 yields 406. A file access or transfer failure yields 500.
@@ -531,7 +552,9 @@ starts one dispatcher per receive queue and assigns the queues to runtime
 partitions in round-robin order. Each dispatcher owns its connection table
 and applies `connections_per_queue` independently. The pool, sockets,
 identity, handler and timer queue must outlive the server. The handler
-can receive concurrent calls from different partitions.
+can receive concurrent calls from different partitions. A dispatcher or
+timer failure interrupts pending operations on sibling queues. The server
+joins the dispatchers before propagating the first exception.
 
 The server selects `h3` and uses the QUIC dispatcher. It handles the
 control and QPACK streams and accepts static references and literals

@@ -9,25 +9,6 @@ IMPORT tls;
 
 PRIVATE(MODULE)
 {
-  DOC <$ Reads one complete local resource before launching the listeners. $>
-  ::read_file FUNCTION(@ARG:path CONST& std::string): io::buffer
-  {
-    VAR source := io::open_read(@path path);
-    VAR storage io::buffer;
-    VAR offset SZ;
-    LOOP DO {
-      storage.resize(offset +? 16384);
-      VAR count SZ;
-      source.read_bytes(@buffer_ref io::buffer_ref(@buffer storage).subrange(@offset offset), @read_count count);
-      offset += count;
-      IF (offset < storage.size()) {
-        BREAK;
-      }
-    }
-    storage.resize(offset);
-    RETURN MOVE(storage);
-  }
-
   DOC <$ Parses the optional listener ports, worker layout and interface selection. $>
   ::configuration STRUCT
   {
@@ -148,11 +129,11 @@ DOC <$ Loads the identity and catalog before starting the HTTP Arena listeners. 
   TRY {
     VAR options configuration :(@count count);
     VAR identity tls::server_identity :(
-      @certificates io::buffer_const_ref(@buffer read_file(process::arguments::at(@index 1))),
-      @private_key io::buffer_const_ref(@buffer read_file(process::arguments::at(@index 2))));
+      @certificates io::buffer_const_ref(@buffer io::read_file(@path process::arguments::at(@index 1))),
+      @private_key io::buffer_const_ref(@buffer io::read_file(@path process::arguments::at(@index 2))));
     VAR files http::static_directory :(@directory options.directory, @partitions options.workers,
       @cache_bytes_per_partition 4194304);
-    VAR routes application :(@dataset io::buffer_const_ref(@buffer read_file(process::arguments::at(@index 3))),
+    VAR routes application :(@dataset io::buffer_const_ref(@buffer io::read_file(@path process::arguments::at(@index 3))),
       @files files<-);
     run(@options options, @identity identity, @routes routes);
     RETURN 0;

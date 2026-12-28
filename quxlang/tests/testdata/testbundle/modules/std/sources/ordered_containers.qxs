@@ -988,7 +988,7 @@ DOC <$
   }
 
   DOC <$ Reports whether key is present. $>
-  .contains FUNCTION(@key CONST& INDEX) CONST: BOOL
+  .contains FUNCTION(@ARG:key CONST& INDEX) CONST: BOOL
   {
     RETURN ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(
       @tree .tree,
@@ -997,7 +997,7 @@ DOC <$
   }
 
   DOC <$ Returns a mutable iterator for key or END when absent. $>
-  .find FUNCTION(@key CONST& INDEX) MUT: map#(@INDEX INDEX, @VALUE VALUE)::iterator
+  .find FUNCTION(@ARG:key CONST& INDEX) MUT: map#(@INDEX INDEX, @VALUE VALUE)::iterator
   {
     VAR node MUT->avl_node#(@T ordered_map_entry#(@INDEX INDEX, @VALUE VALUE), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(@tree .tree, @key key);
@@ -1005,7 +1005,7 @@ DOC <$
   }
 
   DOC <$ Returns a constant iterator for key or END when absent. $>
-  .find FUNCTION(@key CONST& INDEX) CONST: map#(@INDEX INDEX, @VALUE VALUE)::const_iterator
+  .find FUNCTION(@ARG:key CONST& INDEX) CONST: map#(@INDEX INDEX, @VALUE VALUE)::const_iterator
   {
     VAR node MUT->avl_node#(@T ordered_map_entry#(@INDEX INDEX, @VALUE VALUE), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(@tree .tree, @key key);
@@ -1045,7 +1045,7 @@ DOC <$
   }
 
   DOC <$ Removes key when present and reports whether an entry was erased. $>
-  .erase FUNCTION(@key CONST& INDEX) MUT: BOOL
+  .erase FUNCTION(@ARG:key CONST& INDEX) MUT: BOOL
   {
     VAR node MUT->avl_node#(@T ordered_map_entry#(@INDEX INDEX, @VALUE VALUE), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(@tree .tree, @key key);
@@ -1058,7 +1058,7 @@ DOC <$
   }
 
   DOC <$ Returns the mutable value associated with key. Throws container_error::missing_key when key is absent. $>
-  .at FUNCTION(@key CONST& INDEX) MUT: MUT& VALUE
+  .at FUNCTION(@ARG:key CONST& INDEX) MUT: MUT& VALUE
   {
     VAR node MUT->avl_node#(@T ordered_map_entry#(@INDEX INDEX, @VALUE VALUE), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(@tree .tree, @key key);
@@ -1067,7 +1067,7 @@ DOC <$
   }
 
   DOC <$ Returns the constant value associated with key. Throws container_error::missing_key when key is absent. $>
-  .at FUNCTION(@key CONST& INDEX) CONST: CONST& VALUE
+  .at FUNCTION(@ARG:key CONST& INDEX) CONST: CONST& VALUE
   {
     VAR node MUT->avl_node#(@T ordered_map_entry#(@INDEX INDEX, @VALUE VALUE), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_map_entry#(@INDEX INDEX, @VALUE VALUE))::find_node#(@INDEX INDEX)(@tree .tree, @key key);
@@ -1423,7 +1423,7 @@ DOC <$
   }
 
   DOC <$ Reports whether key is present. $>
-  .contains FUNCTION(@key CONST& T) CONST: BOOL
+  .contains FUNCTION(@ARG:key CONST& T) CONST: BOOL
   {
     RETURN ordered_tree#(ordered_set_entry#(T))::find_node#(@INDEX T)(
       @tree .tree,
@@ -1432,7 +1432,7 @@ DOC <$
   }
 
   DOC <$ Returns an iterator for key or END when absent. $>
-  .find FUNCTION(@key CONST& T) MUT: set#(T)::iterator
+  .find FUNCTION(@ARG:key CONST& T) MUT: set#(T)::iterator
   {
     VAR node MUT->avl_node#(@T ordered_set_entry#(T), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_set_entry#(T))::find_node#(@INDEX T)(@tree .tree, @key key);
@@ -1440,7 +1440,7 @@ DOC <$
   }
 
   DOC <$ Returns a constant iterator for key or END when absent. $>
-  .find FUNCTION(@key CONST& T) CONST: set#(T)::const_iterator
+  .find FUNCTION(@ARG:key CONST& T) CONST: set#(T)::const_iterator
   {
     VAR node MUT->avl_node#(@T ordered_set_entry#(T), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_set_entry#(T))::find_node#(@INDEX T)(@tree .tree, @key key);
@@ -1460,7 +1460,7 @@ DOC <$
   }
 
   DOC <$ Removes key when present and reports whether a key was erased. $>
-  .erase FUNCTION(@key CONST& T) MUT: BOOL
+  .erase FUNCTION(@ARG:key CONST& T) MUT: BOOL
   {
     VAR node MUT->avl_node#(@T ordered_set_entry#(T), @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :=
       ordered_tree#(ordered_set_entry#(T))::find_node#(@INDEX T)(@tree .tree, @key key);

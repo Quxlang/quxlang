@@ -30,25 +30,24 @@ PRIVATE(MODULE, RUNTIME_MODULE)
     }
   }
 
-  DOC <$
-    Adds one strong reference while another strong reference keeps the object
-    alive.
-    $>
-  ::retain_strong_reference TEMPLATE(@T TYPE AUTO) FUNCTION(@control MUT->strong_control_block#(T))
+  DOC <$ An existing owner keeps the counter alive and supplies any required
+    synchronization. Checked builds verify the bound before committing the
+    increment so another thread can never observe a wrapped count. $>
+  ::retain_reference FUNCTION(@count MUT& ATOMIC#SZ)
   {
-    VAR observed SZ := control->.strong_count.LOAD#ATOMIC_ACQUIRE();
-    LOOP WHILE(TRUE) DO
-    {
-      ASSERT(observed != 0, "Cannot retain an expired shared object.");
-      ASSERT(observed != ((0 AS SZ) #!!), "Shared reference count overflow.");
-      IF (control->.strong_count.COMPARE_EXCHANGE#(
-        @SUCCESS ATOMIC_ACQREL,
-        @FAILURE ATOMIC_ACQUIRE
-      )(@EXPECTED observed, @DESIRED observed + (1 AS SZ)))
-      {
-        RETURN;
+    POLICY ASSERT_ENABLED {
+      VAR observed := count.LOAD#ATOMIC_RELAXED();
+      LOOP DO {
+        ASSERT(observed != 0, "Cannot retain an expired reference.");
+        ASSERT(observed != ((0 AS SZ) #!!), "Reference count overflow.");
+        IF (count.COMPARE_EXCHANGE#(@SUCCESS ATOMIC_RELAXED, @FAILURE ATOMIC_RELAXED)(
+          @EXPECTED observed, @DESIRED observed + 1)) {
+          RETURN;
+        }
       }
-    };
+    } ELSE {
+      count.ADD#ATOMIC_RELAXED(1);
+    }
   }
 
   DOC <$
@@ -71,27 +70,6 @@ PRIVATE(MODULE, RUNTIME_MODULE)
         DELETE control;
       }
     }
-  }
-
-  DOC <$
-    Adds one weak reference while an existing strong or weak reference keeps
-    the control block alive.
-    $>
-  ::retain_weak_reference TEMPLATE(@T TYPE AUTO) FUNCTION(@control MUT->strong_control_block#(T))
-  {
-    VAR observed SZ := control->.weak_count.LOAD#ATOMIC_ACQUIRE();
-    LOOP WHILE(TRUE) DO
-    {
-      ASSERT(observed != 0, "Cannot retain a released shared control block.");
-      ASSERT(observed != ((0 AS SZ) #!!), "Weak reference count overflow.");
-      IF (control->.weak_count.COMPARE_EXCHANGE#(
-        @SUCCESS ATOMIC_ACQREL,
-        @FAILURE ATOMIC_ACQUIRE
-      )(@EXPECTED observed, @DESIRED observed + (1 AS SZ)))
-      {
-        RETURN;
-      }
-    };
   }
 
   DOC <$
@@ -141,7 +119,7 @@ DOC <$
     .control := OTHER.control;
     IF (.control??)
     {
-      retain_strong_reference#T(@control .control);
+      retain_reference(@count .control->.strong_count);
     }
   }
 
@@ -237,7 +215,7 @@ DOC <$
     .control := OTHER.control;
     IF (.control??)
     {
-      retain_weak_reference#T(@control .control);
+      retain_reference(@count .control->.weak_count);
     }
   }
 
@@ -247,7 +225,7 @@ DOC <$
     .control := OTHER.control;
     IF (.control??)
     {
-      retain_weak_reference#T(@control .control);
+      retain_reference(@count .control->.weak_count);
     }
   }
 
@@ -388,20 +366,7 @@ DOC <$
     .allocation := OTHER.allocation;
     IF (.allocation??)
     {
-      VAR allocation MUT& shared_allocation#(T) := .allocation->;
-      VAR observed SZ := allocation.count.LOAD#ATOMIC_ACQUIRE();
-      LOOP WHILE(TRUE) DO
-      {
-        ASSERT(observed != 0, "Cannot retain an expired shared object.");
-        ASSERT(observed != ((0 AS SZ) #!!), "Shared reference count overflow.");
-        IF (allocation.count.COMPARE_EXCHANGE#(
-          @SUCCESS ATOMIC_ACQREL,
-          @FAILURE ATOMIC_ACQUIRE
-        )(@EXPECTED observed, @DESIRED observed + (1 AS SZ)))
-        {
-          RETURN;
-        }
-      };
+      retain_reference(@count .allocation->.count);
     }
   }
 

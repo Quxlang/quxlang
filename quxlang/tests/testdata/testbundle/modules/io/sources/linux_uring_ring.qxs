@@ -205,13 +205,23 @@ PRIVATE(MODULE)
       RETURN 0;
     }
 
-    DOC <$ Submits one prepared entry on an empty submission queue. If the kernel rejects the entry, the producer withdraws it before reporting the failure. $>
-    .submit_prepared FUNCTION(@tail U32) MUT
+    DOC <$ Submits one entry on an empty queue. Rejection restores the original
+      tail so the producer can retry without disturbing other notifications. $>
+    .try_submit_prepared FUNCTION(@tail U32) MUT: BOOL
     {
       VAR end U32 := tail + 1;
       .publish(@tail tail);
       IF (.enter_submissions(@tail end, @remaining 1) < 0) {
         .submission_tail->.STORE#ATOMIC_RELEASE(tail);
+        RETURN FALSE;
+      }
+      RETURN TRUE;
+    }
+
+    DOC <$ A rejected ordinary submission reports its error to the caller. $>
+    .submit_prepared FUNCTION(@tail U32) MUT
+    {
+      IF (.try_submit_prepared(@tail tail) == FALSE) {
         THROW io_uring_error::submission_failed;
       }
     }

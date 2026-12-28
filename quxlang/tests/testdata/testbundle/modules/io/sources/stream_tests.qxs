@@ -52,6 +52,71 @@ PRIVATE(MODULE) ::stream_tests NAMESPACE
     TEST_ASSERT(copy_stream(@input input, @output output) == 0);
   }
 
+  DOC <$ EOF at a full block does not allocate space for another block.
+    A read limit leaves the next input byte available. $>
+  ::whole_stream_capacity UNIT_TEST
+  {
+    VAR empty byte_reader :(@input "");
+    VAR none := read_all(@input empty);
+    TEST_ASSERT(none.empty() && none.capacity() == 0);
+    VAR source buffer;
+    source.resize(32769);
+    source[8191] := 'a';
+    source[32767] := 'b';
+    source[32768] := 'c';
+    VAR view := buffer_const_ref(@buffer source);
+    VAR first byte_reader :(@input view.subrange(@offset 0, @size 8192));
+    VAR one := read_all(@input first);
+    TEST_ASSERT(one.size() == 8192 && one.capacity() == 8192 && one.back() == 'a');
+    VAR tail byte_reader :(@input view);
+    VAR whole := read_all(@input tail);
+    TEST_ASSERT(whole.size() == 32769 && whole.capacity() == whole.size());
+    TEST_ASSERT(whole[8191] == 'a' && whole[32767] == 'b' && whole.back() == 'c');
+    VAR fragments fragmented_input :(@input view);
+    VAR limited := read_all(@input fragments, @max_bytes 8195);
+    TEST_ASSERT(limited.size() == 8195 && limited.capacity() == limited.size() && limited[8191] == 'a');
+    VAR remaining := read_all(@input fragments);
+    TEST_ASSERT(remaining.size() == 32769 - 8195 && remaining.back() == 'c');
+    VAR input byte_reader :(@input view);
+    VAR prefix := read_all(@input input, @max_bytes 32768);
+    TEST_ASSERT(prefix.size() == 32768 && prefix[8191] == 'a' && prefix.back() == 'b');
+    VAR suffix := read_all(@input input);
+    TEST_ASSERT(suffix.size() == 1 && suffix.front() == 'c');
+  }
+
+  DOC <$ Equal byte ranges have the same buffering behavior across representations. $>
+  ::buffered_writes INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
+  {
+    VAR path := create_temporary_path();
+    DEFER {
+      remove_file(@path path);
+    }
+    {
+      VAR file := open_replace(@path path);
+      VAR output buffered_writer := file.reference() AS buffered_writer;
+      VAR owned buffer;
+      owned.push_back('b');
+      VAR view buffer_const_ref := "c";
+      output.write("a");
+      output.write(owned);
+      output.write(view);
+      TEST_ASSERT(file.reference().information().size == 0);
+      output.flush();
+      TEST_ASSERT(file.reference().information().size == 3);
+      output.write("d");
+      owned.resize(16384);
+      owned[16383] := 'z';
+      output.write(owned);
+      TEST_ASSERT(file.reference().information().size == 16388);
+      output.write(view);
+      output.flush();
+    }
+    VAR all := read_file(@path path);
+    TEST_ASSERT(all.size() == 16389 && all[16387] == 'z' && all.back() == 'c');
+    VAR prefix := buffer_const_ref(@buffer all).subrange(@offset 0, @size 5);
+    TEST_ASSERT(prefix.content_equals("abcdb"));
+  }
+
   ::buffer_boundaries INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD || OS_IS_WINDOWS) UNIT_TEST
   {
     VAR path := create_temporary_path();

@@ -43,6 +43,21 @@ PRIVATE(MODULE)
       RETURN 0;
     }
 
+    DOC <$ Expiry releases the reserved credit even when the next probe
+      must wait for a larger congestion window or a new search interval. $>
+    .deadline FUNCTION(@now U64) CONST: U64
+    {
+      IF (.target > .current && .attempts != 0) {
+        IF (.probe.has_value() || now < .sent_at + probe_interval) {
+          RETURN .sent_at + probe_interval;
+        }
+        IF (.attempts >= attempt_limit && now < .sent_at + search_interval) {
+          RETURN .sent_at + search_interval;
+        }
+      }
+      RETURN no_deadline;
+    }
+
     DOC <$ A probe leaves room for at least one ordinary packet. $>
     .can_probe FUNCTION(@now U64, @in_flight SZ, @window SZ) MUT: BOOL
     {

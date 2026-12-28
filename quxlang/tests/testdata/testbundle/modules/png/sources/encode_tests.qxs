@@ -1,5 +1,6 @@
 LANGUAGE QUXLANG EN 0.0;
 
+IMPORT compress;
 IMPORT io;
 
 PRIVATE(MODULE) ::image_tests NAMESPACE
@@ -21,6 +22,50 @@ PRIVATE(MODULE) ::image_tests NAMESPACE
       TEST_ASSERT(FALSE);
     } CATCH reason CONST& invalid_image {
     }
+  }
+
+  DOC <$ A scanline spans several blocks. The second row has an independent
+    filter and starts after padding that the encoder must skip. $>
+  ::split_scanlines UNIT_TEST
+  {
+    VAR width SZ := 32768;
+    VAR stride := width * 4 + 3;
+    VAR pixels io::buffer;
+    pixels.resize(stride + width * 4);
+    LOOP VALUE(index SZ) FROM(0) UNTIL(pixels.size()) DO {
+      pixels[index] := index AS PARTIAL U8 AS BYTE;
+    }
+    VAR image image_view :(@width width, @height 2, @stride stride, @pixels io::buffer_const_ref(@buffer pixels));
+    VAR encoded io::byte_writer;
+    image.encode(@output encoded);
+    VAR input io::byte_reader :(@input encoded.bytes());
+    input.take(33);
+    VAR stream io::byte_writer;
+    VAR chunks SZ;
+    LOOP DO {
+      VAR length := input.read_big_endian(4) AS CHECKED SZ;
+      VAR chunk := input.take(4 + length);
+      TEST_ASSERT(input.read_big_endian(4) == compress::crc32(chunk) AS U64);
+      IF (chunk.content_equals("IEND")) {
+        BREAK;
+      }
+      TEST_ASSERT(chunk.subrange(@offset 0, @size 4).content_equals("IDAT"));
+      stream.write(chunk.subrange(@offset 4));
+      chunks++;
+    }
+    TEST_ASSERT(input.remaining() == 0 && chunks > 1);
+    VAR filtered io::byte_writer;
+    compress::read_zlib(@input stream.bytes(), @output filtered);
+    VAR rows io::byte_reader :(@input filtered.bytes());
+    LOOP VALUE(row SZ) FROM(0) UNTIL(2) DO {
+      TEST_ASSERT(rows.read_byte() == 1);
+      TEST_ASSERT(rows.take(4).content_equals(io::buffer_const_ref(@data pixels[& (row * stride)], @size 4)));
+      VAR deltas := rows.take(width * 4 - 4);
+      LOOP VALUE(index SZ) FROM(0) UNTIL(deltas.size) DO {
+        TEST_ASSERT(deltas.data[index] == 4);
+      }
+    }
+    TEST_ASSERT(rows.remaining() == 0);
   }
 
   ::padded_rgb UNIT_TEST

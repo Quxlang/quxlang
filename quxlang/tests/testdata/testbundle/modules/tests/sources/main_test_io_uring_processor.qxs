@@ -24,11 +24,8 @@ IMPORT system;
         // The processor replaces the complete user_data key after preparation.
         entry.user_data.value := IBC_GETADDR(@PTR THIS<-);
         STATIC_IF(BITS(SZ) == 32) { entry.user_data.padding := 1; }
-        entry.opcode := 6;
-        entry.descriptor := .descriptor;
+        io::prepare_uring_poll(@entry entry, @descriptor io::io_descriptor_ref(@native_handle .descriptor), @writing FALSE);
         entry.length := 1;
-        entry.operation_flags := 1;
-        STATIC_IF(ARCH_IS_BIG_ENDIAN) { entry.operation_flags := entry.operation_flags #++ 16; }
       }
     }
     DOC <$ Records intermediate updates and terminal notifications separately. $>

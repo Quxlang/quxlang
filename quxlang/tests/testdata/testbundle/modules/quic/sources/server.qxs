@@ -34,6 +34,7 @@ PRIVATE(MODULE)
 
   ::peer TEMPLATE(@T:state_type TYPE) STRUCT
   {
+    .deadline VAR peer_deadline;
     .origin VAR initial_route;
     .application VAR state_type;
     .connection VAR server_connection;
@@ -50,6 +51,7 @@ PRIVATE(MODULE)
   ::peer_table TEMPLATE(@T:state_type TYPE) STRUCT
   {
     .entries VAR std::map#[U64:peer#state_type];
+    .deadlines VAR deadline_queue;
     .initial VAR std::map#[initial_route:U64];
 
     .lookup FUNCTION(@source net::endpoint, @header CONST& packet_header_view) CONST: std::optional#U64
@@ -57,13 +59,13 @@ PRIVATE(MODULE)
       IF (header.destination.size == 8) {
         VAR reader io::byte_reader :(@input header.destination);
         VAR id U64 := reader.read_big_endian(8);
-        VAR position := .entries.find(@key id);
+        VAR position := .entries.find(id);
         IF (position != .entries.END() && (position->.VALUE().origin.path <=> source) == ORDER::EQUAL) {
           RETURN id;
         }
       }
       IF (header.epoch == level::initial) {
-        VAR alias := .initial.find(@key initial_route(@path source, @id header.destination));
+        VAR alias := .initial.find(initial_route(@path source, @id header.destination));
         IF (alias != .initial.END()) {
           RETURN alias->.VALUE();
         }
@@ -76,15 +78,16 @@ PRIVATE(MODULE)
       VAR candidate peer#state_type :(@path source, @header header, @limits bounds, @now now);
       VAR reader io::byte_reader :(@input candidate.connection.local_id());
       VAR id U64 := reader.read_big_endian(8);
+      candidate.deadline.id := id;
       IF (.entries.insert(@key id, @value MOVE(candidate)) == FALSE) {
         THROW error::invalid_state;
       }
       TRY {
-        IF (.initial.insert(@key .entries.at(@key id).origin, @value id) == FALSE) {
+        IF (.initial.insert(@key .entries.at(id).origin, @value id) == FALSE) {
           THROW error::invalid_state;
         }
       } CATCH DEFAULT {
-        .entries.erase(@key id);
+        .entries.erase(id);
         RETHROW;
       }
       RETURN id;
@@ -92,12 +95,14 @@ PRIVATE(MODULE)
 
     .remove FUNCTION(@ARG:id U64) MUT
     {
-      VAR origin CONST& initial_route := .entries.at(@key id).origin;
-      VAR alias := .initial.find(@key origin);
+      VAR current MUT& peer#state_type := .entries.at(id);
+      .deadlines.remove(current.deadline);
+      VAR origin CONST& initial_route := current.origin;
+      VAR alias := .initial.find(origin);
       IF (alias != .initial.END() && alias->.VALUE() == id) {
-        .initial.erase(@key origin);
+        .initial.erase(origin);
       }
-      .entries.erase(@key id);
+      .entries.erase(id);
     }
   }
 
@@ -123,9 +128,7 @@ PRIVATE(MODULE)
   ::dispatcher TEMPLATE(@T:state_type TYPE) STRUCT ROOTED
   {
     .mutex VAR std::unfair_mutex;
-    .stopping VAR ATOMIC#BOOL;
     .sending VAR BOOL;
-    .deferred VAR BOOL;
     .peers VAR peer_table#state_type;
     .bounds VAR limits;
     .maximum VAR SZ;
@@ -146,6 +149,12 @@ PRIVATE(MODULE)
         datagram.destination := current.origin.path;
         output.count++;
       }
+      IF (current.connection.closed()) {
+        .peers.remove(current.deadline.id);
+      } ELSE {
+        VAR due := current.connection.next_deadline(@now now);
+        .peers.deadlines.schedule(@entry current.deadline, @time std::max(@left now + 1, @right due));
+      }
     }
 
     DOC <$ The coroutine with a populated batch owns the socket's send direction. While a send is suspended,
@@ -156,31 +165,23 @@ PRIVATE(MODULE)
       DEFER {
         .mutex.unlock();
       }
-      IF (continuation) {
-        .sending := FALSE;
-        IF (.deferred == FALSE) {
-          RETURN;
-        }
-        .deferred := FALSE;
-      } ELSE IF (.sending) {
+      IF (.sending && continuation == FALSE) {
         RETURN;
       }
-      VAR now U64 := RUNTIME_MODULE::monotonic_nanoseconds() / 1000000;
-      VAR position := .peers.entries.BEGIN();
-      LOOP WHILE (position != .peers.entries.END()) DO {
-        VAR id U64 := position->.INDEX();
-        VAR current MUT& peer#state_type := position->.VALUE();
-        position++;
+      .sending := FALSE;
+      VAR now := RUNTIME_MODULE::monotonic_nanoseconds() / 1000000;
+      LOOP DO {
+        VAR first := .peers.deadlines.first();
+        IF (first!? || first->.time > now) {
+          BREAK;
+        }
+        VAR id := first->.id;
+        VAR current MUT& peer#state_type := .peers.entries.at(id);
         TRY {
           .flush(@current current, @now now, @output output);
-          IF (current.connection.closed() == FALSE) {
-            CONTINUE;
-          }
-        } CATCH DEFAULT {
+        } CATCH reason CONST& error {
           .peers.remove(id);
-          CONTINUE;
         }
-        .peers.remove(id);
       }
       .sending := output.count != 0;
     }
@@ -206,7 +207,7 @@ PRIVATE(MODULE)
           }
           id.emplace(@OTHER .peers.open(@source source, @header header, @limits .bounds, @now now));
         }
-        VAR current MUT& peer#state_type := .peers.entries.at(@key id.value());
+        VAR current MUT& peer#state_type := .peers.entries.at(id.value());
         VAR connection MUT& server_connection := current.connection;
         VAR initial BOOL := connection.accepts_initial();
         VAR established BOOL := connection.connected();
@@ -217,19 +218,25 @@ PRIVATE(MODULE)
           RETURN;
         }
         IF (initial && connection.accepts_initial() == FALSE) {
-          .peers.initial.erase(@key current.origin);
+          .peers.initial.erase(current.origin);
         }
         IF (connection.connected()) {
+          // The receiver is unique. Removing this peer from the timer queue
+          // leaves it exclusively owned by the handler until it returns.
+          .peers.deadlines.remove(current.deadline);
+          .mutex.unlock();
+          DEFER {
+            .mutex.lock();
+          }
           handler.handle(@connection connection, @state current.application, @opened established == FALSE);
         }
         IF (.sending) {
-          .deferred := TRUE;
+          .peers.deadlines.schedule(@entry current.deadline, @time 0);
           RETURN;
         }
         .flush(@current current, @now now, @output output);
-        IF (connection.closed()) {
-          .peers.remove(id.value());
-        }
+      } CATCH UNWIND_OUT_OF_MEMORY {
+        RETHROW;
       } CATCH DEFAULT {
         IF (id.has_value()) {
           .peers.remove(id.value());
@@ -241,13 +248,13 @@ PRIVATE(MODULE)
     }
   }
 
-  ::send_datagrams FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @output MUT& send_queue) ASYNC
+  ::send_datagrams FUNCTION(@operations MUT& io::operation_group, @state MUT& AUTO, @socket net::udp_session_ref, @output MUT& send_queue) ASYNC
   {
     LOOP WHILE (output.count != 0) DO {
       VAR index SZ;
       LOOP WHILE (index < output.count) DO {
         TRY {
-          index += net::send_batch(@socket socket, @packets output.packets[&index], @count output.count - index);
+          index += net::send_batch(@group operations, @socket socket, @packets output.packets[&index], @count output.count - index);
         } CATCH reason CONST& net::error {
           IF (reason == net::error::closed) {
             RETHROW;
@@ -261,18 +268,23 @@ PRIVATE(MODULE)
   }
 
   DOC <$ Advances loss detection and idle timeouts independently of inbound datagram delivery. $>
-  ::process_timeouts FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @timers MUT& io::timer_queue) ASYNC
+  ::process_timeouts FUNCTION(@state MUT& AUTO, @socket net::udp_session_ref, @timers MUT& AUTO,
+    @operations MUT& io::operation_group) ASYNC
   {
-    VAR output send_queue;
-    LOOP DO {
-      timers.delay(@milliseconds 10);
-      IF (state.stopping.LOAD#ATOMIC_ACQUIRE()) {
-        RETURN;
+    TRY {
+      VAR output send_queue;
+      LOOP WHILE (operations.stopping() == FALSE) DO {
+        timers.delay(@milliseconds 10);
+        IF (operations.stopping()) {
+          RETURN;
+        }
+        state.poll(@output output);
+        IF (output.count != 0) {
+          send_datagrams(@operations operations, @state state, @socket socket, @output output);
+        }
       }
-      state.poll(@output output);
-      IF (output.count != 0) {
-        send_datagrams(@state state, @socket socket, @output output);
-      }
+    } CATCH DEFAULT {
+      operations.fail(CURRENT_EXCEPTION());
     }
   }
 }
@@ -281,39 +293,50 @@ DOC <$ Accepts QUIC v1 datagrams. Each peer owns one instance of the handler's c
   The synchronous handle method receives the connection, that state, and a flag marking the first call after confirmation. $>
 ::serve FUNCTION(@socket net::udp_session_ref, @identity CONST& tls::server_identity,
   @protocol io::buffer_const_ref, @handler CONST& AUTO(handler_type), @timers MUT& io::timer_queue, @limits:bounds limits DEFAULT(limits()),
-  @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
+  @maximum_connections SZ DEFAULT((0 AS SZ) #!!), @operations MUT->io::operation_group DEFAULT(NULL)) ASYNC
 {
-  VAR transport := bounds;
-  transport.probe_path := socket.prevent_fragmentation();
-  VAR state dispatcher#(handler_type::connection_state) :(@limits transport, @maximum maximum_connections);
-  VAR input io::buffer;
-  input.resize(65535);
-  VAR output send_queue;
-  VAR tasks std::task_group;
-  DEFER {
-    state.stopping.STORE#ATOMIC_RELEASE(TRUE);
+  VAR local io::operation_group;
+  IF (operations!?) {
+    operations := local<-;
   }
-  GO process_timeouts(@state state, @socket socket, @timers timers) USING(tasks);
-  LOOP DO {
-    VAR datagram net::datagram_result;
+  TRY {
+    operations->.check();
+    VAR transport := bounds;
+    transport.probe_path := socket.prevent_fragmentation();
+    VAR state dispatcher#(handler_type::connection_state) :(@limits transport, @maximum maximum_connections);
+    VAR input io::buffer;
+    input.resize(65535);
+    VAR output send_queue;
+    VAR tasks std::task_group;
     TRY {
-      datagram := socket.receive(@buffer io::buffer_ref(@buffer input));
-    } CATCH reason CONST& net::error {
-      // A receive on a shared UDP socket can report an unreachable destination
-      // from an earlier send. The indication cannot identify a QUIC connection.
-      IF (reason == net::error::connection_reset || reason == net::error::connection_refused ||
-        reason == net::error::network_unreachable || reason == net::error::message_too_large) {
-        CONTINUE;
+      GO process_timeouts(@state state, @socket socket, @timers timers, @operations operations->) USING(tasks);
+      LOOP WHILE (operations->.stopping() == FALSE) DO {
+        VAR datagram net::datagram_result;
+        TRY {
+          datagram := socket.receive(@group operations->, @buffer io::buffer_ref(@buffer input));
+        } CATCH reason CONST& net::error {
+          // A receive on a shared UDP socket can report an unreachable destination
+          // from an earlier send. The indication cannot identify a QUIC connection.
+          IF (reason == net::error::connection_reset || reason == net::error::connection_refused ||
+            reason == net::error::network_unreachable || reason == net::error::message_too_large) {
+            CONTINUE;
+          }
+          RETHROW;
+        }
+        IF (datagram.truncated || datagram.size == 0) {
+          CONTINUE;
+        }
+        state.receive(@input io::buffer_ref(@buffer input).subrange(@offset 0, @size datagram.size),
+          @source datagram.source, @identity identity, @protocol protocol, @handler handler, @output output);
+        IF (output.count != 0) {
+          send_datagrams(@operations operations->, @state state, @socket socket, @output output);
+        }
       }
-      RETHROW;
+    } CATCH DEFAULT {
+      operations->.fail(CURRENT_EXCEPTION());
     }
-    IF (datagram.truncated || datagram.size == 0) {
-      CONTINUE;
-    }
-    state.receive(@input io::buffer_ref(@buffer input).subrange(@offset 0, @size datagram.size),
-      @source datagram.source, @identity identity, @protocol protocol, @handler handler, @output output);
-    IF (output.count != 0) {
-      send_datagrams(@state state, @socket socket, @output output);
-    }
+  } CATCH DEFAULT {
+    operations->.fail(CURRENT_EXCEPTION());
   }
+  operations->.check();
 }

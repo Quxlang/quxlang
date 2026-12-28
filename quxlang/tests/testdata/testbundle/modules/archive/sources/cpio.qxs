@@ -98,10 +98,10 @@ PRIVATE(MODULE)
         }
       } ELSE IF (item.kind == entry_kind::hard_link) {
         VAR target := text(item.data.bytes());
-        IF (paths.contains(@key target) == FALSE || target == item.path) {
+        IF (paths.contains(target) == FALSE || target == item.path) {
           THROW invalid_archive();
         }
-        VAR owner := paths.at(@key target);
+        VAR owner := paths.at(target);
         result[index].owner := owner;
         result[owner].last := index;
         result[owner].count++;
@@ -225,7 +225,7 @@ DOC <$ The writer assigns consecutive inode numbers in input order. $>
     VAR identity := ((device AS U128) #++ 32) #|| (inode AS U128);
     IF (links > 1 && item.kind == entry_kind::regular_file &&
         owners.insert(@key identity, @value result.size()) == FALSE) {
-      VAR owner MUT& entry := result[owners.at(@key identity)];
+      VAR owner MUT& entry := result[owners.at(identity)];
       limits.consume(owner.path.size());
       IF (data.size != 0) {
         IF (owner.data.size() == 0) {

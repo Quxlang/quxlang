@@ -1,22 +1,14 @@
 # Socket operations
 
-Module `net` · source files `socket_refs.qxs`, `socket_owners.qxs`, `socket_operations_io_uring.qxs`, `socket_operations_epoll.qxs`, `socket_operations_kqueue.qxs`, `socket_operations_windows.qxs`, `socket_windows_requests.qxs`
+Module `net` · source files `socket_refs.qxs`, `socket_owners.qxs`, `socket_readiness.qxs`, `socket_operations_io_uring.qxs`, `socket_operations_epoll.qxs`, `socket_operations_kqueue.qxs`, `socket_operations_windows.qxs`, `socket_windows_requests.qxs`
 
-The `net` module has six socket operations that can wait for the network:
-`connect`, `accept`, `read`, `write`, `send`, and `receive`. Each operation is
-available in three forms with one result and one set of failure conditions: a
-synchronous function, a function that returns a future, and a coroutine. This
-page specifies the three forms, the lifetime and concurrency contract that they
-share, the properties of the sockets that the module creates, and the native
-mechanism behind each form on every target. The parameters and results of the
-individual operations are specified on the pages of
+Socket operations can block the calling thread or suspend a coroutine.
+Explicit submission returns a future. TCP byte transfers use the
+[byte-transfer contract](#tcp-byte-transfers) shared with files and pipes.
+The individual operations are specified on the pages of
 [`net::tcp_connection`](tcp-connection.md),
 [`net::tcp_listener`](tcp-listener.md), and
 [`net::udp_session`](udp-session.md).
-
-The source files that this page covers declare no public name. Their
-declarations are private to the module and implement the public members of the
-[owner](socket-owners.md) and [reference](socket-references.md) types.
 
 ## Operation summary
 
@@ -24,8 +16,10 @@ declarations are private to the module and implement the public members of the
 | --- | --- | --- | --- | --- |
 | Connect | `tcp_connection`, `tcp_connection_ref` | [`connect`](tcp-connection.md#connect) | `async_connect` | `VOID` |
 | Accept | `tcp_listener`, `tcp_listener_ref` | [`accept`](tcp-listener.md#accept) | `async_accept` | `tcp_connection` |
-| Read | `tcp_connection`, `tcp_connection_ref` | [`read`](tcp-connection.md#read) | `async_read` | `SZ` |
-| Write | `tcp_connection`, `tcp_connection_ref` | [`write`](tcp-connection.md#write) | `async_write` | `SZ` |
+| Complete read | TCP connection and reference | [`read_bytes`](#tcp-byte-transfers) | `submit_read_bytes` | `VOID` or `io::buffer` |
+| Partial read | TCP connection and reference | `read_bytes_partial` | `submit_read_bytes_partial` | `SZ` or `io::buffer` |
+| Complete write | TCP connection and reference | `write_bytes` | `submit_write_bytes` | `SZ` |
+| Partial write | TCP connection and reference | `write_bytes_partial` | `submit_write_bytes_partial` | `SZ` |
 | Send | `udp_session`, `udp_session_ref` | [`send`](udp-session.md#send) | `async_send` | `SZ` |
 | Receive | `udp_session`, `udp_session_ref` | [`receive`](udp-session.md#receive) | `async_receive` | `datagram_result` |
 
@@ -51,11 +45,13 @@ no time limit: a `read` on a connection whose peer sends nothing, and an
 
 ```quxlang
 VAR runtime io::async_runtime;
-VAR pending := connection.async_read(@runtime runtime, @buffer buffer);
+VAR count SZ;
+VAR pending := connection.submit_read_bytes_partial(@runtime runtime,
+  @buffer_ref buffer, @read_count count);
 VAR received SZ := pending.get();
 ```
 
-Each `async_` function takes a mutable reference to `io::async_runtime`. The runtime takes ownership of the operation and
+Each submission takes a mutable reference to `io::async_runtime`. The runtime takes ownership of the operation and
 returns a single-consumer `std::future` of its result type. For example,
 `async_connect` returns `std::future#VOID`, and `async_accept` returns
 `std::future#net::tcp_connection`. [Future contract](../std/future.md)
@@ -111,14 +107,42 @@ caller-owned and must outlive completion.
 - The caller serializes the operations of each direction on one socket. One
   receiving operation and one sending operation can be pending at the same
   time.
-- Both runtimes wait for pending socket operations during `drain()` and
+- The runtime waits for pending socket operations during `drain()` and
   destruction. An `accept` on a listener with no incoming connection can keep
   the drain pending indefinitely.
 - On Windows, each overlapped submission requires an unassociated socket or a socket already associated with the runtime’s port and completion key. The caller keeps the socket open through completion and retires all non-owning references upon closure. [Windows descriptor ownership](../io/io-descriptor-ref.md)
 
 ## TCP byte transfers
 
-TCP connections and connection references provide `read_bytes`, `write_bytes`, and `write_bytes_partial`. `write_bytes` completes the entire source range or throws; `write_bytes_partial` returns the prefix from one transfer. Both write families accept `buffer_const_ref` or an owned buffer and derive their byte count from that range. Mutable views convert to constant views. A `read_bytes` call with `@buffer_ref` returns `VOID`; an allocating read returns `io::buffer`. `read_bytes` consumes successive prefixes until the selected range is filled. Early orderly shutdown throws `io::unexpected_eof` unless `@read_count WRITE& SZ` is supplied. That output permits a short EOF result and receives the total byte count. This rule applies to both `@max_bytes` and `@exact_bytes`. The output storage remains valid through asynchronous completion. The lower-level `read` operation continues to return one available prefix. A cancelled transfer throws `io::operation_cancelled`. [Byte transfers](../io/async-runtime.md#byte-transfers)
+The owner and reference expose the same operations. Each accepts the
+same arguments when called synchronously or in a coroutine. Adding the
+`submit_` prefix and the argument `@runtime runtime` returns a
+`std::future` of the operation's result type.
+
+| Read arguments | `read_bytes` | `read_bytes_partial` |
+| --- | --- | --- |
+| `@buffer_ref destination` with optional limit | `VOID` | `SZ` transferred |
+| `@max_bytes size` or `@exact_bytes size` without a destination | `io::buffer` | `io::buffer` |
+
+An allocating read requires exactly one size argument. For a destination
+view, omitting the limit selects the whole view. `@max_bytes` selects
+the smaller of the count and the view size. An `@exact_bytes` count larger
+than the view throws `io::invalid_transfer_size` before any transfer.
+A complete read fills the selected range. A partial read accepts the
+first nonempty prefix. A zero-length request completes immediately.
+
+All reads accept `@read_count WRITE& SZ`. The output reports the count on
+success and permits an early end of stream, including zero bytes. Without
+it, an early end of stream throws `io::unexpected_eof`. An allocating
+read returns only the received bytes. The lower-level [`read`](tcp-connection.md#read)
+returns zero at end of stream.
+
+Both writes accept `@buffer_ref` with a read-only view or `@buffer` with an
+owned `io::buffer`. They return the number of bytes sent. `write_bytes`
+continues across short writes and throws `io::incomplete_write` if the
+stream stops making progress. `write_bytes_partial` reports one transfer.
+An owned write retains its storage through completion. A view and an
+output count require the caller to keep their storage live until completion.
 
 ## Socket creation
 
@@ -224,8 +248,9 @@ synchronous form.
 ## Example
 
 The program runs an echo server and a client as two coroutines on one runtime
-with a single scheduler worker. Every `accept`, `connect`, `read`, and `write`
-call in the coroutines selects the coroutine form.
+with a single scheduler worker. The server accepts a partial read and sends
+its entire prefix. The client requests up to 16 bytes and supplies
+`@read_count` so that EOF after five bytes completes the read.
 
 ```quxlang
 --8<-- "example-programs/reference-programs/socket_coroutines/main.qxs"

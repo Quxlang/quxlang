@@ -135,10 +135,10 @@ DOC <$ Returns the adjacent binary64 value toward the destination.
   IF (is_nan(from) || is_nan(toward)) {
     RETURN binary64::decode(floating::nan);
   }
-  IF (from == toward) {
+  IF (IEEE_EQUALS(from, toward)) {
     RETURN toward;
   }
-  IF (from == 0.0) {
+  IF (IEEE_EQUALS(from, 0.0 AS F64)) {
     RETURN copy_sign(@magnitude binary64::decode(1), @sign toward);
   }
   VAR encoding := binary64::encode(from);

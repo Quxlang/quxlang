@@ -63,8 +63,10 @@ IMPORT std;
     TEST_ASSERT(SAME_TYPES(std::unordered_map#(@INDEX policy_key, @VALUE U64, @hasher_type identity_hash), std::hadix_map#(@INDEX policy_key, @VALUE U64, @hasher_type identity_hash)));
     VAR map std::unordered_map#(@INDEX policy_key, @VALUE U64, @hasher_type identity_hash);
     VAR key policy_key;
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(64) DO
-    { key.value := (index * 73) % 64; TEST_ASSERT(map.insert(@key key, @value key.value + 7)); }
+    LOOP VALUE(index U64) FROM(0) UNTIL(64) DO {
+      key.value := (index * 73) % 64;
+      TEST_ASSERT(map.insert(@key key, @value key.value + 7));
+    }
     key.value := 3;
     TEST_ASSERT(map.insert(@key key, @value 99 AS U64) == FALSE);
     TEST_ASSERT(map.insert_or_assign(@key key, @value 19 AS U64) == FALSE);
@@ -84,8 +86,11 @@ IMPORT std;
     TEST_ASSERT(map.contains(key) == FALSE);
     TEST_ASSERT(map.find(key) == map.END());
     TEST_ASSERT(constant.find(key) == constant.END());
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(64) BY(2) DO
-    { key.value := index; TEST_ASSERT(map.erase(key)); TEST_ASSERT(map.contains(key) == FALSE); }
+    LOOP VALUE(index U64) FROM(0) UNTIL(64) BY(2) DO {
+      key.value := index;
+      TEST_ASSERT(map.erase(key));
+      TEST_ASSERT(map.contains(key) == FALSE);
+    }
     TEST_ASSERT(map.size() == 32);
     VAR count SZ := 0;
     LOOP ITEM(item) IN(constant) DO
@@ -138,8 +143,11 @@ IMPORT std;
     previous := first_calls;
     other[key] := 88;
     TEST_ASSERT(first_calls == previous + 1);
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(72) DO
-    { key.value := index; TEST_ASSERT(destination.at(key) == index + 7); TEST_ASSERT(destination.erase(key)); }
+    LOOP VALUE(index U64) FROM(0) UNTIL(72) DO {
+      key.value := index;
+      TEST_ASSERT(destination.at(key) == index + 7);
+      TEST_ASSERT(destination.erase(key));
+    }
     TEST_ASSERT(destination.empty());
     destination.clear();
     previous := first_calls;
@@ -150,52 +158,53 @@ IMPORT std;
     TEST_ASSERT(default_policy.at(key) == 101);
   }
 
+  DOC <$ A missing lookup on a mutable or constant map leaves the map empty. $>
+  ::reports_missing_key FUNCTION(@ARG:values AUTO& AUTO): BOOL
+  {
+    VAR key U64 := 7;
+    IF (values.contains(key) || values.find(key) != values.END()) {
+      RETURN FALSE;
+    }
+    TRY {
+      values.at(key);
+    } CATCH error CONST& std::container_error {
+      RETURN error == std::container_error::missing_key && values.empty();
+    }
+    RETURN FALSE;
+  }
+
   ::reported_errors DUAL_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR array std::geometric_array#U64;
     array.push_back(37);
-    VAR caught BOOL := FALSE;
-    TRY { array.reserve((0 AS SZ) #!!); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::size_overflow); caught := TRUE; }
-    TEST_ASSERT(caught);
-    TEST_ASSERT(array.size() == 1);
-    TEST_ASSERT(array[0] == 37);
-    caught := FALSE;
-    TRY { array.resize((0 AS SZ) #!!); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::size_overflow); caught := TRUE; }
-    TEST_ASSERT(caught);
-    TEST_ASSERT(array.size() == 1);
-    TEST_ASSERT(array[0] == 37);
-
-    VAR unordered std::unordered_map#[U64:U64];
-    caught := FALSE;
-    TRY { unordered.at(7 AS U64); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::missing_key); caught := TRUE; }
-    TEST_ASSERT(caught);
-    TEST_ASSERT(unordered.empty());
-    VAR constant CONST& std::unordered_map#[U64:U64] := unordered;
-    caught := FALSE;
-    TRY { constant.at(7 AS U64); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::missing_key); caught := TRUE; }
-    TEST_ASSERT(caught);
+    TRY {
+      array.reserve((0 AS SZ) #!!);
+      TEST_ASSERT(FALSE);
+    } CATCH error CONST& std::container_error {
+      TEST_ASSERT(error == std::container_error::size_overflow);
+    }
+    TEST_ASSERT(array.size() == 1 && array[0] == 37);
+    TRY {
+      array.resize((0 AS SZ) #!!);
+      TEST_ASSERT(FALSE);
+    } CATCH error CONST& std::container_error {
+      TEST_ASSERT(error == std::container_error::size_overflow);
+    }
+    TEST_ASSERT(array.size() == 1 && array[0] == 37);
 
     VAR ordered std::map#[U64:U64];
-    caught := FALSE;
-    TRY { ordered.at(@key 7 AS U64); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::missing_key); caught := TRUE; }
-    TEST_ASSERT(caught);
-    TEST_ASSERT(ordered.empty());
-    VAR ordered_constant CONST& std::map#[U64:U64] := ordered;
-    caught := FALSE;
-    TRY { ordered_constant.at(@key 7 AS U64); }
-    CATCH error CONST& std::container_error
-    { TEST_ASSERT(error == std::container_error::missing_key); caught := TRUE; }
-    TEST_ASSERT(caught);
+    VAR flat std::flat_map#[U64:U64];
+    VAR unordered std::unordered_map#[U64:U64];
+    TEST_ASSERT(reports_missing_key(ordered));
+    TEST_ASSERT(reports_missing_key(flat));
+    TEST_ASSERT(reports_missing_key(unordered));
+
+    VAR ordered_view CONST& std::map#[U64:U64] := ordered;
+    VAR flat_view CONST& std::flat_map#[U64:U64] := flat;
+    VAR unordered_view CONST& std::unordered_map#[U64:U64] := unordered;
+    TEST_ASSERT(reports_missing_key(ordered_view));
+    TEST_ASSERT(reports_missing_key(flat_view));
+    TEST_ASSERT(reports_missing_key(unordered_view));
   }
 
   DOC <$ Geometric iterators preserve logical positions across segment boundaries and container growth. $>
@@ -420,17 +429,25 @@ IMPORT std;
     VAR key collision_key;
     LOOP VALUE(index) FROM(0 AS U64) UNTIL(96) DO { key.value := 95 - index; map[key] := key.value; }
     TEST_ASSERT(map.size() == 96);
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(96) DO
-    { key.value := index; TEST_ASSERT(map.at(key) == index); }
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(96) BY(2) DO
-    { key.value := index; TEST_ASSERT(map.erase(key)); }
-    LOOP VALUE(index) FROM(1 AS U64) UNTIL(96) BY(2) DO
-    { key.value := index; TEST_ASSERT(map.at(key) == index); }
+    LOOP VALUE(index U64) FROM(0) UNTIL(96) DO {
+      key.value := index;
+      TEST_ASSERT(map.at(key) == index);
+    }
+    LOOP VALUE(index U64) FROM(0) UNTIL(96) BY(2) DO {
+      key.value := index;
+      TEST_ASSERT(map.erase(key));
+    }
+    LOOP VALUE(index U64) FROM(1) UNTIL(96) BY(2) DO {
+      key.value := index;
+      TEST_ASSERT(map.at(key) == index);
+    }
     LOOP VALUE(index) FROM(0 AS U64) UNTIL(96) BY(2) DO
     { key.value := index; map[key] := index + 7; }
     TEST_ASSERT(map.size() == 96);
-    LOOP VALUE(index) FROM(0 AS U64) UNTIL(96) DO
-    { key.value := index; TEST_ASSERT(map.erase(key)); }
+    LOOP VALUE(index U64) FROM(0) UNTIL(96) DO {
+      key.value := index;
+      TEST_ASSERT(map.erase(key));
+    }
     TEST_ASSERT(map.empty());
   }
 
@@ -493,6 +510,36 @@ IMPORT std;
     TEST_ASSERT(map.empty());
   }
 
+  DOC <$ Erasing each possible key in turn exercises both sides of a merge
+    whose records span inline storage and ordered overflow nodes. $>
+  ::erase_during_bucket_join UNIT_TEST
+  {
+    LOOP VALUE(erased U64) FROM(0) UNTIL(49) DO {
+      VAR map std::unordered_map#(@INDEX policy_key, @VALUE U64, @hasher_type identity_hash);
+      VAR key policy_key;
+      LOOP VALUE(index U64) FROM(0) UNTIL(72) DO {
+        key.value := index * 8;
+        map[key] := index;
+      }
+      VAR buckets := map.bucket_count();
+      LOOP VALUE(index U64) FROM(49) UNTIL(72) DO {
+        key.value := index * 8;
+        TEST_ASSERT(map.erase(@ARG key, @shrink FALSE));
+      }
+      TEST_ASSERT(map.bucket_count() == buckets);
+      key.value := erased * 8;
+      TEST_ASSERT(map.erase(key));
+      TEST_ASSERT(map.bucket_count() + 1 == buckets && map.size() == 48);
+      TEST_ASSERT(map.contains(key) == FALSE);
+      LOOP VALUE(index U64) FROM(0) UNTIL(49) DO {
+        IF (index != erased) {
+          key.value := index * 8;
+          TEST_ASSERT(map.at(key) == index);
+        }
+      }
+    }
+  }
+
   ::bucket_join_comparison_failure UNIT_TEST KNOWN_BROKEN_IF(ARCH_IS_JVM)
   {
     VAR fail BOOL := FALSE;
@@ -519,15 +566,27 @@ IMPORT std;
         { key := item.key(); selected_priority := priority; selected := TRUE; }
       }
       VAR previous SZ := map.size();
+      VAR previous_end := map.END();
+      VAR retained := map.find(key);
       fail := TRUE;
-      TRY { TEST_ASSERT(map.erase(key)); }
-      CATCH error CONST& I32 { TEST_ASSERT(error == 91); observed_failure := TRUE; }
+      TRY {
+        TEST_ASSERT(map.erase(key));
+      } CATCH error CONST& I32 {
+        fail := FALSE;
+        TEST_ASSERT(error == 91 && map.size() == previous);
+        TEST_ASSERT(map.END() == previous_end && map.find(key) == retained);
+        TEST_ASSERT(retained->.value() == key.value + 7);
+        observed_failure := TRUE;
+        TEST_ASSERT(map.erase(key));
+      }
       fail := FALSE;
       TEST_ASSERT(map.size() == previous - 1);
       TEST_ASSERT(map.contains(key) == FALSE);
       VAR count SZ := 0;
-      LOOP ITEM(item) IN(map) DO
-      { TEST_ASSERT(map.at(item.key()) == item.key().value + 7); count++; }
+      LOOP ITEM(item) IN(map) DO {
+        TEST_ASSERT(map.at(item.key()) == item.key().value + 7);
+        count++;
+      }
       TEST_ASSERT(count == map.size());
     }
     TEST_ASSERT(observed_failure);

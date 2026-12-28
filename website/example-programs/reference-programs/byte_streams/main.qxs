@@ -1,0 +1,16 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+
+::main FUNCTION(): I32
+{
+  VAR output io::byte_writer;
+  output.write_little_endian(@value 258, @width 2);
+  output.write_big_endian(@value 258, @width 2);
+  // The output contains the bytes 02 01 01 02 in hexadecimal.
+  VAR input io::byte_reader :(@input output.bytes());
+  VAR first := input.read_little_endian(2);
+  VAR second := input.read_big_endian(2);
+  io::printfln#("{} {}")(% [first, second]);
+  RETURN 0;
+}

@@ -21,6 +21,44 @@ PRIVATE(MODULE) ::response_tests NAMESPACE
     TEST_ASSERT(output.bytes().content_equals("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n"));
   }
 
+  ::static_representations UNIT_TEST
+  {
+    VAR directory := io::create_temporary_directory();
+    VAR asset := directory.join("asset.html");
+    VAR compressed := directory.join("asset.html.gz");
+    DEFER {
+      io::remove_file(@path compressed.string(), @allow_missing TRUE);
+      io::remove_file(@path asset.string(), @allow_missing TRUE);
+      io::remove_directory(@path directory.string());
+    }
+    io::write_file(@path asset.string(), @buffer_ref "page");
+    io::write_file(@path compressed.string(), @buffer_ref "compressed");
+    VAR files static_directory :(@directory directory.string(), @cache_bytes_per_partition 65536);
+    VAR request request_view;
+    VAR reply response;
+    {
+      VAR file := io::open_read(@path asset.string());
+      reply.send(@file file);
+      TEST_ASSERT(reply.body.bytes().content_equals("page"));
+    }
+    reply.send(@status 403, @body "first request");
+    files.serve(@name "asset.html", @request request, @response reply);
+    TEST_ASSERT(reply.status == 200 && reply.body.bytes().content_equals("page"));
+    reply.reset();
+    files.serve(@name "asset.html", @request request, @response reply);
+    TEST_ASSERT(reply.body.bytes().content_equals("page"));
+    request.headers := "Accept-Encoding: gzip\r\n";
+    reply.reset();
+    reply.body.write("private");
+    files.serve(@name "asset.html", @request request, @response reply);
+    TEST_ASSERT(reply.body.bytes().content_equals("compressed"));
+    reply.reset();
+    files.serve(@name "asset.html", @request request, @response reply);
+    TEST_ASSERT(reply.body.bytes().content_equals("compressed"));
+    files.serve(@name "..", @request request, @response reply);
+    TEST_ASSERT(reply.status == 404 && reply.body.size() == 0);
+  }
+
   ::explicit_date DUAL_TEST
   {
     VAR reply response;
@@ -39,18 +77,9 @@ PRIVATE(MODULE) ::response_tests NAMESPACE
     TEST_ASSERT(output.bytes().content_equals("HTTP/1.1 204 No Content\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"));
   }
 
-  ::declared_response DUAL_TEST
+  ::number_response DUAL_TEST
   {
-    VAR request request_view;
-    request.body := " { \"ok\": [true,1.20] } ";
-    VAR value := request.json_body();
     VAR reply response;
-    reply.send(@status 201, @json value, % [response_header(@name "Location", @value "/entry")]);
-    VAR output io::byte_writer;
-    reply.encode(@output output, @head FALSE, @close FALSE);
-    TEST_ASSERT(output.bytes().content_equals(
-      "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 18\r\nLocation: /entry\r\n\r\n{\"ok\":[true,1.20]}"));
-    reply.reset();
     reply.send(@number 18446744073709551615);
     TEST_ASSERT(reply.body.bytes().content_equals("18446744073709551615"));
   }

@@ -5,6 +5,105 @@ IMPORT system;
 
 PRIVATE(MODULE)
 {
+  DOC <$ Linux uses a poll request on a ring or a single epoll registration.
+    The terminal callback and interruption serialize on the operation mutex. $>
+  ::readiness_registration INCLUDE_IF(OS_IS_LINUX) STRUCT ROOTED NO_IMPLICIT_DEFAULT_CONSTRUCTOR
+  {
+    .completion VAR operation_completion;
+    .source VAR io_descriptor_ref;
+    .writing VAR BOOL;
+    .failed VAR BOOL;
+    .mutex VAR std::unfair_mutex;
+    .pending VAR SZ;
+    .poll VAR uring_submission;
+    .removal VAR uring_poll_removal;
+    .registration VAR epoll_registration_id;
+
+    .CONSTRUCTOR FUNCTION(@runtime MUT& async_runtime, @descriptor io_descriptor_ref, @writing BOOL)
+      :> .completion:(@runtime runtime), .source:(@OTHER descriptor)
+    {
+      .writing := writing;
+    }
+
+    .start FUNCTION() MUT
+    {
+      .pending := 1;
+      VAR runtime MUT& async_runtime := .completion.runtime();
+      IF (runtime.uses_io_uring()) {
+        .poll := runtime.backend.uring->.submit(@operation THIS);
+      } ELSE {
+        VAR driver := runtime.backend.epoll;
+        .registration := driver->.processor.register_operation(@operation THIS);
+      }
+    }
+
+    DOC <$ The terminal callback keeps the native registration live until
+      interruption releases the mutex. A cancelled poll retires two events. $>
+    .finish FUNCTION(@failed BOOL) MUT
+    {
+      .mutex.lock();
+      .pending--;
+      VAR last := .pending == 0;
+      .failed := .failed || failed;
+      .mutex.unlock();
+      IF (last) {
+        .completion.finish();
+      }
+    }
+
+    .descriptor FUNCTION() SYNC CONST NOEXCEPT: io_descriptor_ref
+    {
+      RETURN .source;
+    }
+
+    .interest FUNCTION() SYNC CONST NOEXCEPT: epoll_events
+    {
+      IF (.writing) {
+        RETURN epoll_events::writable;
+      }
+      RETURN epoll_events::readable;
+    }
+
+    .notify FUNCTION(@events epoll_events) SYNC MUT NOEXCEPT: operation_status
+    {
+      .finish(@failed FALSE);
+      RETURN operation_status::finished;
+    }
+
+    .rearm_failed FUNCTION() SYNC MUT NOEXCEPT
+    {
+      .finish(@failed TRUE);
+    }
+
+    .prepare FUNCTION(@entry MUT& io_uring_submission_entry) SYNC MUT
+    {
+      prepare_uring_poll(@entry entry, @descriptor .source, @writing .writing);
+    }
+
+    .on_notify FUNCTION(@completion io_uring_completion_result) SYNC MUT NOEXCEPT
+    {
+      .finish(@failed completion.result < 0);
+    }
+
+    .interrupt FUNCTION() MUT
+    {
+      .mutex.lock();
+      DEFER {
+        .mutex.unlock();
+      }
+      IF (.pending == 0) {
+        RETURN;
+      }
+      IF (.poll.worker??) {
+        .pending++;
+        .poll.worker->.remove_poll(@submission .poll.identity, @request .removal);
+      } ELSE IF (.completion.runtime().backend.epoll->.processor.try_withdraw(@registration .registration)) {
+        .pending := 0;
+        .completion.finish();
+      }
+    }
+  }
+
   ::filesystem_worker_count INCLUDE_IF(OS_IS_LINUX) FUNCTION(@workers SZ): SZ
   {
     IF (workers == 0) {

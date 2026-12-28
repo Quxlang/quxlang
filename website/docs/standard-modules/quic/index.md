@@ -15,7 +15,8 @@ and delivers ordered bytes on independent streams.
 ::serve FUNCTION(@socket net::udp_session_ref, @identity CONST& tls::server_identity,
   @protocol io::buffer_const_ref, @handler CONST& AUTO(handler_type),
   @timers MUT& io::timer_queue, @limits:bounds limits DEFAULT(limits()),
-  @maximum_connections SZ DEFAULT((0 AS SZ) #!!)) ASYNC
+  @maximum_connections SZ DEFAULT((0 AS SZ) #!!),
+  @operations MUT->io::operation_group DEFAULT(NULL)) ASYNC
 ```
 
 The server uses a bound UDP socket, an identity, an ALPN name, a handler
@@ -23,6 +24,11 @@ and a [timer queue](../io/runtime-services.md#iotimer_queue). Their owners
 keep them alive for the duration of the call. A receive coroutine and a
 timer coroutine advance the connections. The timer schedules work at
 10 millisecond intervals, including during gaps in incoming traffic.
+A binary heap holds at most one deadline per peer. Checking the earliest
+deadline takes constant time. Scheduling, changing or removing a deadline
+takes logarithmic time. A send in progress defers additional transmission
+requests to the active sender, which processes them before releasing the
+send direction.
 The dispatcher accepts connections up to the caller's `maximum_connections`.
 The default admits the full `SZ` range.
 
@@ -31,7 +37,11 @@ The server resumes receiving after `net::error::connection_reset`,
 `net::error::connection_refused`, `net::error::network_unreachable` or
 `net::error::message_too_large`.
 These indications carry no authenticated connection ID. Other receive
-failures propagate to the caller.
+failures propagate to the caller. A failure in the receive or timer
+coroutine stops its sibling and interrupts pending socket operations.
+The server joins the timer task and rethrows the first exception.
+The optional [operation group](../io/async-runtime.md#coordinated-failure)
+extends this behavior across dispatchers and must outlive each call.
 
 Each server-issued connection ID identifies one peer on its original
 path. During a handshake, the client's destination ID and the source
@@ -44,8 +54,9 @@ peer. Its synchronous `handle(@connection connection, @state state,
 @opened opened)` method receives mutable references to a `server_connection`
 and the corresponding state. `opened` is true on the first call after the
 client Finished passes verification. The handler drains available stream
-events and queues outgoing bytes before returning. Handler work runs
-under the dispatcher's lock.
+events and queues outgoing bytes before returning. The dispatcher removes the peer from the deadline queue and releases its
+lock during the handler call. The timer can process other peers while
+the handler has exclusive access to the current connection.
 
 ## Limits
 

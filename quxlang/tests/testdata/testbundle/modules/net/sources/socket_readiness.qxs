@@ -1,6 +1,7 @@
 LANGUAGE QUXLANG EN 0.0;
 
 IMPORT system;
+IMPORT io;
 
 PRIVATE(MODULE)
 {
@@ -46,5 +47,47 @@ PRIVATE(MODULE)
     }
     IF (status != 0) { THROW translate_socket_error(@code socket_failure_code(@status status AS I64)); }
     IF (code != 0) { THROW translate_socket_error(@code code AS I64); }
+  }
+}
+
+PRIVATE(MODULE)
+{
+  ::accept_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STRUCT
+  {
+    ::value_type ALIAS tcp_connection;
+    ::writing STATIC BOOL := FALSE;
+    ::attempt ALIAS accept_socket;
+  }
+
+  ::receive_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STRUCT
+  {
+    ::value_type ALIAS datagram_result;
+    ::writing STATIC BOOL := FALSE;
+    ::attempt ALIAS receive_datagram;
+  }
+
+  ::send_operation INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) STRUCT
+  {
+    ::value_type ALIAS SZ;
+    ::writing STATIC BOOL := TRUE;
+    ::attempt ALIAS send_datagram;
+  }
+
+  DOC <$ Ready sockets complete without registering for interruption.
+    A readiness notification permits a retry and can race with group failure. $>
+  ::grouped_socket_call INCLUDE_IF(OS_IS_LINUX || OS_IS_MACOS || OS_IS_BSD) TEMPLATE(@T:operation_type TYPE AUTO)
+    FUNCTION(@group MUT& io::operation_group, @socket socket_operation_handle, @KWARGS:arguments ...)
+    ASYNC(AUTO& AUTO(controller_type)): operation_type::value_type
+  {
+    VAR result operation_type::value_type;
+    LOOP DO {
+      group.check();
+      IF (operation_type::attempt(@handle socket, @result result, ...arguments)) {
+        RETURN MOVE(result);
+      }
+      VAR wait io::readiness_wait :(@runtime CONTROLLER.io_runtime(), @group group,
+        @descriptor io::io_descriptor_ref(@native_handle socket), @writing operation_type::writing);
+      AWAIT(wait);
+    }
   }
 }

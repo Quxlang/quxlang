@@ -2,6 +2,24 @@ LANGUAGE QUXLANG EN 0.0;
 
 PRIVATE(MODULE) ::byte_stream_tests NAMESPACE
 {
+  DOC <$ Reused byte ranges support both direct overwrite and zero extension. $>
+  ::overwrite_and_extend DUAL_TEST
+  {
+    VAR output byte_writer;
+    VAR bytes := output.extend_for_overwrite(3);
+    bytes.data[0] := 'a';
+    bytes.data[1] := 'b';
+    bytes.data[2] := 'c';
+    output.truncate(1);
+    VAR zeros := output.extend(3);
+    TEST_ASSERT(zeros.data[0] == 0 && zeros.data[1] == 0 && zeros.data[2] == 0);
+    output.truncate(1);
+    output.reserve(16);
+    VAR next := output.extend_for_overwrite(1);
+    next.data[0] := 'd';
+    TEST_ASSERT(output.bytes().content_equals("ad"));
+  }
+
   DOC <$ Decimal formatting checks the destination before writing any digit. $>
   ::unsigned_range DUAL_TEST
   {

@@ -24,7 +24,7 @@ IMPORT toml;
   }
 
   VAR settings := toml::parse("jobs = 4\ntimeout = '750ms'\n");
-  VAR jobs := settings.at(@key "jobs").get#I64();
+  VAR jobs := settings.at("jobs").get#I64();
   IF (options.count("jobs") != 0) {
     jobs := options.get#I64("jobs");
   }
@@ -32,7 +32,7 @@ IMPORT toml;
     io::eprintln("The job count must be positive.");
     RETURN 1;
   }
-  VAR timeout := time::parse_duration(settings.at(@key "timeout").get#std::string());
+  VAR timeout := time::parse_duration(settings.at("timeout").get#std::string());
   io::printfln#("Worker count {jobs}, timeout {duration}")(@jobs jobs, @duration time::format_duration(timeout));
   RETURN 0;
 }

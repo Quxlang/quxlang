@@ -33,13 +33,13 @@ The count functions return `SZ` and examine the complete representation, includi
 | `is_nan(x)`, `is_finite(x)`, `is_infinite(x)`, `sign_bit(x)` | Each predicate tests the corresponding representation property. The sign test distinguishes positive and negative zero. |
 | `abs(x)`, `copy_sign(@magnitude x, @sign y)` | The result has the magnitude of `x`. The first operation clears the sign and the second copies the sign of `y`. |
 | `trunc(x)`, `floor(x)`, `ceil(x)`, `round(x)` | The result rounds toward zero, down, up or to the nearest integer respectively. Ties in `round` round away from zero. |
-| `next_after(@from x, @toward y)` | The result is the adjacent value from `x` toward `y`, or `y` for equal arguments. A NaN operand gives NaN. |
+| `next_after(@from x, @toward y)` | The result is the adjacent value from `x` toward `y`, or `y` when `IEEE_EQUALS(x, y)` holds. Opposite signed zeros therefore produce the destination zero with its sign. A NaN operand gives NaN. |
 | `hypot(@x x, @y y)` | The function computes the Euclidean length with scaling to avoid overflow in the intermediate squares. |
 | `exp(x)`, `exp2(x)` | The functions compute powers of `e` and two respectively. |
-| `log(x)`, `log2(x)`, `log10(x)` | The functions compute natural, binary and decimal logarithms. Zero gives negative infinity. A negative argument gives NaN. |
-| `pow(@base x, @exponent y)` | The function computes `x` raised to `y`. A finite negative nonzero base with a finite nonintegral exponent gives NaN. An exponent of zero gives one. |
+| `log(x)`, `log2(x)`, `log10(x)` | The functions compute natural, binary and decimal logarithms. Either signed zero gives negative infinity. A negative nonzero argument gives NaN. |
+| `pow(@base x, @exponent y)` | The function computes `x` raised to `y`. A finite negative nonzero base with a finite nonintegral exponent gives NaN. Either signed zero as the exponent gives one. |
 | `sin(x)`, `cos(x)`, `tan(x)` | The functions accept angles in radians. An infinite argument gives NaN. |
 | `asin(x)`, `acos(x)`, `atan(x)` | The functions return principal angles in radians. Inverse sine and cosine give NaN outside the closed interval from −1 to 1. |
-| `atan2(@y y, @x x)` | The result is the principal angle of the point `(x, y)` in radians, between −π and π. The signs of zero coordinates select the limiting angle. |
+| `atan2(@y y, @x x)` | The result is the principal angle of the point `(x, y)` in radians, between −π and π. The signs of zero coordinates select the limiting angle. When both coordinates are negative zero, the result is −π. |
 
 Transcendental functions use finite-precision approximations. Callers that compare their results for numerical agreement should account for rounding error.

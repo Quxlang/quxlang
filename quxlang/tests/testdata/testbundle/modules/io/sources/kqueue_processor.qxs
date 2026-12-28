@@ -223,6 +223,17 @@ DOC <$
   .unregister_readable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
   { .watch(@descriptor descriptor, @filter -1, @flags 2, @target target); } // EV_DELETE
 
+  DOC <$ A persistent write watch uses the same target lifetime as a read watch. $>
+  PRIVATE(MODULE) .register_writable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
+  {
+    .watch(@descriptor descriptor, @filter -2, @flags 33, @target target);
+  }
+
+  PRIVATE(MODULE) .unregister_writable FUNCTION(@descriptor io_descriptor_ref, @target MUT& kqueue_target) CONST
+  {
+    .watch(@descriptor descriptor, @filter -2, @flags 2, @target target);
+  }
+
   DOC <$ Issues one positioned write under the contract of read. $>
   .write INCLUDE_IF(OS_IS_MACOS) FUNCTION(@request MUT& kqueue_transfer_request, @descriptor io_descriptor_ref,
     @buffer CONST& buffer_const_ref, @offset U64, @target MUT& kqueue_target) CONST: I32

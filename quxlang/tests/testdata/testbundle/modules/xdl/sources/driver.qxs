@@ -195,7 +195,7 @@ DOC <$ The loader owns libraries in dependency order. One loader may be active
         IF (input.is_open() == FALSE) {
           CONTINUE;
         }
-        VAR bytes := dynamic::read_file(@input input);
+        VAR bytes := io::read_all(@input input);
         VAR image dynamic::elf_image :(@bytes io::buffer_const_ref(@buffer bytes));
         IF (image.name().size != 0 && image.name().content_equals(name) == FALSE) {
           THROW dynamic::load_error(@ARG "ELF dependency has a different SONAME", @name name);
@@ -268,7 +268,7 @@ DOC <$ The loader owns libraries in dependency order. One loader may be active
   DOC <$ Maps a trusted ELF file and releases the source bytes after initialization. $>
   .load FUNCTION(@path CONST& std::string) MUT: CONST& dynamic::library
   {
-    VAR bytes := dynamic::read_file(@path path);
+    VAR bytes := io::read_file(@path path);
     VAR image dynamic::elf_image :(@bytes io::buffer_const_ref(@buffer bytes));
     RETURN .load(@image image, @source path);
   }

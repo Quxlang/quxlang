@@ -43,20 +43,18 @@ PRIVATE(MODULE)
       {
         outcome.require_success();
         .transferred += outcome.size;
-        IF (outcome.size == .remaining.size)
-        { .remaining.size := 0; RETURN; }
-        STATIC_IF(writing)
-        { IF (.request.count.exact == FALSE) { .remaining.size := 0; RETURN; } }
-
-        IF (outcome.size == 0)
-        {
-          STATIC_IF(writing) { THROW incomplete_write(); }
-          STATIC_ELSE { .request.count.require_eof_allowed(); .remaining.size := 0; RETURN; }
+        VAR finished BOOL;
+        STATIC_IF (writing) {
+          finished := write_finished(@remaining .remaining.size, @transferred outcome.size, @partial .request.partial);
+        } STATIC_ELSE {
+          finished := .request.count.read_finished(@remaining .remaining.size,
+            @transferred outcome.size, @partial .request.partial);
         }
-
-        IF (.request.partial) { .remaining.size := 0; RETURN; }
-
-        .remaining := .remaining.subrange(@offset outcome.size);
+        IF (finished) {
+          .remaining.size := 0;
+        } ELSE {
+          .remaining := .remaining.subrange(@offset outcome.size);
+        }
       }
 
       DOC <$ Submits a single ring request. Its completion can continue the transfer on the same ring. $>
@@ -140,7 +138,7 @@ PRIVATE(MODULE)
           .remaining := buffer_const_ref(@buffer .storage);
         }
         STATIC_ELSE {
-          .storage.resize(.request.count.allocation_size(@available .storage.size()));
+          .storage.resize(.request.count.allocation_size());
           .remaining := buffer_ref(@buffer .storage);
         }
       }

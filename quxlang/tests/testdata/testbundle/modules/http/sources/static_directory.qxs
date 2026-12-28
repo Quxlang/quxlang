@@ -69,13 +69,16 @@ PRIVATE(MODULE)
   DOC <$ Reads the selected representation directly into reusable response storage. $>
   ::read_asset FUNCTION(@source CONST& io::file, @body MUT& io::byte_writer)
   {
+    VAR written := body.size();
+    DEFER {
+      body.truncate(written);
+    }
     LOOP DO {
-      VAR offset := body.size();
       VAR range := body.extend_for_overwrite(16384);
       VAR count SZ;
       source.read_bytes(@buffer_ref range, @read_count count);
+      written += count;
       IF (count < range.size) {
-        body.truncate(offset + count);
         RETURN;
       }
     }
@@ -219,7 +222,7 @@ PRIVATE(MODULE)
       }
       VAR observed := locked && .refresh(@directory directory);
       IF (observed) {
-        VAR position := .entries.find(@key path);
+        VAR position := .entries.find(path);
         IF (position != .entries.END()) {
           position->.VALUE().serve(@path path, @original original, @remaining .remaining, @request request, @reply reply);
           RETURN;
@@ -280,7 +283,7 @@ DOC <$ Serves regular files in a trusted flat directory. A positive cache budget
   .serve FUNCTION(@name io::buffer_const_ref, @request CONST& request_view, @response:reply MUT& response) MUT
   {
     IF (.directory.size() == 0 || valid_asset_name(name) == FALSE) {
-      reply.status := 404;
+      reply.send(@status 404, @body "");
       RETURN;
     }
     VAR path std::string;
@@ -292,7 +295,7 @@ DOC <$ Serves regular files in a trusted flat directory. A positive cache budget
     LOOP VALUE(index SZ) FROM(0) UNTIL(name.size) DO {
       path.push_back(name.data[index]);
     }
-    reply.set_content_type(asset_media_type(name));
+    reply.send(@body "", @media_type asset_media_type(name));
     reply.add_header(@name "Vary", @value "Accept-Encoding");
     VAR partition := file_worker % .partitions.size();
     TRY {

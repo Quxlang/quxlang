@@ -65,22 +65,22 @@ DOC <$ Invokes a unary handler with a decoded Protocol Buffers request and encod
   FUNCTION(@request CONST& http::request_view, @response MUT& http::response, @handler AUTO)
 {
   IF (request.protocol != http::version::http2 || request.method.content_equals("POST") == FALSE) {
-    response.status := 400;
+    response.send(@status 400, @body "");
     RETURN;
   }
   VAR media := request.header("content-type");
   IF (media.has_value() == FALSE ||
     (http::token_equals(@left media.value(), @right "application/grpc") == FALSE &&
       http::token_equals(@left media.value(), @right "application/grpc+proto") == FALSE)) {
-    response.status := 415;
+    response.send(@status 415, @body "");
     RETURN;
   }
   VAR transfer := request.header("te");
   IF (transfer.has_value() == FALSE || http::contains_token(@value transfer.value(), @token "trailers") == FALSE) {
-    response.status := 400;
+    response.send(@status 400, @body "");
     RETURN;
   }
-  response.set_content_type("application/grpc");
+  response.send(@body "", @media_type "application/grpc");
   VAR result status;
   TRY {
     VAR message := request_message(request.body);

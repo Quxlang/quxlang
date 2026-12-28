@@ -122,6 +122,21 @@ LANGUAGE QUXLANG EN 0.0;
     PLACE AT(.storage) inline_buffer;
   }
 
+  DOC <$ Copies the UTF-8 encoder's zero-positioned buffer. The remaining byte
+    count is a nonnegative Java array length and bounds each absolute index. $>
+  PRIVATE(MODULE) .CONSTRUCTOR INCLUDE_IF(ARCH_IS_JVM) FUNCTION(@encoded ~> RUNTIME_MODULE::java_byte_buffer)
+  {
+    VAR length SZ := RUNTIME_MODULE::jvm_byte_buffer_remaining(@THIS encoded) AS ASSUME SZ;
+    .initialize(@capacity length);
+    VAR destination MUT=>>TYPED_STORAGE(BYTE) := .slots();
+    VAR written MUT& SZ := .length();
+    LOOP WHILE (written < length) DO {
+      PLACE AT(destination[written]) BYTE := RUNTIME_MODULE::jvm_byte_buffer_get(
+        @THIS encoded, @index written AS ASSUME I32);
+      written++;
+    }
+  }
+
   .CONSTRUCTOR FUNCTION(@OTHER STRING_CONSTANT)
   {
     VAR length SZ := (OTHER.END() - OTHER.BEGIN()) AS ASSUME SZ;
@@ -343,188 +358,18 @@ LANGUAGE QUXLANG EN 0.0;
   }
 }
 
-::jvm_counting_output_iterator INCLUDE_IF(ARCH_IS_JVM) STRUCT
-{
-  .index VAR SZ;
-  .slot VAR BYTE;
-
-  .OPERATOR++ FUNCTION(): jvm_counting_output_iterator
-  {
-    VAR result jvm_counting_output_iterator := THIS;
-    .index++;
-    RETURN result;
-  }
-
-  .OPERATOR-> FUNCTION(): MUT& BYTE
-  {
-    RETURN .slot;
-  }
-}
-
-::jvm_byte_buffer_output_slot INCLUDE_IF(ARCH_IS_JVM) STRUCT
-{
-  .buffer VAR ~> RUNTIME_MODULE::java_byte_buffer;
-
-  .OPERATOR:= FUNCTION(@OTHER BYTE)
-  {
-    RUNTIME_MODULE::jvm_byte_buffer_put(
-      @THIS .buffer,
-      @VALUE OTHER
-    );
-  }
-}
-
-::jvm_byte_buffer_output_iterator INCLUDE_IF(ARCH_IS_JVM) STRUCT
-{
-  .index VAR SZ;
-  .slot VAR jvm_byte_buffer_output_slot;
-
-  .CONSTRUCTOR FUNCTION(@buffer ~> RUNTIME_MODULE::java_byte_buffer)
-  {
-    .slot.buffer := buffer;
-  }
-
-  .OPERATOR++ FUNCTION(): jvm_byte_buffer_output_iterator
-  {
-    VAR result jvm_byte_buffer_output_iterator := THIS;
-    .index++;
-    RETURN result;
-  }
-
-  .OPERATOR-> FUNCTION(): MUT& jvm_byte_buffer_output_slot
-  {
-    RETURN .slot;
-  }
-}
-
-::jvm_byte_buffer_input_iterator INCLUDE_IF(ARCH_IS_JVM) STRUCT
-{
-  .buffer VAR ~> RUNTIME_MODULE::java_byte_buffer;
-  .length VAR SZ;
-  .index VAR SZ;
-  .slot VAR BYTE;
-
-  .CONSTRUCTOR FUNCTION(@buffer ~> RUNTIME_MODULE::java_byte_buffer, @length SZ)
-  {
-    .buffer := buffer;
-    .length := length;
-  }
-
-  .OPERATOR++ FUNCTION(): jvm_byte_buffer_input_iterator
-  {
-    ASSERT(.index < .length);
-    VAR result jvm_byte_buffer_input_iterator := THIS;
-    result.slot := RUNTIME_MODULE::jvm_byte_buffer_get(
-      @THIS .buffer,
-      @index (.index AS CHECKED I32)
-    );
-    .index++;
-    RETURN result;
-  }
-
-  .OPERATOR-> FUNCTION(): CONST& BYTE
-  {
-    RETURN .slot;
-  }
-}
-
-::jvm_prefixed_byte_buffer_input_iterator INCLUDE_IF(ARCH_IS_JVM) STRUCT
-{
-  .prefix_buffer VAR ~> RUNTIME_MODULE::java_byte_buffer;
-  .prefix_length VAR SZ;
-  .buffer VAR ~> RUNTIME_MODULE::java_byte_buffer;
-  .payload_length VAR SZ;
-  .index VAR SZ;
-  .slot VAR BYTE;
-
-  .CONSTRUCTOR FUNCTION(@buffer ~> RUNTIME_MODULE::java_byte_buffer, @payload_length SZ)
-  {
-    .buffer := buffer;
-    .payload_length := payload_length;
-    VAR prefix_count_begin jvm_counting_output_iterator;
-    VAR prefix_count_end jvm_counting_output_iterator := SERIALIZE_UINTANY(
-      @OUTPUT_ITERATOR prefix_count_begin,
-      @VALUE payload_length
-    );
-    .prefix_length := prefix_count_end.index;
-    .prefix_buffer := RUNTIME_MODULE::jvm_byte_buffer_allocate(
-      @capacity (.prefix_length AS CHECKED I32)
-    );
-    VAR prefix_begin jvm_byte_buffer_output_iterator := jvm_byte_buffer_output_iterator(
-      @buffer .prefix_buffer
-    );
-    VAR prefix_end jvm_byte_buffer_output_iterator := SERIALIZE_UINTANY(
-      @OUTPUT_ITERATOR prefix_begin,
-      @VALUE payload_length
-    );
-    ASSERT(prefix_end.index == .prefix_length);
-  }
-
-  .OPERATOR++ FUNCTION(): jvm_prefixed_byte_buffer_input_iterator
-  {
-    ASSERT(.index < .prefix_length + .payload_length);
-    VAR result jvm_prefixed_byte_buffer_input_iterator := THIS;
-    IF (.index < .prefix_length)
-    {
-      result.slot := RUNTIME_MODULE::jvm_byte_buffer_get(
-        @THIS .prefix_buffer,
-        @index (.index AS CHECKED I32)
-      );
-    }
-    ELSE
-    {
-      result.slot := RUNTIME_MODULE::jvm_byte_buffer_get(
-        @THIS .buffer,
-        @index ((.index - .prefix_length) AS CHECKED I32)
-      );
-    }
-    .index++;
-    RETURN result;
-  }
-
-  .OPERATOR-> FUNCTION(): CONST& BYTE
-  {
-    RETURN .slot;
-  }
-}
-
 ::java_string_from_string INCLUDE_IF(ARCH_IS_JVM)
   FUNCTION(@value CONST& string): ~> RUNTIME_MODULE::java_string
 {
-  VAR count_begin jvm_counting_output_iterator;
-  VAR count_end jvm_counting_output_iterator := value.SERIALIZE(
-    @OUTPUT_ITERATOR count_begin
-  );
-  VAR serialized_size SZ := count_end.index;
+  // Inline strings and managed allocations both fit in a Java array.
+  VAR length SZ := value.size();
   VAR buffer ~> RUNTIME_MODULE::java_byte_buffer := RUNTIME_MODULE::jvm_byte_buffer_allocate(
-    @capacity (serialized_size AS CHECKED I32)
-  );
-  VAR output_begin jvm_byte_buffer_output_iterator := jvm_byte_buffer_output_iterator(
-    @buffer buffer
-  );
-  VAR output_end jvm_byte_buffer_output_iterator := value.SERIALIZE(
-    @OUTPUT_ITERATOR output_begin
-  );
-  ASSERT(output_end.index == serialized_size);
-
-  VAR serialized_begin jvm_byte_buffer_input_iterator := jvm_byte_buffer_input_iterator(
-    @buffer buffer,
-    @length serialized_size
-  );
-  VAR payload_length SZ := 0;
-  VAR payload_begin jvm_byte_buffer_input_iterator := DESERIALIZE_UINTANY(
-    @INPUT_ITERATOR serialized_begin,
-    @VALUE payload_length
-  );
-  ASSERT(payload_begin.index <= serialized_size);
-  ASSERT(payload_length == serialized_size - payload_begin.index);
-  buffer := RUNTIME_MODULE::jvm_byte_buffer_position(
-    @THIS buffer,
-    @position (payload_begin.index AS CHECKED I32)
-  );
-  ASSERT(
-    (RUNTIME_MODULE::jvm_byte_buffer_remaining(@THIS buffer) AS CHECKED SZ) == payload_length
-  );
+    @capacity length AS ASSUME I32);
+  VAR bytes := value.view();
+  LOOP VALUE(index SZ) FROM(0) UNTIL(length) DO {
+    RUNTIME_MODULE::jvm_byte_buffer_put(@THIS buffer, @VALUE bytes[index]);
+  }
+  RUNTIME_MODULE::jvm_byte_buffer_position(@THIS buffer, @position 0);
 
   VAR charset ~> RUNTIME_MODULE::java_charset := RUNTIME_MODULE::jvm_standard_charsets_utf8();
   VAR decoder ~> RUNTIME_MODULE::java_charset_decoder := RUNTIME_MODULE::jvm_charset_new_decoder(
@@ -554,15 +399,5 @@ LANGUAGE QUXLANG EN 0.0;
     @THIS encoder,
     @input characters
   );
-  VAR payload_length SZ := RUNTIME_MODULE::jvm_byte_buffer_remaining(@THIS buffer) AS CHECKED SZ;
-  VAR input_begin jvm_prefixed_byte_buffer_input_iterator := jvm_prefixed_byte_buffer_input_iterator(
-    @buffer buffer,
-    @payload_length payload_length
-  );
-  VAR result string;
-  VAR input_end jvm_prefixed_byte_buffer_input_iterator := result.DESERIALIZE(
-    @INPUT_ITERATOR input_begin
-  );
-  ASSERT(input_end.index == input_end.prefix_length + payload_length);
-  RETURN result;
+  RETURN string(@encoded buffer);
 }

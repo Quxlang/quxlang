@@ -1,0 +1,112 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+DOC <$ Shares the first failure of a set of operations. Each outstanding
+  operation registers a synchronous interruption request. The owner joins
+  the tasks before checking the result and destroying the group. $>
+::operation_group STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .mutex VAR std::unfair_mutex;
+    .first VAR MUT->stop_registration;
+    .failure VAR EXCEPTION_PTR;
+    .stopped VAR ATOMIC#BOOL;
+  }
+
+  .stopping FUNCTION() CONST: BOOL
+  {
+    RETURN .stopped.LOAD#ATOMIC_ACQUIRE();
+  }
+
+  DOC <$ Records the first exception and requests interruption of every
+    registered operation. Registration and removal serialize with delivery. $>
+  .fail FUNCTION(@ARG:reason EXCEPTION_PTR) MUT
+  {
+    .mutex.lock();
+    DEFER {
+      .mutex.unlock();
+    }
+    IF (.failure??) {
+      RETURN;
+    }
+    ASSERT(reason??);
+    .failure := reason;
+    .stopped.STORE#ATOMIC_RELEASE(TRUE);
+    VAR entry := .first;
+    LOOP WHILE (entry??) DO {
+      entry->.interrupt(@context entry->.context);
+      entry := entry->.next;
+    }
+  }
+
+  DOC <$ The release store publishes a single immutable exception. $>
+  .check FUNCTION() CONST
+  {
+    IF (.stopping()) {
+      THROW_EXCEPTION_PTR(.failure);
+    }
+  }
+}
+
+DOC <$ The target and group outlive this registration. The target's interrupt
+  method requests completion without waiting, throwing, or entering the group.
+  The target must tolerate completion racing with the request. $>
+::stop_registration STRUCT ROOTED
+{
+  PRIVATE(MODULE)
+  {
+    .group VAR MUT->operation_group;
+    .previous VAR MUT->stop_registration;
+    .next VAR MUT->stop_registration;
+    .context VAR MUT->VOID;
+    .interrupt VAR CONST->PROCEDURE(@context MUT->VOID);
+
+    ::deliver TEMPLATE(@T TYPE AUTO) FUNCTION(@context MUT->VOID)
+    {
+      VAR target := context AS REINTERPRET MUT->T;
+      target->.interrupt();
+    }
+  }
+
+  DOC <$ Registers once after successful submission. A prior group failure
+    delivers the request before this method returns. $>
+  .attach FUNCTION(@group MUT& operation_group, @target MUT& AUTO(target_type)) MUT
+  {
+    ASSERT(.group!?);
+    group.mutex.lock();
+    DEFER {
+      group.mutex.unlock();
+    }
+    IF (group.failure??) {
+      target.interrupt();
+      RETURN;
+    }
+    .context := target<- AS REINTERPRET MUT->VOID;
+    .interrupt := deliver#target_type<-;
+    .group := group<-;
+    .next := group.first;
+    IF (.next??) {
+      .next->.previous := THIS<-;
+    }
+    group.first := THIS<-;
+  }
+
+  .DESTRUCTOR FUNCTION()
+  {
+    IF (.group!?) {
+      RETURN;
+    }
+    .group->.mutex.lock();
+    IF (.previous??) {
+      .previous->.next := .next;
+    } ELSE {
+      .group->.first := .next;
+    }
+    IF (.next??) {
+      .next->.previous := .previous;
+    }
+    .group->.mutex.unlock();
+  }
+}

@@ -34,6 +34,46 @@ PRIVATE(MODULE) ::listener_tests NAMESPACE
     TEST_ASSERT(client.read(@buffer destination) == 0);
   }
 
+  DOC <$ The first queue has served a persistent connection and is awaiting
+    another accept when the second queue rejects its protocol. $>
+  ::interrupt_sibling UNIT_TEST
+  {
+    VAR local := loopback_endpoint();
+    VAR listener net::tcp_listener :(@address local.address);
+    listener.bind(@endpoint local);
+    listener.listen();
+    VAR runtime io::async_runtime :(@workers 1);
+    VAR failures io::operation_group;
+    VAR fallback unmatched;
+    VAR healthy := ON(runtime) RUN serve(@listener listener.reference(), @handler fallback, @operations failures<-);
+    VAR client net::tcp_connection :(@address local.address);
+    client.connect(@endpoint listener.local_endpoint());
+    client.write_bytes(@buffer_ref "GET / HTTP/1.1\r\nHost: example\r\n\r\n");
+    VAR bytes [1024]BYTE;
+    VAR target io::buffer_ref :(@data bytes[&0], @size bytes.SIZE());
+    TEST_ASSERT(client.read(@buffer target) != 0 && healthy.is_ready() == FALSE);
+    VAR invalid := ON(runtime) RUN serve(@listener net::tcp_listener_ref(), @handler fallback,
+      @operations failures<-, @version version::http3);
+    TRY {
+      invalid.get();
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& error {
+      TEST_ASSERT(reason == error::invalid_protocol);
+    }
+    TRY {
+      healthy.get();
+      TEST_ASSERT(FALSE);
+    } CATCH reason CONST& error {
+      TEST_ASSERT(reason == error::invalid_protocol);
+    }
+    // The listener can serve another group after every interrupted operation has joined.
+    VAR next := ON(runtime) RUN serve(@listener listener.reference(), @handler fallback, @connections 1 AS SZ);
+    VAR another net::tcp_connection :(@address local.address);
+    another.connect(@endpoint listener.local_endpoint());
+    another.shutdown(@direction net::shutdown_direction::send);
+    next.get();
+  }
+
   ::queue_failure UNIT_TEST
   {
     VAR listeners net::tcp_listener_group :(@endpoint loopback_endpoint(), @partitions 2);

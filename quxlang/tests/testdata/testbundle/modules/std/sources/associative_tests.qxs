@@ -7,11 +7,11 @@ PRIVATE(MODULE) ::associative_tests NAMESPACE
     VAR keys flat_set#I32;
     keys.reserve(8);
     TEST_ASSERT(keys.insert(4) && keys.insert(8) && keys.insert(1));
-    TEST_ASSERT(keys.insert(4) == FALSE && keys.contains(@key 8));
-    TEST_ASSERT(keys.size() == 3 && keys.BEGIN()-> == 1 && keys.find(@key 9) == keys.END());
-    TEST_ASSERT(keys.lower_bound(@key 3)-> == 4);
-    TEST_ASSERT(keys.erase(@key 4) && keys.erase(@key 4) == FALSE);
-    TEST_ASSERT(keys.lower_bound(@key 4)-> == 8);
+    TEST_ASSERT(keys.insert(4) == FALSE && keys.contains(8));
+    TEST_ASSERT(keys.size() == 3 && keys.BEGIN()-> == 1 && keys.find(9) == keys.END());
+    TEST_ASSERT(keys.lower_bound(3)-> == 4);
+    TEST_ASSERT(keys.erase(4) && keys.erase(4) == FALSE);
+    TEST_ASSERT(keys.lower_bound(4)-> == 8);
   }
 
   ::sorted_map DUAL_TEST
@@ -20,21 +20,21 @@ PRIVATE(MODULE) ::associative_tests NAMESPACE
     TEST_ASSERT(records.insert(@key 8, @value "eight"));
     TEST_ASSERT(records.insert(@key 2, @value "two"));
     TEST_ASSERT(records.insert(@key 8, @value "duplicate") == FALSE);
-    TEST_ASSERT(records.at(@key 8) == "eight");
+    TEST_ASSERT(records.at(8) == "eight");
     records[4] := "four";
     TEST_ASSERT(records.insert_or_assign(@key 4, @value "IV") == FALSE);
-    TEST_ASSERT(records.find(@key 4)->.value() == "IV");
+    TEST_ASSERT(records.find(4)->.value() == "IV");
     VAR view CONST& flat_map#[I32:string] := records;
-    TEST_ASSERT(view.lower_bound(@key 3)->.key() == 4 && view.at(@key 4) == "IV");
+    TEST_ASSERT(view.lower_bound(3)->.key() == 4 && view.at(4) == "IV");
     VAR order I32;
     LOOP INDEX(key) VALUE(value) IN(records) DO {
       order := order * 10 + key;
       value.push_back('!');
     }
     TEST_ASSERT(order == 248 && records[2] == "two!");
-    TEST_ASSERT(records.erase(@key 4) && view.find(@key 4) == view.END());
+    TEST_ASSERT(records.erase(4) && view.find(4) == view.END());
     TRY {
-      view.at(@key 4);
+      view.at(4);
       TEST_ASSERT(FALSE);
     } CATCH failure CONST& container_error {
       TEST_ASSERT(failure == container_error::missing_key);

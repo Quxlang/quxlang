@@ -4,6 +4,32 @@ IMPORT io;
 
 PRIVATE(MODULE) ::inflate_tests NAMESPACE
 {
+  DOC <$ Output fragments can occupy separate allocations. A partial final
+    byte carries into the next block, including across empty blocks. $>
+  ::zlib_blocks UNIT_TEST
+  {
+    VAR encoder zlib_encoder;
+    VAR fragments io::byte_writer;
+    VAR expected io::byte_writer;
+    VAR bytes [7]BYTE :[255, 254, 253, 252, 251, 250, 249];
+    LOOP VALUE(size SZ) FROM(0) UNTIL(8) DO {
+      VAR block io::buffer_const_ref :(@data bytes[&0], @size size);
+      VAR part io::byte_writer;
+      encoder.write(@input block, @output part, @final FALSE);
+      expected.write(block);
+      fragments.write(part.bytes());
+    }
+    encoder.write(@input "", @output fragments, @final TRUE);
+    VAR plain io::byte_writer;
+    read_zlib(@input fragments.bytes(), @output plain);
+    TEST_ASSERT(plain.bytes().content_equals(expected.bytes()));
+    fragments.clear();
+    encoder.write(@input "next", @output fragments, @final TRUE);
+    plain.clear();
+    read_zlib(@input fragments.bytes(), @output plain);
+    TEST_ASSERT(plain.bytes().content_equals("next"));
+  }
+
   ::round_trip UNIT_TEST
   {
     VAR input io::byte_writer;

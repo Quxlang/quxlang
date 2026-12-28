@@ -23,7 +23,7 @@ import sys
 STANDARD_MODULES = [
     "runtime", "system", "posix", "std", "time", "io", "process", "base64", "random", "uuid",
     "uri", "cli", "csv", "unicode", "toml", "terminal", "compress", "net", "crypto", "tls",
-    "quic", "http", "json", "xml",
+    "quic", "http", "json", "xml", "archive", "protobuf", "grpc", "png", "dynamic", "xdl",
 ]
 LOGICAL_MODULE_NAMES = {"runtime": "RUNTIME"}
 

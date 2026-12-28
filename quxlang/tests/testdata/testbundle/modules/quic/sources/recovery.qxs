@@ -5,6 +5,8 @@ IMPORT std;
 
 PRIVATE(MODULE)
 {
+  ::no_deadline STATIC U64 := (0 AS U64) #!!;
+
   DOC <$ The idle interval uses the smaller nonzero offer and at least three probe timeouts.
     Only the first ack-eliciting send after a receive restarts the timer (RFC 9000 section 10.1). $>
   ::idle_timer STRUCT
@@ -34,10 +36,12 @@ PRIVATE(MODULE)
       }
     }
 
-    .expired FUNCTION(@now U64, @probe_timeout U64) CONST: BOOL
+    .deadline FUNCTION(@probe_timeout U64) CONST: U64
     {
-      VAR elapsed U64 := now - .last_activity;
-      RETURN .timeout != 0 && elapsed >= .timeout && elapsed / 3 >= probe_timeout;
+      IF (.timeout == 0) {
+        RETURN no_deadline;
+      }
+      RETURN .last_activity + std::max(@left .timeout, @right probe_timeout * 3);
     }
   }
 
@@ -160,7 +164,7 @@ PRIVATE(MODULE)
       .track_write FUNCTION(@stream U64, @packet SZ, @size SZ) MUT
       {
         VAR part stream_range :(@stream stream, @size size);
-        VAR position := .outstanding.find(@key stream);
+        VAR position := .outstanding.find(stream);
         IF (position == .outstanding.END()) {
           .outstanding.insert(@key stream, @value packet);
         } ELSE {
@@ -181,9 +185,9 @@ PRIVATE(MODULE)
         IF (part.later.has_value()) {
           .pending.slots[part.later.value()].range(part.id).earlier := part.earlier;
         } ELSE IF (part.earlier.has_value()) {
-          .outstanding.at(@key part.id) := part.earlier.value();
+          .outstanding.at(part.id) := part.earlier.value();
         } ELSE {
-          .outstanding.erase(@key part.id);
+          .outstanding.erase(part.id);
           .completed.push_back(part.id);
         }
       }
@@ -319,7 +323,7 @@ PRIVATE(MODULE)
         VAR last := .pending.fresh.last.value();
         VAR item CONST& transmission := .pending.slots[last];
         IF (item.epoch == level::application && item.frames.size() + size <= .path.stream_limit()) {
-          VAR position := .outstanding.find(@key stream);
+          VAR position := .outstanding.find(stream);
           IF (position == .outstanding.END() || position->.VALUE() != last) {
             RETURN last;
           }
@@ -409,7 +413,7 @@ PRIVATE(MODULE)
     .cancel_stream FUNCTION(@ARG:id U64) MUT
     {
       LOOP DO {
-        VAR position := .outstanding.find(@key id);
+        VAR position := .outstanding.find(id);
         IF (position == .outstanding.END()) {
           RETURN;
         }
@@ -480,14 +484,30 @@ PRIVATE(MODULE)
       .detect_loss(@epoch epoch, @largest space.largest_acknowledged, @now now);
     }
 
+    PRIVATE(CLASS) .loss_delay FUNCTION() CONST: U64
+    {
+      RETURN (std::max(@left .smoothed, @right .latest) * 9 + 7) / 8;
+    }
+
+    DOC <$ Only packets preceding the largest acknowledgement can cross
+      the time threshold without another incoming acknowledgement. $>
+    .loss_deadline FUNCTION(@epoch level, @largest U64) MUT: U64
+    {
+      VAR active CONST& packet_index := .history(epoch).active;
+      IF (active.empty()) {
+        RETURN no_deadline;
+      }
+      VAR first CONST& transmission := .pending.slots[active.first()];
+      IF (first.number >= largest) {
+        RETURN no_deadline;
+      }
+      RETURN first.sent_at + .loss_delay();
+    }
+
     DOC <$ Applies packet and time thresholds from RFC 9002 section 6.1. $>
     .detect_loss FUNCTION(@epoch level, @largest U64, @now U64) MUT
     {
-      VAR delay := .smoothed;
-      IF (.latest > delay) {
-        delay := .latest;
-      }
-      delay := (delay * 9 + 7) / 8;
+      VAR delay := .loss_delay();
       VAR active CONST& packet_index := .history(epoch).active;
       LOOP WHILE (active.empty() == FALSE) DO {
         VAR id SZ := active.first();
@@ -518,6 +538,22 @@ PRIVATE(MODULE)
       RETURN .smoothed + spread + ack_delay;
     }
 
+    DOC <$ Selection and scheduling use the same payload, epoch and backoff. $>
+    .probe_deadline FUNCTION(@ack_delay U64, @candidate MUT& probe_candidate) CONST: U64
+    {
+      IF (.in_flight == 0) {
+        RETURN no_deadline;
+      }
+      candidate.consider(@history .initial, @pending .pending);
+      candidate.consider(@history .handshake, @pending .pending);
+      candidate.consider(@history .application, @pending .pending);
+      VAR delay U64;
+      IF (.pending.slots[candidate.payload.value()].epoch == level::application) {
+        delay := ack_delay;
+      }
+      RETURN candidate.latest + (.probe_timeout(delay) #++ .backoff);
+    }
+
     DOC <$ Selects the oldest queued payload with congestion credit or one probe after the timeout. $>
     .select FUNCTION(@now U64, @ack_delay U64) MUT: std::optional#SZ
     {
@@ -530,19 +566,8 @@ PRIVATE(MODULE)
           RETURN .pending.fresh.first;
         }
       }
-      IF (.in_flight == 0) {
-        RETURN NULL;
-      }
       VAR probe probe_candidate;
-      probe.consider(@history .initial, @pending .pending);
-      probe.consider(@history .handshake, @pending .pending);
-      probe.consider(@history .application, @pending .pending);
-      VAR delay U64;
-      IF (.pending.slots[probe.payload.value()].epoch == level::application) {
-        delay := ack_delay;
-      }
-      VAR timeout := .probe_timeout(delay);
-      IF (now - probe.latest < (timeout #++ .backoff)) {
+      IF (now < .probe_deadline(@ack_delay ack_delay, @candidate probe)) {
         RETURN NULL;
       }
       IF (.backoff < 10) {

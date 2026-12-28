@@ -1,0 +1,115 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT std;
+
+PRIVATE(MODULE)
+{
+  DOC <$ A peer owns its one queue entry at a stable address. Position zero
+    denotes an unscheduled peer. Time zero requests immediate transmission. $>
+  ::peer_deadline STRUCT
+  {
+    .id VAR U64;
+    .time VAR U64;
+    .position VAR SZ;
+  }
+
+  DOC <$ The binary heap stores one pointer per scheduled peer. The index on
+    each entry permits cancellation and rescheduling without stale entries. $>
+  ::deadline_queue STRUCT
+  {
+    PRIVATE(CLASS)
+    {
+      .heap VAR std::dynarr#(MUT->peer_deadline);
+
+      .place FUNCTION(@index SZ, @entry MUT->peer_deadline) MUT
+      {
+        .heap[index] := entry;
+        entry->.position := index + 1;
+      }
+
+      DOC <$ The replacement for a vacant position can move towards either
+        the root or the leaves. Each displaced peer receives its new index. $>
+      .restore FUNCTION(@index SZ, @entry MUT->peer_deadline) MUT
+      {
+        LOOP WHILE (index != 0) DO {
+          VAR parent := (index - 1) / 2;
+          IF (.heap[parent]->.time <= entry->.time) {
+            BREAK;
+          }
+          .place(@index index, @entry .heap[parent]);
+          index := parent;
+        }
+        LOOP WHILE (index < .heap.size() / 2) DO {
+          VAR child := index * 2 + 1;
+          IF (child + 1 < .heap.size() && .heap[child + 1]->.time < .heap[child]->.time) {
+            child++;
+          }
+          IF (.heap[child]->.time >= entry->.time) {
+            BREAK;
+          }
+          .place(@index index, @entry .heap[child]);
+          index := child;
+        }
+        .place(@index index, @entry entry);
+      }
+    }
+
+    .remove FUNCTION(@ARG:entry MUT& peer_deadline) MUT
+    {
+      IF (entry.position == 0) {
+        RETURN;
+      }
+      VAR index := entry.position - 1;
+      VAR last := .heap.back();
+      .heap.pop_back();
+      entry.position := 0;
+      IF (index < .heap.size()) {
+        .restore(@index index, @entry last);
+      }
+    }
+
+    .schedule FUNCTION(@entry MUT& peer_deadline, @time U64) MUT
+    {
+      IF (time == no_deadline) {
+        .remove(entry);
+        RETURN;
+      }
+      IF (entry.position == 0) {
+        .heap.push_back(entry<-);
+        entry.position := .heap.size();
+      }
+      entry.time := time;
+      .restore(@index entry.position - 1, @entry entry<-);
+    }
+
+    .first FUNCTION() CONST: MUT->peer_deadline
+    {
+      IF (.heap.empty()) {
+        RETURN NULL;
+      }
+      RETURN .heap.front();
+    }
+  }
+
+  ::reschedule_peer DUAL_TEST
+  {
+    VAR queue deadline_queue;
+    VAR entries [5]peer_deadline;
+    LOOP VALUE(index SZ) FROM(0) UNTIL(entries.SIZE()) DO {
+      queue.schedule(@entry entries[index], @time 100 - (index AS U64));
+    }
+    TEST_ASSERT(queue.first() == entries[4]<-);
+    queue.schedule(@entry entries[4], @time 200);
+    TEST_ASSERT(queue.first() == entries[3]<-);
+    queue.schedule(@entry entries[1], @time 0);
+    TEST_ASSERT(queue.first() == entries[1]<-);
+    queue.schedule(@entry entries[2], @time no_deadline);
+    queue.remove(entries[1]);
+    TEST_ASSERT(queue.first() == entries[3]<-);
+    queue.remove(entries[3]);
+    TEST_ASSERT(queue.first() == entries[0]<-);
+    queue.remove(entries[4]);
+    queue.remove(entries[0]);
+    TEST_ASSERT(queue.first()!?);
+  }
+}

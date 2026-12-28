@@ -1,0 +1,17 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT archive;
+IMPORT io;
+
+::main FUNCTION(): I32
+{
+  VAR files archive::entries;
+  files.emplace_back(@path "note.txt", @data "hello");
+  VAR output io::byte_writer;
+  archive::write_tar_gzip(@files files, @output output);
+  VAR limits archive::read_limits :(@max_entries 1, @max_bytes 5);
+  VAR decoded := archive::read_tar_gzip(@input output.bytes(),
+    @limits limits, @max_tar_bytes 2048);
+  io::printfln#("decoded {} bytes")(% [decoded[0].data.size()]);
+  RETURN 0;
+}

@@ -7,8 +7,8 @@ IMPORT toml;
 IMPORT std;
 
 VAR config := toml::parse("[server]\nport = 8080\ntls = true\n");
-VAR server MUT& toml::table := config.at(@key "server").get#toml::table();
-server.at(@key "port").get#I64() := 8443;
+VAR server MUT& toml::table := config.at("server").get#toml::table();
+server.at("port").get#I64() := 8443;
 VAR text std::string := toml::format(config);
 ```
 

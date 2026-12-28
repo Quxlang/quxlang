@@ -6,16 +6,44 @@ DOC <$ Appends an RFC 1950 stream with a 32 KiB window and no preset dictionary.
   The input and output occupy independent storage. $>
 ::write_zlib FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer)
 {
-  output.write_byte(120);
-  output.write_byte(1);
-  write_deflate(@input input, @output output);
-  output.write_big_endian(@value adler32(input) AS U64, @width 4);
+  VAR encoder zlib_encoder;
+  encoder.write(@input input, @output output, @final TRUE);
 }
 
-PRIVATE(MODULE) ::adler32 FUNCTION(@ARG:input io::buffer_const_ref): U32
+DOC <$ Writes consecutive blocks of one zlib stream to independent output
+  ranges. The caller concatenates their bytes in order. A final block writes
+  the Adler-32 checksum and resets the encoder for the next stream. $>
+::zlib_encoder STRUCT
 {
-  VAR first U32 := 1;
-  VAR second U32;
+  PRIVATE(CLASS)
+  {
+    .bits VAR deflate_bits;
+    .checksum VAR U32;
+    .started VAR BOOL;
+  }
+
+  .write FUNCTION(@input io::buffer_const_ref, @output MUT& io::byte_writer, @final BOOL) MUT
+  {
+    IF (.started == FALSE) {
+      output.write_byte(120);
+      output.write_byte(1);
+      .bits.used := 0;
+      .bits.pending := 0;
+      .checksum := 1;
+    }
+    write_deflate_block(@input input, @output output, @bits .bits, @final final);
+    .checksum := adler32(@ARG input, @checksum .checksum);
+    IF (final) {
+      output.write_big_endian(@value .checksum AS U64, @width 4);
+    }
+    .started := final == FALSE;
+  }
+}
+
+PRIVATE(MODULE) ::adler32 FUNCTION(@ARG:input io::buffer_const_ref, @checksum U32 DEFAULT(1)): U32
+{
+  VAR first := checksum #&& 65535;
+  VAR second := checksum #-- 16;
   VAR position SZ;
   LOOP WHILE (position < input.size) DO {
     // The two Adler-32 sums fit in 32 bits for at most 5552 bytes between reductions.

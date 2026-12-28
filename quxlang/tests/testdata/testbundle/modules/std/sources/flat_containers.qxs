@@ -25,8 +25,12 @@ PRIVATE(MODULE)
 
     .reserve FUNCTION(@ARG:capacity SZ) MUT
     {
+      IF (capacity <= .entries.capacity()) {
+        RETURN;
+      }
+      VAR replacement := .entries.allocate_growth(capacity);
       TRY {
-        .entries.reserve(capacity);
+        .entries.relocate_into(replacement);
       } CATCH DEFAULT {
         STATIC_IF(IS_NOEXCEPT_MOVABLE(record) == FALSE) {
           .entries.clear();
@@ -35,12 +39,14 @@ PRIVATE(MODULE)
       }
     }
 
-    .insert_at FUNCTION(@index SZ, @value TEMP& record) MUT
+    .insert_at FUNCTION(@index SZ, @value record) MUT
     {
+      VAR size := .entries.size();
+      .reserve(size +? 1);
       TRY {
-        .entries.insert(@index index, @value FORWARD(value));
+        .entries.insert_staged(@index index, @value value);
       } CATCH DEFAULT {
-        STATIC_IF(IS_NOEXCEPT_MOVABLE(record) == FALSE) {
+        IF (index != size) {
           .entries.clear();
         }
         RETHROW;
@@ -137,12 +143,12 @@ DOC <$ A flat set stores unique values in increasing order. The iterators
     .table.entries.clear();
   }
 
-  .contains FUNCTION(@key CONST& T) CONST: BOOL
+  .contains FUNCTION(@ARG:key CONST& T) CONST: BOOL
   {
     RETURN .table.matches(@index .table.position(key), @key key);
   }
 
-  .erase FUNCTION(@key CONST& T) MUT: BOOL
+  .erase FUNCTION(@ARG:key CONST& T) MUT: BOOL
   {
     RETURN .table.erase(key);
   }
@@ -153,8 +159,7 @@ DOC <$ A flat set stores unique values in increasing order. The iterators
     IF (.table.matches(@index index, @key key)) {
       RETURN FALSE;
     }
-    VAR staged T := FORWARD(key);
-    .table.insert_at(@index index, @value MOVE(staged));
+    .table.insert_at(@index index, @value FORWARD(key));
     RETURN TRUE;
   }
 
@@ -163,7 +168,7 @@ DOC <$ A flat set stores unique values in increasing order. The iterators
     RETURN .insert(MOVE(key));
   }
 
-  .find FUNCTION(@key CONST& T) CONST: iterator
+  .find FUNCTION(@ARG:key CONST& T) CONST: iterator
   {
     VAR index := .table.position(key);
     IF (.table.matches(@index index, @key key)) {
@@ -172,7 +177,7 @@ DOC <$ A flat set stores unique values in increasing order. The iterators
     RETURN .END();
   }
 
-  .lower_bound FUNCTION(@key CONST& T) CONST: iterator
+  .lower_bound FUNCTION(@ARG:key CONST& T) CONST: iterator
   {
     RETURN .BEGIN() + .table.position(key);
   }
@@ -226,12 +231,12 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     .table.entries.clear();
   }
 
-  .contains FUNCTION(@key CONST& INDEX) CONST: BOOL
+  .contains FUNCTION(@ARG:key CONST& INDEX) CONST: BOOL
   {
     RETURN .table.matches(@index .table.position(key), @key key);
   }
 
-  .erase FUNCTION(@key CONST& INDEX) MUT: BOOL
+  .erase FUNCTION(@ARG:key CONST& INDEX) MUT: BOOL
   {
     RETURN .table.erase(key);
   }
@@ -267,7 +272,7 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     RETURN .insert_or_assign(@key MOVE(key), @value MOVE(value));
   }
 
-  .at FUNCTION(@key CONST& INDEX, @THIS AUTO& THISTYPE): AUTO& VALUE
+  .at FUNCTION(@ARG:key CONST& INDEX, @THIS AUTO& THISTYPE): AUTO& VALUE
   {
     VAR index := .table.position(key);
     IF (.table.matches(@index index, @key key) == FALSE) {
@@ -290,7 +295,7 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     RETURN THIS[MOVE(key)];
   }
 
-  .find FUNCTION(@key CONST& INDEX) MUT: iterator
+  .find FUNCTION(@ARG:key CONST& INDEX) MUT: iterator
   {
     VAR index := .table.position(key);
     IF (.table.matches(@index index, @key key)) {
@@ -299,7 +304,7 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     RETURN .END();
   }
 
-  .lower_bound FUNCTION(@key CONST& INDEX) MUT: iterator
+  .lower_bound FUNCTION(@ARG:key CONST& INDEX) MUT: iterator
   {
     RETURN iterator(@position .table.entries.BEGIN() + .table.position(key));
   }
@@ -314,7 +319,7 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     RETURN iterator(@position .table.entries.END());
   }
 
-  .find FUNCTION(@key CONST& INDEX) CONST: const_iterator
+  .find FUNCTION(@ARG:key CONST& INDEX) CONST: const_iterator
   {
     VAR index := .table.position(key);
     IF (.table.matches(@index index, @key key)) {
@@ -323,7 +328,7 @@ DOC <$ A flat map stores key and value pairs in increasing key order.
     RETURN .END();
   }
 
-  .lower_bound FUNCTION(@key CONST& INDEX) CONST: const_iterator
+  .lower_bound FUNCTION(@ARG:key CONST& INDEX) CONST: const_iterator
   {
     RETURN const_iterator(@position .table.entries.BEGIN() + .table.position(key));
   }

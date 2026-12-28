@@ -17,8 +17,6 @@ the input file.
 ## File inspection
 
 ```quxlang
-::read_file FUNCTION(@path CONST& std::string): io::buffer
-::read_file FUNCTION(@input CONST& io::file): io::buffer
 ::filename FUNCTION(@ARG:path io::buffer_const_ref): io::buffer_const_ref
 
 ::elf_image STRUCT NO_IMPLICIT_DEFAULT_CONSTRUCTOR
@@ -29,9 +27,10 @@ the input file.
 .dependency FUNCTION(@ARG:index SZ) CONST: io::buffer_const_ref
 ```
 
-The path overload of `read_file` reads an entire file into owned storage.
-The open-file overload reads from the current position through the end of
-the file and leaves ownership with the caller. `filename` references the
+[`io::read_file(@path name)`](../io/filesystem-operations.md) returns an
+owned buffer. [`io::read_all(@input file)`](../io/byte-streams.md#stream-transfers)
+reads an open file from its current position and leaves ownership with
+the caller. `filename` references the
 portion of the path following the last slash. The image references
 its bytes through inspection and library construction. The input must
 remain valid and immutable throughout those operations.

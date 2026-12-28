@@ -344,28 +344,25 @@ DOC <$ Returns the first matching subsequence. $>
 PRIVATE(MODULE)
 ::search_iterators FUNCTION(@first1 AUTO(iterator1), @last1 AUTO(sentinel1), @first2 AUTO(iterator2), @last2 AUTO(sentinel2), @equal TT(equal_type), @projection1 TT(projection1_type), @projection2 TT(projection2_type)) AUTOASYNC: iterator_range#(@iterator iterator1, @sentinel iterator1)
 {
-  IF (first2 == last2) { RETURN subrange(@first first1, @last first1); }
-  VAR result_first iterator1 := first1;
-  VAR result_last iterator1 := first1;
-  VAR found BOOL := FALSE;
-  LOOP WHILE (first1 != last1) DO
-  {
+  IF (first2 == last2) {
+    RETURN subrange(@first first1, @last first1);
+  }
+  LOOP WHILE (first1 != last1) DO {
     VAR cursor iterator1 := first1;
     VAR pattern iterator2 := first2;
-    LOOP WHILE (cursor != last1 && pattern != last2) DO
-    {
-      IF (equal(@left projection1(cursor->), @right projection2(pattern->)) == FALSE) { BREAK; }
-      cursor++; pattern++;
+    LOOP WHILE (cursor != last1 && pattern != last2) DO {
+      IF (equal(@left projection1(cursor->), @right projection2(pattern->)) == FALSE) {
+        BREAK;
+      }
+      cursor++;
+      pattern++;
     }
-    IF (pattern == last2)
-    {
-      result_first := first1; result_last := cursor; found := TRUE;
-      RETURN subrange(@first result_first, @last result_last);
+    IF (pattern == last2) {
+      RETURN subrange(@first first1, @last cursor);
     }
     first1++;
   }
-  IF (found == FALSE || first2 == last2) { result_first := first1; result_last := first1; }
-  RETURN subrange(@first result_first, @last result_last);
+  RETURN subrange(@first first1, @last first1);
 }
 
 DOC <$ Returns the last matching subsequence; an empty pattern matches the input end. $>

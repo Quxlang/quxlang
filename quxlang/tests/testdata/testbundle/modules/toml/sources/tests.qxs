@@ -17,38 +17,38 @@ PRIVATE(MODULE) ::document_tests NAMESPACE
     TEST_ASSERT(options.insert(@key key, @value value(@array MOVE(labels))));
     VAR root value :(@table MOVE(options));
     VAR copy := root;
-    copy.get#table().at(@key "labels").get#array()[0].get#std::string().push_back('!');
-    TEST_ASSERT(root.get#table().at(@key "enabled").get#BOOL());
-    TEST_ASSERT(root.get#table().at(@key "labels").get#array()[0].get#std::string() == "first");
-    TEST_ASSERT(copy.get#table().at(@key "labels").get#array()[1].type() == kind::integer);
+    copy.get#table().at("labels").get#array()[0].get#std::string().push_back('!');
+    TEST_ASSERT(root.get#table().at("enabled").get#BOOL());
+    TEST_ASSERT(root.get#table().at("labels").get#array()[0].get#std::string() == "first");
+    TEST_ASSERT(copy.get#table().at("labels").get#array()[1].type() == kind::integer);
   }
 
   ::table_sequences UNIT_TEST
   {
     VAR fields := parse("[[service]]\nname = 'web'\n[service.tls]\nenabled = true\n[[service]]\nname = 'mail'\nports = [ 25, 0x1_d1, 587, ]\nconfig = { timeout = 1.2e-3, meta.author = \"a\\tb\" }");
-    VAR services CONST& array := fields.at(@key "service").get#array();
+    VAR services CONST& array := fields.at("service").get#array();
     TEST_ASSERT(services.size() == 2);
-    TEST_ASSERT(services[0].get#table().at(@key "tls").get#table().at(@key "enabled").get#BOOL());
+    TEST_ASSERT(services[0].get#table().at("tls").get#table().at("enabled").get#BOOL());
     VAR mail CONST& table := services[1].get#table();
-    TEST_ASSERT(mail.contains(@key "tls") == FALSE);
-    TEST_ASSERT(mail.at(@key "ports").get#array()[1].get#I64() == 465);
-    VAR config CONST& table := mail.at(@key "config").get#table();
-    TEST_ASSERT(config.at(@key "timeout").get#F64() == (0.0012 AS APPROXIMATE F64));
-    TEST_ASSERT(config.at(@key "meta").get#table().at(@key "author").get#std::string() == "a\tb");
+    TEST_ASSERT(mail.contains("tls") == FALSE);
+    TEST_ASSERT(mail.at("ports").get#array()[1].get#I64() == 465);
+    VAR config CONST& table := mail.at("config").get#table();
+    TEST_ASSERT(config.at("timeout").get#F64() == (0.0012 AS APPROXIMATE F64));
+    TEST_ASSERT(config.at("meta").get#table().at("author").get#std::string() == "a\tb");
   }
 
   ::round_trip UNIT_TEST
   {
     VAR document := parse("# π\n\"π\" = \"\\u03C0\\e\\x00\"\nwhen = 1970-01-01 00:29:59.9999999999+00:30\nn = 123e-7\nlist = [{x=1}, 2]");
     VAR result := parse(format(document));
-    VAR label CONST& std::string := result.at(@key "π").get#std::string();
+    VAR label CONST& std::string := result.at("π").get#std::string();
     TEST_ASSERT(label.size() == 4 && label[2] == 27 && label[3] == 0);
-    VAR date := result.at(@key "when").get#date_time();
+    VAR date := result.at("when").get#date_time();
     VAR epoch time::system::instant := time::unix::instant(@seconds 0);
     TEST_ASSERT(date.type == kind::offset_date_time && date.offset_minutes == 30);
     TEST_ASSERT((date.instant() - epoch).total_nanoseconds() == -1);
-    TEST_ASSERT(result.at(@key "n").get#F64() == (0.0000123 AS APPROXIMATE F64));
-    TEST_ASSERT(result.at(@key "list").get#array()[0].get#table().at(@key "x").get#I64() == 1);
+    TEST_ASSERT(result.at("n").get#F64() == (0.0000123 AS APPROXIMATE F64));
+    TEST_ASSERT(result.at("list").get#array()[0].get#table().at("x").get#I64() == 1);
   }
 
   ::invalid_document FUNCTION(@ARG:text std::string_view, @reason error_code)

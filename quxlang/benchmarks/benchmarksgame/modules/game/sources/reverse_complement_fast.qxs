@@ -84,7 +84,6 @@ IMPORT std;
     IF (begin == 0) { BREAK; }
     end := begin - 1;
   }
-  VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
-  VAR data MUT=>>BYTE := IBC_PUN#(MUT=>>BYTE)(@ADDR IBC_GETADDR(@PTR bytes[0]<-));
-  output.write(io::buffer_ref(@data data, @size length));
+  VAR output := io::standard_output();
+  output.write_bytes(@buffer_ref io::buffer_const_ref(@data bytes[&0], @size length));
 }

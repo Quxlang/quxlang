@@ -141,12 +141,14 @@ DOC <$ The sizing function computes each shard's payload budget with a bounded f
 PRIVATE(MODULE) ::allocator_payload_budget FUNCTION(@memory_bytes U64, @shards SZ): SZ
 {
   VAR budget U64 := 16777216;
-  IF (memory_bytes > 0)
-  { budget := (memory_bytes / allocator_transfer_cache_memory_divisor) / (shards AS U64); }
+  IF (memory_bytes > 0) {
+    budget := (memory_bytes / allocator_transfer_cache_memory_divisor) / (shards AS U64);
+  }
   VAR limit SZ := ((0 AS SZ) #!!) / 2;
-  IF (budget > (limit AS U64)) { RETURN limit; }
-  STATIC_IF(CELLSIZEOF(SZ) == CELLSIZEOF(U64)) { RETURN budget AS SZ; }
-  STATIC_ELSE { RETURN budget AS PARTIAL SZ; }
+  IF (budget > (limit AS U64)) {
+    RETURN limit;
+  }
+  RETURN budget AS ASSUME SZ;
 }
 
 DOC <$
@@ -156,11 +158,14 @@ DOC <$
 PRIVATE(MODULE) ::allocator_region_bytes_limit FUNCTION(@memory_bytes U64, @divisor U64, @fallback U64): SZ
 {
   VAR bytes U64 := fallback;
-  IF (memory_bytes > 0) { bytes := memory_bytes / divisor; }
+  IF (memory_bytes > 0) {
+    bytes := memory_bytes / divisor;
+  }
   VAR limit SZ := ((0 AS SZ) #!!) / 8;
-  IF (bytes > (limit AS U64)) { RETURN limit; }
-  STATIC_IF(CELLSIZEOF(SZ) == CELLSIZEOF(U64)) { RETURN bytes AS SZ; }
-  STATIC_ELSE { RETURN bytes AS PARTIAL SZ; }
+  IF (bytes > (limit AS U64)) {
+    RETURN limit;
+  }
+  RETURN bytes AS ASSUME SZ;
 }
 
 DOC <$ The initializer constructs independent accounting cache lines before publishing the topology. $>

@@ -13,15 +13,19 @@ DOC <$ The dimensions, row stride or pixel range cannot describe a PNG image. $>
 
 PRIVATE(MODULE)
 {
-  DOC <$ The chunk checksum covers the four type bytes and the entire payload. $>
-  ::chunk FUNCTION(@output MUT& io::byte_writer, @type STRING_CONSTANT, @data io::buffer_const_ref)
+  DOC <$ A chunk starts with four reserved bytes and the type. Its length
+    excludes both fields and its checksum covers the type and payload. $>
+  ::emit_chunk FUNCTION(@chunk MUT& io::byte_writer, @output MUT& AUTO)
   {
-    output.write_big_endian(@value data.size AS U64, @width 4);
-    VAR start := output.size();
-    output.write(type);
-    output.write(data);
-    VAR checksum := compress::crc32(output.bytes().subrange(@offset start));
-    output.write_big_endian(@value checksum AS U64, @width 4);
+    VAR size := chunk.size() - 8;
+    VAR checksum := compress::crc32(chunk.bytes().subrange(@offset 4));
+    chunk.write_big_endian(@value checksum AS U64, @width 4);
+    VAR bytes := chunk.writable();
+    LOOP VALUE(index SZ) FROM(0) UNTIL(4) DO {
+      bytes.data[3 - index] := (size #-- (8 * index)) AS PARTIAL U8 AS BYTE;
+    }
+    output.write(bytes);
+    chunk.clear();
   }
 }
 
@@ -37,24 +41,82 @@ DOC <$ A view references top-to-bottom scanlines. A zero stride selects tightly 
     .stride VAR SZ;
     .pixels VAR io::buffer_const_ref;
 
-    DOC <$ The Sub filter stores channel differences modulo 256 and omits row padding. $>
-    .scanlines FUNCTION() CONST: io::buffer
+    DOC <$ A block may end after a filter byte or inside a pixel. The column
+      counts filtered bytes in the row, including its leading Sub filter byte.
+      The preceding sample always comes from the original row. $>
+    .filter_block FUNCTION(@row MUT& SZ, @column MUT& SZ, @block io::buffer_ref) CONST: SZ
     {
       VAR row_size := .width * .channels;
-      VAR rows io::buffer;
-      rows.resize((row_size +? 1) *? .height);
-      LOOP VALUE(row SZ) FROM(0) UNTIL(.height) DO {
-        VAR source := .pixels.data[& (row * .stride)];
-        VAR destination := rows[& (row * (row_size + 1))];
-        destination[0] := 1;
-        LOOP VALUE(index SZ) FROM(0) UNTIL(.channels) DO {
-          destination[1 + index] := source[index];
+      VAR used SZ;
+      LOOP WHILE (used < block.size && row < .height) DO {
+        IF (column == 0) {
+          block.data[used] := 1;
+          used++;
+          column++;
         }
-        LOOP VALUE(index SZ) FROM(.channels) UNTIL(row_size) DO {
-          destination[1 + index] := ((source[index] AS U8) - (source[index - .channels] AS U8)) AS BYTE;
+        VAR source := .pixels.data[& (row * .stride)];
+        VAR index := column - 1;
+        VAR count := std::min(@left row_size - index, @right block.size - used);
+        VAR end := index + count;
+        LOOP WHILE (index < end && index < .channels) DO {
+          block.data[used] := source[index];
+          used++;
+          index++;
+        }
+        LOOP WHILE (index < end) DO {
+          block.data[used] := ((source[index] AS U8) - (source[index - .channels] AS U8)) AS BYTE;
+          used++;
+          index++;
+        }
+        IF (end == row_size) {
+          row++;
+          column := 0;
+        } ELSE {
+          column += count;
         }
       }
-      RETURN MOVE(rows);
+      RETURN used;
+    }
+
+    .write_png FUNCTION(@output MUT& AUTO) CONST
+    {
+      VAR signature [8]BYTE :[137, 80, 78, 71, 13, 10, 26, 10];
+      output.write(io::buffer_const_ref(@data signature[&0], @size signature.SIZE()));
+      VAR chunk io::byte_writer;
+      chunk.extend(4);
+      chunk.write("IHDR");
+      chunk.write_big_endian(@value .width AS U64, @width 4);
+      chunk.write_big_endian(@value .height AS U64, @width 4);
+      chunk.write_byte(8);
+      IF (.channels == 3) {
+        chunk.write_byte(2);
+      } ELSE {
+        chunk.write_byte(6);
+      }
+      chunk.extend(3);
+      emit_chunk(@chunk chunk, @output output);
+
+      VAR size SZ := 65536;
+      VAR row_size := .width * .channels;
+      IF (row_size < size && .height <= size / (row_size + 1)) {
+        size := (row_size + 1) * .height;
+      }
+      VAR block io::buffer;
+      block.resize(size);
+      VAR encoder compress::zlib_encoder;
+      VAR row SZ;
+      VAR column SZ;
+      LOOP WHILE (row < .height) DO {
+        VAR used := .filter_block(@row row, @column column, @block io::buffer_ref(@buffer block));
+        VAR data io::buffer_const_ref :(@data block[&0], @size used);
+        chunk.extend(4);
+        chunk.write("IDAT");
+        encoder.write(@input data, @output chunk, @final row == .height);
+        emit_chunk(@chunk chunk, @output output);
+      }
+      chunk.extend(4);
+      chunk.write("IEND");
+      emit_chunk(@chunk chunk, @output output);
     }
   }
 
@@ -85,43 +147,22 @@ DOC <$ A view references top-to-bottom scanlines. A zero stride selects tightly 
   DOC <$ Appends a non-interlaced PNG to independent output storage. $>
   .encode FUNCTION(@output MUT& io::byte_writer) CONST
   {
-    VAR compressed io::byte_writer;
-    {
-      VAR rows := .scanlines();
-      compress::write_zlib(@input io::buffer_const_ref(@buffer rows), @output compressed);
+    VAR start := output.size();
+    TRY {
+      .write_png(@output output);
+    } CATCH DEFAULT {
+      output.truncate(start);
+      RETHROW;
     }
-    VAR signature [8]BYTE :[137, 80, 78, 71, 13, 10, 26, 10];
-    output.write(io::buffer_const_ref(@data signature[&0], @size signature.SIZE()));
-    VAR header io::byte_writer;
-    header.write_big_endian(@value .width AS U64, @width 4);
-    header.write_big_endian(@value .height AS U64, @width 4);
-    header.write_byte(8);
-    IF (.channels == 3) {
-      header.write_byte(2);
-    } ELSE {
-      header.write_byte(6);
-    }
-    header.extend(3);
-    chunk(@output output, @type "IHDR", @data header.bytes());
-    VAR bytes := compressed.bytes();
-    LOOP WHILE (bytes.size != 0) DO {
-      VAR count := bytes.size;
-      IF (count > 2147483647) {
-        count := 2147483647;
-      }
-      chunk(@output output, @type "IDAT", @data bytes.subrange(@offset 0, @size count));
-      bytes := bytes.subrange(@offset count);
-    }
-    chunk(@output output, @type "IEND", @data io::buffer_const_ref());
   }
 
   DOC <$ Replaces a file with the encoded image and reports write and close failures. $>
   .save FUNCTION(@path CONST& std::string) CONST
   {
-    VAR encoded io::byte_writer;
-    .encode(@output encoded);
     VAR file := io::open_replace(@path path);
-    file.write_bytes(@buffer_ref encoded.bytes());
+    VAR output io::buffered_writer := file.reference() AS io::buffered_writer;
+    .write_png(@output output);
+    output.flush();
     IF (file.close() == FALSE) {
       THROW io::incomplete_write();
     }

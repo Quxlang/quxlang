@@ -59,18 +59,22 @@ PRIVATE(MODULE, RUNTIME_MODULE)
   }
 }
 
-::avl_node_metadata_layout STATIC_TEST
+::avl_node_metadata_defaults STATIC_TEST
 {
-  TEST_ASSERT(SIZEOF(ORDER) == 1);
   VAR cached avl_node#(@T U8, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE) :[7 AS U8];
   VAR balanced avl_node#(@T U8, @track_parent TRUE, @track_height FALSE, @track_subtree_size TRUE) :[7 AS U8];
   VAR compact avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size TRUE) :[7 AS U8];
   VAR unranked avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size FALSE) :[7 AS U8];
-  TEST_ASSERT(SIZEOF(avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size FALSE)) < SIZEOF(avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size TRUE)));
   TEST_ASSERT(unranked.balance == ORDER::EQUAL);
   TEST_ASSERT(cached.height == 1);
   TEST_ASSERT(balanced.balance == ORDER::EQUAL);
   TEST_ASSERT(compact.balance == ORDER::EQUAL);
+}
+
+::avl_node_metadata_layout INCLUDE_IF(ARCH_IS_LAYOUTLESS == FALSE) STATIC_TEST
+{
+  TEST_ASSERT(SIZEOF(ORDER) == 1);
+  TEST_ASSERT(SIZEOF(avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size FALSE)) < SIZEOF(avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size TRUE)));
   TEST_ASSERT(SIZEOF(avl_node#(@T U8, @track_parent TRUE, @track_height FALSE, @track_subtree_size TRUE)) < SIZEOF(avl_node#(@T U8, @track_parent TRUE, @track_height TRUE, @track_subtree_size TRUE)));
   TEST_ASSERT(SIZEOF(avl_node#(@T U8, @track_parent FALSE, @track_height FALSE, @track_subtree_size TRUE)) < SIZEOF(avl_node#(@T U8, @track_parent TRUE, @track_height FALSE, @track_subtree_size TRUE)));
 }

@@ -12,6 +12,23 @@ DOC <$ Reports standalone io_uring setup, submission, waiting, and resource fail
 DOC <$ Uses the native 64-byte submission layout declared by the system module. $>
 ::io_uring_submission_entry INCLUDE_IF(OS_IS_LINUX) ALIAS system::linux::io_uring_submission_entry;
 
+DOC <$ Prepares a read or write readiness request. The kernel interprets
+  the first two bytes of operation_flags as a native 16-bit poll mask. $>
+::prepare_uring_poll INCLUDE_IF(OS_IS_LINUX) FUNCTION(@entry MUT& io_uring_submission_entry,
+  @descriptor io_descriptor_ref, @writing BOOL)
+{
+  entry.opcode := 6; // IORING_OP_POLL_ADD
+  entry.descriptor := descriptor.native_handle();
+  IF (writing) {
+    entry.operation_flags := 4; // POLLOUT
+  } ELSE {
+    entry.operation_flags := 1; // POLLIN
+  }
+  STATIC_IF (ARCH_IS_BIG_ENDIAN) {
+    entry.operation_flags := entry.operation_flags #++ 16;
+  }
+}
+
 DOC <$ Carries one signed kernel result, all completion flags, and the terminal status of its submission. $>
 ::io_uring_completion_result STRUCT
 {
@@ -211,6 +228,21 @@ DOC <$
 
   DOC <$ Removes the completion eventfd registration under exclusive processor access. $>
   .unregister_completion_event FUNCTION() MUT { .ring.unregister_completion_event(); }
+
+  DOC <$ The producer has flushed the ring and retained a reference for
+    the removal. Both terminal notifications use the poll's identity. $>
+  PRIVATE(MODULE) .try_remove_poll FUNCTION(@submission io_uring_submission_id) MUT: BOOL
+  {
+    VAR tail := .ring.submission_tail->.LOAD#ATOMIC_RELAXED();
+    ASSERT(.ring.queued_count() == 0);
+    VAR entry IBC MUT& io_uring_submission_entry := .ring.submission_entry(@tail tail);
+    entry := io_uring_submission_entry();
+    entry.opcode := 7; // IORING_OP_POLL_REMOVE
+    entry.descriptor := -1;
+    entry.address := uring_submission_key(@identity submission.address);
+    entry.user_data := entry.address;
+    RETURN .ring.try_submit_prepared(@tail tail);
+  }
 
   DOC <$ Queues cancellation of a live identity from this processor. The notification receives the cancellation request's independent result; its prepare method is not invoked. The original operation survives until its own final notification. $>
   .enqueue_cancel FUNCTION(@submission io_uring_submission_id, @notification io_uring_operation_ref) MUT: io_uring_submission_id

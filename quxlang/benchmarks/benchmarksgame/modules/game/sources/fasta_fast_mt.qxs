@@ -120,7 +120,7 @@ IMPORT std;
   state.probabilities[3] := 0.27 AS APPROXIMATE F32;
   LOOP VALUE(index) FROM(4 AS SZ) UNTIL(15) DO { state.probabilities[index] := 0.02 AS APPROXIMATE F32; }
   LOOP VALUE(index) FROM(1 AS SZ) UNTIL(15) DO { state.probabilities[index] += state.probabilities[index - 1]; }
-  output.write(">TWO IUB ambiguity codes\n"); output.flush();
+  output.write(">TWO IUB ambiguity codes\n");
   state.run(threads);
   state.length := n *? 5;
   state.choices := 4;
@@ -129,6 +129,7 @@ IMPORT std;
   state.probabilities[2] := 0.1975473066391 AS APPROXIMATE F32;
   state.probabilities[3] := 0.3015094502008 AS APPROXIMATE F32;
   LOOP VALUE(index) FROM(1 AS SZ) UNTIL(4) DO { state.probabilities[index] += state.probabilities[index - 1]; }
-  output.write(">THREE Homo sapiens frequency\n"); output.flush();
+  output.write(">THREE Homo sapiens frequency\n");
   state.run(threads);
+  output.flush();
 }

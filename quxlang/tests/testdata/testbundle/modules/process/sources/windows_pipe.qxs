@@ -69,12 +69,4 @@ PRIVATE(MODULE) ::native INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
       }
     }
   }
-
-  DOC <$ The explicit offset selects overlapped I/O. A named pipe ignores the
-    file position. The coroutine frame retains the EOF count through completion. $>
-  ::read_pipe FUNCTION(@file io::file_ref, @bytes io::buffer_ref) ASYNC: SZ
-  {
-    VAR count SZ;
-    RETURN file.read_bytes_partial(@buffer_ref bytes, @offset 0, @read_count count);
-  }
 }

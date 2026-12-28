@@ -643,6 +643,28 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
     .delivery := recovery();
   }
 
+  DOC <$ After transmit has drained the connection, only these deadlines can
+    produce more work without a datagram or an application write. $>
+  PRIVATE(MODULE) .next_deadline FUNCTION(@now U64) MUT: U64
+  {
+    VAR delay := .streams.peer.ack_delay;
+    VAR due := .idle.deadline(@probe_timeout .delivery.probe_timeout(delay));
+    IF (.validated == FALSE && .credit < (datagram_size AS U64)) {
+      RETURN due;
+    }
+    IF (.ready) {
+      due := std::min(@left due, @right .delivery.path.deadline(@now now));
+    }
+    IF (.delivery.in_flight != 0) {
+      VAR probe probe_candidate;
+      due := std::min(@left due, @right .delivery.probe_deadline(@ack_delay delay, @candidate probe));
+      due := std::min(@left due, @right .delivery.loss_deadline(@epoch level::initial, @largest .initial.largest_acknowledged));
+      due := std::min(@left due, @right .delivery.loss_deadline(@epoch level::handshake, @largest .handshake.largest_acknowledged));
+      due := std::min(@left due, @right .delivery.loss_deadline(@epoch level::application, @largest .application.largest_acknowledged));
+    }
+    RETURN due;
+  }
+
   DOC <$ Produces at most one UDP datagram, enforcing the pre-validation amplification limit and congestion window.
     A caller drains successive datagrams until this operation returns false. $>
   .transmit FUNCTION(@output MUT& io::byte_writer, @now U64) MUT: BOOL
@@ -659,7 +681,7 @@ DOC <$ A QUIC v1 server connection on a single, caller-validated UDP path. The c
       output <-> .close_packet;
       RETURN TRUE;
     }
-    IF (.idle.expired(@now now, @probe_timeout .delivery.probe_timeout(.streams.peer.ack_delay))) {
+    IF (now >= .idle.deadline(@probe_timeout .delivery.probe_timeout(.streams.peer.ack_delay))) {
       .terminated := TRUE;
       RETURN FALSE;
     }

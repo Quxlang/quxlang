@@ -115,7 +115,11 @@ IMPORT std;
     DESTROY AT(workers[index]) std::thread;
   }
   VAR output io::buffered_writer :(@EXPLICIT io::standard_output());
-  output.write("P4\n"); output.write_unsigned(width AS U64); output.write(" ");
-  output.write_unsigned(height AS U64); output.write("\n");
-  output.write(io::buffer_ref(@data pixels, @size data.size()));
+  output.write("P4\n");
+  output.write_unsigned(width AS U64);
+  output.write(" ");
+  output.write_unsigned(height AS U64);
+  output.write("\n");
+  output.write(data);
+  output.flush();
 }

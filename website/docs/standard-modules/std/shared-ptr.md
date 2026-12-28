@@ -31,6 +31,14 @@ same object may be copied, reset, and destroyed on different threads. The
 pointer field itself is not atomic; the types provide no synchronization for
 concurrent access to one pointer object.
 
+Copying an existing owner or weak observer retains a live allocation.
+With assertions disabled, the copy uses a single relaxed atomic addition.
+With assertions enabled, a compare-and-exchange loop checks that the count
+is nonzero and below the maximum `SZ` before the increment. The operation
+does not publish changes to the managed value. Acquiring a strong owner
+from a weak observer uses a conditional increment even when assertions
+are disabled.
+
 Neither family adopts a raw pointer. An owner is created only by the factory
 functions, by copying or moving another owner, or, for `strong_ptr`, by
 [`weak_ptr::lock`](#weak_ptr-lock).
@@ -99,8 +107,8 @@ allocation in one step.
    `OTHER` is left empty.
 
 **Checked failures**: (2) asserts that the observed count is nonzero, with the
-message `Cannot retain an expired shared object.`, and that the count is below
-the maximum value of `SZ`, with the message `Shared reference count overflow.`
+message `Cannot retain an expired reference.`, and that the count is below
+the maximum value of `SZ`, with the message `Reference count overflow.`
 
 **Complexity**: Constant.
 
@@ -252,9 +260,9 @@ the control block allocated after the `T` is destroyed, and never keeps the
    is left empty.
 
 **Checked failures**: (2) asserts that the observed strong count is nonzero,
-with the message `Cannot retain an expired shared object.`, and that the count
+with the message `Cannot retain an expired reference.`, and that the count
 is below the maximum value of `SZ`, with the message
-`Shared reference count overflow.`
+`Reference count overflow.`
 
 **Complexity**: Constant.
 
@@ -406,9 +414,9 @@ dereference operator and no comparison operator.
 No constructor accepts a `shared_ptr`.
 
 **Checked failures**: (2) and (3) assert that the observed weak count is
-nonzero, with the message `Cannot retain a released shared control block.`,
+nonzero, with the message `Cannot retain an expired reference.`,
 and that the count is below the maximum value of `SZ`, with the message
-`Weak reference count overflow.`
+`Reference count overflow.`
 
 ### `DESTRUCTOR` { #weak_ptr-destructor }
 

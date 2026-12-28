@@ -42,7 +42,7 @@ An option defaults to an optional flag. A positional argument defaults to requir
 
 ## Parsing and results
 
-`parse()` processes the current process arguments starting at index one. `parse(@arguments range)` processes every string or string view in the supplied range. The range excludes the launcher. Both return a `cli::result` with independent storage.
+`parse()` reads the runtime argument list starting at index one. `parse(@arguments range)` processes every string or string view in the supplied range. The range excludes the launcher. Both return a `cli::result` with independent storage.
 
 Long options accept `--name`, `--name=value` and `--name value` as appropriate. Short flags can be grouped. A short option that takes a value consumes the rest of the group, after an optional equals sign, or the next token. A separate value can begin with a hyphen. A single hyphen is an operand. The delimiter `--` ends option recognition for the current command. The first operand of a command with children selects the child after checking the parent's required options. Each child has its own option declarations. A help request bypasses the remaining requirements of the selected command.
 

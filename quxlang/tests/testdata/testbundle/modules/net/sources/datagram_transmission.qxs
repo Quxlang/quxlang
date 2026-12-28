@@ -9,6 +9,26 @@ DOC <$ Each outgoing UDP datagram owns one message and its destination. $>
   .data VAR io::byte_writer;
 }
 
+PRIVATE(MODULE)
+{
+  DOC <$ A zero result requests a single send through the socket's normal
+    readiness or completion path. $>
+  ::try_send_batch FUNCTION(@socket udp_session_ref, @packets CONST=>>outgoing_datagram, @count SZ) AUTOASYNC: SZ
+  {
+    STATIC_IF (OS_IS_LINUX) {
+      IF (count > 1) {
+        STATIC_IF (HAVE_ARGUMENT(CONTROLLER)) {
+          IF (CONTROLLER.io_runtime().try_immediate_operation() == FALSE) {
+            RETURN 0;
+          }
+        }
+        RETURN send_datagram_prefix(@handle socket.native_socket(), @packets packets, @count count);
+      }
+    }
+    RETURN 0;
+  }
+}
+
 DOC <$ Sends a prefix of the datagrams in order and returns its length in messages.
   A nonempty range sends at least one datagram or raises the first socket error.
   The socket and the input range must outlive the operation. $>
@@ -17,20 +37,26 @@ DOC <$ Sends a prefix of the datagrams in order and returns its length in messag
   IF (count == 0) {
     RETURN 0;
   }
-  STATIC_IF (OS_IS_LINUX) {
-    IF (count > 1) {
-      VAR immediate := TRUE;
-      STATIC_IF (HAVE_ARGUMENT(CONTROLLER)) {
-        immediate := CONTROLLER.io_runtime().try_immediate_operation();
-      }
-      IF (immediate) {
-        VAR sent := send_datagram_prefix(@handle socket.native_socket(), @packets packets, @count count);
-        IF (sent != 0) {
-          RETURN sent;
-        }
-      }
-    }
+  VAR sent := try_send_batch(@socket socket, @packets packets, @count count);
+  IF (sent != 0) {
+    RETURN sent;
   }
   socket.send(@buffer packets[0].data.bytes(), @destination packets[0].destination);
+  RETURN 1;
+}
+
+DOC <$ Group failure interrupts a pending socket send. $>
+::send_batch FUNCTION(@group MUT& io::operation_group, @socket udp_session_ref,
+  @packets CONST=>>outgoing_datagram, @count SZ) ASYNC: SZ
+{
+  group.check();
+  IF (count == 0) {
+    RETURN 0;
+  }
+  VAR sent := try_send_batch(@socket socket, @packets packets, @count count);
+  IF (sent != 0) {
+    RETURN sent;
+  }
+  socket.send(@group group, @buffer packets[0].data.bytes(), @destination packets[0].destination);
   RETURN 1;
 }
