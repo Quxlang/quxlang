@@ -15,12 +15,12 @@ Examples include `X64_FEATURE_AVX2`, `X64_FEATURE_SSE4_1`,
 `X64_PERF_FAST_GATHER`, and `X64_VENDOR_AMD`. Experimental names begin with
 `EXPERIMENTAL_`.
 
-Linux RV32 and RV64 targets require the `I`, `M`, `A`, `F`, `D`, `C`, `ZICSR`,
-and `ZIFENCEI` extensions. The corresponding `RISCV32_FEATURE_*` or
-`RISCV64_FEATURE_*` capabilities are fixed to `TRUE` in every stepping. A
-configuration that disables a required extension is rejected. Additional
-features can be configured through the capability registry; runtime selection
-of a feature requires a matching detector in the runtime module.
+The Linux targets for RISC-V 32-bit and RISC-V 64-bit require the `I`, `M`,
+`A`, `F`, `D`, `C`, `ZICSR`, and `ZIFENCEI` extensions. The compiler sets the
+corresponding `RISCV32_FEATURE_*` or `RISCV64_FEATURE_*` capabilities to `TRUE`
+in every stepping without probing the CPU. The compiler rejects any configuration
+that disables a required extension. The capability registry lists additional
+features. Runtime selection requires a matching detector in the runtime module.
 
 ## Stepping configuration
 

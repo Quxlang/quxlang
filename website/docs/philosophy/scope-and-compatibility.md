@@ -1,17 +1,19 @@
 # Scope and Compatibility
 
-Quxlang is a pre-release systems programming language and cross-compiler. The
-compiler can produce native programs for several operating systems and CPU
-architectures, and it also has a Cortado-backed JVM path, but the language and
-toolchain are still under active development.
+Quxlang is a systems programming language currently in beta. Its cross-compiler,
+`qxc`, produces native executables for [multiple operating systems and CPU
+architectures](../status/targets.md). The experimental
+[Cortado backend](../status/backends.md#cortado-backend) generates JVM bytecode.
 
 ## Compatibility layers
 
 Quxlang separates source compatibility, data interchange, and native ABI
 compatibility:
 
-- Source syntax is intended to become stable, but breaking changes remain
-  possible before the first official release.
+- Quxlang aims to preserve source compatibility. The project expects few
+  breaking changes to the core language during beta.
+- The [standard module interfaces](../standard-modules/index.md) are
+  experimental. A new release can change or remove declarations.
 - Ordinary `STRUCT` layout is an implementation choice and may change between
   compiler versions or targets.
 - `IBC_STRUCT` and `IBC_ENUM` provide Inter Binary Communication layouts where

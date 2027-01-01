@@ -227,8 +227,8 @@ invalid syntax or binding types use `EXPECT_COMPILATION_FAILURE`.
 
 Native exception handling uses the Quxlang unwinder in `MODULE(RUNTIME)`.
 Native execution has been validated on macOS ARM64, Windows x64, FreeBSD x64,
-OpenBSD x64, and Linux x86, x86-64 (static and glibc), ARM32, ARM64, s390x,
-little-endian PowerPC64, SPARC V9, and LoongArch64. The
+OpenBSD x64, and Linux x86, x64 (static and glibc), ARM32, ARM64, z/Arch,
+PowerPC 64-bit (LE), SPARC V9, and LoongArch 64-bit. The
 [target matrix](../status/targets.md#target-matrix) records the emulated
 guest environments. The Cortado/JVM backend does not implement exception
 handling.

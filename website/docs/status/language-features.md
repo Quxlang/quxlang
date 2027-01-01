@@ -17,7 +17,7 @@ native support with the experimental Cortado backend.
 | [Namespaces](../reference/namespaces.md) | Implemented | None |
 | [Declaration Documentation](../reference/declaration-documentation.md) | Implemented | None |
 | [Privacy](../reference/privacy.md) | Implemented | A base declaration cannot carry declaration privacy. |
-| [Target Availability](../reference/availability-and-targets.md) | Partially implemented | FreeBSD and OpenBSD set `OS_IS_BSD` and `ENVIRONMENT_IS_BSD_LIBC`. SPARC V9 and z/Architecture set `ARCH_IS_BIG_ENDIAN`. The compiler does not implement `TARGET("name")` or the kernel predicates. |
+| [Target Availability](../reference/availability-and-targets.md) | Partially implemented | FreeBSD and OpenBSD set `OS_IS_BSD` and `ENVIRONMENT_IS_BSD_LIBC`. SPARC V9 and z/Arch set `ARCH_IS_BIG_ENDIAN`. The compiler does not implement `TARGET("name")` or the kernel predicates. |
 
 ### Declarations, values, and types
 
@@ -204,8 +204,8 @@ Reference page.
 
 ## Semantics that the Reference marks as subject to change
 
-The Reference identifies the following implemented behaviors as likely to
-change in a later revision.
+The [Inheritance reference](../reference/inheritance.md) identifies four
+rules that may change in a future release.
 
 | Behavior | Stated by |
 | --- | --- |

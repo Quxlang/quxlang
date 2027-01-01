@@ -113,7 +113,8 @@ operation returns `FALSE` and writes the observed payload to `expected`.
 | `ATOMIC_SEQCST` | `ATOMIC_RELAXED`, `ATOMIC_ACQUIRE`, `ATOMIC_SEQCST` |
 
 The runtime module serializes atomic operations wider than the target's native
-atomic width through a shared lock. RV32 uses this path for 64-bit atomics.
+atomic width through a shared lock. The RISC-V 32-bit target uses this path
+for 64-bit atomics.
 These operations preserve their synchronization contract and are not lock-free.
 For each member operation `OP`, the compiler resolves the runtime function
 `ATOMIC_OP#T`. Its named `THIS` argument refers to the atomic storage; its

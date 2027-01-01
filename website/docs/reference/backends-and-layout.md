@@ -15,9 +15,10 @@ procedures, and native allocation depend on that layout.
 
 ## Cortado and the JVM
 
-The Cortado backend produces JVM bytecode. It targets language feature parity,
-but a managed runtime is not required to reproduce native representation or
-zero-overhead behavior.
+The experimental [Cortado backend](../status/backends.md#cortado-backend)
+produces JVM bytecode. Cortado aims to support the same language features
+as LLVM. The JVM determines object representation, and the native
+zero-overhead guarantee does not apply.
 
 Some JVM values are layoutless: their representation is managed by the runtime
 and does not have a source-visible fixed size or alignment. GC pointers

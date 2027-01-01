@@ -62,18 +62,18 @@ architecture. `ARCH_IS_LAYOUTLESS` is `TRUE` when the managed runtime controls
 type representations and those types have no fixed byte layout visible to
 Quxlang code.
 
-`ARCH_IS_BIG_ENDIAN` is `TRUE` on SPARC V9 and z/Architecture. The predicate
+`ARCH_IS_BIG_ENDIAN` is `TRUE` on SPARC V9 and z/Arch. The predicate
 is `FALSE` on little-endian targets and on layoutless targets. The
-`POWERPC64LE` and `LOONGARCH64` configurations use little-endian storage.
+PowerPC 64-bit (LE) and LoongArch 64-bit targets use little-endian storage.
 
 `OS_IS_BSD` identifies the FreeBSD and OpenBSD targets. Each target also
 sets its own operating system predicate and `ENVIRONMENT_IS_BSD_LIBC`.
 The macOS target sets `OS_IS_MACOS` and `ENVIRONMENT_IS_LIBSYSTEM` instead.
 
-Linux targets accept `cpu: RISCV32` and `cpu: RISCV64`. These targets use the
-RV32GC and RV64GC instruction sets with the ILP32D and LP64D calling conventions,
-respectively. The target configuration contract is specified in
-[`qxcbuild.yml`](qxcbuild-file.md).
+On Linux, the RISC-V 32-bit target (`cpu: RISCV32`) uses the RV32GC instruction
+set and the ILP32D calling convention. The RISC-V 64-bit target (`cpu: RISCV64`)
+uses RV64GC and LP64D. The [`qxcbuild.yml` reference](qxcbuild-file.md#target-identity)
+specifies the target configuration.
 
 ## Runtime CPU capability queries
 

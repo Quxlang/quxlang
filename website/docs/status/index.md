@@ -1,16 +1,15 @@
 # Implementation Status
 
-This section describes Quxlang revision `54c2399d` (2026-12-31).
+This section describes [Quxlang Beta 2026-12-31](../downloads/beta-2026-12-31.md)
+at revision `54c2399d`.
 The test bundle defines **15 native targets** across Linux, FreeBSD, OpenBSD,
 macOS and Windows. All 15 use LLVM and define a unit-test suite. CTest
 registers frontend checks for 12 of them. The experimental Cortado backend
 generates JVM bytecode and has no target in the test bundle.
 
-Quxlang has no stable release. The language, standard modules, bundle schema
-and compiler command line can change between revisions without a compatibility
-period. The [Language Reference](../reference/index.md) and
-[Standard Modules Reference](../standard-modules/index.md) specify the
-interfaces and their behavior.
+The [Language Reference](../reference/index.md) specifies the syntax and
+semantics of the core language. The [Standard Modules Reference](../standard-modules/index.md)
+documents the experimental interfaces of the standard modules.
 
 ## Pages in this section
 
@@ -29,7 +28,7 @@ interfaces and their behavior.
 | Implemented | The compiler or module provides the documented behavior. For language constructs, the test bundle exercises the feature on at least one configured target. |
 | Partially implemented | The compiler or module provides the principal behavior and rejects one or more related forms. |
 | Target-restricted | The feature is implemented only for specific platforms, CPUs, environments, or backends. The entry names the supported set. |
-| Experimental | The implementation has limited validation. The backend or module entry describes its scope. |
+| Experimental | The interface can change between releases or the implementation has limited validation. The backend or module entry describes its scope. |
 | Reserved syntax | The compiler recognizes the spelling but does not implement the corresponding operation or output. |
 | Not implemented | The compiler rejects the form, or no code path for the form exists. |
 | Planned | Project documentation states the intention to add the item. The repository contains no implementation. |

@@ -154,28 +154,28 @@ CTest does not check the target.
 
 ### Linux RISC-V
 
-The `RISCV32` and `RISCV64` CPUs use the RV32GC and RV64GC instruction sets.
-The compiler fixes the extensions `I`, `M`, `A`, `F`, `D`, `C`, `ZICSR`, and
-`ZIFENCEI` to enabled in every stepping, selects the ILP32D and LP64D calling
-conventions, and disables linker relaxation. A stepping that disables a
-required extension is rejected.
+The RISC-V 32-bit target uses the RV32GC instruction set and the ILP32D
+calling convention. The RISC-V 64-bit target uses RV64GC and LP64D.
+The compiler enables `I`, `M`, `A`, `F`, `D`, `C`, `ZICSR`, and `ZIFENCEI`
+in every stepping and disables linker relaxation. The compiler rejects a
+stepping that disables a required extension.
 
 Both targets passed the Quick and Release unit-test suites under Linux
 in QEMU. The repository records no RISC-V hardware run.
 
-### Linux z/Architecture
+### Linux z/Arch {: #linux-zarchitecture }
 
 The `z_arch` CPU uses the LLVM architecture name `s390x`. The test bundle
 builds a unit-test suite with the `Development` build type and every
 configured module. The suite covers the extension of narrow integer
 arguments to full registers on direct and indirect `CCALL` calls.
 
-### Linux PowerPC64, SPARC V9 and LoongArch64
+### Linux PowerPC 64-bit (LE), SPARC V9 and LoongArch 64-bit {: #linux-powerpc64-sparc-v9-and-loongarch64 }
 
-These static targets issue Linux system calls directly. The PowerPC64
-target uses little-endian ELFv2 and the POWER8 instruction set. Direct calls
+These static targets issue Linux system calls directly. The PowerPC 64-bit (LE)
+target uses ELFv2 and the POWER8 instruction set. Direct calls
 share the table of contents register. The big-endian SPARC V9 target uses
-a stack bias of 2047 bytes. The LoongArch64 target uses the LP64D ABI with
+a stack bias of 2047 bytes. The LoongArch 64-bit target uses the LP64D ABI with
 linker relaxation disabled.
 
 The kernel tests exercise local-exec thread-local storage, native unwinding,

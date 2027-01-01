@@ -4,10 +4,13 @@ The Standard Modules Reference documents the public declarations of the modules 
 the compiler. The reference describes their interfaces, preconditions, failure conditions,
 complexity and target restrictions.
 
-!!! warning "No compatibility guarantee"
-    The standard-module design is not final. Declarations can change or disappear between
-    revisions. The module sources currently reside in the compiler test bundle at
-    `quxlang/tests/testdata/testbundle/modules`.
+!!! warning "Version compatibility"
+    Standard module interfaces are experimental. A release can change or remove declarations.
+    The [Downloads page](../downloads/index.md) lists the compiler and matching standard
+    modules for each release.
+
+The repository contains the module sources in the compiler test bundle at
+`quxlang/tests/testdata/testbundle/modules`.
 
 ## Modules
 

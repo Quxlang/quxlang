@@ -20,9 +20,8 @@ The accepted forms are:
 ```
 
 A named declaration introduces a base projection member. An anonymous `.BASE`
-is currently permitted only when the struct has exactly one active direct base,
-and it currently cannot be virtual. This limitation may be removed in a later
-version.
+requires exactly one active direct base, which must be nonvirtual.
+A future release may lift this restriction.
 
 ```quxlang
 ::command_source STRUCT
@@ -140,8 +139,8 @@ invokes the named body directly.
 RETURN animal::.speak(@THIS value);
 ```
 
-!!! warning "Semantic Change"
-    The ability to bypass virtual dispatch may be removed in a future version.
+!!! warning "Qualified calls"
+    A future release may remove the ability to bypass virtual dispatch with a qualified call.
 
 ## Static hierarchy conversions
 
@@ -238,8 +237,8 @@ The forms are:
 | `VIRTUAL(PURE);` | Introduce an abstract slot without a body |
 | `VIRTUAL(OVERRIDE, PURE);` | Replace an inherited slot with an abstract override |
 
-!!! warning "Syntax Change"
-    The PURE keyword is likely to be replaced later.
+!!! warning "Virtual function syntax"
+    A future release is likely to replace the `PURE` keyword.
 
 Options are comma-separated and unordered, but cannot be repeated.
 `VIRTUAL()` is invalid, and `FINAL` cannot be combined with `PURE`.
@@ -292,8 +291,8 @@ Construction order is semantic rather than written delegate order:
 3. fields in declaration order;
 4. the constructor body.
 
-!!! warning "Semantic Change"
-    The ordering above is likely to change in future versions of Quxlang.
+!!! warning "Construction order"
+    The order of construction is likely to change in a future release.
 
 ### `VIRTUAL_POLYMORPHIC` constructor forms
 
@@ -375,8 +374,8 @@ The source pointee must be `POLYMORPHIC` or `VIRTUAL_POLYMORPHIC`.
 Dynamic reference casts and a `dynamic_cast<void*>`-style complete-object cast
 are not implemented.
 
-!!! warning "Semantic Change"
-    Casting null ptr may become undefined behaivor in a future version.
+!!! warning "Null pointer casts"
+    A future release may make the behavior of `AS DYNAMIC` undefined for a null source pointer.
 
 ## Destructors and `DELETE`
 

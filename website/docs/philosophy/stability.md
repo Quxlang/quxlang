@@ -22,12 +22,13 @@ It is possible that some versions may introduce link-language versions. Whereeve
 
 ## Scope of Backwards Compatibility
 
-Quxlang backwards compatiblity guarantee does not apply:
+Quxlang is currently in beta. The project expects few breaking changes to the core language.
+The backward compatibility guarantee applies to stable language releases. Beta releases
+and unreleased Git revisions fall outside its scope.
 
-* To the "standard library".
-* To versions of Quxlang considered experimental, beta, or unreleased git revisions.
-* To behavior which in the opinion of the Quxlang developer(s) is a defect in the QXC compiler or Quxlang language specification.
-* To any behavior which is left undefined by the language specifications, but which the current compiler implementation happens to guarantee based upon its implementation.
+The guarantee excludes the standard library, whose interfaces are experimental. It also
+excludes undefined behavior and behavior that the Quxlang developers identify as a defect
+in QXC or the language specification.
 
 ## Support periods for language versions
 

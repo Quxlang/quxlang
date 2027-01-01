@@ -112,9 +112,9 @@ selects the corresponding GNU assembly dialect in `ASM_PROCEDURE`.
 
 | CPU | Instruction set and calling convention | Byte order |
 | --- | --- | --- |
-| `POWERPC64LE` | POWER8 with the ELFv2 ABI | Little-endian |
+| `POWERPC64LE` | PowerPC 64-bit (LE) with the POWER8 instruction set and ELFv2 ABI | Little-endian |
 | `SPARC64` | SPARC V9 with a biased stack pointer and register windows | Big-endian |
-| `LOONGARCH64` | LoongArch64 with the LP64D floating-point ABI | Little-endian |
+| `LOONGARCH64` | LoongArch 64-bit with the LP64D floating-point ABI | Little-endian |
 
 A JVM target may select `jvm` through `platform` or `cpu` and defaults to the
 Cortado backend. It cannot configure `binary`, `environment`, or native CPU
@@ -163,13 +163,14 @@ floating-point arguments. Static executables provide process startup, system
 calls, thread-local storage, native threads, and DWARF `.eh_frame` exception
 unwinding. ARM32 assembly procedures execute in ARM state.
 
-Linux targets with `cpu: RISCV32` or `cpu: RISCV64` use little-endian ELF32 or
-ELF64, respectively. Both targets require the GC extensions: `I`, `M`,
-`A`, `F`, `D`, `C`, `ZICSR`, and `ZIFENCEI`. RV32 uses the ILP32D calling
-convention, and RV64 uses LP64D. The stack alignment is 16 bytes. Static
+On Linux, RISC-V 32-bit (`cpu: RISCV32`) uses RV32GC, little-endian ELF32
+and the ILP32D calling convention. RISC-V 64-bit (`cpu: RISCV64`) uses
+RV64GC, little-endian ELF64 and the LP64D calling convention. Both targets
+require `I`, `M`, `A`, `F`, `D`, `C`, `ZICSR`, and `ZIFENCEI`.
+The stack alignment is 16 bytes. Static
 executables provide process startup, system calls, thread-local storage,
 native threads, and DWARF `.eh_frame` exception unwinding. Assembly procedures
-select `RISCV32` or `RISCV64`; dotted instruction mnemonics use GNU assembly
+select `RISCV32` or `RISCV64`. Dotted instruction mnemonics use GNU assembly
 syntax. Code generation and assembly disable linker relaxation.
 
 ```yaml

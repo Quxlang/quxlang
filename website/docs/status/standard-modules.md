@@ -6,10 +6,10 @@ sources and maps their logical names in [`qxcbuild.yml`](../reference/qxcbuild-f
 The source directories below are relative to
 `quxlang/tests/testdata/testbundle/modules`.
 
-!!! warning "No compatibility guarantee"
-    The design of the standard modules is not final. Names, signatures,
-    module boundaries, and platform coverage can change in any revision, and
-    no compatibility guarantee applies to any declaration in these modules.
+!!! warning "Version compatibility"
+    Standard module interfaces are experimental. Names, signatures, module
+    boundaries, and platform support can change between releases. The standard
+    modules have no backward compatibility guarantee.
 
 The [Standard Modules Reference](../standard-modules/index.md) specifies
 the interfaces. The following tables describe which declarations and

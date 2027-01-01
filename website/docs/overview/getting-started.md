@@ -3,10 +3,11 @@
 This page describes the tools that a Quxlang build requires, the procedure that builds the `qxc`
 compiler from source, and the sequence of pages that introduces the language.
 
-!!! note "Development status"
-    Quxlang is under active development and has no stable language release. Syntax and library
-    interfaces can change between revisions. [Implementation Status](../status/index.md) records
-    the supported targets, backends, and features.
+!!! note "Beta releases"
+    Quxlang is currently in beta. The [standard module interfaces](../standard-modules/index.md)
+    are experimental. Using `qxc` and the standard modules from the same release avoids
+    version mismatches. [Implementation Status](../status/index.md) lists the supported
+    targets, backends, and features.
 
 ## Compilation model
 

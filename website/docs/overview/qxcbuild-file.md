@@ -100,8 +100,9 @@ outputs:
 The `jvm/app.jar` output includes its `.jar` extension explicitly. Output keys
 are exact paths; the compiler does not add platform extensions.
 
-A JVM target defaults to the Cortado backend. Native targets require both a
-native platform and CPU. Target predicates restrict platform-specific
+A JVM target defaults to the experimental
+[Cortado backend](../status/backends.md#cortado-backend). Native targets require
+both a native platform and CPU. Target predicates restrict platform-specific
 declarations to targets that provide the required platform facilities.
 
 See [Source Bundles and Targets](source-bundles.md) for the directory

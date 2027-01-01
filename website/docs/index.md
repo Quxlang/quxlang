@@ -3,10 +3,9 @@
 Quxlang is a systems programming language focused on providing fast
 cross-platform deterministic and reproducible builds.
 
-This website documents the current compiler surface with feature-focused pages
-and source examples. Quxlang remains under active development and has not yet
-made a stable language release, so the current reference is descriptive rather
-than a long-term compatibility promise.
+Quxlang is currently in beta. The [Overview](overview/index.md) introduces
+the language through examples. The [Language Reference](reference/index.md)
+specifies its syntax and semantics.
 
 !!! warning "NO WARRANTY"
     These docs are provided without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and noninfringement. In no event shall the authors or copyright holders be liable for any claim, damages or other liability, whether in an action of contract, tort or otherwise, arising from, out of or in connection with the software or the use or other dealings in the software.
@@ -26,22 +25,37 @@ than a long-term compatibility promise.
 
 ## Development Status
 
-Quxlang is in early development. The LLVM backend targets Linux, Windows,
-macOS, FreeBSD and OpenBSD. Both BSD targets use the x86-64 architecture.
+The project expects few breaking changes to the core language during beta.
+The [standard module interfaces](standard-modules/index.md) are experimental.
+Each [release](downloads/index.md) pairs the compiler with its standard modules.
 
-The Linux targets include x86, x86-64, ARM32, ARM64, RISC-V RV32GC and RV64GC,
-z/Architecture, little-endian PowerPC64, SPARC V9 and LoongArch64. The
-[target matrix](status/targets.md) records the available configurations and
-their validation status. Support for GNU Hurd and other open-source operating
-systems is planned.
+The Quxlang test bundle defines the following native LLVM targets.
+The `cpu` column gives the corresponding value in
+[`qxcbuild.yml`](reference/qxcbuild-file.md#target-identity).
 
-For non-native targets, `qxc` currently supports the Cortado backend for generating
-executable jar files which can be run using `java -jar <jarfile>`. Note that the
-current VMIR to Cortado translation algorithm is extremely inefficient and has no 
-optimization passes or escape analysis (and no, the Java JIT compiler will not 
-help much here). The inefficiency is mainly due a large number of bad workarounds
-to get totally ordered pointers and pointer arithmetic working in a "correct" 
-manner in a virtual machine that doesn't support totally ordered pointers.
+| Architecture | `cpu` | Platforms |
+| --- | --- | --- |
+| x86 | `x86` | Linux |
+| x64 | `x64` | Linux, Windows, FreeBSD, OpenBSD |
+| ARM32 | `ARM32` | Linux |
+| ARM64 | `ARM64` | Linux, macOS |
+| RISC-V 32-bit | `RISCV32` | Linux |
+| RISC-V 64-bit | `RISCV64` | Linux |
+| z/Arch | `z_arch` | Linux |
+| PowerPC 64-bit (LE) | `POWERPC64LE` | Linux |
+| SPARC V9 | `SPARC64` | Linux |
+| LoongArch 64-bit | `LOONGARCH64` | Linux |
+
+The [target matrix](status/targets.md#target-matrix) records the available
+configurations and their validation status. Support for GNU Hurd and other
+open-source operating systems is planned.
+
+A target with `cpu: jvm` uses the experimental
+[Cortado backend](status/backends.md#cortado-backend) to generate an
+executable JAR file for the Java Virtual Machine (JVM).
+The command `java -jar <jarfile>` runs the program. Cortado emulates pointer
+arithmetic and total pointer ordering in JVM bytecode, which adds substantial
+runtime overhead. The backend performs no optimization passes or escape analysis.
 
 CLI/CIR support is planned for the future, but there is no current code for this. It 
 is expected to perform much better than JVM due to CIR having pointers in the intermediate
