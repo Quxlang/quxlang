@@ -40,6 +40,7 @@ auto quxlang::vmir2::archive_routine_snapshots(functanoid_routine3 const& routin
         .asynchronous_cleanup_slots = routine.asynchronous_cleanup_slots,
         .static_snapshots = routine.static_snapshots,
         .retained_bindings = routine.retained_bindings,
+        .source = routine.source,
     };
     lifetime_snapshot_graph< state_map > graph;
     for (executable_block& block : archive.blocks)
@@ -113,5 +114,6 @@ auto quxlang::vmir2::restore_routine_snapshots(routine_snapshot_archive archive)
         .asynchronous_cleanup_slots = std::move(archive.asynchronous_cleanup_slots),
         .static_snapshots = std::move(archive.static_snapshots),
         .retained_bindings = std::move(archive.retained_bindings),
+        .source = std::move(archive.source),
     };
 }

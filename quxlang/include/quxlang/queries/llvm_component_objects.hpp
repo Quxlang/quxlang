@@ -14,8 +14,9 @@ namespace quxlang
         std::uint64_t alignment = 0;
         std::optional< initialization_type > initialization;
         bool constant = false;
+        std::optional< source_location > declaration_location;
 
-        RPNX_MEMBER_METADATA(llvm_object_info, type, alignment, initialization, constant);
+        RPNX_MEMBER_METADATA(llvm_object_info, type, alignment, initialization, constant, declaration_location);
     };
 
     /** The procedure walk publishes object roots once, including local snapshots with no global declaration. */

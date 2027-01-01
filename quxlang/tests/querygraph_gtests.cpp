@@ -1,6 +1,9 @@
 // Copyright 2026 Ryan P. Nicholl, rnicholl@protonmail.com
 
 #include <gtest/gtest.h>
+#include <llvm/DebugInfo/DWARF/DWARFContext.h>
+#include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/MemoryBufferRef.h>
 #include <quxlang/queries/llvm_output_binary_artifact.hpp>
 #include <sstream>
 #include <chrono>
@@ -1458,6 +1461,115 @@ TEST(querygraph_queries, llvm_main_and_post_detect_share_callback_storage_and_ad
         EXPECT_NE(optimized.find("@\"MODULE(RUNTIME)::observed_callback\" = common global"), std::string::npos);
         EXPECT_NE(optimized.find("define linkonce_odr i32 @\"MODULE(RUNTIME)::phase_callback#{}_X0\""), std::string::npos);
     }
+}
+
+TEST(querygraph_queries, linked_debug_executable_describes_source_variables_and_scopes)
+{
+    rpnx::querygraph::scheduler scheduler;
+    quxlang::source_bundle bundle = make_main_source_bundle_with_runtime(R"QX(::total VAR I32;
+::reading STRUCT
+{
+  .flag VAR BOOL;
+  .amount VAR I32;
+}
+
+::inspect FUNCTION(%initial I32, @ARG:extra I32): I32
+{
+  VAR sample reading;
+  sample.flag := TRUE;
+  sample.amount := initial;
+  IF (sample.flag) {
+    VAR nested I32 := extra;
+    total := nested;
+  }
+  RETURN sample.amount;
+}
+
+::main FUNCTION(): I32
+{
+  RETURN inspect(% [34], @ARG 7);
+}
+)QX");
+    bundle.outputs.at("default").build_type = quxlang::build_type::debug;
+    quxlang::compiler_querygraph graph = make_x64_graph(scheduler, bundle);
+    quxlang::cow< std::vector< std::byte > > artifact = graph.make_request< quxlang::llvm_output_binary_artifact_query >("default");
+    llvm::StringRef bytes(reinterpret_cast< char const* >(artifact.get().data()), artifact.get().size());
+    auto object = llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(bytes, "default"));
+    ASSERT_TRUE(static_cast< bool >(object)) << llvm::toString(object.takeError());
+    std::unique_ptr< llvm::DWARFContext > context = llvm::DWARFContext::create(**object);
+    auto named_child = [](llvm::DWARFDie scope, llvm::dwarf::Tag tag, llvm::StringRef name) -> llvm::DWARFDie
+    {
+        for (llvm::DWARFDie entry : scope.children())
+        {
+            if (entry.getTag() == tag && entry.getShortName() != nullptr && name == entry.getShortName())
+            {
+                return entry;
+            }
+        }
+        return {};
+    };
+    llvm::DWARFDie function;
+    llvm::DWARFDie global;
+    for (std::unique_ptr< llvm::DWARFUnit > const& unit : context->compile_units())
+    {
+        llvm::DWARFDie module = named_child(unit->getUnitDIE(false), llvm::dwarf::DW_TAG_namespace, "main");
+        if (!module)
+        {
+            continue;
+        }
+        if (!function)
+        {
+            function = named_child(module, llvm::dwarf::DW_TAG_subprogram, "inspect");
+        }
+        if (!global)
+        {
+            global = named_child(module, llvm::dwarf::DW_TAG_variable, "total");
+        }
+    }
+    ASSERT_TRUE(global);
+    EXPECT_EQ(global.getDeclLine(), 3U);
+    EXPECT_TRUE(global.find(llvm::dwarf::DW_AT_location));
+    ASSERT_TRUE(function);
+    EXPECT_EQ(function.getDeclLine(), 10U);
+    ASSERT_NE(function.getLinkageName(), nullptr);
+    EXPECT_TRUE(llvm::StringRef(function.getLinkageName()).ends_with("_X0"));
+    llvm::DWARFDie integer = function.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type);
+    ASSERT_TRUE(integer);
+    EXPECT_STREQ(integer.getShortName(), "I32");
+    std::map< std::string, llvm::DWARFDie > variables;
+    auto collect_variables = [&](auto& visit, llvm::DWARFDie scope) -> void
+    {
+        for (llvm::DWARFDie entry : scope.children())
+        {
+            if (entry.getTag() == llvm::dwarf::DW_TAG_lexical_block)
+            {
+                visit(visit, entry);
+            }
+            else if (entry.getTag() == llvm::dwarf::DW_TAG_formal_parameter || entry.getTag() == llvm::dwarf::DW_TAG_variable)
+            {
+                ASSERT_NE(entry.getShortName(), nullptr);
+                EXPECT_TRUE(entry.find(llvm::dwarf::DW_AT_location));
+                variables.emplace(entry.getShortName(), entry);
+            }
+        }
+    };
+    collect_variables(collect_variables, function);
+    ASSERT_EQ(variables.size(), 4U);
+    EXPECT_EQ(variables.at("initial").getTag(), llvm::dwarf::DW_TAG_formal_parameter);
+    EXPECT_EQ(variables.at("extra").getTag(), llvm::dwarf::DW_TAG_formal_parameter);
+    EXPECT_EQ(variables.at("nested").getDeclLine(), 16U);
+    EXPECT_EQ(variables.at("nested").getParent().getParent(), variables.at("sample").getParent());
+    llvm::DWARFDie record = variables.at("sample").getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type);
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record.getTag(), llvm::dwarf::DW_TAG_structure_type);
+    EXPECT_STREQ(record.getShortName(), "reading");
+    llvm::DWARFDie amount = named_child(record, llvm::dwarf::DW_TAG_member, "amount");
+    llvm::DWARFDie flag = named_child(record, llvm::dwarf::DW_TAG_member, "flag");
+    ASSERT_TRUE(amount);
+    ASSERT_TRUE(flag);
+    EXPECT_EQ(amount.getAttributeValueAsReferencedDie(llvm::dwarf::DW_AT_type), integer);
+    EXPECT_EQ(llvm::dwarf::toUnsigned(amount.find(llvm::dwarf::DW_AT_data_member_location)), 0U);
+    EXPECT_EQ(llvm::dwarf::toUnsigned(flag.find(llvm::dwarf::DW_AT_data_member_location)), 4U);
 }
 
 TEST(querygraph_queries, llvm_postoptimize_and_post_codegen_emit_the_selected_stepping)

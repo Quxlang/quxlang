@@ -80,6 +80,26 @@ Failures that originate in machine code generation, assembly encoding of
 The exit status is zero when every selected target passes and nonzero
 otherwise. Target selection follows the same rules as `build`.
 
+## Source debugging
+
+The LLVM backend embeds DWARF 5 information in executables when the effective
+[`build_type`](qxcbuild-file.md#build-types-and-policies) is `Development`,
+`Debug`, `DebugOpt`, `DebugCompact`, `DebugCompactOpt`, or `ReleaseDbgSym`.
+The compiler records source paths relative to the bundle directory. A debugger
+can resolve these paths from that directory or through a source path mapping.
+
+The debug information describes function signatures, parameters, local
+variables, lexical scopes, and global variables. Record fields use the byte
+offsets of the target layout. The `Debug` build type disables optimization.
+In optimized builds, a variable can have different locations over the course
+of a function or lack a recoverable value at a particular instruction.
+
+For a function named `calculate` in `inspect.qxs`, the LLDB command
+`breakpoint set -b calculate` selects the function by its source name.
+The command `breakpoint set -f inspect.qxs -l 19` selects a source line.
+Each compiled definition also records its full linker symbol, including the
+CPU stepping suffix when the compiler emits one.
+
 ## Debug compiler artifacts
 
 ```console

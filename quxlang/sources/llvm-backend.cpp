@@ -22,6 +22,7 @@
 #include "llvm_backend_internal.hpp"
 
 #include <llvm/ADT/APInt.h>
+#include <llvm/ADT/APSInt.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/TargetLibraryInfo.h>
@@ -182,6 +183,8 @@ namespace quxlang::llvm_backend::detail
         quxlang::vmir2::functanoid_routine3 const* routine = nullptr;
         callable_abi const* abi = nullptr;
         std::vector< local_slot_state > locals;
+        /** Maps source offsets at lexical block boundaries to the enclosing scope. */
+        std::map< std::pair< std::uint64_t, std::size_t >, llvm::DILocalScope* > debug_scopes;
         /** Loop body requests awaiting completed control-flow construction. */
         std::vector< loop_alignment_request > loop_alignments;
         std::map< quxlang::vmir2::block_index, llvm::BasicBlock* > blocks;
@@ -329,8 +332,12 @@ namespace quxlang::llvm_backend::detail
                 module->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5U);
                 debug_builder = std::make_unique< llvm::DIBuilder >(*module);
 
-                llvm::DIFile* const compile_file = default_debug_file();
-                debug_compile_unit = debug_builder->createCompileUnit(llvm::dwarf::DW_LANG_C_plus_plus, compile_file, "qxc", input.machine_target.build_type != quxlang::build_type::debug, "", 0);
+                bool optimized = input.machine_target.build_type != quxlang::build_type::debug;
+                // LLVM omits the base types it synthesizes for DW_OP_convert from the DWARF v5 name index.
+                llvm::DICompileUnit::DebugNameTableKind names = optimized ? llvm::DICompileUnit::DebugNameTableKind::None :
+                                                                           llvm::DICompileUnit::DebugNameTableKind::Default;
+                debug_compile_unit = debug_builder->createCompileUnit(llvm::dwarf::DW_LANG_C_plus_plus, default_debug_file(), "qxc (Quxlang)",
+                    optimized, "", 0, "", llvm::DICompileUnit::FullDebug, 0, true, false, names);
             }
         }
 
@@ -510,6 +517,10 @@ namespace quxlang::llvm_backend::detail
                         function->setComdat(nullptr);
                     }
                 }
+            }
+            if (debug_builder)
+            {
+                emit_debug_globals();
             }
             if (input.partitioned)
             {
@@ -796,7 +807,7 @@ namespace quxlang::llvm_backend::detail
         std::unique_ptr< llvm::DIBuilder > debug_builder;
         llvm::DICompileUnit* debug_compile_unit = nullptr;
         std::map< std::uint64_t, llvm::DIFile* > debug_files;
-        std::map< quxlang::type_symbol, llvm::DISubprogram* > debug_subprograms;
+        std::map< type_symbol, llvm::DIType* > debug_types;
         std::size_t helper_counter = 0;
 
         /** Returns the fixed-prefix LLVM representation of one inheritance runtime descriptor. */
@@ -2840,7 +2851,8 @@ namespace quxlang::llvm_backend::detail
             return abi;
         }
 
-        auto callable_abi_from_signature(quxlang::sigtype const& signature) -> callable_abi
+        /** Orders the logical signature shared by procedure calls and debugger types. */
+        auto ordered_signature_parameters(quxlang::sigtype const& signature) const -> std::vector< abi_parameter >
         {
             std::vector< abi_parameter > ordered;
             ordered.reserve(signature.params.positional.size() + signature.params.named.size() + (signature.return_type.has_value() ? 1 : 0));
@@ -2871,7 +2883,13 @@ namespace quxlang::llvm_backend::detail
                     .type = signature.params.positional[positional_index],
                 });
             }
-            return build_callable_abi(std::move(ordered));
+            return ordered;
+        }
+
+        /** Projects the ordered logical signature onto the target calling convention. */
+        auto callable_abi_from_signature(quxlang::sigtype const& signature) -> callable_abi
+        {
+            return build_callable_abi(ordered_signature_parameters(signature));
         }
 
         /** A procedure pointer retains its calling convention and exception specification. */
@@ -3014,6 +3032,10 @@ namespace quxlang::llvm_backend::detail
                         continue;
                     }
                     function.setName(function.getName() + suffix);
+                    if (llvm::DISubprogram* subprogram = function.getSubprogram())
+                    {
+                        subprogram->replaceLinkageName(llvm::MDString::get(context, function.getName()));
+                    }
                     renamed_functions.insert(&function);
                 }
             }
@@ -5012,6 +5034,258 @@ namespace quxlang::llvm_backend::detail
             return "<unknown>";
         }
 
+        /** Describes the logical return type independently of the ABI's choice of return register or storage. */
+        auto debug_signature(std::vector< abi_parameter > const& parameters) -> llvm::DISubroutineType*
+        {
+            llvm::SmallVector< llvm::Metadata*, 8 > types{nullptr};
+            for (abi_parameter const& parameter : parameters)
+            {
+                if (parameter.name == "RETURN")
+                {
+                    types.front() = debug_type(parameter.type);
+                }
+                else
+                {
+                    types.push_back(debug_type(parameter.type));
+                }
+            }
+            return debug_builder->createSubroutineType(debug_builder->getOrCreateTypeArray(types));
+        }
+
+        /** Gives debuggers a searchable source name and the namespace of each enclosing declaration. */
+        auto debug_symbol_name(type_symbol const& symbol) -> std::pair< llvm::DIScope*, std::string >
+        {
+            if (subsymbol const* member = symbol.cast_ptr< subsymbol >())
+            {
+                auto [scope, name] = debug_symbol_name(member->of);
+                return {debug_builder->createNameSpace(scope, name, false), member->name};
+            }
+            if (absolute_module_reference const* module_name = symbol.cast_ptr< absolute_module_reference >())
+            {
+                return {nullptr, module_name->module_name};
+            }
+            return {nullptr, quxlang::to_string(symbol)};
+        }
+
+        /** Describes a nominal integer with its declared values and target storage width. */
+        auto debug_enumeration(type_symbol const& type, std::uint32_t bits) -> llvm::DIType*
+        {
+            bool is_signed = nominal_integer_is_signed(type);
+            llvm::SmallVector< llvm::Metadata*, 8 > cases;
+            auto append_value = [&](std::string const& name, std::vector< std::byte > const& bytes)
+            {
+                cases.push_back(debug_builder->createEnumerator(name, llvm::APSInt(little_endian_apint(bytes, bits), !is_signed)));
+            };
+            if (enum_runtime_type(type))
+            {
+                for (std::pair< std::string const, enum_value_info > const& entry : input.enum_infos.at(type).get().values)
+                {
+                    append_value(entry.first, entry.second.value);
+                }
+            }
+            else
+            {
+                for (flagset_value_info const& entry : input.flagset_infos.at(type).get().values)
+                {
+                    append_value(entry.name, entry.mask);
+                }
+            }
+            llvm::DIType* underlying = debug_type(int_type{.bits = bits, .has_sign = is_signed});
+            auto [scope, name] = debug_symbol_name(type);
+            return debug_builder->createEnumerationType(scope, name, nullptr, 0, slot_size(type) * 8,
+                slot_alignment(type) * 8, debug_builder->getOrCreateArray(cases), underlying, 0, "", true);
+        }
+
+        /** Describes the overlapping alternatives of an inline or indirectly stored fusion payload. */
+        auto debug_fusion_payload(type_symbol const& type, fusion_layout const& layout) -> llvm::DIType*
+        {
+            llvm::SmallVector< llvm::Metadata*, 8 > alternatives;
+            std::uint64_t size = layout.is_inline ? layout.payload_placement.size * 8 : 0;
+            auto append_alternative = [&](std::string const& name, type_symbol const& alternative)
+            {
+                if (llvm::DIType* member = debug_type(alternative))
+                {
+                    size = std::max(size, member->getSizeInBits());
+                    alternatives.push_back(debug_builder->createMemberType(nullptr, name, nullptr, 0, member->getSizeInBits(),
+                        member->getAlignInBits(), 0, llvm::DINode::FlagZero, member));
+                }
+            };
+            if (input.union_infos.contains(type))
+            {
+                for (union_option_info const& option : input.union_infos.at(type).get().options)
+                {
+                    append_alternative(option.name, option.type);
+                }
+            }
+            else
+            {
+                for (type_symbol const& alternative : input.variant_infos.at(type).get().alternatives)
+                {
+                    append_alternative(quxlang::to_string(alternative), alternative);
+                }
+            }
+            llvm::DIType* payload = debug_builder->createUnionType(nullptr, "", nullptr, 0, size,
+                layout.is_inline ? layout.payload_placement.alignment * 8 : 0, llvm::DINode::FlagZero,
+                debug_builder->getOrCreateArray(alternatives));
+            if (layout.is_inline)
+            {
+                return payload;
+            }
+            return debug_builder->createPointerType(payload, layout.payload_placement.size * 8, layout.payload_placement.alignment * 8);
+        }
+
+        /** Publishes the record before resolving fields so pointers to recursive types share its identity. */
+        auto debug_record(type_symbol const& type, class_placement_info const& placement) -> llvm::DIType*
+        {
+            auto [scope, record_name] = debug_symbol_name(type);
+            llvm::DICompositeType* record = debug_builder->createStructType(scope, record_name, nullptr, 0,
+                placement.size * 8, placement.alignment * 8, llvm::DINode::FlagZero, nullptr, {});
+            debug_types.emplace(type, record);
+            llvm::SmallVector< llvm::Metadata*, 8 > members;
+            auto append_member = [&](llvm::StringRef name, std::uint64_t offset, llvm::DIType* member)
+            {
+                if (member != nullptr)
+                {
+                    members.push_back(debug_builder->createMemberType(record, name, nullptr, 0, member->getSizeInBits(),
+                        member->getAlignInBits(), offset * 8, llvm::DINode::FlagZero, member));
+                }
+            };
+            if (input.struct_layouts.contains(type))
+            {
+                struct_layout const& layout = input.struct_layouts.at(type).get();
+                for (struct_base_layout_info const& base : layout.direct_bases)
+                {
+                    members.push_back(debug_builder->createInheritance(record, debug_type(base.type), base.offset * 8, 0, llvm::DINode::FlagPublic));
+                }
+                for (struct_field_info const& field : layout.fields)
+                {
+                    append_member(field.name, field.offset, debug_type(field.type));
+                }
+            }
+            else if (input.fusion_layouts.contains(type))
+            {
+                fusion_layout const& layout = input.fusion_layouts.at(type).get();
+                append_member("payload", layout.payload_offset, debug_fusion_payload(type, layout));
+                append_member("tag", layout.tag_offset, debug_type(layout.tag_type));
+            }
+            else if (type.type_is< readonly_constant >())
+            {
+                llvm::DIType* pointer = debug_type(ptrref_type{.target = byte_type{}, .ptr_class = pointer_class::array, .qual = qualifier::constant});
+                append_member("begin", 0, pointer);
+                append_member("end", input.machine_target.machine.pointer_size_bytes(), pointer);
+            }
+            debug_builder->replaceArrays(record, debug_builder->getOrCreateArray(members));
+            return record;
+        }
+
+        /** Selects the DWARF representation from the semantic type and target layout. */
+        auto create_debug_type(type_symbol const& type) -> llvm::DIType*
+        {
+            if (type.type_is< void_type >())
+            {
+                return nullptr;
+            }
+            if (std::optional< type_symbol > target = output_slot_target(type))
+            {
+                return debug_type(*target);
+            }
+            if (attached_type_reference const* attached = type.cast_ptr< attached_type_reference >())
+            {
+                return debug_type(attached->carrying_type);
+            }
+            if (std::optional< type_symbol > atomic = atomic_type_argument(type))
+            {
+                return debug_builder->createQualifiedType(llvm::dwarf::DW_TAG_atomic_type, debug_type(*atomic));
+            }
+            if (int_type const* integer = type.cast_ptr< int_type >())
+            {
+                std::uint64_t storage_bits = slot_size(type) * 8;
+                return debug_builder->createBasicType(quxlang::to_string(type), storage_bits,
+                    integer->has_sign ? llvm::dwarf::DW_ATE_signed : llvm::dwarf::DW_ATE_unsigned,
+                    llvm::DINode::FlagZero, 0, integer->bits == storage_bits ? 0 : integer->bits);
+            }
+            if (type.type_is< bool_type >() || type.type_is< byte_type >())
+            {
+                return debug_builder->createBasicType(quxlang::to_string(type), 8,
+                    type.type_is< bool_type >() ? llvm::dwarf::DW_ATE_boolean : llvm::dwarf::DW_ATE_unsigned);
+            }
+            if (float_type const* number = type.cast_ptr< float_type >())
+            {
+                return debug_builder->createBasicType(quxlang::to_string(type), slot_size(type) * 8,
+                    number->has_llvm_representation() ? llvm::dwarf::DW_ATE_float : llvm::dwarf::DW_ATE_unsigned);
+            }
+            if (std::optional< std::uint32_t > bits = nominal_integer_bit_width(type))
+            {
+                return debug_enumeration(type, *bits);
+            }
+
+            std::uint32_t pointer_bits = input.machine_target.machine.pointer_size_bytes() * 8;
+            std::uint32_t pointer_alignment = input.machine_target.machine.pointer_align() * 8;
+            if (type.type_is< size_type >() || type.type_is< type_index_type >() || type.type_is< initguard_type >())
+            {
+                return debug_builder->createBasicType(quxlang::to_string(type), pointer_bits, llvm::dwarf::DW_ATE_unsigned);
+            }
+            if (ptrref_type const* pointer = type.cast_ptr< ptrref_type >())
+            {
+                llvm::DIType* target = debug_type(pointer->target);
+                if (pointer->qual == qualifier::constant)
+                {
+                    target = debug_builder->createQualifiedType(llvm::dwarf::DW_TAG_const_type, target);
+                }
+                if (pointer->ptr_class == pointer_class::ref)
+                {
+                    return debug_builder->createReferenceType(pointer->qual == qualifier::temp ? llvm::dwarf::DW_TAG_rvalue_reference_type :
+                        llvm::dwarf::DW_TAG_reference_type, target, pointer_bits, pointer_alignment);
+                }
+                return debug_builder->createPointerType(target, pointer_bits, pointer_alignment);
+            }
+            if (procedure_type const* procedure = type.cast_ptr< procedure_type >())
+            {
+                return debug_builder->createPointerType(debug_signature(ordered_signature_parameters(procedure->signature)), pointer_bits, pointer_alignment);
+            }
+            if (is_pointer_valued_type(type))
+            {
+                return debug_builder->createPointerType(nullptr, pointer_bits, pointer_alignment, std::nullopt, quxlang::to_string(type));
+            }
+            llvm_type_reference_map< class_placement_info >::const_iterator placement = input.type_placements.find(type);
+            if (placement == input.type_placements.end())
+            {
+                return debug_builder->createUnspecifiedType(quxlang::to_string(type));
+            }
+            if (array_type const* array = type.cast_ptr< array_type >())
+            {
+                std::uint64_t count = parsers::str_to_int< std::uint64_t >(array->element_count.get_as< expression_numeric_literal >().value);
+                llvm::DISubrange* range = debug_builder->getOrCreateSubrange(0, count);
+                llvm::DIType* element = debug_type(array->element_type);
+                llvm::Metadata* stride = nullptr;
+                auto element_placement = input.type_placements.find(array->element_type);
+                if (element_placement != input.type_placements.end())
+                {
+                    std::uint64_t stride_bits = slot_cell_size(array->element_type) * 8;
+                    if (element != nullptr && stride_bits != element->getSizeInBits())
+                    {
+                        stride = llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(i64_type(), stride_bits));
+                    }
+                }
+                return debug_builder->createArrayType(nullptr, "", nullptr, 0, placement->second.get().size * 8, placement->second.get().alignment * 8,
+                    element, debug_builder->getOrCreateArray({range}), nullptr, nullptr, nullptr, nullptr, stride);
+            }
+            return debug_record(type, placement->second.get());
+        }
+
+        /** Reuses one debugger type graph per LLVM module. */
+        auto debug_type(type_symbol const& type) -> llvm::DIType*
+        {
+            std::map< type_symbol, llvm::DIType* >::const_iterator found = debug_types.find(type);
+            if (found != debug_types.end())
+            {
+                return found->second;
+            }
+            llvm::DIType* result = create_debug_type(type);
+            debug_types.insert_or_assign(type, result);
+            return result;
+        }
+
         /** Returns the primary source file for this compilation unit. */
         auto default_debug_file() -> llvm::DIFile*
         {
@@ -5055,10 +5329,14 @@ namespace quxlang::llvm_backend::detail
         }
 
         /**
-         * Finds the first available VMIR source location in one routine for subprogram metadata.
+         * Uses the source declaration or the first located operation of a generated routine.
          */
         auto routine_debug_location(quxlang::vmir2::functanoid_routine3 const& routine) const -> std::optional< quxlang::source_location >
         {
+            if (routine.source.declaration_location)
+            {
+                return routine.source.declaration_location;
+            }
             for (quxlang::vmir2::executable_block const& block : routine.blocks)
             {
                 for (quxlang::vmir2::vm_instruction const& instruction : block.instructions)
@@ -5081,70 +5359,179 @@ namespace quxlang::llvm_backend::detail
             return std::nullopt;
         }
 
-        /**
-         * Returns the LLVM debug subprogram for one defined routine, creating it on demand.
-         */
-        auto debug_subprogram(quxlang::type_symbol const& symbol, quxlang::vmir2::functanoid_routine3 const& routine) -> llvm::DISubprogram*
+        /** Attaches source variables to the defining objects after the unit has selected their linkage. */
+        void emit_debug_globals()
         {
-            std::map< quxlang::type_symbol, llvm::DISubprogram* >::const_iterator existing = debug_subprograms.find(symbol);
-            if (existing != debug_subprograms.end())
+            for (std::pair< type_symbol const, source_location > const& entry : input.object_declaration_locations)
             {
-                return existing->second;
-            }
-
-            if (!debug_builder || debug_compile_unit == nullptr)
-            {
-                return nullptr;
-            }
-
-            std::optional< quxlang::source_location > const location = routine_debug_location(routine);
-            llvm::DIFile* file = default_debug_file();
-            unsigned line = 1;
-            unsigned scope_line = 1;
-            if (location.has_value() && input.source_index != nullptr)
-            {
-                file = get_or_create_debug_file(location->file_id);
-                std::map< std::uint64_t, quxlang::vmir2::indexed_source_file >::const_iterator file_iter = input.source_index->files.find(location->file_id);
-                if (file_iter != input.source_index->files.end())
+                type_symbol const& symbol = entry.first;
+                source_location const& location = entry.second;
+                llvm::GlobalVariable* global = constant_globals.contains(symbol) ? constant_globals.at(symbol) : mutable_globals.at(symbol);
+                if (global->isDeclaration() || !input.source_index->files.contains(location.file_id))
                 {
-                    quxlang::vmir2::source_position const position = file_iter->second.position(location->begin_index);
-                    line = static_cast< unsigned >(position.line);
-                    scope_line = line;
+                    continue;
                 }
+                llvm::DIFile* file = get_or_create_debug_file(location.file_id);
+                vmir2::source_position position = input.source_index->files.at(location.file_id).position(location.begin_index);
+                llvm::DIType* type = debug_type(input.object_reference_types.at(symbol));
+                if (global->isConstant())
+                {
+                    type = debug_builder->createQualifiedType(llvm::dwarf::DW_TAG_const_type, type);
+                }
+                auto [scope, name] = debug_symbol_name(symbol);
+                global->addDebugInfo(debug_builder->createGlobalVariableExpression(scope != nullptr ? scope : debug_compile_unit, name,
+                    global->getName(), file, position.line, type, global->hasLocalLinkage()));
             }
-
-            llvm::DISubroutineType* const subroutine_type = debug_builder->createSubroutineType(debug_builder->getOrCreateTypeArray({}));
-            llvm::DISubprogram* const subprogram = debug_builder->createFunction(file, quxlang::to_string(symbol), quxlang::to_string(symbol), file, line, subroutine_type, scope_line, llvm::DINode::FlagZero, llvm::DISubprogram::SPFlagDefinition | (input.machine_target.build_type == quxlang::build_type::debug ? llvm::DISubprogram::SPFlagZero : llvm::DISubprogram::SPFlagOptimized));
-            debug_subprograms[symbol] = subprogram;
-            return subprogram;
         }
 
-        /**
-         * Applies one VMIR source location to subsequent LLVM instructions emitted through the shared builder.
-         */
-        void apply_debug_location(function_codegen_state& state, std::optional< quxlang::source_location > const& location)
+        /** Resolves a declaration within the source bundle or uses its enclosing scope's location. */
+        auto debug_declaration_location(std::optional< source_location > const& location, llvm::DIFile* file, std::uint32_t line)
+            -> std::pair< llvm::DIFile*, std::uint32_t >
         {
-            if (!debug_builder || state.function->getSubprogram() == nullptr)
+            if (location && input.source_index->files.contains(location->file_id))
+            {
+                file = get_or_create_debug_file(location->file_id);
+                line = input.source_index->files.at(location->file_id).position(location->begin_index).line;
+            }
+            return {file, line};
+        }
+
+        /** Describes the definition at its declaration, including its logical signature. */
+        auto debug_subprogram(type_symbol const& symbol, function_codegen_state const& state) -> llvm::DISubprogram*
+        {
+            auto [file, line] = debug_declaration_location(routine_debug_location(*state.routine), debug_compile_unit->getFile(), 0);
+            llvm::DISubprogram::DISPFlags flags = llvm::DISubprogram::SPFlagDefinition;
+            if (debug_compile_unit->isOptimized())
+            {
+                flags |= llvm::DISubprogram::SPFlagOptimized;
+            }
+            instanciation_reference const* instance = symbol.cast_ptr< instanciation_reference >();
+            auto [scope, name] = debug_symbol_name(instance != nullptr ? instance->temploid.templexoid : symbol);
+            return debug_builder->createFunction(scope != nullptr ? scope : file, name, state.function->getName(), file, line,
+                debug_signature(state.abi->source_ordered), line, llvm::DINode::FlagZero, flags);
+        }
+
+        /** Finds the innermost block at a source offset, including instructions in another source file. */
+        auto debug_scope(function_codegen_state const& state, source_location const& location) -> llvm::DILocalScope*
+        {
+            llvm::DILocalScope* scope = state.function->getSubprogram();
+            auto boundary = state.debug_scopes.upper_bound({location.file_id, location.begin_index});
+            if (boundary != state.debug_scopes.begin())
+            {
+                --boundary;
+                if (boundary->first.first == location.file_id)
+                {
+                    scope = boundary->second;
+                }
+            }
+            llvm::DIFile* file = get_or_create_debug_file(location.file_id);
+            if (file != scope->getFile())
+            {
+                return debug_builder->createLexicalBlockFile(scope, file);
+            }
+            return scope;
+        }
+
+        /** Orders lexical ranges by opening offset so each block inherits its parent's scope. */
+        void emit_debug_scopes(function_codegen_state& state)
+        {
+            std::map< std::pair< std::uint64_t, std::size_t >, source_location > ranges;
+            for (std::pair< vmir2::local_index const, vmir2::source_variable > const& binding : state.routine->source.variables)
+            {
+                std::optional< source_location > const& scope_location = binding.second.scope_location;
+                if (scope_location && scope_location->end_index && input.source_index->files.contains(scope_location->file_id))
+                {
+                    ranges.emplace(std::pair{scope_location->file_id, scope_location->begin_index}, *scope_location);
+                }
+            }
+            for (auto& [start, range] : ranges)
+            {
+                llvm::DILocalScope* parent = debug_scope(state, range);
+                vmir2::source_position position = input.source_index->files.at(range.file_id).position(range.begin_index);
+                state.debug_scopes[start] = debug_builder->createLexicalBlock(parent, parent->getFile(), position.line, position.column);
+                state.debug_scopes.try_emplace({range.file_id, *range.end_index}, parent);
+            }
+        }
+
+        /** Binds a variable to the same address or address cell used by VMIR loads and stores. */
+        void declare_debug_variable(function_codegen_state const& state, vmir2::local_index slot, llvm::DILocalVariable* variable)
+        {
+            local_slot_state const& local = state.locals.at(local_slot_index(slot));
+            llvm::Value* address = local.storage;
+            bool indirect = false;
+            if (local.retained_address != nullptr)
+            {
+                address = local.retained_address;
+                indirect = state.routine->retained_bindings.at(slot).kind != vmir2::retained_storage_kind::object;
+            }
+            else if (local.alias_pointer_storage != nullptr)
+            {
+                address = local.alias_pointer_storage;
+                indirect = true;
+            }
+            if (address != nullptr)
+            {
+                llvm::DIExpression* expression = indirect ? debug_builder->createExpression({llvm::dwarf::DW_OP_deref}) : debug_builder->createExpression();
+                llvm::DILocation* declaration_location = llvm::DILocation::get(context, variable->getLine(), 0, variable->getScope());
+                debug_builder->insertDeclare(address, variable, expression, declaration_location, &state.function->getEntryBlock());
+            }
+        }
+
+        /** Assigns consecutive argument numbers to logical parameters and preserves named local storage. */
+        void emit_debug_variables(function_codegen_state const& state, std::vector< routine_abi_parameter > const& parameters)
+        {
+            llvm::DISubprogram* subprogram = state.function->getSubprogram();
+            std::map< vmir2::local_index, vmir2::source_variable > const& variables = state.routine->source.variables;
+            std::set< vmir2::local_index > parameter_slots;
+            std::uint32_t number = 0;
+            for (routine_abi_parameter const& parameter : parameters)
+            {
+                parameter_slots.insert(parameter.local);
+                if (parameter.name == "RETURN")
+                {
+                    continue;
+                }
+                auto binding = variables.find(parameter.local);
+                std::string name = binding == variables.end() ? parameter.name.value_or("") : binding->second.name;
+                auto [file, line] = debug_declaration_location(binding == variables.end() ? std::nullopt : binding->second.declaration_location,
+                    subprogram->getFile(), subprogram->getLine());
+                llvm::DILocalVariable* variable = debug_builder->createParameterVariable(subprogram, name, ++number, file,
+                    line, debug_type(parameter.parameter_type), true);
+                declare_debug_variable(state, parameter.local, variable);
+            }
+            for (std::pair< vmir2::local_index const, vmir2::source_variable > const& entry : variables)
+            {
+                vmir2::local_index slot = entry.first;
+                vmir2::source_variable const& binding = entry.second;
+                local_slot_state const& local = state.locals.at(local_slot_index(slot));
+                if (parameter_slots.contains(slot) || (local.storage == nullptr && local.retained_address == nullptr))
+                {
+                    continue;
+                }
+                llvm::DILocalScope* scope = binding.scope_location ? debug_scope(state, *binding.scope_location) : subprogram;
+                auto [file, line] = debug_declaration_location(binding.declaration_location, scope->getFile(), subprogram->getLine());
+                llvm::DIType* type = debug_type(state.routine->local_types.at(local_slot_index(slot)).type);
+                llvm::DILocalVariable* variable = debug_builder->createAutoVariable(scope, binding.name, file, line, type, true);
+                declare_debug_variable(state, slot, variable);
+            }
+        }
+
+        /** Attributes native instructions to their VMIR source range and lexical scope. */
+        void apply_debug_location(function_codegen_state& state, std::optional< source_location > const& location)
+        {
+            llvm::DISubprogram* subprogram = state.function->getSubprogram();
+            if (subprogram == nullptr)
             {
                 builder.SetCurrentDebugLocation(llvm::DebugLoc());
                 return;
             }
-
-            if (!location.has_value() || input.source_index == nullptr)
+            if (!location || !input.source_index->files.contains(location->file_id))
             {
-                builder.SetCurrentDebugLocation(llvm::DILocation::get(context, std::max< unsigned >(state.function->getSubprogram()->getLine(), 1), 1, state.function->getSubprogram()));
+                builder.SetCurrentDebugLocation(llvm::DILocation::get(context, 0, 0, subprogram));
                 return;
             }
-
-            std::map< std::uint64_t, quxlang::vmir2::indexed_source_file >::const_iterator file_iter = input.source_index->files.find(location->file_id);
-            if (file_iter == input.source_index->files.end())
-            {
-                builder.SetCurrentDebugLocation(llvm::DILocation::get(context, std::max< unsigned >(state.function->getSubprogram()->getLine(), 1), 1, state.function->getSubprogram()));
-                return;
-            }
-
-            quxlang::vmir2::source_position const position = file_iter->second.position(location->begin_index);
-            builder.SetCurrentDebugLocation(llvm::DILocation::get(context, static_cast< unsigned >(position.line), static_cast< unsigned >(position.column), state.function->getSubprogram()));
+            vmir2::source_position position = input.source_index->files.at(location->file_id).position(location->begin_index);
+            builder.SetCurrentDebugLocation(llvm::DILocation::get(context, position.line, position.column, debug_scope(state, *location)));
         }
 
         /** Loads the current object address at the use site so projection bindings can merge across CFG paths. */
@@ -10482,17 +10869,17 @@ namespace quxlang::llvm_backend::detail
                 return;
             }
 
-            if (debug_builder)
-            {
-                function->setSubprogram(debug_subprogram(symbol, routine));
-            }
-
             function_codegen_state state;
             state.function = function;
             function->setUWTableKind(llvm::UWTableKind::Default);
             state.routine = &routine;
             state.abi = &function_abis.at(symbol);
             state.locals.resize(routine.local_types.size());
+            if (debug_builder)
+            {
+                function->setSubprogram(debug_subprogram(symbol, state));
+                emit_debug_scopes(state);
+            }
 
             llvm::BasicBlock* entry_block = llvm::BasicBlock::Create(context, "entry", function);
             llvm::IRBuilder<> prologue(entry_block);
@@ -10649,6 +11036,10 @@ namespace quxlang::llvm_backend::detail
                 state.blocks.emplace(quxlang::vmir2::block_index(i), llvm::BasicBlock::Create(context, block_name, function));
             }
 
+            if (debug_builder)
+            {
+                emit_debug_variables(state, params);
+            }
             prologue.CreateBr(state.blocks.at(quxlang::vmir2::block_index(0)));
 
             for (std::size_t block_i = 0; block_i < routine.blocks.size(); ++block_i)

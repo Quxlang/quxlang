@@ -3,6 +3,7 @@
 #include <llvm/DWARFLinker/Parallel/DWARFLinker.h>
 #include <llvm/MC/MCTargetOptionsCommandFlags.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <algorithm>
 #include <mutex>
 #include <quxlang/data/compilation_result.hpp>
 #include <quxlang/manipulators/llvm_lookup.hpp>
@@ -20,10 +21,14 @@ auto quxlang::detail::link_dwarf_sections(std::vector< relocated_dwarf_input > c
         errors += context.str() + ": " + message.str() + "\n";
     };
     std::unique_ptr< llvm::dwarf_linker::parallel::DWARFLinker > linker = llvm::dwarf_linker::parallel::DWARFLinker::createLinker(report_error, report_error);
-    linker->setNumThreads(4);
+    // LLVM assigns string indexes for cross-unit type references in traversal order.
+    linker->setNumThreads(1);
     linker->setNoODR(true);
     linker->setAllowNonDeterministicOutput(false);
-    linker->addAccelTableKind(llvm::dwarf_linker::DWARFLinkerBase::AccelTableKind::DebugNames);
+    if (std::ranges::any_of(objects, [](relocated_dwarf_input const& object) { return object.sections.contains("debug_names"); }))
+    {
+        linker->addAccelTableKind(llvm::dwarf_linker::DWARFLinkerBase::AccelTableKind::DebugNames);
+    }
     if (llvm::Error error = linker->setTargetDWARFVersion(5))
     {
         throw semantic_compilation_error(llvm::toString(std::move(error)));

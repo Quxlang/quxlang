@@ -1914,9 +1914,13 @@ namespace quxlang::detail
             return output_section.virtual_address + placement.output_offset + section_relative_address;
         }
 
-        /** Resolves a local or global input symbol to its final executable address. */
+        /** Resolves a symbol to its executable address or its offset in the module's TLS image. */
         auto symbol_address(input_symbol_reference const& input_symbol) const -> std::uint64_t
         {
+            if (symbol_is_tls(input_symbol.symbol))
+            {
+                return tls_symbol_offset(input_symbol);
+            }
             llvm::object::ELFSymbolRef symbol(input_symbol.symbol);
             std::string name = symbol_name(input_symbol.symbol);
             if (machine.cpu_type == cpu::powerpc_64le && name == ".TOC.")
@@ -2208,6 +2212,7 @@ namespace quxlang::detail
                 case llvm::ELF::R_ARM_REL32:
                 case llvm::ELF::R_ARM_TARGET1:
                 case llvm::ELF::R_ARM_TLS_LE32:
+                case llvm::ELF::R_ARM_TLS_LDO32:
                     return static_cast< std::int32_t >(instruction);
                 case llvm::ELF::R_ARM_PREL31:
                     return static_cast< std::int32_t >(instruction << 1) >> 1;
@@ -2231,6 +2236,7 @@ namespace quxlang::detail
                     relocation_type == llvm::ELF::R_386_PLT32 ||
                     relocation_type == llvm::ELF::R_386_PC32 ||
                     relocation_type == llvm::ELF::R_386_TLS_LE ||
+                    relocation_type == llvm::ELF::R_386_TLS_LDO_32 ||
                     relocation_type == llvm::ELF::R_386_TLS_TPOFF ||
                     relocation_type == llvm::ELF::R_386_TLS_LE_32 ||
                     relocation_type == llvm::ELF::R_386_TLS_TPOFF32)
@@ -3253,6 +3259,10 @@ namespace quxlang::detail
             case R_PPC64_TPREL64:
                 value = static_cast< std::uint64_t >(tls_thread_pointer_offset(symbol)) + addend;
                 break;
+            case R_PPC64_DTPREL64:
+                // The PowerPC64 dynamic thread pointer is biased 0x8000 bytes into the TLS image.
+                value = tls_symbol_offset(symbol) + addend - 0x8000;
+                break;
             case R_PPC64_TOC16_HA:
             case R_PPC64_TOC16_LO:
             case R_PPC64_TOC16_LO_DS:
@@ -3274,6 +3284,7 @@ namespace quxlang::detail
             case R_PPC64_ADDR64:
             case R_PPC64_REL64:
             case R_PPC64_TPREL64:
+            case R_PPC64_DTPREL64:
                 require_relocation_bytes(section, offset, 8);
                 write_u64(section.contents, offset, value);
                 return true;
@@ -3580,7 +3591,8 @@ namespace quxlang::detail
                             }
                             break;
                         case quxlang::cpu::x86_64:
-                            if (relocation_type == llvm::ELF::R_X86_64_64 || relocation_type == llvm::ELF::R_X86_64_PC64)
+                            if (relocation_type == llvm::ELF::R_X86_64_64 || relocation_type == llvm::ELF::R_X86_64_PC64 ||
+                                relocation_type == llvm::ELF::R_X86_64_DTPOFF64)
                             {
                                 input_symbol_reference target_symbol = relocation_target_symbol(object_index, relocation);
                                 std::string target_name = symbol_name(target_symbol.symbol);
@@ -3614,7 +3626,7 @@ namespace quxlang::detail
                             }
                             break;
                         case quxlang::cpu::x86_32:
-                            if (relocation_type == llvm::ELF::R_386_32)
+                            if (relocation_type == llvm::ELF::R_386_32 || relocation_type == llvm::ELF::R_386_TLS_LDO_32)
                             {
                                 std::uint64_t symbol_value = relocation_target_address(object_index, relocation);
                                 patch_i386_abs32(section, static_cast< std::size_t >(offset), symbol_value + static_cast< std::uint64_t >(addend));
@@ -3652,6 +3664,7 @@ namespace quxlang::detail
                             {
                             case llvm::ELF::R_ARM_ABS32:
                             case llvm::ELF::R_ARM_TARGET1:
+                            case llvm::ELF::R_ARM_TLS_LDO32:
                                 write_u32(section.contents, instruction_offset, static_cast< std::uint32_t >(value));
                                 continue;
                             case llvm::ELF::R_ARM_REL32:
@@ -3790,7 +3803,7 @@ namespace quxlang::detail
                             }
                             break;
                         case quxlang::cpu::z_arch:
-                            if (relocation_type == llvm::ELF::R_390_64)
+                            if (relocation_type == llvm::ELF::R_390_64 || relocation_type == llvm::ELF::R_390_TLS_LDO64)
                             {
                                 std::uint64_t symbol_value = relocation_target_address(object_index, relocation);
                                 write_u64(section.contents, static_cast< std::size_t >(offset), symbol_value + static_cast< std::uint64_t >(addend));

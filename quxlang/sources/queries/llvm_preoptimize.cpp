@@ -156,6 +156,10 @@ auto quxlang::lower_llvm_unit(llvm_output_query_input const& input) -> typename 
     {
         compilable.object_reference_types.emplace(symbol, object.type);
         compilable.object_reference_alignments.emplace(symbol, object.alignment);
+        if (compilable.owns_support_data && build_type_has_debug_information(compilable.machine_target.build_type) && object.declaration_location)
+        {
+            compilable.object_declaration_locations.emplace(symbol, *object.declaration_location);
+        }
         if (object.initialization)
         {
             compilable.global_init_types.emplace(symbol, *object.initialization);

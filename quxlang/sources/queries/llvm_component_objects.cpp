@@ -115,7 +115,9 @@ rpnx::querygraph::coroutine< quxlang::llvm_component_objects_spec > quxlang::llv
             auto const& declaration = co_await rpnx::querygraph::request< symboid_query >(symbol);
             if (typeis< ast2_variable_declaration >(declaration))
             {
-                auto const& request = as< ast2_variable_declaration >(declaration).alignment;
+                ast2_variable_declaration const& variable = as< ast2_variable_declaration >(declaration);
+                object.declaration_location = variable.location;
+                std::optional< alignment_declaration > const& request = variable.alignment;
                 if (request.has_value())
                 {
                     std::uint64_t value = co_await rpnx::querygraph::request< constexpr_u64_query >(constexpr_input{.expr = request->value, .context = symbol});

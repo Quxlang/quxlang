@@ -2145,6 +2145,25 @@ namespace quxlang
             RPNX_MEMBER_METADATA(retained_storage_binding, frame, field_name, kind, saved_reference);
         };
 
+        /** Identifies a source binding and the lexical block that owns it. */
+        struct source_variable
+        {
+            std::string name;
+            std::optional< source_location > declaration_location;
+            std::optional< source_location > scope_location;
+
+            RPNX_MEMBER_METADATA(source_variable, name, declaration_location, scope_location);
+        };
+
+        /** Associates source declarations with logical slots across native lowering. */
+        struct routine_source_info
+        {
+            std::optional< source_location > declaration_location;
+            std::map< local_index, source_variable > variables;
+
+            RPNX_MEMBER_METADATA(routine_source_info, declaration_location, variables);
+        };
+
         struct functanoid_routine3
         {
             /** Present only before the shared coroutine lowering pass. */
@@ -2162,8 +2181,9 @@ namespace quxlang
             std::map< static_snapshot_ref, localdata_entry > static_snapshots;
             /// Resolves persistent local addresses without per-continuation binding instructions.
             std::map< local_index, retained_storage_binding > retained_bindings;
+            routine_source_info source;
 
-            RPNX_MEMBER_METADATA(functanoid_routine3, coroutine, is_noexcept, local_types, parameters, blocks, block_names, non_trivial_dtors, asynchronous_cleanup_slots, static_snapshots, retained_bindings);
+            RPNX_MEMBER_METADATA(functanoid_routine3, coroutine, is_noexcept, local_types, parameters, blocks, block_names, non_trivial_dtors, asynchronous_cleanup_slots, static_snapshots, retained_bindings, source);
         };
 
         struct state_transition

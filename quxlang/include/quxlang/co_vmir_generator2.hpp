@@ -515,6 +515,7 @@ namespace quxlang
             std::optional< type_symbol > declared_return_type;
             std::optional< type_symbol > deduced_return_type;
             std::optional< source_location > current_source_location;
+            vmir2::routine_source_info source;
 
             /// Scoped typedef and static definitions visible to constexpr routine generation.
             /// Visible positional variadic packs for the current function body.
@@ -1039,13 +1040,28 @@ namespace quxlang
             return publish_static{.binding = std::move(object)};
         }
 
+        /** Records the first source binding for a runtime slot, including the carrier of an attached value. */
+        void record_source_variable(value_index value, std::string const& name, std::optional< source_location > const& declaration_location,
+                                    std::optional< source_location > const& scope_location = std::nullopt)
+        {
+            value_index carrier = genlocal_index(value);
+            if (codegen_local const* local = state.genvalues.at(carrier).template cast_ptr< codegen_local >())
+            {
+                state.source.variables.try_emplace(local->local_index, name, declaration_location, scope_location);
+            }
+        }
+
         /// Publishes only runtime names whose type information differs from the enclosing context.
-        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_publish_runtime_names(block_index block) -> co_type< void >
+        QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_publish_runtime_names(block_index block, std::optional< source_location > const& scope_location) -> co_type< void >
         {
             std::map< std::string, published_name > names;
             std::map< std::string, published_name > candidates;
             std::map< std::string, value_index > visible = state.top_level_lookups;
-            for (const auto& [name, value] : state.blocks.at(block).lookup_values) visible[name] = value;
+            for (std::pair< std::string const, value_index > const& binding : state.blocks.at(block).lookup_values)
+            {
+                visible[binding.first] = binding.second;
+                record_source_variable(binding.second, binding.first, state.current_source_location, scope_location);
+            }
             for (std::string const& name : state.blocks.at(block).lookup_tombstones)
                 if (!state.blocks.at(block).lookup_values.contains(name)) visible.erase(name);
             for (std::pair< std::string const, value_index > const& transfer : state.blocks.at(block).ownership_transfers)
@@ -12879,7 +12895,7 @@ namespace quxlang
         {
             for (auto const& statement : block.statements)
             {
-                co_await co_generate_fblock_statement(current_block, statement);
+                co_await co_generate_fblock_statement(current_block, statement, state.current_source_location);
             }
             co_return;
         }
@@ -18167,6 +18183,7 @@ namespace quxlang
             result.local_types = state.locals;
             result.parameters = state.params;
             result.static_snapshots = state.static_snapshots;
+            result.source = std::move(state.source);
 
             return result;
         }
@@ -18928,7 +18945,7 @@ namespace quxlang
             co_return;
         }
 
-        [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_fblock_statement(block_index& current_block, function_statement const& st) -> co_type< void >
+        [[nodiscard]] QUXLANG_WORKAROUND_MSVC_NOINLINE auto co_generate_fblock_statement(block_index& current_block, function_statement const& st, std::optional< source_location > scope_location) -> co_type< void >
         {
             lexical_block = current_block;
             auto location_scope = this->scoped_source_location(get_location(st));
@@ -18939,7 +18956,7 @@ namespace quxlang
                                                                 {
                                                                     co_await this->co_generate_statement_ovl(current_block, st);
                                                                     if constexpr (std::is_same_v< std::decay_t< decltype(st) >, function_var_statement >)
-                                                                        if (!st.static_kind.has_value()) co_await co_publish_runtime_names(current_block);
+                                                                        if (!st.static_kind.has_value()) co_await co_publish_runtime_names(current_block, scope_location);
                                                                     co_return;
                                                                 });
             }
@@ -18988,7 +19005,7 @@ namespace quxlang
             state.in_sync_block = state.in_sync_block || block.synchronous;
 
             co_await co_enter_body_scope();
-            co_await co_publish_runtime_names(current_block);
+            co_await co_publish_runtime_names(current_block, block.location);
             auto new_block = this->generate_subblock(current_block, block_from + "_block_new");
 
             assert(!this->state.blocks.at(new_block).terminator.has_value());
@@ -19004,7 +19021,7 @@ namespace quxlang
                 {
                     new_block = this->generate_subblock(new_block, block_from + "_block_unreachable");
                 }
-                co_await co_generate_fblock_statement(new_block, statement);
+                co_await co_generate_fblock_statement(new_block, statement, block.location);
             }
 
             this->generate_fallthrough_jump(new_block, after_block);
@@ -19225,6 +19242,7 @@ namespace quxlang
             auto const& declaration = co_await rpnx::querygraph::request< function_declaration_query >(inst.temploid);
             if (declaration.has_value())
             {
+                state.source.declaration_location = declaration->location;
                 std::size_t positional_index = 0;
                 std::set< std::string > handled_named_parameters;
                 for (auto const& param : declaration->header.call_parameters)
@@ -19241,6 +19259,7 @@ namespace quxlang
                         auto const& param_type = parameter_instantiation_type(concrete_params.named.at(api_name));
                         value_index arg_idx = create_named_parameter_lookup(create_named_parameter_lookup, api_name, param_type);
                         register_parameter_lookup_name(param.name, api_name, arg_idx);
+                        record_source_variable(arg_idx, param.name.value_or(api_name), param.location);
                         continue;
                     }
 
@@ -19252,6 +19271,7 @@ namespace quxlang
                         {
                             this->state.top_level_lookups[param.name.value()] = param_idx;
                             this->state.parameter_lookups[param.name.value()] = param_idx;
+                            record_source_variable(param_idx, *param.name, param.location);
                         }
                         positional_index++;
                         continue;
@@ -19271,7 +19291,9 @@ namespace quxlang
                     {
                         for (std::size_t index = 0; index < pack.values.size(); ++index)
                         {
-                            state.top_level_lookups_weak[pack_element_name(*param.name, index)] = pack.values[index];
+                            std::string name = pack_element_name(*param.name, index);
+                            state.top_level_lookups_weak[name] = pack.values[index];
+                            record_source_variable(pack.values[index], name, param.location);
                         }
                         this->state.packs[param.name.value()] = std::move(pack);
                     }

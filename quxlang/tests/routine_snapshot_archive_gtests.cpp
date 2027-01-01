@@ -27,6 +27,8 @@ namespace quxlang::vmir2
         }
         state.at(local_index(0)).struct_delegates = std::move(delegates);
         functanoid_routine3 routine;
+        routine.source.declaration_location = source_location{1, 8, 84};
+        routine.source.variables.emplace(local_index(1), source_variable{"value", source_location{1, 32, 46}, source_location{1, 24, 84}});
         for (std::size_t index = 0; index < blocks; ++index)
         {
             routine.blocks.push_back({.entry_state = state});
