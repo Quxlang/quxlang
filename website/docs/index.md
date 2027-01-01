@@ -15,6 +15,7 @@ than a long-term compatibility promise.
 
 | Section | Contents |
 | --- | --- |
+| [Downloads](downloads/index.md) | Prebuilt compilers, standard modules, and source code by version |
 | [Overview](overview/index.md) | An example-oriented introduction to each language feature, beginning with [Getting Started](overview/getting-started.md) and a [first program](overview/first-program.md) |
 | [Language Reference](reference/index.md) | The complete rules for syntax, semantics, failure conditions, and target restrictions |
 | [Standard Modules Reference](standard-modules/index.md) | The public declarations of the `std`, `io`, and `net` modules |

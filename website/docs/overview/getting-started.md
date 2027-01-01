@@ -19,7 +19,9 @@ every host.
 
 ## Compiler build
 
-The compiler is built from the [source repository](https://github.com/quxlang/quxlang).
+The [Downloads page](../downloads/index.md) lists Quxlang versions with prebuilt compilers
+for Linux, macOS, and Windows. The following steps build `qxc` from the
+[source repository](https://github.com/quxlang/quxlang).
 
 ### Requirements
 
