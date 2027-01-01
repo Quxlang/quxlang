@@ -1,9 +1,15 @@
 # Known Issues
 
-This page lists the tests of the test bundle that are annotated as not
-passing, and the other defects and limitations that the repository content
-confirms. The test bundle is located at `quxlang/tests/testdata/testbundle`,
-and every source path on this page is relative to its `modules` directory.
+None of the [15 configured targets](targets.md#target-matrix) disables a test
+through a known-broken or known-failing annotation. The bundle contains
+[320 declarations annotated for Cortado](#tests-annotated-for-the-cortado-backend)
+and [22 Linux unit tests with conditional skips](#conditional-skips).
+These counts describe declarations. The number of tests that run depends
+on target selection, test filters and runtime capabilities.
+
+[Compiler and runtime limitations](#other-verified-defects-and-limitations)
+also affect programs outside the test suite. Module source paths below
+are relative to `quxlang/tests/testdata/testbundle/modules`.
 
 ## Test annotations
 
@@ -20,15 +26,15 @@ expectation modifier, and before the body.
 
 | Tag | Condition | Effect when the condition holds |
 | --- | --- | --- |
-| `KNOWN_BROKEN` | Always | The test body is not compiled and not executed. |
+| `KNOWN_BROKEN` | Always | The compiler excludes the body from compilation and execution. |
 | `KNOWN_BROKEN_IF(condition)` | The compile-time Boolean `condition` is `TRUE` for the target | Same effect as `KNOWN_BROKEN` |
-| `KNOWN_FAILING` | Always | The test body is compiled and not executed. |
+| `KNOWN_FAILING` | Always | The body must compile. The test runner skips it by default. |
 | `KNOWN_FAILING_IF(condition)` | The compile-time Boolean `condition` is `TRUE` for the target | Same effect as `KNOWN_FAILING` |
 
 The tags have the following additional properties.
 
-- A declaration accepts each of the two tag families at most once. A repeated
-  tag is a syntax error.
+- A declaration accepts at most one known-broken tag and one known-failing
+  tag. A repeated tag is a syntax error.
 - When both a known-broken condition and a known-failing condition hold, the
   test is known broken.
 - A known-broken test places no requirement on its body. The annotation is
@@ -47,14 +53,38 @@ The tags have the following additional properties.
 - The `--list-tests` option of a unit-test suite marks the tests with
   `[KNOWN_BROKEN]` and `[KNOWN_FAILING]`.
 
-An `INCLUDE_IF` condition differs from these tags. A test that `INCLUDE_IF`
-excludes does not exist on the target and is not counted.
+An [`INCLUDE_IF`](../reference/availability-and-targets.md#include_if)
+condition controls test discovery. An excluded declaration contributes to
+none of the target's test counts.
+
+## Conditional skips
+
+[`SKIP_TEST_IF(condition, "reason")`](../reference/tests.md#conditional-skips)
+requires the body to compile. When the condition evaluates to `TRUE`, the
+runner reports `SKIPPED` with the test name and reason. A `DUAL_TEST`
+evaluates its condition separately at compile time and at run time.
+The runner checks the known-broken and known-failing tags first.
+
+All 22 uses in the bundle occur on Linux `UNIT_TEST` declarations. Each
+checks `io::io_uring_available()`, which probes whether the running kernel
+and process policy allow ring setup with the required features.
+
+| Source file | Declarations | Coverage |
+| --- | --- | --- |
+| `io/sources/runtime_driver_io_uring_tests.qxs` | 12 | The tests cover submission, completion, cancellation and worker wakeups. |
+| `tests/sources/main_test_io_uring_processor.qxs` | 8 | The tests exercise the standalone processor. |
+| `tests/sources/main_test_runtime_operations.qxs` | 1 | The bundle includes `ring_file_transfers` only when `io::linux_use_io_uring` is enabled. |
+| `io/sources/filesystem_tests.qxs` | 1 | The `native_ring` test also skips when `io::linux_use_io_uring` is disabled. |
+
+The [Linux I/O runtime](standard-modules.md#asynchronous-io-mechanism) can
+use epoll when ring setup fails. A successful run on that path provides
+coverage of the fallback.
 
 ## Summary of annotated tests
 
-The test bundle contains 320 declarations with a `KNOWN_BROKEN_IF` tag.
-Every condition evaluates to `FALSE` on all fifteen configured targets.
-The bundle contains no `KNOWN_BROKEN`, `KNOWN_FAILING`, or `KNOWN_FAILING_IF` tags.
+The following counts include every `KNOWN_BROKEN_IF` declaration in the
+bundle before target selection. The bundle contains no `KNOWN_BROKEN`,
+`KNOWN_FAILING` or `KNOWN_FAILING_IF` declarations.
 
 | Condition | Declarations | Targets on which the condition holds |
 | --- | --- | --- |
@@ -64,11 +94,10 @@ The bundle contains no `KNOWN_BROKEN`, `KNOWN_FAILING`, or `KNOWN_FAILING_IF` ta
 
 ## Tests annotated for the Cortado backend
 
-320 declarations in 90 source files carry a condition that is
-`TRUE` on a target of the Cortado backend. The JVM target was removed from the
-configuration of the test bundle on 2026-10-26, so the annotations record the
-state of the backend at that time and are not revalidated. Tests added after
-that date can fail on the backend without an annotation.
+The conditions on 320 declarations in 90 source files are true for a JVM
+target. The test bundle has had no JVM target since 2026-10-26. Its native
+checks cannot establish whether these tests would pass on Cortado or whether
+other tests would fail there.
 
 A `DUAL_TEST` with this annotation is disabled in both the static and the
 runtime mode on a JVM target.
@@ -122,7 +151,7 @@ runtime mode on a JVM target.
 | `tests/sources/main_test_173_placement_arguments.qxs` | 2 | 2 | 0 | 0 |
 | `tests/sources/main_test_175_new_argument_lifetimes.qxs` | 2 | 2 | 0 | 0 |
 | `tests/sources/main_test_224_checked_cast_fallback.qxs` | 2 | 2 | 0 | 0 |
-| `tests/sources/main_test_229_square_root_runtime.qxs` | 2 | 2 | 0 | 0 |
+| `tests/sources/main_test_229_square_root_runtime.qxs` | 2 | 0 | 2 | 0 |
 | `tests/sources/main_test_29_cord.qxs` | 2 | 0 | 2 | 0 |
 | `tests/sources/main_test_39_polymorphic_base.qxs` | 2 | 2 | 0 | 0 |
 | `tests/sources/main_test_54_conversion_boundaries.qxs` | 2 | 2 | 0 | 0 |
@@ -136,7 +165,7 @@ runtime mode on a JVM target.
 | `tests/sources/main_test_97_closure_copy_failures.qxs` | 2 | 2 | 0 | 0 |
 | `tests/sources/main_test_99_nested_unions.qxs` | 2 | 2 | 0 | 0 |
 | `tests/sources/main_test_byte_regex.qxs` | 2 | 1 | 1 | 0 |
-| `tests/sources/main_test_native_sqrt.qxs` | 2 | 2 | 0 | 0 |
+| `tests/sources/main_test_native_sqrt.qxs` | 2 | 1 | 1 | 0 |
 | `std/sources/avl_tree_tests.qxs` | 1 | 0 | 1 | 0 |
 | `tests/sources/main_test_02_serialization.qxs` | 1 | 1 | 0 | 0 |
 | `tests/sources/main_test_102_allocated_lifetimes.qxs` | 1 | 1 | 0 | 0 |
@@ -167,12 +196,11 @@ runtime mode on a JVM target.
 | `tests/sources/main_test_78_conditional_lifetimes.qxs` | 1 | 1 | 0 | 0 |
 | `tests/sources/main_test_79_label_lifetimes.qxs` | 1 | 1 | 0 | 0 |
 | `tests/sources/main_test_95_owned_packs.qxs` | 1 | 1 | 0 | 0 |
-| **Total** | **320** | **241** | **70** | **9** |
+| **Total** | **320** | **238** | **73** | **9** |
 
-The largest groups correspond to features that the Cortado backend does not
-implement: inheritance, exception handling, checked arithmetic and checked
-conversions, atomic operations, and threads.
-[Backends](backends.md#feature-availability-by-backend) lists those features.
+The largest groups cover inheritance, exception handling, checked arithmetic,
+concurrency and containers. [Backends](backends.md#feature-availability-by-backend)
+describes the corresponding JVM restrictions.
 
 ### Annotated declarations
 
@@ -517,8 +545,8 @@ text is the `DOC` text of the declaration.
 
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
-    | `square_root_runtime_tests::binary64_rounding` | `DUAL_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
-    | `square_root_runtime_tests::binary32_rounding` | `DUAL_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
+    | `square_root_runtime_tests::binary64_rounding` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
+    | `square_root_runtime_tests::binary32_rounding` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
 
 ??? note "`tests/sources/main_test_22_filesystem.qxs` (1)"
 
@@ -947,7 +975,7 @@ text is the `DOC` text of the declaration.
     | Test | Kind | Condition | Coverage |
     | --- | --- | --- | --- |
     | `native_sqrt_tests::exact_and_special` | `DUAL_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
-    | `native_sqrt_tests::rounding_and_extremes` | `DUAL_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
+    | `native_sqrt_tests::rounding_and_extremes` | `UNIT_TEST` | `ARCH_IS_JVM` | The declaration carries no `DOC` text. |
 
 ## Other verified defects and limitations
 
@@ -955,8 +983,8 @@ text is the `DOC` text of the declaration.
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
-| Target check coverage | CTest registers `qxc check` for twelve of the fifteen bundle targets. `linux-arm32`, `linux-riscv32`, and `linux-riscv64` are compiled only when a contributor builds the bundle. | `quxlang/CMakeLists.txt`, the `qxc_check_test` loop |
-| No automated execution | No automated test executes a generated executable. Execution results depend on manual runs. | `quxlang/CMakeLists.txt`; the project rules |
+| CTest coverage | CTest omits `linux-arm32`, `linux-riscv32` and `linux-riscv64` from the per-target checks. A whole-bundle `qxc check` includes them. | [Target matrix](targets.md#target-matrix) |
+| Runtime coverage | The `qxc_check_test.<target>` cases stop after frontend checks and static tests. Runtime results require a separate execution of the generated suite. | `quxlang/CMakeLists.txt` and [the `qxc` command line](../reference/compiler-output.md#checking-without-building) |
 | Unwind-format predicates on a JVM target | Evaluation of any `UNWIND_FORMAT_IS_*` predicate on a JVM target raises an internal compiler error in place of yielding `FALSE`. | `quxlang/include/quxlang/data/machine.hpp`, `current_codegen_unwind_format` |
 | `wasm` binary format | The configuration loader accepts `binary: wasm`. The LLVM backend then fails with an internal compiler error, because no target triple exists for the format. | `quxlang/include/quxlang/manipulators/llvm_lookup.hpp` |
 | Reserved output kinds | `shared_library`, `static_library`, and `image` pass configuration validation and fail in the output stage. | `quxlang/sources/queries/llvm_output_binary_artifact.cpp` |
@@ -965,14 +993,14 @@ text is the `DOC` text of the declaration.
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
-| Windows execution | Windows x64 executables are cross-compiled. Their execution is unverified. | [Exception Handling](../reference/exceptions.md#constant-evaluation-and-native-support) |
-| RISC-V execution | The recorded RISC-V runs used QEMU system emulation. Hardware execution remains unverified. | [Targets](targets.md#linux-risc-v) |
+| ELF dynamic imports | The linker requires x64 with `glibc` or `bsd_libc`. OpenBSD also requires unversioned symbols. | [External procedures](language-features.md#restrictions-diagnosed-by-the-compiler) |
+| Windows imports | PE import tables require every imported symbol. The linker rejects `OPTIONAL` imports. | [Windows x64](targets.md#windows-x64) |
+| RISC-V execution | The repository records RISC-V runs under QEMU system emulation only. | [Targets](targets.md#linux-risc-v) |
 
 ### Runtime module
 
 | Issue | Description | Evidence |
 | --- | --- | --- |
-| Frame lookup cost during exception propagation | The unwinder locates the frame description of each frame by a linear scan of the retained unwind section. The cost of propagation grows with the number of frame descriptions in the executable. | `runtime/sources/exception_dwarf.qxs`, `unwind_find_frame` |
 | Exceptions in tests on a JVM target | The unit-test driver calls each test without a `TRY` block on a JVM target. | `runtime/sources/unit_test.qxs` |
 
 ### Language features
@@ -984,6 +1012,7 @@ entries are the restrictions with the widest effect.
 | Issue | Description | Reference |
 | --- | --- | --- |
 | Foreign exceptions | Exception propagation covers frames of the generated executable only. An exception requires handling before control crosses into a foreign frame. | [Exception Handling](../reference/exceptions.md#constant-evaluation-and-native-support) |
+| Asynchronous dispatch | Virtual, interface and generic declarations require a concrete controller for `ASYNC`. The compiler rejects dynamic dispatch through those asynchronous slots. | [Execution modes](../reference/functions-and-parameters.md#execution-modes) |
 | Bound-member procedure pointers | A bound member cannot convert to a runtime procedure pointer. | [Procedure Pointers and Function Values](../reference/procedure-pointers-and-function-values.md) |
 | Assembly | `ASM_INLINE_FUNCTION` is not implemented, and structured `EXTERNAL` operands are incomplete for ARM-family assembly. An external procedure declaration represents an external call in those cases. | [Assembly Procedures](../reference/assembly-procedures.md#implementation-status) |
 | Wide atomic storage | Atomic operations on storage wider than the native atomic width of the target CPU are rejected. | [Atomics](../reference/atomics.md) |

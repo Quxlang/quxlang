@@ -1,63 +1,55 @@
 # Targets
 
-A Quxlang target combines a platform, a CPU, a binary format, an environment,
+A Quxlang target combines a platform, a CPU, a binary format, an environment
 and a backend. The [`qxcbuild.yml` reference](../reference/qxcbuild-file.md)
-specifies the configuration keys. This page records which combinations the
-compiler accepts, which combinations the test bundle builds, and which
-combinations have recorded execution results.
-
-The terms Checked, Built, and Executed are defined in the
-[status vocabulary](index.md#status-vocabulary).
+specifies the configuration keys. The [status vocabulary](index.md#status-vocabulary)
+defines the coverage terms in the matrix.
 
 ## Target matrix
 
-The test bundle (`quxlang/tests/testdata/testbundle/qxcbuild.yml`) configures
-fifteen targets. Every configured target uses the LLVM backend. Each target is
-Built. Each target defines one `unit_test_suite` output at `<target>/test_suite`
-with the default `Development` build type.
+The test bundle (`quxlang/tests/testdata/testbundle/qxcbuild.yml`) defines a
+`unit_test_suite` output at `<target>/test_suite` for each of the 15 targets
+below. All use LLVM and the default [`Development` build type](backends.md#build-types).
 
-| Bundle target | Platform | CPU | Binary format | Environment | Checked by CTest | Unit-test suite | Recorded execution |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `linux-x64` | `linux` | `x64` | ELF | `static` (default) | Yes | Yes | Unit-test suite on the Linux x64 host |
-| `linux-x64-glibc` | `linux` | `x64` | ELF | `glibc` | Yes | Yes | Unit-test suite on the Linux x64 host |
-| `linux-x86` | `linux` | `x86` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
-| `linux-arm64` | `linux` | `ARM64` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
-| `linux-arm32` | `linux` | `ARM32` | ELF | `static` (default) | No | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
-| `linux-riscv32` | `linux` | `RISCV32` | ELF | `static` (default) | No | Yes | Quick and Release unit-test suites under Linux 7.3.9 in QEMU |
-| `linux-riscv64` | `linux` | `RISCV64` | ELF | `static` (default) | No | Yes | Quick and Release unit-test suites under Linux 7.3.9 in QEMU |
-| `linux-z-arch` | `linux` | `z_arch` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
-| `linux-powerpc64le` | `linux` | `POWERPC64LE` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 4 KiB and 64 KiB pages |
-| `linux-sparc64` | `linux` | `SPARC64` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 8 KiB pages |
-| `linux-loongarch64` | `linux` | `LOONGARCH64` | ELF | `static` (default) | Yes | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 16 KiB pages |
-| `freebsd-x64` | `freebsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Yes | Unit-test suite under FreeBSD 15.2 in QEMU |
-| `openbsd-x64` | `openbsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Yes | Unit-test suite under OpenBSD 8.0 in QEMU |
-| `windows-x64` | `windows` | `x64` | PE | `msvc` (default) | Yes | Yes | None; execution is unverified |
-| `macos-arm64` | `macos` | `ARM64` | Mach-O | `libsystem` (default) | Yes | Yes | Exception-handling validation stated by the Reference; the [documentation example programs](../examples/index.md) are built and run on this target |
+| Bundle target | Platform | CPU | Binary format | Environment | CTest check | Recorded execution |
+| --- | --- | --- | --- | --- | --- | --- |
+| `linux-x64` | `linux` | `x64` | ELF | `static` (default) | Yes | Unit-test suite on the Linux x64 host |
+| `linux-x64-glibc` | `linux` | `x64` | ELF | `glibc` | Yes | Unit-test suite on the Linux x64 host |
+| `linux-x86` | `linux` | `x86` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
+| `linux-arm64` | `linux` | `ARM64` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
+| `linux-arm32` | `linux` | `ARM32` | ELF | `static` (default) | No | Unit-test suite under Linux 7.3.9 in QEMU |
+| `linux-riscv32` | `linux` | `RISCV32` | ELF | `static` (default) | No | Quick and Release unit-test suites under Linux 7.3.9 in QEMU |
+| `linux-riscv64` | `linux` | `RISCV64` | ELF | `static` (default) | No | Quick and Release unit-test suites under Linux 7.3.9 in QEMU |
+| `linux-z-arch` | `linux` | `z_arch` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU |
+| `linux-powerpc64le` | `linux` | `POWERPC64LE` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 4 KiB and 64 KiB pages |
+| `linux-sparc64` | `linux` | `SPARC64` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 8 KiB pages |
+| `linux-loongarch64` | `linux` | `LOONGARCH64` | ELF | `static` (default) | Yes | Unit-test suite under Linux 7.3.9 in QEMU with 16 KiB pages |
+| `freebsd-x64` | `freebsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Unit-test suite under FreeBSD 15.2 in QEMU |
+| `openbsd-x64` | `openbsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Unit-test suite under OpenBSD 8.0 in QEMU |
+| `windows-x64` | `windows` | `x64` | PE | `msvc` (default) | Yes | Native exception handling |
+| `macos-arm64` | `macos` | `ARM64` | Mach-O | `libsystem` (default) | Yes | Native unit tests and [documentation examples](../examples/index.md) |
 
-The columns have the following meaning.
+CMake registers a `qxc_check_test.<target>` case for 12 targets. These cases
+run the frontend and enabled static tests. The command below checks all 15
+targets, including `linux-arm32`, `linux-riscv32` and `linux-riscv64`.
 
-- **Checked by CTest.** The compiler build registers one CTest case named
-  `qxc_check_test.<target>` for each of twelve targets. Each case runs
-  `qxc check` on the test bundle, which evaluates every frontend stage and the
-  enabled static tests of the target. The cases perform no code generation.
-  `linux-arm32`, `linux-riscv32`, and `linux-riscv64` have no such case.
-- **Unit-test suite.** The target has an output of type `unit_test_suite`. The
-  suite is an executable that runs the `UNIT_TEST` and `DUAL_TEST`
-  declarations of the selected modules.
-- **Recorded execution.** The column states the evidence in the repository
-  that a generated executable for the target has run.
+```sh
+qxc check quxlang/tests/testdata/testbundle
+```
 
-No automated test in the repository executes a generated executable. The
-project rules require a contributor to run the unit-test suite of the host
-platform and to confirm that the complete bundle compiles for every target
-before a change is complete. The
-[Exception Handling reference](../reference/exceptions.md#constant-evaluation-and-native-support)
-lists the targets with validated native unwinding. Both Linux x64 suites ran
-natively. The other recorded Linux and BSD unit-test runs used QEMU system
-emulation. Each guest ran
-the generated test executable with its own kernel and loopback network
-interface. The x86, ARM32 and RISC-V 32-bit executables ran under the
-compatibility modes of the corresponding 64-bit kernels.
+The **Recorded execution** column summarizes runs documented in the
+repository. The [Exception Handling reference](../reference/exceptions.md#constant-evaluation-and-native-support)
+records native unwinding on all 15 targets. The Windows entry covers that
+feature. The macOS test audit in `doc/testing-audit.md` also records native
+unit tests. The [example verification script](../examples/index.md#verification-of-all-examples)
+builds and runs examples on macOS ARM64, Linux x64 and Linux ARM64.
+
+Both Linux x64 suites ran natively. The other recorded Linux and BSD
+unit-test runs used QEMU system emulation. Each guest ran the generated test
+executable with its own kernel and loopback network interface. The x86, ARM32
+and RISC-V 32-bit executables ran in the compatibility modes of the
+corresponding 64-bit kernels. On Linux, [conditional skips](known-issues.md#conditional-skips)
+can limit io_uring coverage.
 
 ## Configured outputs
 
@@ -65,12 +57,15 @@ The command `qxc build quxlang/tests/testdata/testbundle tmp/tests macos-arm64`
 writes the suite to `tmp/tests/output/macos-arm64/test_suite`. The same naming
 rule applies to every target, including `windows-x64`.
 
-The RISC-V unit-test suites select the modules `RUNTIME`, `std`, `system`,
-`posix`, `io`, `compress`, `png`, `dynamic`, `xdl`, `net`, `crypto`, `tls`, `quic`,
-`http`, `protobuf`, `grpc`, `json`, `xml` and `tests`.
+The `linux-riscv32` and `linux-riscv64` suites explicitly select the
+[30 standard and supporting modules](standard-modules.md#modules) and
+`tests`. The other suites select all mapped modules, including the
+`foolib` and `barlib` fixtures. The selection controls which `UNIT_TEST` and
+`DUAL_TEST` declarations the generated suite collects.
 
 The program bundle at `quxlang/tests/testdata/programs` contains the standalone
-executables and the two RISC-V Release suites. The benchmark bundle at
+executables and two RISC-V `tests.release` suites. Each Release suite selects
+21 modules through its own `test_modules` list. The benchmark bundle at
 `quxlang/benchmarks/suite` contains the Release benchmark outputs. The
 `quxlang/run_bundle.sh` script assembles each bundle with the shared modules
 and invokes the compiler selected by `QXC`, which defaults to `qxc` on the
@@ -107,30 +102,37 @@ working executable.
 | --- | --- | --- | --- |
 | `platform` | `linux`, `windows`, `macos`, `freebsd`, `openbsd`, `jvm` | `linux`, `windows`, `macos`, `freebsd`, `openbsd` | `jvm` selects the [experimental Cortado backend](backends.md#cortado-backend). |
 | `cpu` | `x64`, `x86`, `ARM32`, `ARM64`, `RISCV32`, `RISCV64`, `z_arch`, `POWERPC64LE`, `SPARC64`, `LOONGARCH64`, `jvm` | All native values on `linux`, `x64` on `windows`, `freebsd` and `openbsd`, and `ARM64` on `macos` | Other platform and CPU pairs are not built by the test bundle. |
-| `binary` | `elf`, `macho`, `pe`, `wasm` | `elf`, `macho`, `pe`, each as the platform default | `wasm` is reserved: the LLVM backend has no target triple or unwind format for the value. |
+| `binary` | `elf`, `macho`, `pe`, `wasm` | `elf`, `macho`, `pe`, each as the platform default | The LLVM backend has no target triple or unwind format for `wasm`. |
 | `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, `freestanding` | `static` and `glibc` on `linux`, `msvc` on `windows`, `libsystem` on `macos` and `bsd_libc` on both BSD platforms | `musl`, `bionic`, `ucrt`, `cygwin`, and `freestanding` are accepted and set the corresponding `ENVIRONMENT_IS_*` predicate. The test bundle and the standard modules contain no support for them. |
 | `backend` | `llvm`, `experimental_cortado` | `llvm` | `experimental_cortado` is [Experimental](backends.md#cortado-backend). |
 
+The loader requires x64, ELF and `bsd_libc` for FreeBSD and OpenBSD.
+Only those platforms accept `bsd_libc`. The `POWERPC64LE`, `SPARC64` and
+`LOONGARCH64` CPUs require Linux, ELF and the `static` environment.
+The JVM target rejects `binary`, `environment` and `steppings`.
+
 The LLVM backend links ELF executables for Linux, FreeBSD and OpenBSD,
-Mach-O executables for macOS, and PE executables for Windows. Every other
-platform and binary-format pair is rejected with the diagnostic
-`LLVM output kind is not supported`.
+Mach-O executables for macOS, and PE executables for Windows.
 
 ## Notes for each target family
 
 ### Linux x64 and x86
 
 The `static` environment produces statically linked executables that issue
-system calls directly. The `glibc` environment produces dynamically linked
-executables. The ELF linker contains a dynamic-loader path for x64, x86, and
-ARM64 and resolves the Linux library name `glibc`. The test bundle builds the
-`glibc` environment for x64 only, and the `posix` module declares its glibc
-mutex interface for x64 only.
+system calls directly. In the `glibc` environment the ELF linker resolves the
+library name `glibc` to `libc.so.6`. ELF dynamic imports require x64. The
+test bundle configures `glibc` on x64, where the `posix` module supplies
+the native mutex interface.
 
 The x86 suite checks 64-bit rotation cycles and atomic read-modify-write
 operations on signed and unsigned 64-bit operands.
 
 ### Linux ARM64
+
+The runtime reads `AT_HWCAP` to detect Advanced SIMD and the combined AES
+and polynomial multiplication capability. The `offscreen` program uses
+[`xdl`](../standard-modules/xdl/index.md) to load a graphics driver on
+static Linux ARM64 and x64.
 
 The optional `quxlang_static_gtests` CTest executable, which registers each
 static test of the `tests` module as an individual test case, evaluates the
@@ -159,8 +161,7 @@ conventions, and disables linker relaxation. A stepping that disables a
 required extension is rejected.
 
 Both targets passed the Quick and Release unit-test suites under Linux
-in QEMU. Hardware execution remains unverified. CTest does not check
-either target.
+in QEMU. The repository records no RISC-V hardware run.
 
 ### Linux z/Architecture
 
@@ -186,6 +187,10 @@ host can pass the segment size to the host kernel in guest byte order.
 
 The x64 targets link against the native runtime libraries. The compiler builds
 the dynamic symbol tables and program headers without a host sysroot.
+The logical [import names](../reference/external-procedures.md#freebsd-and-openbsd-library-identities)
+`libc` and `pthread` select the C and thread libraries in the table.
+FreeBSD accepts versioned and unversioned imports. OpenBSD requires
+unversioned imports.
 
 | Target | ELF interpreter | C library | Thread library |
 | --- | --- | --- | --- |
@@ -217,10 +222,9 @@ PE linker accepts x86, x64, and ARM64 machine types. The runtime module in the
 test bundle supplies the `PROGRAM_START` and `CHECK_STACK` assembly procedures
 for x64 only, so x64 is the only Windows CPU with a complete startup path.
 
-Windows executables are produced by cross-compilation. The Reference states
-that Windows execution remains unverified. The PE linker rejects optional
-imports (`Optional Windows imports are not supported by static PE import
-tables`).
+The PE linker requires all static imports and rejects `OPTIONAL` imports.
+The runtime uses the Quxlang unwinder for native exceptions. It does not
+translate Windows structured exceptions.
 
 ### macOS ARM64
 
@@ -241,24 +245,24 @@ A target with `platform: jvm` or `cpu: jvm` selects the Cortado backend, which
 generates an executable JAR file. The test bundle configures no JVM target.
 [Backends](backends.md#cortado-backend) describes the status of the backend.
 
-## Planned platforms and CPUs
+## Planned platforms and reserved formats
 
-The home page states the following intentions. The repository contains no
-implementation of any item in this table.
+The [home page](../index.md#development-status) lists planned platforms.
+The configuration loader also recognizes the WebAssembly binary format.
 
 | Item | Kind | Status |
 | --- | --- | --- |
 | GNU Hurd and other open-source operating systems | Platform | Planned |
-| WebAssembly | Binary format | Reserved syntax. The `binary: wasm` value and the `BINARY_WASM` predicate exist; the LLVM backend rejects the format. |
+| WebAssembly | Binary format | The loader accepts `binary: wasm` and the compiler implements `BINARY_WASM`. Native code generation rejects the format. |
 
 ## Output kinds
 
 | Output `type` | Status | Notes |
 | --- | --- | --- |
-| `executable` | Implemented | Linked for Linux ELF, macOS Mach-O, and Windows PE. |
-| `unit_test_suite` | Implemented | Built for every target in the test bundle. |
-| `benchmark_suite` | Implemented | Built by the benchmark bundle for `linux-x64` and `macos-arm64`. |
-| `benchmark_executable` | Implemented | Built by the benchmark bundle for `linux-x64` and `macos-arm64`. |
+| `executable` | Implemented | The native linkers support Linux, FreeBSD and OpenBSD ELF, macOS Mach-O and Windows PE. Cortado produces an executable JAR. |
+| `unit_test_suite` | Implemented | Every test bundle target defines a suite. |
+| `benchmark_suite` | Implemented | The benchmark bundle selects modules with `benchmark_modules` on `linux-x64` and `macos-arm64`. |
+| `benchmark_executable` | Implemented | Each output selects one declaration with `benchmark` on `linux-x64` or `macos-arm64`. |
 | `shared_library` | Reserved syntax | The configuration loader accepts the value. The LLVM backend rejects the output with `LLVM output kind is not supported`. |
 | `static_library` | Reserved syntax | Same behavior as `shared_library`. |
 | `image` | Reserved syntax | Same behavior as `shared_library`. |
@@ -270,11 +274,12 @@ benchmark bundle. The Reference does not specify them.
 ## Unwind formats
 
 The compiler selects the DWARF `.eh_frame` unwind format for every ELF,
-Mach-O, and PE target. `UNWIND_FORMAT_IS_DWARF_EH_FRAME` is therefore `TRUE` on
+Mach-O and PE target, including builds without [source debug information](backends.md#build-types).
+`UNWIND_FORMAT_IS_DWARF_EH_FRAME` is therefore `TRUE` on
 every such target, and the predicates `UNWIND_FORMAT_IS_NONE`,
 `UNWIND_FORMAT_IS_ARM_EHABI`, `UNWIND_FORMAT_IS_WINDOWS_SEH`,
 `UNWIND_FORMAT_IS_SJLJ`, and `UNWIND_FORMAT_IS_WASM` are `FALSE`. No unwind
-format is defined for the `wasm` binary format or for a JVM target; evaluation
+format is defined for the `wasm` binary format or for a JVM target. Evaluation
 of an unwind-format predicate on such a target is a compiler error.
 
 ## Compiler host platforms

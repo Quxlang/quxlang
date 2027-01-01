@@ -1,9 +1,8 @@
 # Backends
 
 A backend translates the compiler's intermediate representation into an
-output artifact. The compiler contains two backends. The `backend` key of a
-target selects one of them; the
-[`qxcbuild.yml` reference](../reference/qxcbuild-file.md) specifies the key.
+output artifact. The [`backend` key](../reference/qxcbuild-file.md#target-identity)
+selects the backend for a target.
 
 | Backend | `backend` value | Output | Status |
 | --- | --- | --- | --- |
@@ -18,34 +17,59 @@ backend on a native target.
 
 ## LLVM backend
 
-The LLVM backend generates machine code through LLVM and links the result
-with linkers that are part of the compiler: an ELF linker, a Mach-O linker,
-and a PE linker.
+The LLVM backend generates native machine code. QXC supplies its own ELF,
+Mach-O and PE linkers.
 [Targets](targets.md) lists the supported platform and CPU combinations.
 
-The native exception runtime is the Quxlang unwinder in the runtime module.
-The runtime does not depend on libunwind or libgcc.
+The Quxlang unwinder uses [DWARF frame descriptions](targets.md#unwind-formats)
+in every native build. The linker sorts the descriptions by instruction
+address. The runtime uses binary search or, on x64 with SSE4.2 and ARM64
+with Advanced SIMD, an [eight-way index](../reference/exceptions.md#native-frame-lookup).
+The unwinder does not depend on libunwind or libgcc.
 
 ### Build types
 
-The `build_type` key accepts ten names. Names ignore ASCII case and
-underscores.
+The effective LLVM `build_type` selects the optimization level, source debug
+information and [policy defaults](../reference/compilation-policies.md#output-configuration).
+Build type names ignore ASCII case and underscores. The **Checks** column
+covers assertions, invariants, bounds and overflow. An output can override
+each policy independently.
 
-| Build type | Assertions, bounds checks, and overflow checks | `UNIMPLEMENTED` panics |
-| --- | --- | --- |
-| `Development` (default), `Debug`, `DebugOpt`, `DebugCompact`, `DebugCompactOpt` | Enabled | Enabled |
-| `Quick`, `Compact`, `CompactOpt` | Disabled | Enabled |
-| `Release`, `ReleaseDbgSym` | Disabled | Disabled |
+| Build type | LLVM optimization | DWARF 5 debug information | Checks | `UNIMPLEMENTED` panics |
+| --- | --- | --- | --- | --- |
+| `Development` (default) | `O1` | Yes | Enabled | Enabled |
+| `Debug` | None | Yes | Enabled | Enabled |
+| `DebugOpt` | `O1` | Yes | Enabled | Enabled |
+| `DebugCompact` | `Oz` | Yes | Enabled | Enabled |
+| `DebugCompactOpt` | `Os` | Yes | Enabled | Enabled |
+| `Quick` | `O1` | No | Disabled | Enabled |
+| `Compact` | `Oz` | No | Disabled | Enabled |
+| `CompactOpt` | `Os` | No | Disabled | Enabled |
+| `Release` | `O3` with full LTO | No | Disabled | Disabled |
+| `ReleaseDbgSym` | `O3` with full LTO | Yes | Disabled | Disabled |
 
-The [Compilation Policies](../reference/compilation-policies.md) reference
-specifies the policies and their overrides. The LLVM backend optimizes each
-procedure before linking the component for `Development`, `Release`, and
-`ReleaseDbgSym` outputs. `Development` uses `O1` for both stages.
-`Release` and `ReleaseDbgSym` use `O3` with full LTO on the linked component.
+`Debug` and `Quick` emit independent procedure objects. `Development`,
+`Release` and `ReleaseDbgSym` optimize each procedure before optimizing the
+linked component. All build types use the same
+[aliasing rules](../reference/external-memory.md#aliasing-and-lifetime).
 
 The test bundle uses the default `Development` build type for every target.
 The [program bundle](targets.md#configured-outputs) also exercises `Debug`,
 `Quick`, and `Release`. The benchmark bundle uses `Release`.
+
+### Source debugging
+
+The native linkers preserve [DWARF 5 debug information](../reference/compiler-output.md#source-debugging)
+in ELF, Mach-O and PE executables for the build types indicated above.
+The compiler records bundle-relative source paths, function signatures,
+parameters, local and global variables, lexical scopes and field offsets.
+Optimization can leave a variable without a recoverable value at a given
+instruction.
+
+The compiler test `linked_debug_executable_describes_source_variables_and_scopes`
+inspects the linked DWARF records in a Linux x64 `Debug` executable.
+The [`--debug-compile-output` option](../reference/compiler-output.md#debug-compiler-artifacts)
+writes intermediate compiler artifacts separately.
 
 ### Restrictions of the LLVM backend
 
@@ -55,6 +79,8 @@ The [program bundle](targets.md#configured-outputs) also exercises `Debug`,
 | Atomic storage width | Atomic operations require the storage width to fit the largest atomic width that the target CPU supports. Wider atomic storage is not implemented. | [Atomics](../reference/atomics.md) |
 | Hardware square root | The backend substitutes a hardware instruction for binary32 with x86 SSE, binary64 with x86 SSE2, and binary32 or binary64 on ARM64, PowerPC64, SPARC V9, LoongArch64 and RISC-V with the corresponding floating-point instructions. Other configurations call the runtime-module implementation. | [Runtime Module Contracts](../reference/runtime-module-contracts.md) |
 | Calling conventions of external procedures | The backend accepts `DEFAULT`, `CCALL`, and `STDCALL`. | [External Procedures](../reference/external-procedures.md) |
+| Dynamic imports | The ELF linker requires x64 with `glibc` or `bsd_libc`. OpenBSD rejects symbol versions. The PE linker rejects optional imports. | [Targets](targets.md#notes-for-each-target-family) |
+| Asynchronous dispatch | The compiler rejects dynamic dispatch through asynchronous virtual, interface and generic slots. | [Execution modes](../reference/functions-and-parameters.md#execution-modes) |
 | Foreign exceptions | Propagation covers frames of the generated executable. Translation of C++ or SEH exceptions and unwinding through external shared libraries are not implemented. | [Exception Handling](../reference/exceptions.md) |
 | Inline assembly functions | `ASM_INLINE_FUNCTION` is parsed and rejected (`ASM_INLINE_FUNCTION backend support is not implemented`). | [Assembly Procedures](../reference/assembly-procedures.md) |
 
@@ -64,58 +90,39 @@ The Cortado backend translates the intermediate representation into JVM
 bytecode and writes one JAR file with a `Main-Class` manifest entry. The
 resulting file runs with `java -jar <file>`.
 
-The backend is Experimental:
+The loader accepts `experimental_cortado` and rejects `cortado`. The compiler
+tests cover backend selection, option validation, contradictory JVM and
+native settings, and layout queries on a layoutless target.
 
-- The configuration value is `experimental_cortado`. The loader rejects the
-  value `cortado`.
-- The test bundle configures no JVM target. The source modules `jvm_interop`
-  and `jvm_failure` remain in the bundle, and no target maps them.
-- The C++ test suite of the compiler exercises the backend in two respects
-  only: rejection of contradictory JVM and native configuration, and
-  diagnosis of layout operations on a layoutless target.
-- 320 test declarations in the test bundle carry a `KNOWN_BROKEN_IF`
-  condition that is `TRUE` on a Cortado target.
-  [Known Issues](known-issues.md#tests-annotated-for-the-cortado-backend)
-  lists them. Because no JVM target is configured, these annotations are not
-  revalidated when the test bundle changes.
-- The JVM target was removed from the bundle configuration on 2026-10-26.
-  The coroutine tests were added after that date and carry no Cortado
-  annotation. Coroutine behavior on the Cortado backend is unverified.
+The test bundle maps neither `jvm_interop` nor `jvm_failure` to a target.
+Its [JVM test annotations](known-issues.md#tests-annotated-for-the-cortado-backend)
+identify disabled declarations. The configured suites provide no JVM
+execution coverage, including for coroutines.
 
 ### Options
 
 `backend_cortado_options` accepts one key, `mode`, with the values `standard`
-(the default) and `address_sanitizer`. The backend source contains no
-optimization pass and does not consult the build type.
+(the default) and `address_sanitizer`. The build type sets compilation
+policy defaults. Cortado applies no build-type-specific optimization.
 
 ### Performance
 
-The home page and the `qxcbuild.yml` reference state the following
-characteristics. The repository contains no benchmark that measures them.
-
-- The translation from the intermediate representation to JVM bytecode
-  applies no optimization and no escape analysis.
-- Generated JVM code is approximately 100 times slower than native code.
-- The principal cause is the emulation of totally ordered pointers and
-  pointer arithmetic, which the JVM does not provide.
-
-For comparison, the README states that `Release` native code is competitive
-with GCC and Clang at `-O2`.
+Cortado emulates pointer arithmetic and total pointer ordering in JVM
+bytecode. The [home page](../index.md#development-status) describes the
+cost of this representation. The [benchmark bundle](targets.md#configured-outputs)
+contains only native targets.
 
 ## Layoutless targets
 
 A layoutless target has no source-visible byte layout for types whose
 representation the managed runtime controls. The JVM is the only layoutless
-CPU: `ARCH_IS_LAYOUTLESS` is `TRUE` exactly when `ARCH_IS_JVM` is `TRUE`.
+CPU. `ARCH_IS_LAYOUTLESS` is `TRUE` exactly when `ARCH_IS_JVM` is `TRUE`.
 The [Backends and Layout](../reference/backends-and-layout.md) reference
 specifies the layout queries.
 
 ## Feature availability by backend
 
-The table lists every language feature for which the Reference, the compiler
-source, or a C++ compiler test identifies a difference between the backends.
-A feature that the table omits has no documented difference; the absence of an
-entry does not establish that the feature works on the Cortado backend.
+The table summarizes documented differences between the backends.
 
 | Feature | LLVM | Cortado | Reference |
 | --- | --- | --- | --- |
@@ -135,6 +142,7 @@ entry does not establish that the feature works on the Cortado backend.
 | GC pointers (`~>T`) and `EXTERN_TYPE` | Not used by any native declaration in the test bundle | Implemented for pointers to `EXTERN_TYPE` declarations | [External Types](../reference/external-types.md), [Pointers](../reference/pointers.md) |
 | `EXTERN_PROCEDURE` calling conventions | `CCALL`, `STDCALL` | `JVM_STATIC`, `JVM_VIRTUAL`, `JVM_INTERFACE`, `JVM_CONSTRUCTOR`, `JVM_GETFIELD`, `JVM_PUTFIELD`, `JVM_GETSTATIC`, `JVM_PUTSTATIC` | [External Procedures](../reference/external-procedures.md#jvm-call-conventions) |
 | CPU steppings and `HAVE_*` capability queries | Implemented | Steppings are rejected in the target configuration | [CPU Capabilities and Steppings](../reference/cpu-capabilities-and-steppings.md) |
+| `HINT_CODE_ALIGN` | The backend applies function entry alignment and requests loop alignment. | The backend ignores placement hints. | [Function entry alignment](../reference/functions-and-parameters.md#function-entry-alignment) |
 | `binary` and `environment` target keys | Accepted | Rejected in the target configuration | [`qxcbuild.yml`](../reference/qxcbuild-file.md#target-identity) |
 | Optimization by build type | Implemented | Not implemented | [`qxcbuild.yml`](../reference/qxcbuild-file.md#backend-modes) |
 | Integer, enum, and flagset widths | Arbitrary widths accepted by the language | Widths beyond the index limit of `java.math.BigInteger` are rejected | [Primitive Types and Literals](../reference/primitive-types-and-literals.md) |
