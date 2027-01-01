@@ -7,8 +7,8 @@ availability, and interactions between features. The
 throughout these pages.
 
 The [Overview](../overview/index.md) introduces the same topics through examples. The
-[Standard Modules Reference](../standard-modules/index.md) documents the `std`, `io`, and
-`net` modules. [Implementation Status](../status/index.md) records the forms that are
+[Standard Modules Reference](../standard-modules/index.md) documents the public declarations
+of the standard modules that accompany the compiler. [Implementation Status](../status/index.md) records the forms that are
 reserved, unimplemented, or restricted to particular targets.
 
 ## Source organization

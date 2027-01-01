@@ -54,8 +54,8 @@ IEEE predicates. [Build Options](build-options.md) and
 ## Related sections
 
 - The [Language Reference](../reference/index.md) specifies each feature completely.
-- The [Standard Modules Reference](../standard-modules/index.md) documents the `std`, `io`, and
-  `net` modules.
+- The [Standard Modules Reference](../standard-modules/index.md) documents the public
+  declarations of the standard modules that accompany the compiler.
 - [Example Programs](../examples/index.md) contains complete programs with their output.
 - [Implementation Status](../status/index.md) records the supported targets, backends, and
   features.

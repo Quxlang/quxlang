@@ -17,7 +17,7 @@ specifies its syntax and semantics.
 | [Downloads](downloads/index.md) | Prebuilt compilers, standard modules, and source code by version |
 | [Overview](overview/index.md) | An example-oriented introduction to each language feature, beginning with [Getting Started](overview/getting-started.md) and a [first program](overview/first-program.md) |
 | [Language Reference](reference/index.md) | The complete rules for syntax, semantics, failure conditions, and target restrictions |
-| [Standard Modules Reference](standard-modules/index.md) | The public declarations of the `std`, `io`, and `net` modules |
+| [Standard Modules Reference](standard-modules/index.md) | The public declarations of the standard modules that accompany the compiler |
 | [Example Programs](examples/index.md) | Complete programs with their output, each built and run by the documentation verification script |
 | [Implementation Status](status/index.md) | Supported targets and backends, feature status, and known issues |
 | [Philosophy](philosophy/index.md) | The design goals behind determinism, value semantics, safety boundaries, and control flow |
