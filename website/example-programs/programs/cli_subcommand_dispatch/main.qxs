@@ -1,0 +1,36 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT cli;
+IMPORT io;
+IMPORT std;
+
+::main FUNCTION(): I32
+{
+  VAR tool cli::parser :(@program "pkgtool", @description "Build and package utility.");
+  tool.add_option(@name "verbose", @short_name 'v', @repeatable TRUE, @description "Increase log detail.");
+
+  VAR build_cmd cli::parser :(@program "build", @description "Compile a target.");
+  build_cmd.add_option(@name "jobs", @short_name 'j', @kind cli::kind::unsigned_integer,
+    @description "Parallel worker count.");
+  build_cmd.add_positional(@name "target", @description "Target name.");
+  tool.add_command(MOVE(build_cmd));
+
+  VAR tokens [4]std::string_view :["-vv", "build", "--jobs=8", "release"];
+  VAR parsed := tool.parse(@arguments tokens);
+  io::printfln#("command: {name}")(@name parsed.commands[0]);
+  io::printfln#("verbosity: {level}")(@level parsed.count("verbose"));
+  io::printfln#("jobs: {jobs}")(@jobs parsed.get#U64("jobs"));
+  io::printfln#("target: {target}")(@target parsed.get#std::string("target"));
+
+  VAR bad_tokens [2]std::string_view :["build", "--unknown"];
+  TRY {
+    VAR rejected := tool.parse(@arguments bad_tokens);
+    io::printfln#("parsed {count}")(@count rejected.arguments.size());
+  } CATCH failure CONST& cli::error {
+    IF (failure.code == cli::error_code::unknown_option) {
+      io::printfln#("rejected unknown option {name} at token {index}")(
+        @name failure.name, @index failure.index);
+    }
+  }
+  RETURN 0;
+}

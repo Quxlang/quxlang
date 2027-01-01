@@ -43,17 +43,24 @@ runs it, and compares its standard output with the recorded output.
 | [Large byte-rate quotient](average-byte-rate.md) | `std::big_integer` division, typed exceptions |
 | [Parallel event total under a mutex](parallel-event-total.md) | `std::thread`, `std::thin_mutex`, capture lists |
 | [Buffered measurement report on standard output](buffered-measurement-report.md) | `io::buffered_writer`, `io::file_ref`, `io::buffer_ref` |
+| [JSON order summary](json-order-summary.md) | `json::document`, `json::writer`, `io::byte_writer`, `json::error` |
+| [Sales report from quoted CSV records](csv-sales-report.md) | `csv::reader`, `csv::writer`, `io::byte_reader`, `std::parse_integer` |
+| [Subcommand and option parsing](cli-subcommand-dispatch.md) | `cli::parser`, subcommands, typed options, `cli::error` |
+| [Schedule window and calendar arithmetic](time-schedule-window.md) | `time::parse_rfc3339`, `time::parse_duration`, `time::calendar` |
+| [URI resolution and query decoding](uri-query-resolution.md) | `uri::resolve`, `uri::parse`, `uri::query_reader`, percent encoding |
 
 ## Example bundle
 
-The examples require `qxc` and the standard module sources from the same checkout.
-[Getting Started](../overview/getting-started.md) describes how to build `qxc`. The following
-commands, run from the root of the checkout, create a bundle that contains the standard modules
-and an empty application module.
+The examples require `qxc` and the matching standard module sources. Prebuilt compiler binaries
+and the `quxlang-standard-modules-*.zip` archive are available on the
+[Downloads page](../downloads/index.md); extracting that archive in `example-bundle/` populates
+`example-bundle/modules/` directly. Alternatively, [Getting Started](../overview/getting-started.md)
+describes how to build `qxc` from source, and the following commands, run from the root of the
+repository checkout, copy the standard modules into a new bundle.
 
 ```sh
 mkdir -p example-bundle/modules/app/sources
-for module in runtime system posix std io net; do
+for module in runtime system posix std time io cli csv json uri; do
   cp -R "quxlang/tests/testdata/testbundle/modules/$module" example-bundle/modules/
 done
 ```
@@ -63,7 +70,9 @@ defines the entry point `::main`, so the application module contains one example
 time.
 
 The following `example-bundle/qxcbuild.yml` file defines a Linux x86-64 target. For macOS on
-Apple silicon, the `platform` value is `macos` and the `cpu` value is `ARM64`.
+Apple silicon, the `platform` value is `macos` and the `cpu` value is `ARM64`. For Windows on
+x86-64, the `platform` value is `windows`, the `cpu` value is `x64`, and the output key is
+`app.exe`.
 
 ```yaml
 targets:
@@ -76,8 +85,12 @@ targets:
       system: {source: system}
       posix: {source: posix}
       std: {source: std}
+      time: {source: time}
       io: {source: io}
-      net: {source: net}
+      cli: {source: cli}
+      csv: {source: csv}
+      json: {source: json}
+      uri: {source: uri}
       app: {source: app}
 
 outputs:

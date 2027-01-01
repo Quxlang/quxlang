@@ -1,0 +1,34 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT std;
+IMPORT uri;
+
+::main FUNCTION(): I32
+{
+  VAR resolved := uri::resolve(
+    @base "https://docs.example.org/v1/guides/intro",
+    @reference "../api/items%20list?filter=status+open&tag=c%2B%2B#top");
+  io::printfln#("resolved: {uri}")(@uri resolved);
+
+  VAR parsed := uri::parse(resolved);
+  io::printfln#("scheme: {scheme}")(@scheme parsed.scheme);
+  io::printfln#("host: {host}")(@host parsed.authority.value().host);
+  io::printfln#("decoded path: {path}")(@path uri::percent_decode(parsed.path));
+  io::printfln#("fragment: {fragment}")(@fragment parsed.fragment.value());
+
+  VAR query uri::query_reader :(@query parsed.query.value());
+  LOOP DO {
+    VAR next := query.next();
+    UNLESS (next.has_value()) {
+      BREAK;
+    }
+    VAR field := next.value();
+    VAR decoded_value := uri::percent_decode(@ARG field.value.value(), @form TRUE);
+    io::printfln#("param {name} = {value}")(@name field.name, @value decoded_value);
+  }
+
+  VAR encoded := uri::percent_encode(@ARG "fast & deterministic", @component uri::component::form);
+  io::printfln#("form encoded: {value}")(@value encoded);
+  RETURN 0;
+}

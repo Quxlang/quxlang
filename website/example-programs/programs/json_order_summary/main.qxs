@@ -1,0 +1,51 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT json;
+IMPORT std;
+
+::main FUNCTION(): I32
+{
+  VAR payload STRING_CONSTANT :=
+    "{\"order\":\"A-104\",\"items\":[{\"sku\":\"R1\",\"qty\":3,\"price\":120},{\"sku\":\"C4\",\"qty\":5,\"price\":45}]}";
+  VAR document json::document :(@input payload);
+
+  VAR order_id := document.string(document.member(@object 0, @name "order"));
+  VAR items := document.member(@object 0, @name "items");
+  VAR entry := items + 1;
+  VAR total_units I64 := 0;
+  VAR subtotal I64 := 0;
+
+  LOOP WHILE (entry < document.after(items)) DO {
+    VAR sku := document.string(document.member(@object entry, @name "sku"));
+    VAR sku_view std::string_view :(@data sku.data, @size sku.size);
+    VAR qty := document.integer(document.member(@object entry, @name "qty"));
+    VAR price := document.integer(document.member(@object entry, @name "price"));
+    total_units := total_units +? qty;
+    subtotal := subtotal +? (qty *? price);
+    io::printfln#("item {sku}: {qty} x {price}")(@sku sku_view, @qty qty, @price price);
+    entry := document.after(entry);
+  }
+
+  TRY {
+    VAR missing := document.member(@object 0, @name "coupon");
+    io::printfln#("coupon index: {index}")(@index missing);
+  } CATCH failure CONST& json::error {
+    IF (failure == json::error::missing_key) {
+      io::println("coupon: absent");
+    }
+  }
+
+  VAR encoded io::byte_writer;
+  VAR writer json::writer :(@output encoded);
+  writer.begin_object();
+  writer.member#("order")(order_id);
+  writer.member#("units")(total_units);
+  writer.member#("subtotal")(subtotal);
+  writer.end();
+  writer.finish();
+
+  VAR view std::string_view :(@data encoded.bytes().data, @size encoded.bytes().size);
+  io::printfln#("summary json: {json}")(@json view);
+  RETURN 0;
+}

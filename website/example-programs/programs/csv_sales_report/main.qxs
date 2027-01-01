@@ -1,0 +1,34 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT csv;
+IMPORT io;
+IMPORT std;
+
+::main FUNCTION(): I32
+{
+  VAR raw STRING_CONSTANT :=
+    "product,region,units\n\"Switch, 8-port\",North,12\n\"Cable \"\"Cat6\"\"\",South,25\nRouter,North,7\n";
+  VAR input io::byte_reader :(@input raw);
+  VAR reader csv::reader;
+  VAR row csv::row;
+  VAR output io::byte_writer;
+  VAR writer csv::writer :(@delimiter ';', @crlf FALSE);
+
+  VAR record_count SZ := 0;
+  VAR total_units I64 := 0;
+  LOOP WHILE (reader.read(@input input, @row row)) DO {
+    writer.write(@row row, @output output);
+    IF (record_count > 0) {
+      VAR units := std::parse_integer#I64(row[2]);
+      total_units := total_units +? units;
+      io::printfln#("{name} ({region}): {units}")(@name row[0], @region row[1], @units units);
+    }
+    record_count++;
+  }
+
+  io::printfln#("total units: {total}")(@total total_units);
+  io::println("semicolon export:");
+  VAR exported std::string_view :(@data output.bytes().data, @size output.bytes().size);
+  io::print(exported);
+  RETURN 0;
+}

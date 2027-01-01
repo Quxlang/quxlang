@@ -1,0 +1,25 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT io;
+IMPORT time;
+
+::main FUNCTION(): I32
+{
+  VAR start := time::parse_rfc3339("2026-03-15T14:30:00+02:00");
+  VAR window := time::parse_duration("2h15m30s");
+  VAR end := start + window;
+
+  io::printfln#("start utc: {text}")(@text time::format_rfc3339(start));
+  io::printfln#("window: {text} ({seconds}s)")(
+    @text time::format_duration(window), @seconds window.total_seconds());
+  io::printfln#("end utc: {text}")(@text time::format_rfc3339(end));
+
+  VAR billing_date := time::calendar::parse_date("2026-01-31");
+  VAR next_month := billing_date.add_months(1);
+  VAR week := time::calendar::iso_week(next_month);
+  io::printfln#("billing start: {date}")(@date time::calendar::format_date(billing_date));
+  io::printfln#("next month: {date} (ISO week {week}, weekday {day} of {year})")(
+    @date time::calendar::format_date(next_month),
+    @year week.year, @week week.week, @day week.weekday);
+  RETURN 0;
+}
