@@ -35,6 +35,7 @@ targets:
     platform: linux
     cpu: x64
     backend: llvm
+    build_type: Release
     modules:
       RUNTIME:
         source: runtime
@@ -47,8 +48,6 @@ outputs:
     target: linux-x64
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Release
 ```
 
 The target name is `linux-x64`. Its logical `app`, `std`, and `RUNTIME` modules

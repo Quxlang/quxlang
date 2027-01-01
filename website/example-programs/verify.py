@@ -75,15 +75,14 @@ def main() -> int:
 
     lines = ["targets:", "  native:"]
     lines += ["    " + line for line in HOST_TARGETS[host]]
-    lines += ["    backend: llvm", "    modules:"]
+    lines += ["    backend: llvm", "    build_type: Release", "    modules:"]
     for module in STANDARD_MODULES:
         lines.append(f"      {LOGICAL_MODULE_NAMES.get(module, module)}: {{source: {module}}}")
     for program in selected_programs:
         lines.append(f"      {program}: {{source: {program}}}")
     lines.append("outputs:")
     for program in selected_programs:
-        lines += [f"  {program}:", "    target: native", "    type: executable", f"    main_module: {program}",
-                  "    backend_llvm_options:", "      build_type: Release"]
+        lines += [f"  {program}:", "    target: native", "    type: executable", f"    main_module: {program}"]
     (bundle_root / "qxcbuild.yml").write_text("\n".join(lines) + "\n")
 
     build = subprocess.run([str(qxc), "build", str(bundle_root), str(output_root)])

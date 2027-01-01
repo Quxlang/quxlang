@@ -80,6 +80,7 @@ targets:
     platform: linux
     cpu: x64
     backend: llvm
+    build_type: Release
     modules:
       RUNTIME: {source: runtime}
       system: {source: system}
@@ -98,8 +99,6 @@ outputs:
     target: native
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Release
 ```
 
 The following commands build and run the program. The output key `app` determines the artifact

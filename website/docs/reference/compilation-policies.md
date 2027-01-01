@@ -40,12 +40,19 @@ Boolean overrides appear under an output's `policies` mapping in
 `qxcbuild.yml`:
 
 ```yaml
+targets:
+  native:
+    platform: linux
+    cpu: x64
+    build_type: Release
+    modules:
+      RUNTIME: {source: runtime}
+      tests: {source: tests}
 outputs:
   app/tests:
     target: native
     type: unit_test_suite
     test_modules: [tests]
-    build_type: Release
     policies:
       policy_assert_enabled: true
       policy_invariant_checked: true
@@ -54,7 +61,7 @@ outputs:
       policy_unimplemented_panics: false
 ```
 
-The target `native` and module `tests` must be configured in the same bundle.
+The test suite inherits the `Release` build type from the `native` target.
 Unknown or repeated policy names are rejected.
 
 | Effective build type | Assertions, invariant checks, bounds, overflow checks | Unimplemented panics |

@@ -4,12 +4,19 @@ Compilation policies let each output choose assertion and safety checks.
 For example, a release test suite can retain bounds checks:
 
 ```yaml
+targets:
+  native:
+    platform: linux
+    cpu: x64
+    build_type: Release
+    modules:
+      RUNTIME: {source: runtime}
+      tests: {source: tests}
 outputs:
   app/tests:
     target: native
     type: unit_test_suite
     test_modules: [tests]
-    build_type: Release
     policies:
       policy_check_bounds: true
 ```

@@ -10,6 +10,7 @@ targets:
     cpu: x64
     environment: glibc
     backend: llvm
+    build_type: Release
     modules:
       RUNTIME:
         source: runtime
@@ -24,8 +25,6 @@ outputs:
     target: linux-x64
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Release
 ```
 
 The filename is exact. The loader does not search for alternate `.yaml` names
@@ -64,7 +63,7 @@ The current target-level keys are:
 | `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, or `freestanding` | Derived from `platform` |
 | `macho_config` | Mach-O metadata mapping with `minimum_os_version` | Minimum OS version `11.0.0`; valid only for Mach-O targets |
 | `backend` | `llvm` or `experimental_cortado` | `llvm` for native; `experimental_cortado` for JVM |
-| `backend_llvm_options` | `build_type` | Inherits the Quxlang build type |
+| [`backend_llvm_options`](#backend-modes) | Low-level LLVM override for `build_type` | Inherits the Quxlang build type |
 | `backend_cortado_options` | Cortado defaults for the target | `mode: standard` |
 | `unimplemented_compiles` | Boolean permission to generate `UNIMPLEMENTED` | `true` |
 | `build_type` | Named build type; see [Compilation Policies](compilation-policies.md) | `Development` |
@@ -225,7 +224,7 @@ other than `::main#()`. `main_module` is valid only for an executable;
 set `main_functanoid`.
 
 Every output mapping requires `target` and `type` and accepts only `main_module`,
-`test_modules`, `main_functanoid`, `backend_llvm_options`, and
+`test_modules`, `main_functanoid`, [`backend_llvm_options`](#backend-modes),
 `backend_cortado_options`, `build_type`, and `policies` in addition to those fields. For an executable,
 `main_module` defaults to `main` and `main_functanoid` defaults to `::main#()`.
 For a unit-test suite, `test_modules: all` selects every logical module configured
@@ -253,15 +252,21 @@ and target references, are validated before target filtering.
 
 ## Backend modes
 
-Backend options can be defaults on the target or overrides on one output:
+!!! warning "LLVM build options do not enable frontend optimizations"
+    The target's `build_type` defaults to `Development`. Setting
+    `backend_llvm_options.build_type` does not change the frontend build type.
+    Setting `build_type: Release` directly on the target enables release
+    optimizations in both the frontend and LLVM.
+
+The target's `build_type` sets the default for all its outputs. In this
+configuration, the executable inherits `Debug` from the `linux-x64` target.
 
 ```yaml
 targets:
   linux-x64:
     platform: linux
     cpu: x64
-    backend_llvm_options:
-      build_type: Release
+    build_type: Debug
     modules:
       RUNTIME:
         source: runtime
@@ -272,11 +277,9 @@ outputs:
     target: linux-x64
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Debug
 ```
 
-The `backend_llvm_options` mapping accepts only `build_type`. All LLVM build
+The low-level `backend_llvm_options` mapping accepts only `build_type`. All LLVM build
 types apply the same [aliasing rules](external-memory.md#aliasing-and-lifetime).
 The `backend_cortado_options` mapping accepts `mode: standard` and
 `mode: address_sanitizer`. The source bundle specifies the backend options.
@@ -298,10 +301,11 @@ compiler invocation is documented on [Compiler output](compiler-output.md).
 
 ## Build types and policies
 
-`build_type` is accepted on targets and outputs, and within LLVM options.
-The effective LLVM build type determines native policy defaults. When an
-output's `build_type` conflicts with a target's explicit LLVM `build_type`,
-set `backend_llvm_options.build_type` on that output as well.
+The target's `build_type` defaults to `Development`. An explicit output
+`build_type` overrides the target's build type. For native outputs, an explicit
+LLVM build type takes precedence and determines the policy defaults. The
+compiler rejects a conflict between an output's `build_type` and the target's
+explicit LLVM build type unless the output also specifies an LLVM build type.
 
 Output `policies` contains Boolean overrides for `policy_assert_enabled`,
 `policy_check_bounds`, `policy_check_overflow`, and `policy_unimplemented_panics`.

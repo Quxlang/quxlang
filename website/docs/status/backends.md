@@ -29,6 +29,13 @@ The unwinder does not depend on libunwind or libgcc.
 
 ### Build types
 
+!!! warning "Frontend optimizations"
+    The target build type defaults to `Development`. Setting
+    [`backend_llvm_options.build_type`](../reference/qxcbuild-file.md#backend-modes)
+    does not enable frontend optimizations. For example, an LLVM override
+    alone leaves a default x64 target with one [CPU stepping](../reference/cpu-capabilities-and-steppings.md#stepping-configuration).
+    Setting `build_type: Release` on the target selects all four default x64 steppings.
+
 The effective LLVM `build_type` selects the optimization level, source debug
 information and [policy defaults](../reference/compilation-policies.md#output-configuration).
 Build type names ignore ASCII case and underscores. The **Checks** column

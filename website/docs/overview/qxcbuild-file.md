@@ -47,6 +47,7 @@ targets:
     platform: linux
     cpu: x64
     environment: glibc
+    build_type: Release
     modules:
       RUNTIME:
         source: runtime
@@ -61,16 +62,18 @@ outputs:
     target: linux-x64
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Release
   linux-x64/tests:
     target: linux-x64
     type: unit_test_suite
     test_modules: all
 ```
 
-Module `options` supply values for declarations made with `OPTION`. Output-level
-backend settings can override target defaults. A `unit_test_suite` collects the
+The executable and test suite both inherit `build_type: Release` from the
+`linux-x64` target. The default build type is `Development` when the target
+omits `build_type`.
+
+Module `options` supply values for declarations made with `OPTION`.
+A `unit_test_suite` collects the
 `UNIT_TEST` declarations from every logical module configured by its target when
 `test_modules` is `all` or omitted. An explicit list, such as
 `test_modules: [app, tests]`, limits collection to the named modules.

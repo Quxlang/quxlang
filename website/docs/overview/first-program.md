@@ -71,6 +71,7 @@ targets:
     platform: linux
     cpu: x64
     backend: llvm
+    build_type: Release
     modules:
       RUNTIME: {source: runtime}
       system: {source: system}
@@ -85,8 +86,6 @@ outputs:
     target: native
     type: executable
     main_module: app
-    backend_llvm_options:
-      build_type: Release
 ```
 
 The `targets` section defines compilation settings and maps each logical module name to a source
