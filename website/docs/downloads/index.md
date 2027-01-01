@@ -8,6 +8,8 @@ binaries, standard modules, and source code for that release.
     In general, we expect core language breaks to be minimal, but they will occur during
     beta releases.
 
+## Beta Releases
+
 | Version | Status | Compiler hosts |
 | --- | --- | --- |
 | [Beta 2026-12-31](beta-2026-12-31.md) | Latest beta | Linux x64, Linux ARM64, macOS ARM64, Windows x64 |
