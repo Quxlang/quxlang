@@ -29,6 +29,41 @@ PRIVATE(MODULE)
     RETURN native_path;
   }
 
+  DOC <$ Replaces the destination directory entry while open handles retain access to the old file. $>
+  ::rename_windows_entry INCLUDE_IF(OS_IS_WINDOWS) FUNCTION(@source CONST& std::dynarr#U16, @destination CONST& std::dynarr#U16)
+  {
+    VAR name_bytes := (destination.size() - 1) *? SIZEOF(U16);
+    VAR size := SIZEOF(system::windows::file_rename_information) +? name_bytes;
+    VAR storage std::dynarr#SZ;
+    storage.resize((size +? (SIZEOF(SZ) - 1)) / SIZEOF(SZ));
+    VAR address := IBC_GETADDR(@PTR storage[&0]);
+    VAR information := IBC_PUN#(IBC MUT->system::windows::file_rename_information)(@ADDR address);
+    information->.flags := 3; // FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS
+    information->.root_directory := NULL;
+    information->.name_length := name_bytes AS CHECKED U32;
+    VAR name := IBC_PUN#(IBC MUT=>>U16)(@ADDR IBC_GETADDR(@PTR information->.name[&0]));
+    LOOP VALUE(index SZ) FROM(0) UNTIL(destination.size()) DO {
+      name[index] := destination[index];
+    }
+
+    // DELETE access with FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT
+    // permits renaming directories and symbolic links themselves.
+    VAR handle := system::windows::create_file_w(@path source[&0], @desired_access 65536, @share_mode 7,
+      @security_attributes NULL, @creation_disposition 3, @flags 35651584, @template_file NULL);
+    VAR descriptor io_descriptor_ref :(@native_handle handle);
+    IF (descriptor.is_valid() == FALSE) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+    DEFER {
+      system::windows::close_handle(@handle handle);
+    }
+    VAR result := system::windows::set_file_information(@handle handle,
+      @information_class 22, @input address, @size size AS CHECKED U32); // FileRenameInfoEx
+    IF (result == 0) {
+      THROW filesystem_failure(@code system::windows::get_last_error());
+    }
+  }
+
   ::open_request INCLUDE_IF(OS_IS_WINDOWS) TEMPLATE(@access VALUE file_access) STRUCT
   {
     ::value_type ALIAS file;

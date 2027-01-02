@@ -20,12 +20,14 @@ def prepare(baseline, work):
     prepare_policies(baseline, work)
     shutil.copytree(baseline / 'bundle', work / 'baseline/bundle')
     source = Path(__file__).parent
+    target = (baseline / 'bundle/qxcbuild.yml').read_text().partition('outputs:')[0]
+    config = ''.join(line for line in target.splitlines(keepends=True) if not line.startswith('    build_type:'))
+    config += '    build_type: Release\noutputs:\n'
+    for output, benchmark in (('bulk', 'mixed_bulk'), ('lifetimes', 'lifetimes'), ('mixed', 'mixed_allocations')):
+        config += f'  {output}:\n    target: native\n    type: benchmark_executable\n    benchmark: "::{benchmark}"\n'
     for name in VARIANTS[:-1]:
         bundle = work / name / 'bundle'
         shutil.copyfile(source / 'modules/main/sources/mixed_bulk.qxs', bundle / 'modules/main/sources/mixed_bulk.qxs')
-        config = (bundle / 'qxcbuild.yml').read_text().split('outputs:')[0] + 'outputs:\n'
-        for output, benchmark in (('bulk', 'mixed_bulk'), ('lifetimes', 'lifetimes'), ('mixed', 'mixed_allocations')):
-            config += f'  {output}:\n    target: native\n    type: benchmark_executable\n    build_type: Release\n    benchmark: "::{benchmark}"\n'
         (bundle / 'qxcbuild.yml').write_text(config)
     (work / 'cpp').mkdir()
     for name in ('mixed_bulk.cpp', 'mixed_bulk.hpp', 'lifetimes.cpp', 'mixed_allocations.cpp', 'barriers.h', 'barriers.S'):

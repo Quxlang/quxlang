@@ -118,6 +118,21 @@ PRIVATE(MODULE)
       shutdown_socket(@handle .native_socket(), @direction direction);
     }
 
+    DOC <$ Requests interruption of both directions for an operation group.
+      The owner keeps the socket open until all pending operations complete. $>
+    .interrupt INCLUDE_IF(kind == socket_kind::connection) FUNCTION() CONST NOEXCEPT
+    {
+      TRY {
+        .shutdown(@direction shutdown_direction::both);
+      } CATCH closed CONST& error {
+        // The peer may have closed the connection before interruption.
+      }
+      STATIC_IF(OS_IS_WINDOWS) {
+        // Shutdown prevents new transfers. Pending overlapped transfers need cancellation.
+        native_socket_calls::cancel_io_ex(@handle .handle.native_handle(), @overlapped NULL);
+      }
+    }
+
     DOC <$ The connect function executes one synchronous connect operation. Socket failures throw net::error. $>
     .connect INCLUDE_IF(kind == socket_kind::connection) FUNCTION(@endpoint CONST& endpoint) CONST: VOID
     {

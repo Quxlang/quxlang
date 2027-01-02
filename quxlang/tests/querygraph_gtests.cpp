@@ -544,6 +544,7 @@ TEST(querygraph_queries, compiler_object_reference_mutability_matches_language_c
         {"MAIN_FUNCTION_ARRAY", quxlang::qualifier::constant},
         {"POST_DETECT_FUNCTION_ARRAY", quxlang::qualifier::constant},
         {"STEPPING_COUNT", quxlang::qualifier::constant},
+        {"FILE_NAMES", quxlang::qualifier::constant},
         {"UNIT_TEST_COUNT", quxlang::qualifier::constant},
         {"UNIT_TEST_NAMES", quxlang::qualifier::constant},
         {"UNIT_TEST_PROC", quxlang::qualifier::constant},

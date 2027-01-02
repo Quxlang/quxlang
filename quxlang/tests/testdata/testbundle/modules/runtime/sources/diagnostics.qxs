@@ -101,17 +101,37 @@ PRIVATE(MODULE)
   }
 }
 
+PRIVATE(MODULE)
+::write_check_failure FUNCTION(@heading STRING_CONSTANT, @expr STRING_CONSTANT, @file SZ, @line SZ, @tag CONST -> STRING_CONSTANT)
+{
+  write(@fd stdout, @msg heading);
+  IF (tag?? && tag->.BEGIN() != tag->.END()) {
+    write(@fd stdout, @msg ": ");
+    write(@fd stdout, @msg tag->);
+  } ELSE {
+    write(@fd stdout, @msg ".");
+  }
+  write(@fd stdout, @msg "\nFailed expression: ");
+  write(@fd stdout, @msg expr);
+  IF (line != 0) {
+    write(@fd stdout, @msg "\nFailed at: ./");
+    write(@fd stdout, @msg FILE_NAMES[file]);
+    write(@fd stdout, @msg ":");
+    write_decimal(@fd stdout, @value line);
+  } ELSE {
+    write(@fd stdout, @msg "\nFailed at: <unknown>");
+  }
+  write(@fd stdout, @msg "\n");
+}
+
 ::ASSERT_FAIL FUNCTION(@EXPR:expr STRING_CONSTANT, @FILE:file SZ, @LINE:line SZ, @COLUMN:column SZ, @TAG:tag CONST -> STRING_CONSTANT)
 {
-  IF (active_test.BEGIN()??)
-  {
-     write(@fd stdout, @msg "FAILED: ");
-     write(@fd stdout, @msg active_test);
-     write(@fd stdout, @msg "\n");
+  IF (active_test.BEGIN()??) {
+    write(@fd stdout, @msg "FAILED: ");
+    write(@fd stdout, @msg active_test);
+    write(@fd stdout, @msg "\n");
   }
-  write(@msg "Assert failed: ", @fd stdout);
-  write(@fd stdout, @msg expr);
-  write(@msg "\n", @fd stdout);
+  write_check_failure(@heading "Assertion failed", @expr expr, @file file, @line line, @tag tag);
   exit(@code 1);
 }
 

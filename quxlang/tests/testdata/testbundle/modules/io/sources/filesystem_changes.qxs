@@ -130,7 +130,8 @@ PRIVATE(MODULE)
       } STATIC_ELSE STATIC_IF(change == path_change::remove_file) {
         result := system::windows::delete_file_w(@path .path[&0]);
       } STATIC_ELSE STATIC_IF(change == path_change::rename) {
-        result := system::windows::move_file_ex_w(@source .path[&0], @destination .other[&0], @flags 1);
+        rename_windows_entry(@source .path, @destination .other);
+        RETURN;
       } STATIC_ELSE {
         result := system::windows::create_hard_link_w(@source .path[&0], @destination .other[&0], @security_attributes NULL);
       }

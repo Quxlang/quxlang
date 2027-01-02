@@ -63,10 +63,10 @@ The current target-level keys are:
 | `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, or `freestanding` | Derived from `platform` |
 | `macho_config` | Mach-O metadata mapping with `minimum_os_version` | Minimum OS version `11.0.0`; valid only for Mach-O targets |
 | `backend` | `llvm` or `experimental_cortado` | `llvm` for native; `experimental_cortado` for JVM |
-| [`backend_llvm_options`](#backend-modes) | Low-level LLVM override for `build_type` | Inherits the Quxlang build type |
+| [`backend_llvm_options`](#llvm-options) | Low-level LLVM override for `build_type` | Inherits the Quxlang build type |
 | `backend_cortado_options` | Cortado defaults for the target | `mode: standard` |
 | `unimplemented_compiles` | Boolean permission to generate `UNIMPLEMENTED` | `true` |
-| `build_type` | Named build type; see [Compilation Policies](compilation-policies.md) | `Development` |
+| [`build_type`](#build-types-and-policies) | Named build type | `Development` |
 | `run_static_tests` | Boolean control for source static-test execution | `true` |
 | `steppings` | Ordered native CPU stepping sequence | Compiler-selected when omitted |
 | `modules` | Logical-to-source module map | Needed for every logical module used by an output |
@@ -224,7 +224,7 @@ other than `::main#()`. `main_module` is valid only for an executable;
 set `main_functanoid`.
 
 Every output mapping requires `target` and `type` and accepts only `main_module`,
-`test_modules`, `main_functanoid`, [`backend_llvm_options`](#backend-modes),
+`test_modules`, `main_functanoid`, [`backend_llvm_options`](#llvm-options),
 `backend_cortado_options`, `build_type`, and `policies` in addition to those fields. For an executable,
 `main_module` defaults to `main` and `main_functanoid` defaults to `::main#()`.
 For a unit-test suite, `test_modules: all` selects every logical module configured
@@ -250,16 +250,12 @@ Outputs can share a directory with distinct filenames, or use the same filename
 in different directories. All configuration entries, including output paths
 and target references, are validated before target filtering.
 
-## Backend modes
+## Build types and policies
 
-!!! warning "LLVM build options do not enable frontend optimizations"
-    The target's `build_type` defaults to `Development`. Setting
-    `backend_llvm_options.build_type` does not change the frontend build type.
-    Setting `build_type: Release` directly on the target enables release
-    optimizations in both the frontend and LLVM.
-
-The target's `build_type` sets the default for all its outputs. In this
-configuration, the executable inherits `Debug` from the `linux-x64` target.
+The target's `build_type` defaults to `Development`. Each output inherits
+the target's build type unless the output specifies its own `build_type`.
+Build type names ignore ASCII case and underscores. In this configuration,
+the executable inherits `Debug` from the `linux-x64` target.
 
 ```yaml
 targets:
@@ -279,34 +275,78 @@ outputs:
     main_module: app
 ```
 
-The low-level `backend_llvm_options` mapping accepts only `build_type`. All LLVM build
-types apply the same [aliasing rules](external-memory.md#aliasing-and-lifetime).
+For native outputs, the effective [LLVM build type](#llvm-options) selects
+the optimization level, [source debug information](compiler-output.md#source-debugging)
+and default compilation policies. The **Checks** column covers assertions,
+invariant checks, bounds checks and overflow checks.
+
+| Build type | LLVM optimization | DWARF 5 debug information | Checks | `UNIMPLEMENTED` panics |
+| --- | --- | --- | --- | --- |
+| `Development` (default) | `O1` | Yes | Enabled | Enabled |
+| `Debug` | None | Yes | Enabled | Enabled |
+| `DebugOpt` | `O1` | Yes | Enabled | Enabled |
+| `DebugCompact` | `Oz` | Yes | Enabled | Enabled |
+| `DebugCompactOpt` | `Os` | Yes | Enabled | Enabled |
+| `Quick` | `O1` | No | Disabled | Enabled |
+| `Compact` | `Oz` | No | Disabled | Enabled |
+| `CompactOpt` | `Os` | No | Disabled | Enabled |
+| `Release` | `O3` with full LTO | No | Disabled | Disabled |
+| `ReleaseDbgSym` | `O3` with full LTO | Yes | Disabled | Disabled |
+
+`Debug` and `Quick` emit independent procedure objects. `Development`,
+`Release` and `ReleaseDbgSym` optimize each procedure before optimizing the
+linked component. All LLVM build types apply the same
+[aliasing rules](external-memory.md#aliasing-and-lifetime).
+
+An output's `policies` mapping can override each default independently.
+[Compilation Policies](compilation-policies.md#output-configuration) lists
+the Boolean keys and their effects.
+
+## Backend modes
+
+The source bundle specifies the backend options. The [command line](compiler-output.md)
+provides no optimization flag to override them.
+
+### LLVM options
+
+!!! warning "LLVM build options do not enable frontend optimizations"
+    The target's `build_type` defaults to `Development`. Setting
+    `backend_llvm_options.build_type` does not change the frontend build type.
+    Setting `build_type: Release` directly on the target enables release
+    optimizations in both the frontend and LLVM.
+
+The optional `backend_llvm_options` mapping is valid on an LLVM target and
+on any output that selects that target. Its only field, `build_type`, accepts
+the [build type names](#build-types-and-policies) listed above. An empty
+mapping supplies no override.
+
+QXC rejects the shorter key `llvm_options`, non-mapping values, unknown
+fields and LLVM options on Cortado targets or their outputs.
+
+QXC selects the effective LLVM build type in order of decreasing precedence.
+
+1. The output's `backend_llvm_options.build_type`.
+2. The target's `backend_llvm_options.build_type`.
+3. The output's `build_type`.
+4. The target's `build_type`, which defaults to `Development`.
+
+If the output's explicit `build_type` differs from the target's explicit
+`backend_llvm_options.build_type`, QXC rejects the output unless it also
+specifies `backend_llvm_options.build_type`.
+
+The frontend build type controls the default
+[CPU steppings](cpu-capabilities-and-steppings.md#stepping-configuration).
+For example, a default x64 target uses one stepping even when LLVM alone
+uses `Release`. A target with `build_type: Release` uses all four default
+x64 steppings. An explicit `steppings` sequence overrides these defaults.
+
+### Cortado options
+
 The `backend_cortado_options` mapping accepts `mode: standard` and
-`mode: address_sanitizer`. The source bundle specifies the backend options.
-The command line provides no optimization flag to override them.
-
-LLVM output options inherit target settings and override the fields explicitly
-supplied by the output. Cortado output settings replace the target settings
-for that output. Backend settings for the other backend are invalid rather
-than ignored.
-
-CPU stepping syntax is documented on
-[CPU capabilities and steppings](cpu-capabilities-and-steppings.md), and direct
-compiler invocation is documented on [Compiler output](compiler-output.md).
+`mode: address_sanitizer`. Cortado output settings replace the target settings
+for that output. QXC rejects Cortado options on LLVM targets and their outputs.
 
 !!! warning "JVM Backend"
     Binaries produced by the JVM backend have no optimizations (even if optimizations are enabled) and 
     extremely poor performance. Future work may improve this, but the JVM backend code is at usually 
     around 100x slower than native code, which tends to be competitive with or beat `gcc -O2`.
-
-## Build types and policies
-
-The target's `build_type` defaults to `Development`. An explicit output
-`build_type` overrides the target's build type. For native outputs, an explicit
-LLVM build type takes precedence and determines the policy defaults. The
-compiler rejects a conflict between an output's `build_type` and the target's
-explicit LLVM build type unless the output also specifies an LLVM build type.
-
-Output `policies` contains Boolean overrides for `policy_assert_enabled`,
-`policy_check_bounds`, `policy_check_overflow`, and `policy_unimplemented_panics`.
-See [Compilation Policies](compilation-policies.md) for defaults and examples.

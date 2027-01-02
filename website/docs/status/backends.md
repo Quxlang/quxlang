@@ -29,36 +29,7 @@ The unwinder does not depend on libunwind or libgcc.
 
 ### Build types
 
-!!! warning "Frontend optimizations"
-    The target build type defaults to `Development`. Setting
-    [`backend_llvm_options.build_type`](../reference/qxcbuild-file.md#backend-modes)
-    does not enable frontend optimizations. For example, an LLVM override
-    alone leaves a default x64 target with one [CPU stepping](../reference/cpu-capabilities-and-steppings.md#stepping-configuration).
-    Setting `build_type: Release` on the target selects all four default x64 steppings.
-
-The effective LLVM `build_type` selects the optimization level, source debug
-information and [policy defaults](../reference/compilation-policies.md#output-configuration).
-Build type names ignore ASCII case and underscores. The **Checks** column
-covers assertions, invariants, bounds and overflow. An output can override
-each policy independently.
-
-| Build type | LLVM optimization | DWARF 5 debug information | Checks | `UNIMPLEMENTED` panics |
-| --- | --- | --- | --- | --- |
-| `Development` (default) | `O1` | Yes | Enabled | Enabled |
-| `Debug` | None | Yes | Enabled | Enabled |
-| `DebugOpt` | `O1` | Yes | Enabled | Enabled |
-| `DebugCompact` | `Oz` | Yes | Enabled | Enabled |
-| `DebugCompactOpt` | `Os` | Yes | Enabled | Enabled |
-| `Quick` | `O1` | No | Disabled | Enabled |
-| `Compact` | `Oz` | No | Disabled | Enabled |
-| `CompactOpt` | `Os` | No | Disabled | Enabled |
-| `Release` | `O3` with full LTO | No | Disabled | Disabled |
-| `ReleaseDbgSym` | `O3` with full LTO | Yes | Disabled | Disabled |
-
-`Debug` and `Quick` emit independent procedure objects. `Development`,
-`Release` and `ReleaseDbgSym` optimize each procedure before optimizing the
-linked component. All build types use the same
-[aliasing rules](../reference/external-memory.md#aliasing-and-lifetime).
+The LLVM backend supports all ten [build types](../reference/qxcbuild-file.md#build-types-and-policies).
 
 The test bundle uses the default `Development` build type for every target.
 The [program bundle](targets.md#configured-outputs) also exercises `Debug`,
@@ -67,7 +38,7 @@ The [program bundle](targets.md#configured-outputs) also exercises `Debug`,
 ### Source debugging
 
 The native linkers preserve [DWARF 5 debug information](../reference/compiler-output.md#source-debugging)
-in ELF, Mach-O and PE executables for the build types indicated above.
+in ELF, Mach-O and PE executables for the [build types that enable debugging](../reference/qxcbuild-file.md#build-types-and-policies).
 The compiler records bundle-relative source paths, function signatures,
 parameters, local and global variables, lexical scopes and field offsets.
 Optimization can leave a variable without a recoverable value at a given
@@ -151,7 +122,7 @@ The table summarizes documented differences between the backends.
 | CPU steppings and `HAVE_*` capability queries | Implemented | Steppings are rejected in the target configuration | [CPU Capabilities and Steppings](../reference/cpu-capabilities-and-steppings.md) |
 | `HINT_CODE_ALIGN` | The backend applies function entry alignment and requests loop alignment. | The backend ignores placement hints. | [Function entry alignment](../reference/functions-and-parameters.md#function-entry-alignment) |
 | `binary` and `environment` target keys | Accepted | Rejected in the target configuration | [`qxcbuild.yml`](../reference/qxcbuild-file.md#target-identity) |
-| Optimization by build type | Implemented | Not implemented | [`qxcbuild.yml`](../reference/qxcbuild-file.md#backend-modes) |
+| Optimization by build type | Implemented | Not implemented | [Build types and policies](../reference/qxcbuild-file.md#build-types-and-policies) |
 | Integer, enum, and flagset widths | Arbitrary widths accepted by the language | Widths beyond the index limit of `java.math.BigInteger` are rejected | [Primitive Types and Literals](../reference/primitive-types-and-literals.md) |
 
 Constant evaluation does not use a backend. The Reference states that

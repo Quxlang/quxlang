@@ -115,6 +115,30 @@ specifies how an output selects policies.
 | [`items`](#items) | Returns the table as its item range. |
 | [`IV_PAIRS`](#iv_pairs) | Returns the table as its key/value pair range. |
 
+## Complexity
+
+Lookup, insertion, assignment by key and erasure take **O(1) on average**
+and **O(log N) in the worst case**. These bounds include bucket splits and
+joins. A search checks at most fifteen inline entries before searching the
+bucket's [AVL tree](avl-tree.md). Even if all keys have the same hash, the
+tree orders them by key. Each insertion splits at most one bucket, and each
+erasure joins at most one pair. Both operations reuse stored hashes and
+partition or concatenate the overflow trees without rehashing the records.
+
+`N` denotes `size()` and `B` denotes `bucket_count()` before the operation.
+For copying and moving, `N` and `B` describe the source table. Logarithmic
+bounds include a constant cost for tables with fewer than two entries.
+Average bounds assume independent, uniformly distributed hash values.
+
+The bounds assume a fixed machine word width and count each hash evaluation,
+key comparison, allocation, deallocation and operation on a stored object as
+one step. The actual cost of [default hashing](default-hasher.md) depends on
+the number of bytes the key serializes.
+
+The table uses `O(N + B)` storage for records, overflow nodes and buckets.
+Erasing entries with `@shrink FALSE` can leave many empty buckets. A full
+traversal visits all `B` buckets even if only a few records survive.
+
 ## Member functions
 
 ### `CONSTRUCTOR`
@@ -139,8 +163,11 @@ specifies how an output selects policies.
 **Exceptions**: (3) propagates an exception thrown by a copy constructor of
 `INDEX` or `VALUE`. The records already copied are destroyed.
 
-**Complexity**: (1), (2), and (4) are constant apart from the hasher copy. (3)
-evaluates the hasher once for each entry of `OTHER`.
+**Complexity**
+
+Overloads (1), (2) and (4) take `O(1)` time. Overload (3) takes `O(B + N)`
+time on average and `O(B + N log N)` time in the worst case. It visits every
+source bucket and hashes each copied key once.
 
 ### `OPERATOR:=` {: #operator-assign }
 
@@ -157,6 +184,13 @@ evaluates the hasher once for each entry of `OTHER`.
 
 After either assignment the current table uses a copy of the hasher of `OTHER`.
 
+**Complexity**
+
+Let `D` be the sum of the destination's original entry and bucket counts.
+Copy assignment takes `O(D + B + N)` time on average and `O(D + B + N log N)`
+time in the worst case. Move assignment takes `O(1 + D)` time, including
+destruction of the previous contents. Self-move assignment takes `O(1)` time.
+
 ### `OPERATOR<->` {: #operator-swap }
 
 ```quxlang
@@ -166,6 +200,10 @@ After either assignment the current table uses a copy of the hasher of `OTHER`.
 The swap operator exchanges the hashers, the bucket directories, and the entry
 counts of the two tables. Record addresses are preserved.
 
+**Complexity**
+
+The exchange takes `O(1)` time.
+
 ### `size`
 
 ```quxlang
@@ -174,6 +212,10 @@ counts of the two tables. Record addresses are preserved.
 
 **Return value**: The number of entries.
 
+**Complexity**
+
+The operation takes `O(1)` time.
+
 ### `empty`
 
 ```quxlang
@@ -181,6 +223,10 @@ counts of the two tables. Record addresses are preserved.
 ```
 
 **Return value**: `TRUE` when the table contains no entries.
+
+**Complexity**
+
+The operation takes `O(1)` time.
 
 ### `bucket_count`
 
@@ -193,6 +239,10 @@ when the bucket count is less than `size() / 8 + 1`, evaluated before the new
 entry is counted. An erasure removes one bucket when the bucket count exceeds
 the number of buckets required for eight entries per bucket by more than two.
 
+**Complexity**
+
+The operation takes `O(1)` time.
+
 ### `clear`
 
 ```quxlang
@@ -201,7 +251,9 @@ the number of buckets required for eight entries per bucket by more than two.
 
 `clear` destroys all records and all buckets. The hasher is retained.
 
-**Complexity**: Linear in `size()`.
+**Complexity**
+
+Clearing or destroying the table takes `O(N + B)` time.
 
 ### `contains`
 
@@ -211,9 +263,10 @@ the number of buckets required for eight entries per bucket by more than two.
 
 **Return value**: `TRUE` when an entry with a key equal to `key` is present.
 
-**Complexity**: One hasher evaluation and one bucket search. A bucket search
-scans at most fifteen inline entries and then searches the ordered overflow
-sequence of the bucket in time logarithmic in the length of that sequence.
+**Complexity**
+
+The lookup takes `O(1)` time on average and `O(log N)` time in the worst
+case. It hashes the key once, even when the table is empty.
 
 ### `find`
 
@@ -225,8 +278,11 @@ sequence of the bucket in time logarithmic in the length of that sequence.
 **Return value**: An iterator positioned at the entry whose key equals `key`,
 or an iterator equal to `END()` when no such entry is present.
 
-**Complexity**: One hasher evaluation and one bucket search. An empty table
-returns `END()` without evaluating the hasher.
+**Complexity**
+
+Both overloads take `O(1)` time on average and `O(log N)` time in the worst
+case, including iterator construction. An empty table returns `END()`
+without hashing the key. Otherwise, `find` hashes the key once.
 
 ### `at`
 
@@ -242,7 +298,10 @@ returns a mutable reference and overload (2) returns a constant reference.
 [`std::container_error::missing_key`](container-error.md) when `key` is absent.
 The table is unchanged.
 
-**Complexity**: One hasher evaluation and one bucket search.
+**Complexity**
+
+Both overloads take `O(1)` time on average and `O(log N)` time in the worst
+case. Each hashes the key once, even when the table is empty.
 
 ### `OPERATOR[]` {: #operator-index }
 
@@ -262,6 +321,11 @@ value.
 [`std::container_error::size_overflow`](container-error.md) when an insertion
 is required and `size()` equals the maximum `SZ` value. A failed allocation or
 value construction preserves the existing entries; the bucket count may change.
+
+**Complexity**
+
+The operator takes `O(1)` time on average and `O(log N)` time in the worst
+case, including insertion of a missing key. It hashes the key once.
 
 **Iterator and reference validity**: An insertion may invalidate iterators.
 References to existing mapped values remain valid.
@@ -286,8 +350,10 @@ was already present.
 is required and `size()` equals the maximum `SZ` value. A failed allocation or
 value construction preserves the existing entries; the bucket count may change.
 
-**Complexity**: One hasher evaluation, one bucket search, and at most one
-bucket split.
+**Complexity**
+
+Insertion takes `O(1)` time on average and `O(log N)` time in the worst
+case. The function hashes the key once and splits at most one bucket.
 
 **Iterator and reference validity**: An insertion may invalidate iterators.
 References to existing mapped values remain valid.
@@ -306,6 +372,11 @@ the existing mapped value and does not consume `key`.
 existing mapped value was assigned.
 
 **Exceptions**: The conditions of [`insert`](#insert) apply.
+
+**Complexity**
+
+Both insertion and assignment take `O(1)` time on average and `O(log N)`
+time in the worst case. The function hashes the key once.
 
 **Iterator and reference validity**: An insertion may invalidate iterators.
 References to existing mapped values remain valid.
@@ -327,8 +398,12 @@ computes the new position of the record before committing the join.
 
 A hashing, comparison or allocation failure preserves all entries, the
 bucket count and existing iterators. A successful erasure preserves
-references to surviving records. The operation performs one hash
-evaluation, one bucket search and at most one join.
+references to surviving records.
+
+**Complexity**
+
+Erasure takes `O(1)` time on average and `O(log N)` time in the worst case
+for either value of `shrink`. A nonempty table hashes the key once.
 
 ### `BEGIN` and `END`
 
@@ -342,6 +417,12 @@ evaluation, one bucket search and at most one join.
 `BEGIN` returns an iterator to the first item in bucket order. `END` returns
 the past-the-end iterator. Both iterators are equal for an empty table.
 
+**Complexity**
+
+`BEGIN` scans the leading empty buckets. It takes `O(1)` time on average
+when `B = O(N)` and `O(1 + B)` time in the worst case. On an empty table
+it visits every retained bucket. `END` takes `O(1)` time.
+
 ### `items`
 
 ```quxlang
@@ -352,6 +433,10 @@ the past-the-end iterator. Both iterators are equal for an empty table.
 **Return value**: A reference to the table itself. `LOOP ITEM(item) IN(map)`
 and `LOOP ITEM(item) IN(map.items())` bind `item` to an item reference with an
 immutable key.
+
+**Complexity**
+
+Obtaining the range takes `O(1)` time. Traversing it takes `O(N + B)` time.
 
 ### `IV_PAIRS`
 
@@ -364,6 +449,10 @@ immutable key.
 `LOOP INDEX(key) VALUE(value) IN(map)` iterates this range, binds `key` as
 `CONST& INDEX`, and binds `value` as `MUT& VALUE` for a mutable table or as
 `CONST& VALUE` for a constant table.
+
+**Complexity**
+
+Obtaining the range takes `O(1)` time. Traversing it takes `O(N + B)` time.
 
 ## `iterator` and `const_iterator`
 
@@ -399,6 +488,15 @@ same operators with its own type.
    `key()` and `INDEX()` return the immutable key; `value()` and `VALUE()`
    return the mapped value. The iterator must not be the past-the-end iterator;
    the requirement is stated with `INVARIANT`.
+
+**Complexity**
+
+Equality and dereference take `O(1)` time. An increment that skips `E`
+empty buckets takes `O(1 + E + log N)` time in the worst case because it
+may also descend or climb an overflow tree. A complete traversal takes
+`O(N + B)` time because it visits each bucket once and traverses each tree
+edge at most twice. When `B = O(N)`, increment takes amortized `O(1)` time
+over a complete traversal.
 
 ## Implementation types
 

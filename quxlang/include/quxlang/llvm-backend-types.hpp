@@ -421,8 +421,8 @@ namespace quxlang::llvm_backend
         };
     }
 
-    /// Returns the object type of UNIT_TEST_NAMES.
-    inline auto unit_test_names_object_type() -> type_symbol
+    /// Returns the read-only array pointer type shared by compiler-provided string tables.
+    inline auto string_table_object_type() -> type_symbol
     {
         return ptrref_type{
             .target = runtime_string_constant_type(),
@@ -604,26 +604,12 @@ namespace quxlang::llvm_backend
     /// Builds the runtime ASSERT_FAIL call argument payload for one VMIR ASSERT instruction.
     inline auto runtime_assert_fail_arguments(vmir2::assert_instr const& instruction, vmir2::source_index const& source_index) -> runtime_assert_fail_call_arguments
     {
-        std::size_t file = 0;
-        std::size_t line = 0;
-        std::size_t column = 0;
-        if (instruction.location.has_value())
-        {
-            file = instruction.location->file_id;
-            auto const file_iter = source_index.files.find(instruction.location->file_id);
-            if (file_iter != source_index.files.end())
-            {
-                vmir2::source_position const position = file_iter->second.position(instruction.location->begin_index);
-                line = position.line;
-                column = position.column;
-            }
-        }
-
+        vmir2::source_position position = source_index.position(instruction.location);
         return runtime_assert_fail_call_arguments{
             .expr = instruction.expr_text,
-            .file = file,
-            .line = line,
-            .column = column,
+            .file = instruction.location ? instruction.location->file_id : 0,
+            .line = position.line,
+            .column = position.column,
             .tag = instruction.tag,
         };
     }
@@ -631,26 +617,12 @@ namespace quxlang::llvm_backend
     /** Builds the runtime PANIC call payload for one VMIR panic terminator. */
     inline auto runtime_panic_arguments(vmir2::panic const& terminator, vmir2::source_index const& source_index) -> runtime_panic_call_arguments
     {
-        std::size_t file = 0;
-        std::size_t line = 0;
-        std::size_t column = 0;
-        if (terminator.location.has_value())
-        {
-            file = terminator.location->file_id;
-            std::map< std::uint64_t, vmir2::indexed_source_file >::const_iterator const file_iter = source_index.files.find(terminator.location->file_id);
-            if (file_iter != source_index.files.end())
-            {
-                vmir2::source_position const position = file_iter->second.position(terminator.location->begin_index);
-                line = position.line;
-                column = position.column;
-            }
-        }
-
+        vmir2::source_position position = source_index.position(terminator.location);
         return runtime_panic_call_arguments{
             .message = terminator.message,
-            .file = file,
-            .line = line,
-            .column = column,
+            .file = terminator.location ? terminator.location->file_id : 0,
+            .line = position.line,
+            .column = position.column,
         };
     }
 

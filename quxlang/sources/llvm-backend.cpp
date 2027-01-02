@@ -4704,7 +4704,7 @@ namespace quxlang::llvm_backend::detail
             bool known_failing = quxlang::llvm_backend::builtin_symbol_named(symbol, "UNIT_TEST_KNOWN_FAILING");
             bool known_broken = quxlang::llvm_backend::builtin_symbol_named(symbol, "UNIT_TEST_KNOWN_BROKEN");
             bool flag_table = known_broken || known_failing;
-            quxlang::type_symbol expected_type = flag_table ? quxlang::llvm_backend::unit_test_flag_object_type() : quxlang::llvm_backend::unit_test_names_object_type();
+            quxlang::type_symbol expected_type = flag_table ? quxlang::llvm_backend::unit_test_flag_object_type() : quxlang::llvm_backend::string_table_object_type();
             if (object_type != expected_type)
             {
                 throw quxlang::semantic_compilation_error(quxlang::to_string(symbol) + " object has an unexpected test-table type");
@@ -4752,8 +4752,8 @@ namespace quxlang::llvm_backend::detail
             throw quxlang::compiler_bug("not a unit-test builtin object: " + quxlang::to_string(symbol));
         }
 
-        /** Emits one output-owned benchmark catalog object or its external declaration. */
-        auto get_or_create_benchmark_object(quxlang::type_symbol const& symbol, quxlang::type_symbol const& object_type) -> llvm::GlobalVariable*
+        /** Emits an output-owned metadata table or count, or its external declaration. */
+        auto get_or_create_metadata_object(quxlang::type_symbol const& symbol, quxlang::type_symbol const& object_type) -> llvm::GlobalVariable*
         {
             if (constant_globals.contains(symbol))
             {
@@ -4772,7 +4772,24 @@ namespace quxlang::llvm_backend::detail
                 {
                     std::vector< llvm::Constant* > entries;
                     llvm::Type* element_type = nullptr;
-                    if (name == "BENCHMARK_PROC")
+                    if (name == "FILE_NAMES")
+                    {
+                        element_type = value_storage_type(quxlang::llvm_backend::runtime_string_constant_type());
+                        if (input.source_index == nullptr)
+                        {
+                            throw quxlang::compiler_bug("FILE_NAMES requires a source index");
+                        }
+                        entries.reserve(input.source_index->files.size());
+                        for (std::pair< std::uint64_t const, vmir2::indexed_source_file > const& source : input.source_index->files)
+                        {
+                            if (source.first != entries.size())
+                            {
+                                throw quxlang::compiler_bug("FILE_NAMES requires consecutive source file indices starting at zero");
+                            }
+                            entries.push_back(create_runtime_string_constant_initializer(source.second.path()));
+                        }
+                    }
+                    else if (name == "BENCHMARK_PROC")
                     {
                         element_type = opaque_pointer_type();
                         std::size_t stepping_count = input.stepping_support ? input.stepping_support->steppings.size() : 1;
@@ -4831,9 +4848,9 @@ namespace quxlang::llvm_backend::detail
         {
             for (std::pair< quxlang::type_symbol const, quxlang::type_symbol > const& object_reference : input.object_reference_types)
             {
-                if (quxlang::is_benchmark_object(object_reference.first))
+                if (quxlang::is_benchmark_object(object_reference.first) || quxlang::llvm_backend::builtin_symbol_named(object_reference.first, "FILE_NAMES"))
                 {
-                    (void)get_or_create_benchmark_object(object_reference.first, object_reference.second);
+                    (void)get_or_create_metadata_object(object_reference.first, object_reference.second);
                     continue;
                 }
                 if (quxlang::llvm_backend::is_unit_test_object_symbol(object_reference.first))

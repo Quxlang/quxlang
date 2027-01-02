@@ -162,8 +162,10 @@ links. With `@allow_missing TRUE` both removal functions suppress `ENOENT`
 on POSIX or `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND` on Windows.
 Other failures propagate.
 
-`rename` performs a native rename with replacement enabled. Native rules
-govern directory replacement, sharing conflicts and open handles. A move
+`rename` performs a native rename with replacement enabled. On Windows,
+the operation requests POSIX rename semantics so that open handles can
+continue to access a replaced file. Native rules govern directory
+replacement and sharing conflicts. A move
 across filesystems can fail. The operation never falls back to copying.
 `create_hard_link` creates a new name for the source on the same filesystem.
 The destination must be absent and the filesystem must support hard links.

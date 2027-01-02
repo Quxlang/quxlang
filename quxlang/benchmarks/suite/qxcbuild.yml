@@ -4,6 +4,7 @@ targets:
     platform: linux
     cpu: x64
     backend: llvm
+    build_type: Release
     modules: &benchmark_modules
       system: {source: system}
       posix: {source: posix}
@@ -19,38 +20,34 @@ targets:
     platform: macos
     cpu: ARM64
     backend: llvm
+    build_type: Release
     modules: *benchmark_modules
 
 outputs:
   linux-x64/benchmarks:
     target: linux-x64
     type: benchmark_suite
-    build_type: Release
     benchmark_modules: [benchmarks]
 
   linux-x64/benchmark-copy:
     target: linux-x64
     type: benchmark_executable
-    build_type: Release
     main_module: benchmark_files
     benchmark: "::copy"
 
   macos-arm64/benchmarks:
     target: macos-arm64
     type: benchmark_suite
-    build_type: Release
     benchmark_modules: [benchmarks]
 
   macos-arm64/benchmark-numeric:
     target: macos-arm64
     type: benchmark_executable
-    build_type: Release
     main_module: benchmarks
     benchmark: "::namespace_case::numeric"
 
   macos-arm64/benchmark-copy:
     target: macos-arm64
     type: benchmark_executable
-    build_type: Release
     main_module: benchmark_files
     benchmark: "::copy"

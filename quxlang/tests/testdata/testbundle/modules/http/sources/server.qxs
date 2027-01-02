@@ -258,31 +258,13 @@ PRIVATE(MODULE)
     stream.close();
   }
 
-  DOC <$ A failed listener interrupts blocked session I/O while the session
-    retains ownership of the connection until its own cleanup finishes. $>
-  ::session_stop STRUCT
-  {
-    .socket VAR net::tcp_connection_ref;
-
-    .interrupt FUNCTION() MUT
-    {
-      TRY {
-        .socket.shutdown(@direction net::shutdown_direction::both);
-      } CATCH closed CONST& net::error {
-        // A peer can finish shutdown before the group reaches this session.
-      }
-    }
-  }
-
   DOC <$ Owns the accepted socket until all coroutine calls on the stream have returned. $>
   ::session FUNCTION(@operations MUT& io::operation_group, @connection net::tcp_connection, @handler CONST& AUTO, @limits:bounds limits,
     @identity CONST->tls::server_identity, @version:protocol version, @accept_http2 BOOL) ASYNC
   {
     VAR socket := connection.reference();
-    VAR stop session_stop;
-    stop.socket := socket;
     VAR registration io::stop_registration;
-    registration.attach(@group operations, @target stop);
+    registration.attach(@group operations, @target socket);
     IF (operations.stopping()) {
       RETURN;
     }

@@ -71,8 +71,9 @@ Unknown or repeated policy names are rejected.
 | `Release`, `ReleaseDbgSym` | Disabled | Disabled |
 
 Build type names ignore ASCII case and underscores. The default target build
-type is `Development`. An output can override it; for LLVM, the effective LLVM
-`build_type` determines policy defaults. Explicit policy entries override these
+type is `Development`. For native outputs, the
+[effective LLVM build type](qxcbuild-file.md#llvm-options) determines policy
+defaults. Explicit policy entries override these
 defaults. Constant evaluation enables all five policies independently of output
 overrides.
 

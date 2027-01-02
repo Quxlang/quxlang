@@ -1,6 +1,6 @@
 // Copyright 2023-2026 Ryan P. Nicholl, rnicholl@protonmail.com
 
-#include <quxlang/data/benchmark.hpp>
+#include <quxlang/keywords.hpp>
 
 #include <quxlang/queries/specs/lookup_spec.hpp>
 
@@ -283,19 +283,11 @@ namespace quxlang::detail
             co_return builtin_symbol{fb.name};
         }
 
-        if (fb.name == "MAIN_FUNCTION_ARRAY" && get_root_module(input.context) == type_symbol(absolute_module_reference{.module_name = "RUNTIME"}))
+        if (fb.name == "MAIN_FUNCTION_ARRAY" && get_root_module(input.context) != type_symbol(absolute_module_reference{.module_name = "RUNTIME"}))
         {
-            co_return builtin_symbol{.name = "MAIN_FUNCTION_ARRAY"};
+            co_return std::nullopt;
         }
-        if (fb.name == "POST_DETECT_FUNCTION_ARRAY")
-        {
-            co_return builtin_symbol{.name = "POST_DETECT_FUNCTION_ARRAY"};
-        }
-        if (fb.name == "STEPPING_COUNT" || fb.name == "ACTIVE_STEPPING" || is_cpu_attribute_enabled_name(fb.name))
-        {
-            co_return builtin_symbol{.name = fb.name};
-        }
-        if (is_benchmark_object(builtin_symbol{.name = fb.name}) || (fb.name == "UNIT_TEST_KNOWN_BROKEN" || fb.name == "UNIT_TEST_KNOWN_FAILING") || fb.name == "UNIT_TEST_COUNT" || fb.name == "UNIT_TEST_NAMES" || fb.name == "UNIT_TEST_PROC")
+        if (keywords::is_readonly_compiler_object_name(fb.name) || fb.name == "ACTIVE_STEPPING" || is_cpu_attribute_enabled_name(fb.name))
         {
             co_return builtin_symbol{.name = fb.name};
         }

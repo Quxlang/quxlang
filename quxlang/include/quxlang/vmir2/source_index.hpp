@@ -45,6 +45,20 @@ namespace quxlang::vmir2
         source_index() = default;
         source_index(source_file_index const& file_index, source_bundle const& bundle);
 
+        /** Returns one-based diagnostic coordinates, or zeroes for an unavailable location. */
+        [[nodiscard]] auto position(std::optional< source_location > const& location) const -> source_position
+        {
+            if (location)
+            {
+                auto file = files.find(location->file_id);
+                if (file != files.end())
+                {
+                    return file->second.position(location->begin_index);
+                }
+            }
+            return {.line = 0, .column = 0};
+        }
+
         [[nodiscard]] auto format(std::optional< source_location > const& location) const -> std::string;
 
         RPNX_MEMBER_METADATA(source_index, files);

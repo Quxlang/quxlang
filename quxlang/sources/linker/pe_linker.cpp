@@ -240,7 +240,8 @@ namespace
             std::uint32_t record_count = reader.u16(header + 32);
             coff_section section{
                 .name = std::move(name),
-                .contents = raw_size == 0 ? std::vector< std::byte >{} : reader.bytes_at(raw_offset, raw_size),
+                // A zero file pointer reserves virtual storage even when SizeOfRawData is nonzero.
+                .contents = raw_offset == 0 || raw_size == 0 ? std::vector< std::byte >{} : reader.bytes_at(raw_offset, raw_size),
                 .logical_size = std::max(reader.u32(header + 8), raw_size),
                 .characteristics = reader.u32(header + 36),
             };

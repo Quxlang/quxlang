@@ -48,9 +48,9 @@ rpnx::querygraph::coroutine< quxlang::variable_type_spec > quxlang::variable_typ
         {
             co_return llvm_backend::unit_test_flag_object_type();
         }
-        if (name == "UNIT_TEST_NAMES" || name == "BENCHMARK_NAMES" || name == "BENCHMARK_MEASUREMENT_NAMES")
+        if (name == "FILE_NAMES" || name == "UNIT_TEST_NAMES" || name == "BENCHMARK_NAMES" || name == "BENCHMARK_MEASUREMENT_NAMES")
         {
-            co_return llvm_backend::unit_test_names_object_type();
+            co_return llvm_backend::string_table_object_type();
         }
         if (name == "BENCHMARK_MEASUREMENT_OFFSETS" || name == "BENCHMARK_ONESHOT")
         {

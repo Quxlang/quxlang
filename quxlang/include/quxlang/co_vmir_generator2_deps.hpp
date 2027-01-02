@@ -47,6 +47,7 @@
 #include <quxlang/queries/functanoid_return_type.hpp>
 #include <quxlang/queries/functanoid_sigtype.hpp>
 #include <quxlang/queries/function_builtin.hpp>
+#include <quxlang/queries/indexed_source_bundle.hpp>
 #include <quxlang/queries/function_declaration.hpp>
 #include <quxlang/queries/function_ensig_init_with.hpp>
 #include <quxlang/queries/function_pack_info.hpp>
@@ -136,6 +137,7 @@ namespace quxlang
         functanoid_return_type_query,
         functanoid_sigtype_query,
         function_builtin_query,
+        indexed_source_bundle_query,
         function_declaration_query,
         function_ensig_init_with_query,
         function_pack_info_query,
@@ -218,6 +220,7 @@ namespace quxlang
         functanoid_return_type_query,
         functanoid_sigtype_query,
         function_builtin_query,
+        indexed_source_bundle_query,
         function_declaration_query,
         function_ensig_init_with_query,
         function_pack_info_query,

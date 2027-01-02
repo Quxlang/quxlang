@@ -9,7 +9,7 @@ defines the coverage terms in the matrix.
 
 The test bundle (`quxlang/tests/testdata/testbundle/qxcbuild.yml`) defines a
 `unit_test_suite` output at `<target>/test_suite` for each of the 16 targets
-below. All use LLVM and the default [`Development` build type](backends.md#build-types).
+below. All use LLVM and the default [`Development` build type](../reference/qxcbuild-file.md#build-types-and-policies).
 
 | Bundle target | Platform | CPU | Binary format | Environment | CTest check | Recorded execution |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -282,7 +282,7 @@ benchmark bundle. The Reference does not specify them.
 ## Unwind formats
 
 The compiler selects the DWARF `.eh_frame` unwind format for every ELF,
-Mach-O and PE target, including builds without [source debug information](backends.md#build-types).
+Mach-O and PE target, including builds without [source debug information](../reference/compiler-output.md#source-debugging).
 `UNWIND_FORMAT_IS_DWARF_EH_FRAME` is therefore `TRUE` on
 every such target, and the predicates `UNWIND_FORMAT_IS_NONE`,
 `UNWIND_FORMAT_IS_ARM_EHABI`, `UNWIND_FORMAT_IS_WINDOWS_SEH`,

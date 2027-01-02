@@ -1522,6 +1522,7 @@ TEST(parsing, parse_basic_types)
     ASSERT_TRUE(parse_type_symbol("F16E5") == type_symbol(float_type{.bits = 16, .exponent_bits = 5}));
     ASSERT_TRUE(parse_type_symbol("UNIT_TEST_COUNT") == type_symbol(builtin_symbol{.name = "UNIT_TEST_COUNT"}));
     ASSERT_TRUE(parse_type_symbol("UNIT_TEST_NAMES") == type_symbol(builtin_symbol{.name = "UNIT_TEST_NAMES"}));
+    ASSERT_TRUE(parse_type_symbol("FILE_NAMES") == type_symbol(builtin_symbol{.name = "FILE_NAMES"}));
     ASSERT_TRUE(parse_type_symbol("UNIT_TEST_PROC") == type_symbol(builtin_symbol{.name = "UNIT_TEST_PROC"}));
 
     ASSERT_TRUE(parse_type_symbol("NUMERIC_LITERAL_TYPE(\"42\")") == type_symbol(numeric_literal_type{.value = "42"}));
@@ -3148,6 +3149,8 @@ TEST(pe_linker, arm64_resolves_thread_storage_and_an_imported_branch)
         quxlang::asm_instruction{".space", {"4120"}},
         quxlang::asm_label{.name = "slot"},
         quxlang::asm_instruction{".quad", {"0"}},
+        quxlang::asm_instruction{".bss", {}},
+        quxlang::asm_instruction{".space", {"8"}},
     };
     quxlang::llvm_backend::llvm_backend backend;
     quxlang::llvm_backend::llvm_assembled_procedure assembled = backend.assemble({.machine = machine}, procedure);
@@ -3163,6 +3166,18 @@ TEST(pe_linker, arm64_resolves_thread_storage_and_an_imported_branch)
     ASSERT_TRUE(static_cast< bool >(image)) << llvm::toString(image.takeError());
     ASSERT_EQ((*image)->getMachine(), llvm::COFF::IMAGE_FILE_MACHINE_ARM64);
     ASSERT_NE((*image)->getPE32PlusHeader(), nullptr);
+    bool has_zero_filled_storage = false;
+    for (llvm::object::SectionRef section : (*image)->sections())
+    {
+        llvm::object::coff_section const* header = (*image)->getCOFFSection(section);
+        if (section.isBSS() && header->VirtualSize >= 8)
+        {
+            EXPECT_EQ(header->SizeOfRawData, 0U);
+            EXPECT_EQ(header->PointerToRawData, 0U);
+            has_zero_filled_storage = true;
+        }
+    }
+    EXPECT_TRUE(has_zero_filled_storage);
     std::uint32_t entry = (*image)->getPE32PlusHeader()->AddressOfEntryPoint;
     llvm::ArrayRef< std::uint8_t > code;
     llvm::Error error = (*image)->getRvaAndSizeAsBytes(entry, 12, code);
@@ -3871,8 +3886,15 @@ TEST(llvm_backend, unit_test_suite_object_references_emit_count_names_and_proc_t
     packet.whole_module = true;
     packet.whole_module_output_kind = quxlang::output_kind::unit_test_suite;
     packet.unit_test_objects = quxlang::llvm_backend::unit_test_object_emission::definitions;
+    quxlang::vmir2::source_index source_index;
+    source_index.files.try_emplace(0, quxlang::source_file_name{.source_module = "main", .relative_path = "modules/main/sources/tests.qxs"},
+                                   quxlang::source_file{.contents = ""});
+    packet.source_index = &source_index;
+    packet.defines_compiler_builtin_objects = true;
+    quxlang::type_symbol file_names = quxlang::builtin_symbol{.name = "FILE_NAMES"};
+    packet.object_reference_types.emplace(file_names, quxlang::llvm_backend::string_table_object_type());
     packet.object_reference_types.emplace(count_object, quxlang::int_type{.bits = 64, .has_sign = false});
-    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::unit_test_names_object_type());
+    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::string_table_object_type());
     packet.object_reference_types.emplace(proc_object, quxlang::llvm_backend::unit_test_proc_object_type());
     quxlang::vmir2::functanoid_routine3 first_test_routine = make_void_routine();
     packet.inlinable_functions.emplace(first_test, std::cref(first_test_routine));
@@ -3907,6 +3929,8 @@ TEST(llvm_backend, unit_test_suite_object_references_emit_count_names_and_proc_t
     llvm_compilation_inspection result = compile_llvm_packet_for_test(backend, packet);
 
     EXPECT_NE(result.llvm_ir_text.find(llvm_ir_symbol_reference(count_object) + " = constant i64 2"), std::string::npos);
+    EXPECT_NE(result.llvm_ir_text.find(llvm_ir_symbol_reference(file_names) + " = constant ptr "), std::string::npos);
+    EXPECT_NE(result.llvm_ir_text.find("modules/main/sources/tests.qxs"), std::string::npos);
     EXPECT_NE(result.llvm_ir_text.find(llvm_ir_symbol_reference(names_object) + " = constant ptr "), std::string::npos);
     EXPECT_NE(result.llvm_ir_text.find(llvm_ir_symbol_reference(proc_object) + " = constant ptr "), std::string::npos);
     EXPECT_NE(result.llvm_ir_text.find("$unit_test_names$"), std::string::npos);
@@ -3939,7 +3963,7 @@ TEST(llvm_backend, unit_test_object_definitions_emit_strong_zero_and_null_outsid
     packet.target_code = &routine;
     packet.unit_test_objects = quxlang::llvm_backend::unit_test_object_emission::definitions;
     packet.object_reference_types.emplace(count_object, quxlang::int_type{.bits = 64, .has_sign = false});
-    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::unit_test_names_object_type());
+    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::string_table_object_type());
     packet.object_reference_types.emplace(proc_object, quxlang::llvm_backend::unit_test_proc_object_type());
     packet.machine_target.machine = quxlang::machine_target_info{
         .cpu_type = quxlang::cpu::x86_64,
@@ -3974,7 +3998,7 @@ TEST(llvm_backend, stepped_unit_test_component_objects_are_external_declarations
     packet.whole_module_output_kind = quxlang::output_kind::unit_test_suite;
     packet.unit_test_objects = quxlang::llvm_backend::unit_test_object_emission::external_declarations;
     packet.object_reference_types.emplace(count_object, quxlang::int_type{.bits = 64, .has_sign = false});
-    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::unit_test_names_object_type());
+    packet.object_reference_types.emplace(names_object, quxlang::llvm_backend::string_table_object_type());
     packet.object_reference_types.emplace(proc_object, quxlang::llvm_backend::unit_test_proc_object_type());
     packet.machine_target.machine = quxlang::machine_target_info{
         .cpu_type = quxlang::cpu::x86_64,

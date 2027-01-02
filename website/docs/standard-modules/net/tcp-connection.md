@@ -3,7 +3,7 @@
 Module `net` · source files `socket_owners.qxs`, `socket_refs.qxs`
 
 `net::tcp_connection` owns one TCP stream socket, and `net::tcp_connection_ref`
-refers to one without owning it. Both types provide the same connection
+refers to one without owning it. Both types provide connection and transfer
 operations. `connect` establishes a connection to a remote endpoint,
 `read_bytes` and `write_bytes` transfer bytes, and `shutdown` disables one or both directions. A
 connection object is created unconnected by its address constructor and
@@ -55,8 +55,8 @@ only in these two types.
 | [`shutdown`](#shutdown) | Disables receiving, sending, or both. |
 | [`async_connect`](#connect) and [`submit_` operations](socket-operations.md#tcp-byte-transfers) | Submit connection and byte-transfer operations to a runtime. |
 
-The owner type forwards each connection operation to its owned reference. The
-declarations below show the owner overloads.
+The owner forwards these operations to its owned reference.
+The reference also provides [`interrupt`](#interrupt) for coordinated cancellation.
 
 ## Operation forms
 
@@ -200,11 +200,20 @@ a synchronous form only.
 [`net::error`](error.md). A socket that is not connected and an invalid
 reference throw `error::closed`.
 
-## Scope of the connection interface
+### `interrupt`
 
-The module declares no function that returns the remote endpoint of a
-connection, no socket option interface, and no deadline or cancellation for a
-pending operation.
+```quxlang
+.interrupt FUNCTION() CONST NOEXCEPT
+```
+
+`tcp_connection_ref.interrupt()` requests shutdown in both directions.
+On Windows it also requests cancellation of outstanding overlapped I/O
+on the connection. The operation returns without waiting for completion.
+The owner must keep the connection open until all pending operations finish.
+
+A connection reference can serve as the target of an
+[`io::stop_registration`](../io/async-runtime.md#coordinated-failure).
+The reference must outlive the registration.
 
 ## Example
 

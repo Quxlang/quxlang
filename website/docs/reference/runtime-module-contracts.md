@@ -12,11 +12,11 @@ Runtime assertion and panic handling use fixed named-parameter signatures:
 
 ```quxlang
 ::ASSERT_FAIL FUNCTION(
-  @expr STRING_CONSTANT,
-  @file SZ,
-  @line SZ,
-  @column SZ,
-  @tag CONST->STRING_CONSTANT
+  @EXPR STRING_CONSTANT,
+  @FILE SZ,
+  @LINE SZ,
+  @COLUMN SZ,
+  @TAG CONST->STRING_CONSTANT
 )
 {
   UNIMPLEMENTED;
@@ -36,6 +36,12 @@ Runtime assertion and panic handling use fixed named-parameter signatures:
 `ASSERT_FAIL` receives the source expression text, source-file index, line,
 column, and optional assertion tag. `PANIC` receives the message and source
 position. These functions must not return to the failed source path.
+
+The native compiler provides `FILE_NAMES` as a read-only table of
+`STRING_CONSTANT` values. When `@LINE` is nonzero, `FILE_NAMES[FILE]`
+contains the bundle-relative path for the zero-based source-file index
+passed in `@FILE`. A zero line indicates that the source location is
+unavailable.
 
 On Windows native targets, `::CHECK_STACK` is an architecture-specific
 `ASM_PROCEDURE` used for stack probing. A Windows LLVM output that needs the
@@ -217,8 +223,10 @@ and [Diagnostics and explicit failure](diagnostics-and-failure.md).
 ## Test and arithmetic failures
 
 The runtime owns the `TEST_FAILED` and `ARITHMETIC_OVERFLOW` exception types.
-`TEST_EXPECT` calls `THROW_TEST_FAILED(@EXPR text, @TAG tag)` with
-`STRING_CONSTANT` arguments. Checked arithmetic calls
+`TEST_EXPECT` calls `THROW_TEST_FAILED(@EXPR text, @FILE file, @LINE line, @TAG tag)`.
+The expression and tag have type `STRING_CONSTANT`. The file index and line
+have type `SZ` and follow the same conventions as `ASSERT_FAIL`. The native
+runtime reports the failure before throwing `TEST_FAILED`. Checked arithmetic calls
 `THROW_ARITHMETIC_OVERFLOW()`; failed assumed-in-range arithmetic with checks
 enabled calls `PANIC_ARITHMETIC_OVERFLOW()`. These functions terminate the failed
 path by throwing or panicking as indicated. The exception types and hooks are

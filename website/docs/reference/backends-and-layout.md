@@ -9,6 +9,10 @@ The LLVM backend produces native objects and executables for configured native
 platforms. Native compilation is the zero-overhead guarantee boundary for
 Quxlang abstractions.
 
+The target's [build type](qxcbuild-file.md#build-types-and-policies) selects
+the frontend and LLVM optimization settings. The [LLVM options](qxcbuild-file.md#llvm-options)
+section specifies how backend overrides affect native outputs.
+
 Native targets provide byte size and alignment for ordinary data types. Types
 such as `ALIGNED_STORAGE`, native external procedure signatures, assembly
 procedures, and native allocation depend on that layout.

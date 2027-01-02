@@ -16,7 +16,7 @@ documents the experimental interfaces of the standard modules.
 | Page | Contents |
 | --- | --- |
 | [Targets](targets.md) | The target matrix lists configured outputs, CTest coverage and recorded executions for each platform and CPU. |
-| [Backends](backends.md) | The backend tables compare LLVM and Cortado and describe native optimization, debug information and layout requirements. |
+| [Backends](backends.md) | The backend tables compare LLVM and Cortado support for language features, native debugging and type layout. |
 | [Language Features](language-features.md) | The feature tables identify implemented forms, target restrictions, reserved syntax and compiler diagnostics. |
 | [Standard Modules](standard-modules.md) | The module tables cover 27 public modules and the `posix`, `system` and `RUNTIME` support modules. |
 | [Known Issues](known-issues.md) | The test inventory identifies known failures, conditional skips and limitations in the compiler and runtime. |

@@ -79,7 +79,7 @@ a `SUSPEND_NEVER#T` result delivers its payload without suspension.
 | [Labels and `GOTO`](../reference/labels-and-goto.md) | Implemented | None |
 | [Exception Handling](../reference/exceptions.md) | Implemented | The Reference records native unwinding on [all configured targets](targets.md#target-matrix). Propagation is limited to frames of the generated executable. Cortado does not implement exception handling. |
 | [Failure Statements](../reference/diagnostics-and-failure.md) | Implemented | None |
-| [Compilation Policies](../reference/compilation-policies.md) | Implemented | Each output can override the [build type defaults](backends.md#build-types) for assertions, invariants, bounds, overflow and `UNIMPLEMENTED`. |
+| [Compilation Policies](../reference/compilation-policies.md) | Implemented | Each output can override the [build type defaults](../reference/qxcbuild-file.md#build-types-and-policies) for assertions, invariants, bounds, overflow and `UNIMPLEMENTED`. |
 
 ### Structures, lifetime, and alternatives
 

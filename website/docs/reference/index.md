@@ -151,6 +151,8 @@ reserved, unimplemented, or restricted to particular targets.
 | [Toolchain](toolchain.md) | Compiler and build-tool roles |
 | [`qxc` Command Line](compiler-output.md) | The `build` and `check` commands, target selection, and emitted artifacts |
 | [`qxcbuild.yml`](qxcbuild-file.md) | Bundle, target, output, and library configuration |
+| [Build types and policies](qxcbuild-file.md#build-types-and-policies) | Optimization levels, debug information and runtime checks |
+| [LLVM options](qxcbuild-file.md#llvm-options) | `backend_llvm_options`, inheritance and conflicts |
 | [CPU Capabilities and Steppings](cpu-capabilities-and-steppings.md) | Capability names, detection, and multiversion selection |
 | [Program Startup and Runtime Hooks](program-startup-and-runtime-hooks.md) | Entry procedures, stepping arrays, and startup contracts |
 | [Runtime Module Contracts](runtime-module-contracts.md) | Required runtime declarations and target-specific obligations |

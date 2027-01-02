@@ -21031,8 +21031,11 @@ namespace quxlang
             {
                 block_index failure_block = *expectation_failure;
                 this->generate_branch(cond, condition_block, after_block, failure_block);
+                rpnx::cow< vmir2::source_index > const& index = co_await rpnx::querygraph::request< indexed_source_bundle_query >(std::monostate{});
                 codegen_invocation_args args;
                 args.named["EXPR"] = this->create_string_literal(asrt.expr_text);
+                args.named["FILE"] = this->create_numeric_literal(std::to_string(asrt.location ? asrt.location->file_id : 0));
+                args.named["LINE"] = this->create_numeric_literal(std::to_string(index->position(asrt.location).line));
                 args.named["TAG"] = this->create_string_literal(asrt.tagline.value_or(""));
                 co_await this->co_gen_call_functum(failure_block, subsymbol{.of = absolute_module_reference{.module_name = "RUNTIME"}, .name = "THROW_TEST_FAILED"}, std::move(args));
                 this->generate_jump(failure_block, after_block);

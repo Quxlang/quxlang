@@ -43,7 +43,7 @@ def main():
     config = config.replace('cpu: ARM64', 'cpu: ' + {'x86_64': 'x64', 'arm64': 'ARM64', 'aarch64': 'ARM64'}[platform.machine()])
     for name in WORKLOADS:
         config += (f'  {name}-fast-mt:\n    target: native\n    type: benchmark_executable\n'
-                   f'    build_type: Release\n    benchmark: "::{name.replace("-", "_")}_fast_mt"\n')
+                   f'    benchmark: "::{name.replace("-", "_")}_fast_mt"\n')
     (bundle / 'qxcbuild.yml').write_text(config)
     command = [str(options.qxc.resolve()), 'build', str(bundle), str(work / 'quxlang'), 'native']
     with (work / 'qxc-build.log').open('w') as log:

@@ -25,8 +25,22 @@ records the source text of the condition and its source location.
 
 During compile-time execution, a false assertion raises a constexpr runtime
 failure. In native runtime code, a false assertion calls
-`MODULE(RUNTIME)::ASSERT_FAIL` with the condition text, file identifier, line,
+`MODULE(RUNTIME)::ASSERT_FAIL` with the condition text, source-file index, line,
 column, and optional tag. A true assertion continues normally.
+
+The runtime looks up the source path in `FILE_NAMES` and prints the
+assertion message, condition, and source location.
+The second assertion above can produce the following diagnostic.
+
+```text
+Assertion failed: index is outside the sequence
+Failed expression: index < count
+Failed at: ./modules/main/sources/main.qxs:30
+```
+
+When the assertion omits the message or supplies an empty string, the first
+line reads `Assertion failed.`. When the compiler cannot resolve the source
+location, the last line reads `Failed at: <unknown>`.
 
 `ASSERT` evaluates its condition only when `ASSERT_ENABLED` is enabled. When
 disabled, the entire assertion, including condition side effects, is omitted
@@ -67,9 +81,18 @@ TEST_ASSERT(actual == expected, "result differs");
 TEST_EXPECT(actual == expected, "result differs");
 ```
 
-`TEST_ASSERT` uses the assertion failure path. `TEST_EXPECT` throws `TEST_FAILED`
-on failure, allowing normal exception cleanup and a matching `CATCH` handler.
-It does not continue executing the failed path unless a handler catches it.
+`TEST_ASSERT` uses the assertion failure path. A failed `TEST_EXPECT` throws
+`TEST_FAILED`, allowing normal exception cleanup and a matching `CATCH` handler.
+The native runtime prints the diagnostic before throwing, even when a handler
+catches the exception.
+
+```text
+Test expectation failed: result differs
+Failed expression: actual == expected
+Failed at: ./modules/tests/sources/example.qxs:12
+```
+
+An omitted or empty tag produces the first line `Test expectation failed.`.
 
 ## `PANIC`
 

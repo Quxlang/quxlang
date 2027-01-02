@@ -4,18 +4,11 @@ DOC <$ Identifies a failed unconditional test expectation. $>
 ::TEST_FAILED STRUCT {}
 
 DOC <$ Reports a failed expectation and throws through ordinary exception ownership. $>
-::THROW_TEST_FAILED FUNCTION(@EXPR:expr STRING_CONSTANT, @TAG:tag STRING_CONSTANT) SYNC
+::THROW_TEST_FAILED FUNCTION(@EXPR:expr STRING_CONSTANT, @FILE:file SZ, @LINE:line SZ, @TAG:tag STRING_CONSTANT) SYNC
 {
   RUNTIME NATIVE
   {
-    write(@fd stdout, @msg "Expectation failed: ");
-    write(@fd stdout, @msg expr);
-    IF (tag.BEGIN() != tag.END())
-    {
-      write(@fd stdout, @msg " - ");
-      write(@fd stdout, @msg tag);
-    }
-    write(@fd stdout, @msg "\n");
+    write_check_failure(@heading "Test expectation failed", @expr expr, @file file, @line line, @tag tag<-);
   }
   THROW TEST_FAILED();
 }

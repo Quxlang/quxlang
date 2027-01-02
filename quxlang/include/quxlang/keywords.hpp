@@ -257,7 +257,7 @@ namespace quxlang
         /** Returns true when a compiler-provided object name exposes only constant references. */
         inline auto is_readonly_compiler_object_name(std::string_view name) -> bool
         {
-            return name == "MAIN_FUNCTION_ARRAY" || name == "POST_DETECT_FUNCTION_ARRAY" || name == "STEPPING_COUNT" || (name == "UNIT_TEST_KNOWN_BROKEN" || name == "UNIT_TEST_KNOWN_FAILING") || name == "UNIT_TEST_COUNT" || name == "UNIT_TEST_NAMES" || name == "UNIT_TEST_PROC" || name == "BENCHMARK_COUNT" || name == "BENCHMARK_NAMES" || name == "BENCHMARK_PROC" || name == "BENCHMARK_MEASUREMENT_NAMES" || name == "BENCHMARK_MEASUREMENT_OFFSETS" || name == "BENCHMARK_ONESHOT";
+            return name == "FILE_NAMES" || name == "MAIN_FUNCTION_ARRAY" || name == "POST_DETECT_FUNCTION_ARRAY" || name == "STEPPING_COUNT" || (name == "UNIT_TEST_KNOWN_BROKEN" || name == "UNIT_TEST_KNOWN_FAILING") || name == "UNIT_TEST_COUNT" || name == "UNIT_TEST_NAMES" || name == "UNIT_TEST_PROC" || name == "BENCHMARK_COUNT" || name == "BENCHMARK_NAMES" || name == "BENCHMARK_PROC" || name == "BENCHMARK_MEASUREMENT_NAMES" || name == "BENCHMARK_MEASUREMENT_OFFSETS" || name == "BENCHMARK_ONESHOT";
         }
     }
 }
