@@ -108,13 +108,18 @@ targets:
     platform: windows
     cpu: x64
     backend: llvm
-    modules:
+    modules: &windows_modules
       system: {source: system}
       posix: {source: posix}
       RUNTIME: {source: runtime}
       std: {source: std}
       io: {source: io}
       stepping_demo: {source: stepping_demo_main}
+  windows-arm64:
+    platform: windows
+    cpu: ARM64
+    backend: llvm
+    modules: *windows_modules
   macos-arm64:
     macho_config:
       minimum_os_version: "14.4"
@@ -268,6 +273,13 @@ outputs:
 
   windows-x64/stepping-demo.exe:
     target: windows-x64
+    type: executable
+    main_module: stepping_demo
+    backend_llvm_options:
+      build_type: Release
+
+  windows-arm64/stepping-demo.exe:
+    target: windows-arm64
     type: executable
     main_module: stepping_demo
     backend_llvm_options:

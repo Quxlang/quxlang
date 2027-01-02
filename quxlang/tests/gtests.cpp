@@ -3130,6 +3130,60 @@ TEST(llvm_backend, coalescible_whole_module_definitions_emit_independent_pe_obje
     EXPECT_EQ(executable[1], std::byte{'Z'});
 }
 
+TEST(pe_linker, arm64_resolves_thread_storage_and_an_imported_branch)
+{
+    quxlang::machine_target_info machine{
+        .cpu_type = quxlang::cpu::arm_64,
+        .os_type = quxlang::os::windows,
+        .binary_type = quxlang::binary::pe,
+    };
+    quxlang::asm_procedure procedure;
+    procedure.architecture = "ARM64";
+    procedure.name = "entry";
+    procedure.instructions = {
+        quxlang::asm_instruction{"ADD", {"X0", "X0", ":secrel_hi12:slot"}},
+        quxlang::asm_instruction{"LDR", {"X0", "[X0, :secrel_lo12:slot]"}},
+        quxlang::asm_instruction{"B", {"ExitProcess"}},
+        quxlang::asm_instruction{".section", {".tls", "\"dw\""}},
+        quxlang::asm_instruction{".space", {"4120"}},
+        quxlang::asm_label{.name = "slot"},
+        quxlang::asm_instruction{".quad", {"0"}},
+    };
+    quxlang::llvm_backend::llvm_backend backend;
+    quxlang::llvm_backend::llvm_assembled_procedure assembled = backend.assemble({.machine = machine}, procedure);
+    // Two libraries place the first pointer immediately after three 20-byte descriptors and alignment padding.
+    quxlang::pe_link_options options{.dynamic_imports = {
+        {.symbol_name = "ExitProcess", .library_name = "kernel32"},
+        {.symbol_name = "WSAStartup", .library_name = "ws2_32"},
+    }};
+    quxlang::pe_linker linker;
+    std::vector< std::byte > executable = linker.link_windows_executable(machine, {assembled.object_file}, procedure.name, options);
+    llvm::StringRef bytes(reinterpret_cast< char const* >(executable.data()), executable.size());
+    llvm::Expected< std::unique_ptr< llvm::object::COFFObjectFile > > image = llvm::object::COFFObjectFile::create(llvm::MemoryBufferRef(bytes, "arm64_imports"));
+    ASSERT_TRUE(static_cast< bool >(image)) << llvm::toString(image.takeError());
+    ASSERT_EQ((*image)->getMachine(), llvm::COFF::IMAGE_FILE_MACHINE_ARM64);
+    ASSERT_NE((*image)->getPE32PlusHeader(), nullptr);
+    std::uint32_t entry = (*image)->getPE32PlusHeader()->AddressOfEntryPoint;
+    llvm::ArrayRef< std::uint8_t > code;
+    llvm::Error error = (*image)->getRvaAndSizeAsBytes(entry, 12, code);
+    ASSERT_FALSE(static_cast< bool >(error)) << llvm::toString(std::move(error));
+    std::uint32_t add = llvm::support::endian::read32le(code.data());
+    std::uint32_t load = llvm::support::endian::read32le(code.data() + 4);
+    EXPECT_EQ(((add >> 10) & 4095U) * 4096 + ((load >> 10) & 4095U) * 8, 4120U);
+
+    std::uint32_t branch = llvm::support::endian::read32le(code.data() + 8);
+    std::uint32_t thunk = entry + 8 + (branch & 0x03ffffffU) * 4;
+    error = (*image)->getRvaAndSizeAsBytes(thunk, 12, code);
+    ASSERT_FALSE(static_cast< bool >(error)) << llvm::toString(std::move(error));
+    std::uint32_t page = llvm::support::endian::read32le(code.data());
+    std::uint32_t slot = llvm::support::endian::read32le(code.data() + 4);
+    std::uint32_t pages = ((page >> 29) & 3U) | ((page >> 3) & 0x1ffffcU);
+    std::uint32_t address = (thunk & ~4095U) + pages * 4096 + ((slot >> 10) & 4095U) * 8;
+    ASSERT_NE((*image)->getDataDirectory(llvm::COFF::IAT), nullptr);
+    EXPECT_EQ(address, (*image)->getDataDirectory(llvm::COFF::IAT)->RelativeVirtualAddress);
+    EXPECT_EQ(llvm::support::endian::read32le(code.data() + 8), 0xd61f0200U); // BR X16
+}
+
 TEST(pe_linker, applies_relocations_beyond_the_coff_section_count_limit)
 {
     // Each word in the section refers to the entry point by its image-relative address.

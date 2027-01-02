@@ -844,7 +844,7 @@ if (BUILD_TESTING)
     target_compile_definitions(quxlang_static_gtests PRIVATE QUXLANG_TESTS_TESTDDATA_PATH="${QUXLANG_TESTS_TESTDATA_PATH}")
     foreach (test_target IN ITEMS linux-x64 linux-x64-glibc linux-arm64 linux-x86 linux-z-arch
                                   linux-powerpc64le linux-sparc64 linux-loongarch64
-                                  windows-x64 macos-arm64 freebsd-x64 openbsd-x64)
+                                  windows-x64 windows-arm64 macos-arm64 freebsd-x64 openbsd-x64)
         # The check command evaluates every frontend stage of the target without optimization, code generation, or linking.
         add_test(
                 NAME qxc_check_test.${test_target}

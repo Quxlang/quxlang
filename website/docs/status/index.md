@@ -1,10 +1,10 @@
 # Implementation Status
 
-This section describes [Quxlang Beta 2026-12-31](../downloads/beta-2026-12-31.md)
-at revision `54c2399d`.
-The test bundle defines **15 native targets** across Linux, FreeBSD, OpenBSD,
-macOS and Windows. All 15 use LLVM and define a unit-test suite. CTest
-registers frontend checks for 12 of them. The experimental Cortado backend
+The development test bundle defines **16 native targets** across Linux,
+FreeBSD, OpenBSD, macOS and Windows. All use LLVM and define a unit-test suite.
+CTest registers frontend checks for 13 of them. Windows ARM64 requires a
+source build newer than [Quxlang Beta 2026-12-31](../downloads/beta-2026-12-31.md)
+(`54c2399d`). The experimental Cortado backend
 generates JVM bytecode and has no target in the test bundle.
 
 The [Language Reference](../reference/index.md) specifies the syntax and

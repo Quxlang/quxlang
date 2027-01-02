@@ -123,7 +123,7 @@ a `SUSPEND_NEVER#T` result delivers its payload without suspension.
 | [`qxcbuild.yml`](../reference/qxcbuild-file.md) | Implemented | The output kinds `shared_library`, `static_library`, and `image` and the binary format `wasm` are reserved syntax. See [Targets](targets.md#output-kinds). |
 | [Build Options](../reference/build-options.md) | Implemented | None |
 | [CPU Capabilities and Steppings](../reference/cpu-capabilities-and-steppings.md) | Implemented | The [runtime detectors](standard-modules.md#module-runtime) cover x64, x86 vendor attributes and ARM64 capabilities on Linux and macOS. |
-| [Program Startup and Runtime Hooks](../reference/program-startup-and-runtime-hooks.md) | Implemented | The runtime supplies `PROGRAM_START` for all ten Linux CPUs, FreeBSD x64, OpenBSD x64, Windows x64 and macOS ARM64. |
+| [Program Startup and Runtime Hooks](../reference/program-startup-and-runtime-hooks.md) | Implemented | The runtime supplies `PROGRAM_START` for all ten Linux CPUs, FreeBSD x64, OpenBSD x64, Windows on x64 and ARM64, and macOS ARM64. |
 | [Runtime Module Contracts](../reference/runtime-module-contracts.md) | Implemented | None |
 | [Backends and Layout](../reference/backends-and-layout.md) | Implemented | See [Backends](backends.md). |
 | [`qxc` Command Line](../reference/compiler-output.md) | Implemented | `build` and `check` accept `--workers` and `--max-concurrent-compiler-graphs`. Only `build` emits artifacts, including [source debug information](backends.md#source-debugging) for selected build types. |

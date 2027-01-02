@@ -1,16 +1,25 @@
 LANGUAGE QUXLANG EN 0.0;
 
-::assembly_reference_tests INCLUDE_IF(OS_IS_MACOS && ARCH_IS_ARM64) NAMESPACE
+::assembly_reference_tests INCLUDE_IF(ARCH_IS_ARM64) NAMESPACE
 {
   DOC <$ Supplies global storage reached through a structured assembly relocation. $>
   ::storage VAR U64;
 
   DOC <$ Returns the address formed by paired page and page-offset relocations. $>
-  ::storage_address ASM_PROCEDURE ARM64
+  ::storage_address INCLUDE_IF(BINARY_MACHO) ASM_PROCEDURE ARM64
     CALLABLE CALLCONV CCALL(; RETURN MUT->U64)
   {
     ADRP X0, OBJECT_REF(storage)@PAGE
     ADD X0, X0, OBJECT_REF(storage)@PAGEOFF
+    RET
+  }
+
+  DOC <$ ELF and PE encode the low twelve address bits in the ADD instruction. $>
+  ::storage_address INCLUDE_IF(BINARY_ELF || BINARY_PE) ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(; RETURN MUT->U64)
+  {
+    ADRP X0, OBJECT_REF(storage)
+    ADD X0, X0, :lo12:OBJECT_REF(storage)
     RET
   }
 

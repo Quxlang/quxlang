@@ -36,4 +36,23 @@ LANGUAGE QUXLANG EN 0.0;
     MOV RAX, [RSP+72]
     JMP RAX
   }
+
+  DOC <$ The eighth argument holds the ConnectEx entry point in X7. $>
+  ::connect_extended ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@socket UINTPTR, @destination ADDRESS, @length I32,
+      @buffer ADDRESS, @size U32, @transferred MUT->U32, @overlapped MUT->overlapped,
+      @entry ADDRESS; RETURN I32)
+  {
+    BR X7
+  }
+
+  DOC <$ The ninth argument holds the AcceptEx entry point in the first stack slot. $>
+  ::accept_extended ASM_PROCEDURE ARM64
+    CALLABLE CALLCONV CCALL(@listener UINTPTR, @accepted UINTPTR, @buffer ADDRESS, @size U32,
+      @local_size U32, @remote_size U32, @transferred MUT->U32, @overlapped MUT->overlapped,
+      @entry ADDRESS; RETURN I32)
+  {
+    LDR X16, [SP]
+    BR X16
+  }
 }

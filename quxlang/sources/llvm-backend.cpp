@@ -486,6 +486,12 @@ namespace quxlang::llvm_backend::detail
                     continue;
                 }
                 module->appendModuleInlineAsm(assembly_text(asm_entry.second.get()));
+                // LLVM's Windows ARM64 prologue calls the fixed ABI symbol regardless of the probe-stack attribute.
+                if (input.machine_target.machine.os_type == os::windows && input.machine_target.machine.cpu_type == cpu::arm_64 &&
+                    asm_entry.first == runtime_check_stack_symbol())
+                {
+                    module->appendModuleInlineAsm(".global __chkstk\n.set __chkstk, " + format_asm_symbol_name(asm_entry.second.get().name) + "\n");
+                }
             }
 
             if (should_emit_linux_start())
@@ -1378,6 +1384,11 @@ namespace quxlang::llvm_backend::detail
             if (machine.cpu_type == quxlang::cpu::sparc_64 || machine.cpu_type == quxlang::cpu::loongarch_64)
             {
                 // Static ELF images occupy the low 32 bits of the address space.
+                code_model = llvm::CodeModel::Small;
+            }
+            if (triple.isAArch64() && triple.isOSBinFormatCOFF())
+            {
+                // COFF represents page-relative addresses, but has no relocations for MOVZ/MOVK address sequences.
                 code_model = llvm::CodeModel::Small;
             }
 

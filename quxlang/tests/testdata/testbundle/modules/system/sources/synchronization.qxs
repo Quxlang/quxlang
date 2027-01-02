@@ -4,9 +4,9 @@ LANGUAGE QUXLANG EN 0.0;
 ::windows INCLUDE_IF(OS_IS_WINDOWS) NAMESPACE
 {
   DOC <$
-    Storage matching CRITICAL_SECTION on 64-bit x86 Windows.
+    Storage matching CRITICAL_SECTION on 64-bit Windows.
     $>
-  ::native_mutex_storage INCLUDE_IF(ARCH_IS_X64)
+  ::native_mutex_storage INCLUDE_IF(BITS(SZ) == 64)
     ALIAS ALIGNED_STORAGE(40, 8);
 
   ::wait_on_address EXTERN_PROCEDURE["api-ms-win-core-synch-l1-2-0":"WaitOnAddress"]
@@ -24,32 +24,32 @@ LANGUAGE QUXLANG EN 0.0;
   ::wake_by_address_all EXTERN_PROCEDURE["api-ms-win-core-synch-l1-2-0":"WakeByAddressAll"]
     CALLABLE CALLCONV CCALL(@address ADDRESS);
 
-  ::initialize_critical_section INCLUDE_IF(ARCH_IS_X64)
+  ::initialize_critical_section INCLUDE_IF(BITS(SZ) == 64)
     EXTERN_PROCEDURE["kernel32":"InitializeCriticalSection"]
     CALLABLE CALLCONV CCALL(
       @native_mutex MUT->native_mutex_storage
     );
 
-  ::delete_critical_section INCLUDE_IF(ARCH_IS_X64)
+  ::delete_critical_section INCLUDE_IF(BITS(SZ) == 64)
     EXTERN_PROCEDURE["kernel32":"DeleteCriticalSection"]
     CALLABLE CALLCONV CCALL(
       @native_mutex MUT->native_mutex_storage
     );
 
-  ::enter_critical_section INCLUDE_IF(ARCH_IS_X64)
+  ::enter_critical_section INCLUDE_IF(BITS(SZ) == 64)
     EXTERN_PROCEDURE["kernel32":"EnterCriticalSection"]
     CALLABLE CALLCONV CCALL(
       @native_mutex MUT->native_mutex_storage
     );
 
-  ::try_enter_critical_section INCLUDE_IF(ARCH_IS_X64)
+  ::try_enter_critical_section INCLUDE_IF(BITS(SZ) == 64)
     EXTERN_PROCEDURE["kernel32":"TryEnterCriticalSection"]
     CALLABLE CALLCONV CCALL(
       @native_mutex MUT->native_mutex_storage;
       RETURN BOOL
     );
 
-  ::leave_critical_section INCLUDE_IF(ARCH_IS_X64)
+  ::leave_critical_section INCLUDE_IF(BITS(SZ) == 64)
     EXTERN_PROCEDURE["kernel32":"LeaveCriticalSection"]
     CALLABLE CALLCONV CCALL(
       @native_mutex MUT->native_mutex_storage

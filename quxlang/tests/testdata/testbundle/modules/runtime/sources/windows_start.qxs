@@ -37,3 +37,42 @@ LABEL check_tail;
   ADD RSP, 40
   RET
 }
+
+DOC <$ LLVM passes the frame size in 16-byte units in X15. The probe touches each
+  guard page in descending order and preserves X15 for the stack adjustment. $>
+::CHECK_STACK INCLUDE_IF(OS_IS_WINDOWS) ASM_PROCEDURE ARM64
+{
+  MOV X16, SP
+  LSL X17, X15, 4
+LABEL check_page;
+  CMP X17, 4096
+  B.LS check_tail
+  SUB X16, X16, 4096
+  LDR XZR, [X16]
+  SUB X17, X17, 4096
+  B check_page
+LABEL check_tail;
+  SUB X16, X16, X17
+  LDR XZR, [X16]
+  RET
+}
+
+DOC <$ The Windows entry point selects the active stepping and calls its startup routine. $>
+::PROGRAM_START INCLUDE_IF(OS_IS_WINDOWS) ASM_PROCEDURE ARM64
+{
+  SUB SP, SP, 16
+  STP X29, X30, [SP]
+  MOV X29, SP
+  BL DETECT_CPU_ARCHINFO
+  BL PICK_STEPPING
+  ADRP X16, OBJECT_REF(ACTIVE_STEPPING)
+  STR X0, [X16, :lo12:OBJECT_REF(ACTIVE_STEPPING)]
+  ADRP X16, OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)
+  LDR X16, [X16, :lo12:OBJECT_REF(POST_DETECT_FUNCTION_ARRAY)]
+  LDR X16, [X16, X0, LSL 3]
+  BLR X16
+  MOV X0, 127
+  LDP X29, X30, [SP]
+  ADD SP, SP, 16
+  RET
+}

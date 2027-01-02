@@ -38,7 +38,7 @@ The `cpu` column gives the corresponding value in
 | x86 | `x86` | Linux |
 | x64 | `x64` | Linux, Windows, FreeBSD, OpenBSD |
 | ARM32 | `ARM32` | Linux |
-| ARM64 | `ARM64` | Linux, macOS |
+| ARM64 | `ARM64` | Linux, Windows, macOS |
 | RISC-V 32-bit | `RISCV32` | Linux |
 | RISC-V 64-bit | `RISCV64` | Linux |
 | z/Arch | `z_arch` | Linux |

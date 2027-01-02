@@ -150,7 +150,7 @@ conditions, which are evaluated in the listed order:
 Module `posix` declares the glibc bindings only when
 `OS_IS_LINUX && ARCH_IS_X64 && ENVIRONMENT_IS_GLIBC` holds and the macOS bindings
 only when `OS_IS_MACOS && (ARCH_IS_X64 || ARCH_IS_ARM64)` holds. Module `system`
-declares the Windows critical-section bindings only when `ARCH_IS_X64` holds.
+declares the Windows critical-section bindings when `OS_IS_WINDOWS && BITS(SZ) == 64` holds.
 
 | Member | Description |
 | --- | --- |

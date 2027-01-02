@@ -1,0 +1,15 @@
+LANGUAGE QUXLANG EN 0.0;
+
+IMPORT system;
+
+DOC <$ Windows reports Advanced SIMD through PF_ARM_NEON_INSTRUCTIONS_AVAILABLE. $>
+::arm64_has_advanced_simd INCLUDE_IF(OS_IS_WINDOWS && ARCH_IS_ARM64) FUNCTION(): BOOL
+{
+  RETURN system::windows::is_processor_feature_present(@feature 19) != 0;
+}
+
+DOC <$ PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE covers the ARMv8 cryptographic extensions. $>
+::arm64_has_aes INCLUDE_IF(OS_IS_WINDOWS && ARCH_IS_ARM64) FUNCTION(): BOOL
+{
+  RETURN system::windows::is_processor_feature_present(@feature 30) != 0;
+}

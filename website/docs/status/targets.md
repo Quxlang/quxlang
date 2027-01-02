@@ -8,7 +8,7 @@ defines the coverage terms in the matrix.
 ## Target matrix
 
 The test bundle (`quxlang/tests/testdata/testbundle/qxcbuild.yml`) defines a
-`unit_test_suite` output at `<target>/test_suite` for each of the 15 targets
+`unit_test_suite` output at `<target>/test_suite` for each of the 16 targets
 below. All use LLVM and the default [`Development` build type](backends.md#build-types).
 
 | Bundle target | Platform | CPU | Binary format | Environment | CTest check | Recorded execution |
@@ -27,10 +27,11 @@ below. All use LLVM and the default [`Development` build type](backends.md#build
 | `freebsd-x64` | `freebsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Unit-test suite under FreeBSD 15.2 in QEMU |
 | `openbsd-x64` | `openbsd` | `x64` | ELF | `bsd_libc` (default) | Yes | Unit-test suite under OpenBSD 8.0 in QEMU |
 | `windows-x64` | `windows` | `x64` | PE | `msvc` (default) | Yes | Native exception handling |
+| `windows-arm64` | `windows` | `ARM64` | PE | `msvc` (default) | Yes | No native execution recorded |
 | `macos-arm64` | `macos` | `ARM64` | Mach-O | `libsystem` (default) | Yes | Native unit tests and [documentation examples](../examples/index.md) |
 
-CMake registers a `qxc_check_test.<target>` case for 12 targets. These cases
-run the frontend and enabled static tests. The command below checks all 15
+CMake registers a `qxc_check_test.<target>` case for 13 targets. These cases
+run the frontend and enabled static tests. The command below checks all 16
 targets, including `linux-arm32`, `linux-riscv32` and `linux-riscv64`.
 
 ```sh
@@ -39,7 +40,7 @@ qxc check quxlang/tests/testdata/testbundle
 
 The **Recorded execution** column summarizes runs documented in the
 repository. The [Exception Handling reference](../reference/exceptions.md#constant-evaluation-and-native-support)
-records native unwinding on all 15 targets. The Windows entry covers that
+records native unwinding on 15 targets. The Windows x64 entry covers that
 feature. The macOS test audit in `doc/testing-audit.md` also records native
 unit tests. The [example verification script](../examples/index.md#verification-of-all-examples)
 builds and runs examples on macOS ARM64, Linux x64 and Linux ARM64.
@@ -55,7 +56,7 @@ can limit io_uring coverage.
 
 The command `qxc build quxlang/tests/testdata/testbundle tmp/tests macos-arm64`
 writes the suite to `tmp/tests/output/macos-arm64/test_suite`. The same naming
-rule applies to every target, including `windows-x64`.
+rule applies to every target, including both Windows targets.
 
 The `linux-riscv32` and `linux-riscv64` suites explicitly select the
 [30 standard and supporting modules](standard-modules.md#modules) and
@@ -84,7 +85,7 @@ quxlang/run_bundle.sh build quxlang/benchmarks/suite tmp/benchmarks macos-arm64
 | `linux-arm32` | `helloworld` | None |
 | `linux-riscv32`, `linux-riscv64` | `helloworld`, `helloworld.dbg`, `helloworld.release`, `stepping-demo`, `tests.release` | None |
 | `linux-powerpc64le`, `linux-sparc64`, `linux-loongarch64`, `freebsd-x64`, `openbsd-x64` | `argv-case` | None |
-| `windows-x64` | `stepping-demo.exe` | None |
+| `windows-x64`, `windows-arm64` | `stepping-demo.exe` | None |
 | `macos-arm64` | `stepping-demo` | `benchmarks`, `benchmark-numeric`, `benchmark-copy` |
 
 The `helloworld.dbg` executable on ARM64 and both RISC-V targets
@@ -101,7 +102,7 @@ working executable.
 | Key | Accepted values | Values exercised by the test bundle | Status of the remaining values |
 | --- | --- | --- | --- |
 | `platform` | `linux`, `windows`, `macos`, `freebsd`, `openbsd`, `jvm` | `linux`, `windows`, `macos`, `freebsd`, `openbsd` | `jvm` selects the [experimental Cortado backend](backends.md#cortado-backend). |
-| `cpu` | `x64`, `x86`, `ARM32`, `ARM64`, `RISCV32`, `RISCV64`, `z_arch`, `POWERPC64LE`, `SPARC64`, `LOONGARCH64`, `jvm` | All native values on `linux`, `x64` on `windows`, `freebsd` and `openbsd`, and `ARM64` on `macos` | Other platform and CPU pairs are not built by the test bundle. |
+| `cpu` | `x64`, `x86`, `ARM32`, `ARM64`, `RISCV32`, `RISCV64`, `z_arch`, `POWERPC64LE`, `SPARC64`, `LOONGARCH64`, `jvm` | All native values on `linux`, `x64` and `ARM64` on `windows`, `x64` on `freebsd` and `openbsd`, and `ARM64` on `macos` | Other platform and CPU pairs are not built by the test bundle. |
 | `binary` | `elf`, `macho`, `pe`, `wasm` | `elf`, `macho`, `pe`, each as the platform default | The LLVM backend has no target triple or unwind format for `wasm`. |
 | `environment` | `glibc`, `musl`, `bionic`, `msvc`, `ucrt`, `cygwin`, `static`, `libsystem`, `bsd_libc`, `freestanding` | `static` and `glibc` on `linux`, `msvc` on `windows`, `libsystem` on `macos` and `bsd_libc` on both BSD platforms | `musl`, `bionic`, `ucrt`, `cygwin`, and `freestanding` are accepted and set the corresponding `ENVIRONMENT_IS_*` predicate. The test bundle and the standard modules contain no support for them. |
 | `backend` | `llvm`, `experimental_cortado` | `llvm` | `experimental_cortado` is [Experimental](backends.md#cortado-backend). |
@@ -215,12 +216,19 @@ The `allocator_plate_burst_exchange` stress test exchanges 65,536 blocks of
 to 64 MiB. The full suite passed in the OpenBSD 8.0 single-user shell with
 its original 128 MiB data limit, 2 MiB stack limit and 64 open file descriptors.
 
-### Windows x64
+### Windows x64 and ARM64
 
-The Windows target uses the PE binary format and the `msvc` environment. The
-PE linker accepts x86, x64, and ARM64 machine types. The runtime module in the
-test bundle supplies the `PROGRAM_START` and `CHECK_STACK` assembly procedures
-for x64 only, so x64 is the only Windows CPU with a complete startup path.
+The Windows targets use the PE binary format and the `msvc` environment.
+The runtime supplies `PROGRAM_START` and `CHECK_STACK` for x64 and ARM64.
+The ARM64 target uses one baseline stepping by default. The runtime queries
+`IsProcessorFeaturePresent` for Advanced SIMD and ARMv8 cryptographic instructions.
+
+The following command builds the ARM64 example at
+`tmp/programs/output/windows-arm64/stepping-demo.exe`.
+
+```sh
+quxlang/run_bundle.sh build quxlang/tests/testdata/programs tmp/programs windows-arm64
+```
 
 The PE linker requires all static imports and rejects `OPTIONAL` imports.
 The runtime uses the Quxlang unwinder for native exceptions. It does not

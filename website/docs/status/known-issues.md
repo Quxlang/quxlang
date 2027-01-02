@@ -1,6 +1,6 @@
 # Known Issues
 
-None of the [15 configured targets](targets.md#target-matrix) disables a test
+None of the [16 configured targets](targets.md#target-matrix) disables a test
 through a known-broken or known-failing annotation. The bundle contains
 [320 declarations annotated for Cortado](#tests-annotated-for-the-cortado-backend)
 and [22 Linux unit tests with conditional skips](#conditional-skips).
@@ -994,7 +994,7 @@ text is the `DOC` text of the declaration.
 | Issue | Description | Evidence |
 | --- | --- | --- |
 | ELF dynamic imports | The linker requires x64 with `glibc` or `bsd_libc`. OpenBSD also requires unversioned symbols. | [External procedures](language-features.md#restrictions-diagnosed-by-the-compiler) |
-| Windows imports | PE import tables require every imported symbol. The linker rejects `OPTIONAL` imports. | [Windows x64](targets.md#windows-x64) |
+| Windows imports | PE import tables require every imported symbol. The linker rejects `OPTIONAL` imports. | [Windows x64 and ARM64](targets.md#windows-x64-and-arm64) |
 | RISC-V execution | The repository records RISC-V runs under QEMU system emulation only. | [Targets](targets.md#linux-risc-v) |
 
 ### Runtime module

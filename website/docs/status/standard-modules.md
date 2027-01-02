@@ -87,8 +87,8 @@ the constructor.
 
 `std::ordering_mutex` uses `std::thin_mutex` on FreeBSD, OpenBSD and Linux with
 the `static` environment. Other platforms use a native mutex. The native mutex
-storage is declared for x64 only on Linux with `glibc` and on Windows, and for
-x64 and ARM64 on macOS.
+storage is declared for x64 on Linux with `glibc` and for
+x64 and ARM64 on Windows and macOS.
 
 ### Standard facilities by source file
 
@@ -247,7 +247,7 @@ macOS, FreeBSD or OpenBSD.
 | `system::openbsd` (libc procedures, kqueue, sockets, clocks) | OpenBSD |
 | `system::macos` (system interfaces, asynchronous I/O control blocks, sockets, clocks) | macOS |
 | `system::windows` (kernel interfaces, sockets, socket extensions) | Windows |
-| `system::windows::native_mutex_storage` and the critical-section procedures | Windows x64 |
+| `system::windows::native_mutex_storage` and the critical-section procedures | Windows on x64 and ARM64 |
 
 ### Module `RUNTIME`
 
@@ -258,10 +258,10 @@ specifies the required declarations.
 
 | Facility | Availability |
 | --- | --- |
-| `PROGRAM_START` | All Linux targets in the test bundle, FreeBSD x64, OpenBSD x64, Windows x64 and macOS ARM64 |
-| `CHECK_STACK` stack probe | Windows on x64 |
+| `PROGRAM_START` | All Linux targets in the test bundle, FreeBSD x64, OpenBSD x64, Windows on x64 and ARM64, and macOS ARM64 |
+| `CHECK_STACK` stack probe | Windows on x64 and ARM64 |
 | [Exception unwinder](../reference/exceptions.md#native-frame-lookup) | Every native target uses a sorted frame directory. x64 with SSE4.2 and ARM64 with Advanced SIMD also support an eight-way index. |
-| CPU capability detectors (`DETECT_*`) | The runtime detects x64 feature and vendor capabilities and x86 vendor attributes. Linux and macOS on ARM64 detect Advanced SIMD and AES with polynomial multiplication. macOS provides additional ARM64 detectors. |
+| CPU capability detectors (`DETECT_*`) | The runtime detects x64 feature and vendor capabilities and x86 vendor attributes. Linux, Windows and macOS on ARM64 detect Advanced SIMD and AES with polynomial multiplication. macOS provides additional ARM64 detectors. |
 | `monotonic_nanoseconds` and `wall_nanoseconds` | Linux, FreeBSD, OpenBSD, macOS and Windows |
 | Address-based waiting and notification | Linux, FreeBSD and OpenBSD support 4-byte values. macOS 14.4 or later supports 4-byte and 8-byte values. Windows supports 1-byte, 2-byte, 4-byte and 8-byte values. Other targets reach `UNIMPLEMENTED` |
 | Thread yield | Linux, FreeBSD, OpenBSD, macOS and Windows. Other targets reach `UNIMPLEMENTED` |

@@ -5,6 +5,9 @@
 
 #include "unwind_directory.hpp"
 
+#include <llvm/BinaryFormat/COFF.h>
+#include <llvm/Support/MathExtras.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -500,7 +503,8 @@ namespace
         }
 
         import_layout result;
-        result.contents.resize((libraries.size() + 1) * 20);
+        // Each descriptor occupies 20 bytes. The lookup and address tables contain pointer-sized entries.
+        result.contents.resize(align_up((libraries.size() + 1) * 20, pointer_size));
         std::map< std::string, std::uint32_t > ilt_offsets;
         std::map< std::string, std::uint32_t > iat_offsets;
         for (auto const& [library, names] : libraries)
@@ -1002,23 +1006,19 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
     std::vector< std::pair< std::uint32_t, std::uint16_t > > import_thunk_relocations;
     if (!options.dynamic_imports.empty())
     {
-        if (expected_machine == machine_amd64 || expected_machine == machine_i386)
+        std::size_t text_section = find_or_add_group(".text", section_code | section_memory_execute | section_memory_read, false);
+        output_section& text = output_sections[text_section];
+        std::uint32_t thunk_size = expected_machine == machine_arm64 ? 12 : 6;
+        for (quxlang::pe_dynamic_import const& import : options.dynamic_imports)
         {
-            std::size_t text_section = find_or_add_group(".text", section_code | section_memory_execute | section_memory_read, false);
-            output_section& text = output_sections[text_section];
-            for (quxlang::pe_dynamic_import const& import : options.dynamic_imports)
+            if (import_thunks.contains(import.symbol_name))
             {
-                if (import_thunks.contains(import.symbol_name))
-                {
-                    continue;
-                }
-                std::uint32_t offset = static_cast< std::uint32_t >(align_up(text.contents.size(), 16));
-                text.contents.resize(offset + 6);
-                text.contents[offset] = std::byte{0xff};
-                text.contents[offset + 1] = std::byte{0x25};
-                text.logical_size = static_cast< std::uint32_t >(text.contents.size());
-                import_thunks.emplace(import.symbol_name, std::make_pair(text_section, offset));
+                continue;
             }
+            std::uint32_t offset = static_cast< std::uint32_t >(align_up(text.contents.size(), 16));
+            text.contents.resize(offset + thunk_size);
+            text.logical_size = static_cast< std::uint32_t >(text.contents.size());
+            import_thunks.emplace(import.symbol_name, std::make_pair(text_section, offset));
         }
         import_section_index = output_sections.size();
         import_layout initial = build_import_section(options.dynamic_imports, 0, pe32_plus ? 8 : 4);
@@ -1035,6 +1035,33 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
         section.rva = next_rva;
         next_rva = static_cast< std::uint32_t >(align_up(std::uint64_t(section.rva) + section.logical_size, section_alignment));
     }
+
+    /** COFF encodes the byte addend in the split ADR or ADRP immediate before page rounding. */
+    auto relocate_arm64_address = [](std::uint32_t instruction, std::uint64_t address, std::uint64_t place, std::uint32_t shift) -> std::uint32_t
+    {
+        std::uint32_t encoded = ((instruction >> 29) & 3U) | ((instruction >> 3) & 0x1ffffcU);
+        std::int64_t target = static_cast< std::int64_t >(address) + llvm::SignExtend64< 21 >(encoded);
+        std::int64_t delta = (target >> shift) - (static_cast< std::int64_t >(place) >> shift);
+        if (!llvm::isInt< 21 >(delta))
+        {
+            throw semantic_compilation_error("ARM64 COFF address displacement is out of range");
+        }
+        std::uint32_t immediate = static_cast< std::uint32_t >(delta) & 0x1fffffU;
+        return (instruction & 0x9f00001fU) | ((immediate & 3U) << 29) | ((immediate >> 2) << 5);
+    };
+
+    /** Adds the scaled instruction addend and retains the offset within a 4 KiB page. */
+    auto relocate_arm64_low_offset = [](std::uint32_t instruction, std::uint64_t address, std::uint32_t scale) -> std::uint32_t
+    {
+        if ((address & ((1U << scale) - 1)) != 0)
+        {
+            throw semantic_compilation_error("ARM64 COFF address " + std::to_string(address) + " is not aligned to " +
+                                             std::to_string(1U << scale) + " bytes for a load or store");
+        }
+        std::uint32_t addend = (instruction >> 10) & 0xfffU;
+        std::uint32_t immediate = (static_cast< std::uint32_t >(address >> scale) + addend) & (0xfffU >> scale);
+        return (instruction & ~(0xfffU << 10)) | (immediate << 10);
+    };
 
     import_layout imports;
     if (import_section_index.has_value())
@@ -1087,6 +1114,16 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
             }
             output_section& section = output_sections[placement.first];
             std::uint32_t thunk_rva = section.rva + placement.second;
+            if (expected_machine == machine_arm64)
+            {
+                // ADRP and LDR load the import slot into X16 for an indirect tail branch.
+                put_le< std::uint32_t >(section.contents, placement.second, relocate_arm64_address(0x90000010U, imported->second, thunk_rva, 12));
+                put_le< std::uint32_t >(section.contents, placement.second + 4, relocate_arm64_low_offset(0xf9400210U, imported->second, 3));
+                put_le< std::uint32_t >(section.contents, placement.second + 8, 0xd61f0200U);
+                continue;
+            }
+            section.contents[placement.second] = std::byte{0xff};
+            section.contents[placement.second + 1] = std::byte{0x25};
             if (expected_machine == machine_amd64)
             {
                 std::int64_t const displacement = static_cast< std::int64_t >(imported->second) - static_cast< std::int64_t >(thunk_rva + 6);
@@ -1359,16 +1396,25 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
                 }
                 else
                 {
+                    if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECTION)
+                    {
+                        if (symbol_place.absolute)
+                        {
+                            throw semantic_compilation_error("ARM64 COFF SECTION relocation targets an absolute symbol");
+                        }
+                        put_le< std::uint16_t >(target_section.contents, patch, static_cast< std::uint16_t >(symbol_place.output_section_index + 1));
+                        continue;
+                    }
                     std::uint32_t instruction = read_u32(target_section.contents, patch);
-                    if (relocation.type == 0x0001)
+                    if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_ADDR32)
                     {
                         put_le< std::uint32_t >(target_section.contents, patch, static_cast< std::uint32_t >(symbol_va + instruction));
                     }
-                    else if (relocation.type == 0x0002)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_ADDR32NB)
                     {
                         put_le< std::uint32_t >(target_section.contents, patch, static_cast< std::uint32_t >(symbol_rva + instruction));
                     }
-                    else if (relocation.type == 0x000e)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_ADDR64)
                     {
                         put_le< std::uint64_t >(target_section.contents, patch, symbol_va + read_u64(target_section.contents, patch));
                         if (!symbol_place.absolute)
@@ -1376,7 +1422,7 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
                             base_relocations.emplace_back(patch_rva, 10);
                         }
                     }
-                    else if (relocation.type == 0x0003)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_BRANCH26)
                     {
                         std::int64_t displacement = static_cast< std::int64_t >(symbol_va) - static_cast< std::int64_t >(patch_va);
                         if ((displacement & 3) != 0 || displacement < -(INT64_C(1) << 27) || displacement >= (INT64_C(1) << 27))
@@ -1386,33 +1432,39 @@ auto quxlang::pe_linker::link_windows_executable(machine_target_info const& mach
                         instruction = (instruction & 0xfc000000U) | (static_cast< std::uint32_t >(displacement >> 2) & 0x03ffffffU);
                         put_le< std::uint32_t >(target_section.contents, patch, instruction);
                     }
-                    else if (relocation.type == 0x0004)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_PAGEBASE_REL21 || relocation.type == llvm::COFF::IMAGE_REL_ARM64_REL21)
                     {
-                        std::int64_t displacement = static_cast< std::int64_t >(symbol_va & ~UINT64_C(0xfff)) - static_cast< std::int64_t >(patch_va & ~UINT64_C(0xfff));
-                        std::uint32_t immediate = static_cast< std::uint32_t >(displacement >> 12) & 0x1fffffU;
-                        instruction = (instruction & 0x9f00001fU) | ((immediate & 3U) << 29) | ((immediate >> 2) << 5);
-                        put_le< std::uint32_t >(target_section.contents, patch, instruction);
+                        std::uint32_t shift = relocation.type == llvm::COFF::IMAGE_REL_ARM64_PAGEBASE_REL21 ? 12 : 0;
+                        put_le< std::uint32_t >(target_section.contents, patch, relocate_arm64_address(instruction, symbol_va, patch_va, shift));
                     }
-                    else if (relocation.type == 0x0006 || relocation.type == 0x0007)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_PAGEOFFSET_12A || relocation.type == llvm::COFF::IMAGE_REL_ARM64_PAGEOFFSET_12L ||
+                             relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_LOW12A || relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_LOW12L)
                     {
-                        std::uint32_t scale = relocation.type == 0x0007 ? ((instruction >> 30) & 3U) : 0;
-                        std::uint32_t immediate = (static_cast< std::uint32_t >(symbol_va) & 0xfffU) >> scale;
-                        instruction = (instruction & ~(0xfffU << 10)) | ((immediate & 0xfffU) << 10);
-                        put_le< std::uint32_t >(target_section.contents, patch, instruction);
+                        bool section_relative = relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_LOW12A || relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_LOW12L;
+                        std::uint64_t address = section_relative ? symbol_place.section_offset : symbol_va;
+                        std::uint32_t scale = 0;
+                        if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_PAGEOFFSET_12L || relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_LOW12L)
+                        {
+                            // A 128-bit SIMD access has its size bit outside the usual two-bit field.
+                            scale = (instruction & 0x04800000U) == 0x04800000U ? 4 : instruction >> 30;
+                        }
+                        put_le< std::uint32_t >(target_section.contents, patch, relocate_arm64_low_offset(instruction, address, scale));
                     }
-                    else if (relocation.type == 0x0008)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL_HIGH12A)
+                    {
+                        std::uint64_t offset = std::uint64_t(symbol_place.section_offset) + ((instruction >> 10) & 0xfffU);
+                        if (offset >= (1U << 24))
+                        {
+                            throw semantic_compilation_error("ARM64 COFF section-relative offset exceeds 24 bits");
+                        }
+                        std::uint32_t immediate = static_cast< std::uint32_t >(offset >> 12);
+                        put_le< std::uint32_t >(target_section.contents, patch, (instruction & ~(0xfffU << 10)) | (immediate << 10));
+                    }
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_SECREL)
                     {
                         put_le< std::uint32_t >(target_section.contents, patch, symbol_place.section_offset + instruction);
                     }
-                    else if (relocation.type == 0x000d)
-                    {
-                        if (symbol_place.absolute)
-                        {
-                            throw semantic_compilation_error("ARM64 COFF SECTION relocation targets an absolute symbol");
-                        }
-                        put_le< std::uint16_t >(target_section.contents, patch, static_cast< std::uint16_t >(symbol_place.output_section_index + 1));
-                    }
-                    else if (relocation.type == 0x0011)
+                    else if (relocation.type == llvm::COFF::IMAGE_REL_ARM64_REL32)
                     {
                         std::int64_t value = static_cast< std::int64_t >(symbol_va) + static_cast< std::int32_t >(instruction) - static_cast< std::int64_t >(patch_va + 4);
                         put_le< std::uint32_t >(target_section.contents, patch, static_cast< std::uint32_t >(value));
